@@ -2,6 +2,7 @@
 
 from .embedding_cube import EmbeddingCube
 from .event_jepa import EventJEPA
+from .identity import IDENTITY_VERSION, entity_scope, stable_node_key
 from .registry import register_embedding_type, register_model
 from .sequence import Entity, EventSequence
 from .training import CooldownSchedule
@@ -14,6 +15,9 @@ __all__ = [
     "register_embedding_type",
     "register_model",
     "CooldownSchedule",
+    "IDENTITY_VERSION",
+    "entity_scope",
+    "stable_node_key",
 ]
 
 # Regularizers are optional (require PyTorch)
@@ -65,6 +69,14 @@ try:
     from .duckdb_connector import DuckDBConnector
 
     __all__ += ["DuckDBConnector"]
+except ImportError:
+    pass
+
+# Generic DuckDB 2.0 graph materializer (requires duckdb + pyarrow; quad_fast at call time)
+try:
+    from .generic_materialize import MaterializeResult, materialize_generic, require_duckdb_2
+
+    __all__ += ["MaterializeResult", "materialize_generic", "require_duckdb_2"]
 except ImportError:
     pass
 

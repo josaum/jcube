@@ -55,6 +55,9 @@ def _require_duckdb() -> None:
         raise ImportError(
             "DuckDB is required for the DuckDB connector. Install with: pip install event-jepa-cube[twin]"
         )
+    from .generic_materialize import require_duckdb_2
+
+    require_duckdb_2()
 
 
 def _validate_identifier(name: str) -> str:

@@ -30,7 +30,7 @@ Training is expensive and shared clusters are shared. The runner fails fast on:
 | No CUDA device | The job landed on a CPU-only node. It would never train; better to exit than to look busy. |
 | Free space `< --min-free-gb` at `--artifact-dir` | A full-graph epoch writes a ~27GB checkpoint **plus** an ~18GB embedding tensor. Filling a shared volume mid-epoch is worse than not starting. |
 | Estimated VRAM > device VRAM | Warns before the run rather than OOM-ing an hour in. |
-| `bf16` on pre-Ampere GPUs | Turing (sm_75, e.g. RTX 8000) has no bfloat16. The V6 default `amp_dtype="bfloat16"` is auto-downgraded to `float16`. |
+| `bf16` on pre-Ampere GPUs | Turing (sm_75, e.g. RTX 8000) has no bfloat16. The default `amp_dtype="bfloat16"` stops the run. Set `amp_dtype` to `float16` to train on that card. |
 
 ## Order of operations
 
@@ -40,9 +40,10 @@ Training is expensive and shared clusters are shared. The runner fails fast on:
 python -m event_jepa_cube.train_local --check-image
 ```
 
-Must report `cuda_available: True` and `with_pyg_lib: True`. A missing
-`pyg_lib` silently demotes `NeighborLoader` to the Python sampler — the exact
-failure that cost V5 a 10x epoch slowdown. Exits non-zero if either fails, so
+Must report `cuda_available: True` and `with_pyg_lib: True`. Without pyg-lib
+and without torch-sparse, a graph over 4,096 nodes or 100,000 edges refuses
+to start. The old failure was a silent Python sampler, about 10x slower on
+V5, and each batch copied the whole graph. Exits non-zero if either fails, so
 it works directly as a gating Job.
 
 **2. Single-hospital smoke.**
@@ -101,7 +102,57 @@ it.
 
 ## Artifacts and storage health
 
-Checkpoints are large and written every epoch. Point `--artifact-dir` at a
+The trainer writes one `checkpoint_epoch_*.pt` per epoch, then removes the
+older `checkpoint_epoch_*.pt` files. Peak space during that swap is two
+checkpoints. `node_embeddings.pt` is written once at the end of the run.
+`checkpoint_latest.json` is the resume pointer. Point `--artifact-dir` at a
 volume with real headroom and a healthy backing pool — not a root filesystem
 near capacity, and not a storage cluster in a degraded/backfill-full state.
 `--min-free-gb` (default 64) is the guard; raise it for full-graph runs.
+
+## Darwin Lab LAN Submission (`192.168.3.0/24` / `feth110`)
+
+To train on the Darwin Proxmox/Kueue lab directly over the `192.168.3.0/24`
+LAN (`feth110`) while keeping Tailscale strictly isolated to
+`dionisio.ca@gmail.com`:
+
+1. Materialize a V6 hospital subgraph and ontology dictionary from the local
+   DuckDB warehouse (avoids uploading the multi-GB DB and ensures V6
+   `numeric_value` + `source_db/` columns exist):
+
+```bash
+python -m event_jepa_cube.train_local \
+    --materialize \
+    --catalog-path data/ai_friendly_catalog.json \
+    --db-path data/aggregated_fixed_union.db \
+    --parquet-path data/jcube_graph_v6_gho_bradesco.parquet \
+    --ontology-path data/ontology_nodes.parquet \
+    --hospital-filter GHO-BRADESCO
+```
+
+2. Stage to OrangeFS (`/orangefs/beagle-memory-lab/jcube`) and submit to
+   `r770-proxmox` (NVIDIA L4 24GB, Kueue queue `beagle/hpc-training`) using
+   `scripts/send_lan_gpu_job.sh` (which also enforces Tailscale isolation,
+   verifies `nvidia-smi` is clear, bootstraps `.pydeps-cu128`, and gates on
+   `--check-image`):
+
+```bash
+./scripts/send_lan_gpu_job.sh --target r770 --stage smoke
+```
+
+**macOS Sequoia Local Network Privacy note:** GUI apps (such as IDE hosts)
+need **System Settings -> Privacy & Security -> Local Network** enabled to open
+sockets to `192.168.3.x`; otherwise macOS returns `errno 65` (`No route to host`).
+Running `./scripts/send_lan_gpu_job.sh` from a permitted Terminal session works
+directly without modifying Tailscale or firewall rules.
+
+## V7 validation-selected lab experiments
+
+See [LAB_SOTA_TRAINING.md](LAB_SOTA_TRAINING.md) for the current assessment,
+verified lab capacity, completion-versus-forecasting boundary, and acceptance
+ladder. Use `"pipeline":"v7","benchmark":true` in the LAN launcher config to
+select the pair-disjoint train/validation/test benchmark with ranking metrics
+and resumable checkpoints. Each benchmark job gets a unique artifact directory.
+
+Identity/caching corrections and the bounded five-seed hospital pilot protocol
+are documented in [DATA_IDENTITY_AND_HOSPITAL_PILOTS.md](DATA_IDENTITY_AND_HOSPITAL_PILOTS.md).

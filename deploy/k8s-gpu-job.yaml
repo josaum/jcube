@@ -11,8 +11,8 @@
 #   r740   A5000 24GB + RTX 8000 48GB   <- most VRAM; RTX 8000 is Turing, NO bf16
 #   r770   L4 24GB                      <- Ada, bf16 OK
 #   5860   RTX 4000 Ada 20GB            <- Ada, bf16 OK
-# The runner auto-downgrades amp_dtype to float16 on pre-Ampere devices, so a
-# Turing placement is safe but slower.
+# The default amp_dtype is bfloat16. Preflight stops that dtype on
+# pre-Ampere devices. Set amp_dtype to float16 to train on the RTX 8000.
 #
 # The full 35.2M-node graph needs ~27GB of static VRAM before activations and
 # does not fit any single GPU here. Use a hospital_filter subgraph.
@@ -82,8 +82,9 @@ spec:
             claimName: ${ARTIFACTS_PVC}
 ---
 # Cheap image check — run this FIRST, on the same image and pool, before
-# committing GPU hours. Verifies CUDA visibility and that pyg_lib is active
-# (a missing pyg_lib silently demotes NeighborLoader to the Python sampler).
+# committing GPU hours. Verifies CUDA visibility and that pyg_lib is active.
+# Without pyg-lib and torch-sparse, a graph over 4,096 nodes or 100,000
+# edges refuses to start.
 apiVersion: batch/v1
 kind: Job
 metadata:

@@ -30,7 +30,9 @@ torch = ["torch>=2.0"]
 # genuinely open `duckdb.connect` against local `.duckdb` warehouse files.
 mycelia-arrow = ["pyarrow>=23.0.1"]
 twin = ["duckdb>=2.0", "pyarrow>=23.0.1", "fastapi>=0.100", "uvicorn>=0.20"]
-train = ["torch>=2.0", "transformers>=4.40", "peft>=0.10", "accelerate>=0.25", "duckdb>=2.0", "pyarrow>=23.0.1"]
+# torch-geometric is required for NeighborLoader. pyg_lib is CUDA-specific
+# and is installed in the cluster image from the PyG wheel index, not here.
+train = ["torch>=2.0", "transformers>=4.40", "peft>=0.10", "accelerate>=0.25", "duckdb>=2.0", "pyarrow>=23.0.1", "torch-geometric>=2.5"]
 dev = ["pytest>=7.0", "pytest-cov", "ruff", "mypy"]
 test = ["event-jepa-cube[dev,twin,numpy]", "httpx2>=2.0"]
 all = ["event-jepa-cube[torch,mycelia-arrow,train,test]"]

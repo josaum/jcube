@@ -19,7 +19,7 @@ probe_image = (
         "numpy>=2.0",
         "pyarrow>=23.0.1",
         "scikit-learn>=1.4",
-        "duckdb>=1.5.2",
+        "duckdb>=2.0",
     )
 )
 

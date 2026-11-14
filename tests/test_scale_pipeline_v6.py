@@ -5,7 +5,11 @@ GPU/Modal behavior is validated by `--action smoke` and the single-hospital
 run — see docs/V63_PREFLIGHT.md.
 """
 
+import json
 import sys
+from pathlib import Path
+
+import pytest
 
 from event_jepa_cube.train_local import _install_modal_stub
 
@@ -18,6 +22,7 @@ from event_jepa_cube.scale_pipeline_v6 import (  # noqa: E402
     V6Config,
     _clean_state_dict,
     _pick_numeric_column,
+    _retain_latest_epoch_checkpoint,
 )
 
 
@@ -97,3 +102,213 @@ class TestCurriculum:
         for (_, prev_end), (start, _) in zip(bounds, bounds[1:]):
             assert start == prev_end
         assert bounds[-1][1] == cfg.epochs
+
+
+class TestPostOntologyTrain:
+    """The GHO-BRADESCO job died after writing the BGE cache and before any
+    checkpoint. This drives the same methods the Job calls next: embedding
+    init (including the ontology-row write), graph build, model create, and
+    one real epoch. A precomputed embedding cache stands in for the download.
+    """
+
+    def test_init_writes_ontology_rows_and_one_epoch_has_finite_loss(self, tmp_path):
+        import math
+
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        import torch
+
+        from event_jepa_cube import scale_pipeline_v6 as spv
+        from event_jepa_cube.train_local import _LocalVolume
+
+        for attr in ("jepa_cache", "data_vol", "hf_cache"):
+            setattr(spv, attr, _LocalVolume())
+
+        hospital = "HOSP"
+        edges = pa.table(
+            {
+                "subject_id": ["HOSP/p1", "HOSP/p1", "HOSP/p2", "HOSP/p2", "HOSP/p3"],
+                "predicate": ["HAS_H", "HAS_CODE", "HAS_H", "HAS_CODE", "HAS_CODE"],
+                "object_id": ["HOSP/h1", "CODE_A", "HOSP/h1", "CODE_A", "CODE_A"],
+                "t_epoch": [1_700_000_000.0, 1_700_000_100.0, 1_700_000_200.0, 1_700_000_300.0, 1_700_000_400.0],
+                "numeric_value": [1.5, 0.0, 2.5, 0.0, 3.0],
+            }
+        )
+        parquet_path = tmp_path / "graph.parquet"
+        pq.write_table(edges, parquet_path)
+
+        onto = pa.table(
+            {
+                "node_id": ["CODE_A", "CODE_ABSENT"],
+                "entity_type": ["CODE", "CODE"],
+                "text_payload": ["<CODE> DS=alpha", "<CODE> DS=missing"],
+            }
+        )
+        ontology_path = tmp_path / "ontology.parquet"
+        pq.write_table(onto, ontology_path)
+
+        bge_dim = 8
+        # Only CODE_A is in the graph, so the cache key is n_matched=1.
+        cache_emb = torch.randn(1, bge_dim)
+        art = tmp_path / f"art-{hospital}"
+        art.mkdir()
+        torch.save(cache_emb, art / "ontology_bge_embeddings.pt")
+        (art / "ontology_bge_meta.json").write_text('{"n_matched": 1, "bge_model": "fixture"}')
+
+        cfg = spv.V6Config(
+            latent_dim=32,
+            time_dim=8,
+            numeric_dim=8,
+            pred_emb_dim=8,
+            edge_feat_dim=16,
+            numeric_n_frequencies=4,
+            rwse_dim=0,
+            gps_layers=1,
+            gps_heads=4,
+            gps_ffn_mult=2,
+            gps_dropout=0.0,
+            gcn_bn=False,
+            batch_size=4,
+            epochs=1,
+            num_workers=0,
+            use_compile=False,
+            use_amp=False,
+            tgn_on_gpu=False,
+            tgn_from_epoch=99,
+            hospital_filter=hospital,
+            bge_hidden_dim=bge_dim,
+            bge_model="fixture",
+            artifact_dir=str(tmp_path / "art"),
+            v5_artifact_dir=str(tmp_path / "v5"),
+            v6_artifact_dir=str(tmp_path / "v6"),
+            log_every=10_000,
+            lookahead_steps=1,
+        )
+        nn_modules = spv._build_nn_modules()
+        trainer = spv.V6Trainer(cfg, nn_modules, str(parquet_path), str(ontology_path), rank=0, world_size=1)
+
+        onto_row = trainer.node_vocab["CODE_A"]
+        with torch.no_grad():
+            expected = trainer.onto_projection(cache_emb.to(trainer.device)).float()
+            written = trainer.node_emb.weight.data[onto_row].detach().cpu()
+        assert torch.allclose(written, expected.cpu().squeeze(0), atol=1e-5)
+
+        art_dir = Path(trainer.cfg.artifact_dir)
+        (art_dir / "checkpoint_epoch_0.pt").write_bytes(b"old")
+        (art_dir / "checkpoint_latest.pt").write_bytes(b"legacy")
+        (art_dir / "node_emb_epoch_9.pt").write_bytes(b"historical")
+
+        result = trainer.train()
+        names = {path.name for path in art_dir.iterdir() if path.is_file()}
+        assert "checkpoint_epoch_1.pt" in names
+        assert "checkpoint_epoch_0.pt" not in names
+        assert "checkpoint_latest.pt" in names
+        assert "node_emb_epoch_9.pt" in names
+        assert "node_embeddings.pt" in names
+        assert not any(name.startswith("node_emb_epoch_") and name != "node_emb_epoch_9.pt" for name in names)
+        pointer = json.loads((art_dir / "checkpoint_latest.json").read_text())
+        assert pointer["checkpoint"] == "checkpoint_epoch_1.pt"
+        assert pointer["epoch"] == 0
+        print(f"total_loss={result['final_loss']}")
+        assert result["total_steps"] > 0
+        assert result["final_loss"] is not None
+        assert math.isfinite(result["final_loss"])
+
+
+class TestCheckpointRetention:
+    def test_keeps_latest_epoch_file_and_leaves_probe_files(self, tmp_path: Path):
+        (tmp_path / "checkpoint_epoch_1.pt").write_bytes(b"a")
+        (tmp_path / "checkpoint_epoch_2.pt").write_bytes(b"b")
+        (tmp_path / "checkpoint_epoch_3.pt").write_bytes(b"c")
+        (tmp_path / "checkpoint_latest.pt").write_bytes(b"legacy")
+        (tmp_path / "node_emb_epoch_3.pt").write_bytes(b"probe")
+        (tmp_path / "node_embeddings.pt").write_bytes(b"final")
+        (tmp_path / "checkpoint_epoch_notes.txt").write_text("notes")
+
+        removed = _retain_latest_epoch_checkpoint(str(tmp_path), "checkpoint_epoch_3.pt")
+
+        assert removed == 2
+        names = {path.name for path in tmp_path.iterdir()}
+        assert names == {
+            "checkpoint_epoch_3.pt",
+            "checkpoint_latest.pt",
+            "node_emb_epoch_3.pt",
+            "node_embeddings.pt",
+            "checkpoint_epoch_notes.txt",
+        }
+
+    def test_missing_keep_file_removes_nothing(self, tmp_path: Path):
+        (tmp_path / "checkpoint_epoch_1.pt").write_bytes(b"a")
+        removed = _retain_latest_epoch_checkpoint(str(tmp_path), "checkpoint_epoch_2.pt")
+        assert removed == 0
+        assert (tmp_path / "checkpoint_epoch_1.pt").is_file()
+
+
+class TestFullGraphCap:
+    """A missing sampler may copy a fixture graph. A hospital-scale graph stops."""
+
+    def test_large_graph_without_sampler_raises(self, monkeypatch):
+        import event_jepa_cube.scale_pipeline_v6 as spv
+
+        monkeypatch.setattr(spv, "neighbor_sampler_ready", lambda: False)
+        nodes = spv._FULL_GRAPH_LOADER_MAX_NODES + 1
+        with pytest.raises(RuntimeError) as exc:
+            spv.require_neighbor_sampler(nodes, 1)
+        message = str(exc.value)
+        assert f"{nodes:,}" in message
+        assert f"{spv._FULL_GRAPH_LOADER_MAX_NODES:,}" in message
+        assert "pyg-lib" in message
+        assert "copy the whole graph" in message
+        assert "--check-image" in message
+
+    def test_edge_cap_without_sampler_raises(self, monkeypatch):
+        import event_jepa_cube.scale_pipeline_v6 as spv
+
+        monkeypatch.setattr(spv, "neighbor_sampler_ready", lambda: False)
+        edges = spv._FULL_GRAPH_LOADER_MAX_EDGES + 1
+        with pytest.raises(RuntimeError) as exc:
+            spv.require_neighbor_sampler(8, edges)
+        assert f"{edges:,}" in str(exc.value)
+
+    def test_fixture_graph_without_sampler_is_allowed(self, monkeypatch):
+        import event_jepa_cube.scale_pipeline_v6 as spv
+
+        monkeypatch.setattr(spv, "neighbor_sampler_ready", lambda: False)
+        spv.require_neighbor_sampler(8, 5)
+        spv.require_neighbor_sampler(
+            spv._FULL_GRAPH_LOADER_MAX_NODES,
+            spv._FULL_GRAPH_LOADER_MAX_EDGES,
+        )
+
+    def test_large_graph_with_sampler_is_allowed(self, monkeypatch):
+        import event_jepa_cube.scale_pipeline_v6 as spv
+
+        monkeypatch.setattr(spv, "neighbor_sampler_ready", lambda: True)
+        spv.require_neighbor_sampler(35_200_000, 165_000_000)
+
+    def test_train_refuses_before_the_epoch_snapshot(self, monkeypatch):
+        import event_jepa_cube.scale_pipeline_v6 as spv
+
+        monkeypatch.setattr(spv, "neighbor_sampler_ready", lambda: False)
+        trainer = object.__new__(spv.V6Trainer)
+        trainer.num_nodes = spv._FULL_GRAPH_LOADER_MAX_NODES + 1
+        trainer.n_edges = 1
+        seen = {"snapshot": False}
+
+        def snapshot() -> None:
+            seen["snapshot"] = True
+
+        trainer._save_epoch_start_emb = snapshot
+        with pytest.raises(RuntimeError):
+            spv.V6Trainer.train(trainer)
+        assert seen["snapshot"] is False
+
+    def test_create_loader_refuses_before_building_a_loader(self, monkeypatch):
+        import event_jepa_cube.scale_pipeline_v6 as spv
+
+        monkeypatch.setattr(spv, "neighbor_sampler_ready", lambda: False)
+        trainer = object.__new__(spv.V6Trainer)
+        trainer.num_nodes = spv._FULL_GRAPH_LOADER_MAX_NODES + 1
+        trainer.n_edges = 1
+        with pytest.raises(RuntimeError):
+            spv.V6Trainer._create_loader(trainer, None)

@@ -316,7 +316,7 @@ VOLUMES: Any = {
 # CPU image for DuckDB materialization (no GPU needed)
 cpu_image = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install("duckdb>=1.5.2", "pyarrow>=23.0.1")
+    .pip_install("duckdb>=2.0", "pyarrow>=23.0.1")
 )
 
 # V6 GPU image — BGE-M3 via sentence-transformers, PyG
@@ -576,8 +576,9 @@ class BGEM3Encoder:
         model_name = "BAAI/bge-m3"
 
         self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+        bge_dtype = torch.bfloat16 if getattr(torch.cuda, "is_bf16_supported", lambda: True)() else torch.float16
         self.model = AutoModel.from_pretrained(
-            model_name, torch_dtype=torch.bfloat16,
+            model_name, torch_dtype=bge_dtype,
         ).to(self.device).eval()
 
     @modal.method()
@@ -590,6 +591,7 @@ class BGEM3Encoder:
         """
         import torch
 
+        bge_dtype = torch.bfloat16 if getattr(torch.cuda, "is_bf16_supported", lambda: True)() else torch.float16
         results = []
         bs = 64
         for i in range(0, len(texts), bs):
@@ -601,7 +603,7 @@ class BGEM3Encoder:
                 padding=True, truncation=True, max_length=max_length,
             ).to(self.device)
 
-            with torch.no_grad(), torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+            with torch.no_grad(), torch.autocast(device_type="cuda", dtype=bge_dtype):
                 outputs = self.model(
                     input_ids=tokens["input_ids"],
                     attention_mask=tokens["attention_mask"],
@@ -1256,6 +1258,119 @@ def _build_nn_modules() -> dict[str, Any]:
 # V6 Trainer
 # ---------------------------------------------------------------------------
 
+# Fixture graphs (a handful of nodes, a few edges) may copy the whole graph
+# into each batch. Anything larger needs pyg-lib or torch-sparse: the Python
+# path reorders every node and every edge for every seed batch.
+_FULL_GRAPH_LOADER_MAX_NODES = 4096
+_FULL_GRAPH_LOADER_MAX_EDGES = 100_000
+
+
+def neighbor_sampler_ready() -> bool:
+    """True when NeighborLoader can sample without copying the whole graph."""
+    try:
+        from torch_geometric.typing import WITH_PYG_LIB, WITH_TORCH_SPARSE
+    except Exception:  # noqa: BLE001 — a broken PyG install means the sampler is missing
+        return False
+    return bool(WITH_PYG_LIB or WITH_TORCH_SPARSE)
+
+
+def require_neighbor_sampler(num_nodes: int, n_edges: int | None = None) -> None:
+    """Exit before a full-graph batch on a graph past the fixture cap.
+
+    A graph at or under both caps may still use `_FullGraphLoader`. When
+    `n_edges` is None only the node cap applies. `train` and `_create_loader`
+    always pass the edge count.
+    """
+    if neighbor_sampler_ready():
+        return
+    edges_ok = n_edges is None or n_edges <= _FULL_GRAPH_LOADER_MAX_EDGES
+    if num_nodes <= _FULL_GRAPH_LOADER_MAX_NODES and edges_ok:
+        return
+    if n_edges is None:
+        edge_text = "an unknown number of"
+    else:
+        edge_text = f"{n_edges:,}"
+    raise RuntimeError(
+        "Neighbor sampling needs pyg-lib or torch-sparse. "
+        f"This graph has {num_nodes:,} nodes and {edge_text} edges, "
+        f"above the full-graph cap of {_FULL_GRAPH_LOADER_MAX_NODES:,} nodes "
+        f"and {_FULL_GRAPH_LOADER_MAX_EDGES:,} edges. "
+        "Each batch would copy the whole graph. "
+        "Install pyg-lib and confirm it with "
+        "`python -m event_jepa_cube.train_local --check-image`."
+    )
+
+
+def _retain_latest_epoch_checkpoint(ckpt_dir: str, keep_name: str) -> int:
+    """Delete other checkpoint_epoch_*.pt files once `keep_name` is on disk.
+
+    Leaves checkpoint_latest.pt, node_emb_epoch_*.pt, and node_embeddings.pt
+    alone. Those names are resume and probe inputs from earlier runs.
+    Removes nothing when the kept file is missing.
+    """
+    keep_path = os.path.join(ckpt_dir, keep_name)
+    if not os.path.isfile(keep_path):
+        return 0
+    removed = 0
+    for name in os.listdir(ckpt_dir):
+        if name == keep_name:
+            continue
+        if not (name.startswith("checkpoint_epoch_") and name.endswith(".pt")):
+            continue
+        path = os.path.join(ckpt_dir, name)
+        if not os.path.isfile(path):
+            continue
+        os.remove(path)
+        removed += 1
+    return removed
+
+
+class _FullGraphLoader:
+    """NeighborLoader stand-in for a graph at or under the full-graph cap.
+
+    Used only when pyg-lib and torch-sparse are both absent and
+    `require_neighbor_sampler` has allowed the graph. Yields the whole graph
+    with the requested seed nodes placed first, which is the contract
+    `_train_step` relies on (`batch.x` are global ids, `edge_index` is local,
+    `batch_size` is the seed count).
+    """
+
+    def __init__(self, data: Any, input_nodes: Any, batch_size: int) -> None:
+        self.data = data
+        self.input_nodes = input_nodes
+        self.batch_size = max(int(batch_size), 1)
+
+    def __iter__(self) -> Any:
+        import torch
+        from torch_geometric.data import Data
+
+        data = self.data
+        n = int(data.num_nodes)
+        seeds = self.input_nodes
+        start = 0
+        total = int(seeds.numel())
+        while start < total:
+            seed = seeds[start:start + self.batch_size]
+            start += self.batch_size
+            seed_list = [int(i) for i in seed.tolist()]
+            seed_set = set(seed_list)
+            order_list = seed_list + [i for i in range(n) if i not in seed_set]
+            order = torch.tensor(order_list, dtype=torch.long)
+            inv = torch.empty(n, dtype=torch.long)
+            inv[order] = torch.arange(order.numel())
+            out = Data(
+                x=order,
+                edge_index=inv[data.edge_index],
+                edge_attr=data.edge_attr,
+                edge_time=data.edge_time,
+                edge_numeric=data.edge_numeric,
+                node_time=data.node_time[order],
+                num_nodes=int(order.numel()),
+            )
+            out.batch = torch.zeros(order.numel(), dtype=torch.long)
+            out.batch_size = int(seed.numel())
+            yield out
+
 
 class V6Trainer:
     """Orchestrates V6 training: graph loading, encoding, model init, training loop.
@@ -1297,10 +1412,11 @@ class V6Trainer:
         self.is_main = rank == 0
         # V6.1: each DDP rank gets its own GPU
         if world_size > 1:
-            self.device = torch.device(f"cuda:{rank}")
+            local_rank = int(os.environ.get("LOCAL_RANK", str(rank)))
+            self.device = torch.device(f"cuda:{local_rank}")
             torch.cuda.set_device(self.device)
         else:
-            self.device = torch.device("cuda")
+            self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         random.seed(42)
         np.random.seed(42)
@@ -1512,9 +1628,10 @@ class V6Trainer:
         print(f"  Encoding {n_matched:,} ontology texts with BGE-M3...")
         from transformers import AutoModel, AutoTokenizer
 
+        bge_dtype = torch.bfloat16 if (self.cfg.amp_dtype == "bfloat16" and getattr(torch.cuda, "is_bf16_supported", lambda: True)()) else torch.float16
         tokenizer = AutoTokenizer.from_pretrained(self.cfg.bge_model)
         model = AutoModel.from_pretrained(
-            self.cfg.bge_model, torch_dtype=torch.bfloat16,
+            self.cfg.bge_model, torch_dtype=bge_dtype,
         ).to(self.device).eval()
 
         all_onto_embs = []
@@ -1527,7 +1644,7 @@ class V6Trainer:
                 padding=True, truncation=True, max_length=self.cfg.bge_max_length,
             ).to(self.device)
 
-            with torch.no_grad(), torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+            with torch.no_grad(), torch.autocast(device_type="cuda", dtype=bge_dtype):
                 out = model(**tokens)
                 cls_emb = out.last_hidden_state[:, 0, :]
                 all_onto_embs.append(cls_emb.cpu().float())
@@ -1680,15 +1797,25 @@ class V6Trainer:
         self.onto_projection = nn.Linear(self.cfg.bge_hidden_dim, dim, bias=False).to(self.device)
         nn.init.xavier_uniform_(self.onto_projection.weight)
 
-        # Overwrite ontology node embeddings with projected BGE vectors
+        # Overwrite ontology node embeddings with projected BGE vectors.
+        # Index assignment on the Parameter itself is an inplace op on a grad
+        # leaf (and, on CUDA, the index tensor must live on the weight's
+        # device). Write the storage via .data.index_copy_.
         self.n_frozen = 0
         if self.onto_raw_embeddings is not None and len(self.onto_indices) > 0:
-            onto_idx_tensor = torch.tensor(self.onto_indices, dtype=torch.long)
+            onto_idx_tensor = torch.tensor(
+                self.onto_indices, dtype=torch.long, device=self.device
+            )
             with torch.no_grad():
-                projected = self.onto_projection(self.onto_raw_embeddings.to(self.device))
-                self.node_emb.weight[onto_idx_tensor] = projected.float()
+                projected = self.onto_projection(
+                    self.onto_raw_embeddings.to(self.device)
+                ).float()
+                self.node_emb.weight.data.index_copy_(0, onto_idx_tensor, projected)
             self.n_frozen = len(self.onto_indices)
-            print(f"  {self.n_frozen:,} ontology nodes -> frozen BGE-M3 embeddings (1024 -> {dim})")
+            print(
+                f"  {self.n_frozen:,} ontology nodes -> frozen BGE-M3 embeddings "
+                f"({self.cfg.bge_hidden_dim} -> {dim})"
+            )
             print(f"  {self.num_nodes - self.n_frozen:,} instance nodes -> learnable")
             del self.onto_raw_embeddings
 
@@ -1732,7 +1859,9 @@ class V6Trainer:
     # NOTE: the former _build_csr_cache was removed — it saved only a marker
     # file (PyG builds sampling structures per NeighborLoader instance, in
     # process; nothing was ever cached or reused). Fast sampling depends on
-    # pyg_lib importing in the training image — verified by `--action smoke`.
+    # pyg-lib or torch-sparse in the training image — verified by
+    # `--action smoke`. Without either, `require_neighbor_sampler` refuses
+    # a graph over the full-graph cap before the first epoch.
 
     def _create_models(self) -> None:
         """Instantiate all V6 neural network models."""
@@ -1833,10 +1962,16 @@ class V6Trainer:
         # torch.compile AFTER DDP (Dynamo's DDPOptimizer splits graphs at
         # bucket boundaries only when compiling the DDP-wrapped module).
         if cfg.use_compile:
-            print("\n  Compiling encoder forwards with torch.compile (mode=default)...")
-            self.encoder_fwd = torch.compile(self.encoder_fwd, mode="default")
-            self.target_fwd = torch.compile(self.target_fwd, mode="default")
-            print("  Encoders compiled (first batch will be slow due to tracing)")
+            try:
+                print("\n  Compiling encoder forwards with torch.compile (mode=default)...")
+                self.encoder_fwd = torch.compile(self.encoder_fwd, mode="default")
+                self.target_fwd = torch.compile(self.target_fwd, mode="default")
+                print("  Encoders compiled (first batch will be slow due to tracing)")
+            except Exception as exc:
+                print(f"  torch.compile unavailable ({exc}); running eager")
+                self.encoder_fwd = self.online_encoder
+                self.target_fwd = self.target_encoder
+                self.cfg.use_compile = False
 
     def _create_optimizer(self) -> None:
         """Create split optimizers and AMP scaler.
@@ -1906,9 +2041,13 @@ class V6Trainer:
         """Create NeighborLoader with curriculum-appropriate hops.
 
         V6.1 DDP: each rank gets a disjoint shard of input_nodes.
+        A graph over the full-graph cap refuses here when neither pyg-lib
+        nor torch-sparse can sample, including a direct call that skipped
+        `train`.
         """
         import torch
-        from torch_geometric.loader import NeighborLoader
+
+        require_neighbor_sampler(self.num_nodes, self.n_edges)
 
         input_nodes = self.unique_src
         if phase.node_sample_frac < 1.0:
@@ -1928,17 +2067,31 @@ class V6Trainer:
             if self.is_main:
                 print(f"  DDP: rank {self.rank} gets {len(input_nodes):,} / {total:,} nodes")
 
-        loader = NeighborLoader(
-            self.graph_data,
-            num_neighbors=phase.num_neighbors,
-            batch_size=self.cfg.batch_size,
-            input_nodes=input_nodes,
-            shuffle=True,
-            num_workers=self.cfg.num_workers,
-            persistent_workers=True,
-            prefetch_factor=self.cfg.prefetch_factor,
-            pin_memory=True,  # V6.1: faster CPU→GPU via pinned memory
-        )
+        loader_kwargs: dict[str, Any] = {
+            "num_neighbors": phase.num_neighbors,
+            "batch_size": self.cfg.batch_size,
+            "input_nodes": input_nodes,
+            "shuffle": True,
+            "num_workers": self.cfg.num_workers,
+        }
+        # prefetch_factor / persistent_workers are illegal when workers == 0
+        # (DataLoader raises). pin_memory is only useful for a CUDA device.
+        if self.cfg.num_workers > 0:
+            loader_kwargs["persistent_workers"] = True
+            loader_kwargs["prefetch_factor"] = self.cfg.prefetch_factor
+            loader_kwargs["pin_memory"] = self.device.type == "cuda"
+        if neighbor_sampler_ready():
+            from torch_geometric.loader import NeighborLoader
+
+            loader: Any = NeighborLoader(self.graph_data, **loader_kwargs)
+        else:
+            if self.is_main:
+                print(
+                    "  NeighborLoader sampler missing; full-graph batches stay "
+                    f"under {_FULL_GRAPH_LOADER_MAX_NODES:,} nodes and "
+                    f"{_FULL_GRAPH_LOADER_MAX_EDGES:,} edges"
+                )
+            loader = _FullGraphLoader(self.graph_data, input_nodes, self.cfg.batch_size)
         return loader, input_nodes
 
     def _lr_schedule(self, step: int, total_steps: int) -> float:
@@ -2041,6 +2194,44 @@ class V6Trainer:
             total_loss = total_loss / n_terms
 
         return total_loss
+
+    def _step_sparse_embeddings(self) -> None:
+        """SGD step for the sparse node embedding, outside GradScaler.
+
+        CUDA GradScaler unscale is implemented only for dense tensors. The
+        embedding table is `sparse=True`, so its grad must be divided by the
+        loss scale here and stepped with plain SGD.
+        """
+        import torch
+
+        grad = self.node_emb.weight.grad
+        if grad is None:
+            return
+        scale = 1.0
+        if self.cfg.use_amp:
+            scale = float(self.scaler.get_scale())
+        if scale != 1.0 and math.isfinite(scale):
+            if grad.is_sparse:
+                coalesced = grad.coalesce()
+                grad = torch.sparse_coo_tensor(
+                    coalesced.indices(),
+                    coalesced.values() / scale,
+                    size=coalesced.size(),
+                    device=coalesced.device,
+                    dtype=coalesced.dtype,
+                )
+            else:
+                grad = grad / scale
+            self.node_emb.weight.grad = grad
+        grad = self.node_emb.weight.grad
+        if grad is None:
+            return
+        values = grad.coalesce().values() if grad.is_sparse else grad
+        if not torch.isfinite(values).all():
+            if self.is_main:
+                print("  [emb] skipping sparse step; non-finite gradient")
+            return
+        self.optimizer_emb.step()
 
     def _train_step(
         self,
@@ -2216,6 +2407,11 @@ class V6Trainer:
         self.optimizer_emb.zero_grad(set_to_none=True)
         self.optimizer_net.zero_grad(set_to_none=True)
         self.scaler.scale(loss).backward()
+        # GradScaler cannot unscale sparse CUDA embedding grads
+        # ("_amp_foreach_non_finite_check_and_unscale_cuda" is dense-only).
+        # Divide the sparse values by the current loss scale and step SGD
+        # ourselves; the dense net stays on the scaler.
+        self._step_sparse_embeddings()
 
         # V6.2 FIX: Gradient diagnostic — verify embeddings receive gradients
         if self.total_steps < 5 and self.is_main:
@@ -2245,7 +2441,6 @@ class V6Trainer:
 
         self.scaler.unscale_(self.optimizer_net)
         nn.utils.clip_grad_norm_(self.net_trainable, cfg.grad_clip)
-        self.scaler.step(self.optimizer_emb)
         self.scaler.step(self.optimizer_net)
         self.scaler.update()
 
@@ -2253,7 +2448,8 @@ class V6Trainer:
         # AdamW weight decay + momentum buffers still mutate frozen embeddings)
         if self.n_frozen > 0:
             with torch.no_grad():
-                self.node_emb.weight[self.frozen_mask] = self.frozen_embs_cache
+                frozen = self.frozen_embs_cache.to(self.node_emb.weight.device)
+                self.node_emb.weight.data[self.frozen_mask] = frozen
 
         # EMA update
         progress = total_steps / max(total_expected_steps, 1)
@@ -2277,7 +2473,14 @@ class V6Trainer:
         return metrics
 
     def _checkpoint(self, epoch: int) -> None:
-        """Full state checkpoint to Modal volume."""
+        """Save one full checkpoint and drop older checkpoint_epoch files.
+
+        The embedding table stays inside the checkpoint so resume still
+        restores it. A separate node_emb_epoch file is not written;
+        node_embeddings.pt is written once by _save_final_artifacts.
+        checkpoint_latest.json stays a pointer. checkpoint_latest.pt is
+        not written.
+        """
         import torch
 
         ckpt_dir = self.cfg.artifact_dir
@@ -2298,29 +2501,26 @@ class V6Trainer:
             "tgn_gru": self.tgn.gru.state_dict(),
             "tgn_memory": self.tgn.state_for_checkpoint(),
             "rng_cpu": torch.random.get_rng_state(),
-            "rng_cuda": torch.cuda.get_rng_state(),
+            "rng_cuda": torch.cuda.get_rng_state() if torch.cuda.is_available() else None,
             "losses_log": self.losses_log,
             "config": self.cfg.to_json(),
         }
         ckpt_name = f"checkpoint_epoch_{epoch + 1}.pt"
         torch.save(ckpt, os.path.join(ckpt_dir, ckpt_name))
 
-        # Latest pointer is a tiny JSON, not a second ~27GB copy of the
-        # checkpoint (the duplicate write cost ~90GB of volume churn/epoch).
+        # Latest pointer is a tiny JSON, not a second copy of the checkpoint.
+        # The pointer is written before older epoch files are removed, so a
+        # crash during the save still leaves the previous checkpoint in place.
         with open(os.path.join(ckpt_dir, "checkpoint_latest.json"), "w") as f:
             json.dump({"checkpoint": ckpt_name, "epoch": epoch}, f)
-
-        # Save node embeddings as bare tensor for probe compatibility
-        # (node_embeddings.pt is written once by _save_final_artifacts)
-        emb_path = os.path.join(ckpt_dir, f"node_emb_epoch_{epoch + 1}.pt")
-        torch.save(self.node_emb.weight.detach().cpu(), emb_path)
+        removed = _retain_latest_epoch_checkpoint(ckpt_dir, ckpt_name)
 
         # Save config
         with open(os.path.join(ckpt_dir, "config.json"), "w") as f:
             f.write(self.cfg.to_json())
 
         jepa_cache.commit()
-        print(f"  Checkpoint saved: epoch {epoch + 1}")
+        print(f"  Checkpoint saved: epoch {epoch + 1} ({ckpt_name}, removed {removed} older)")
 
     def _resume_checkpoint(self) -> None:
         """Load and restore all state from checkpoint if available."""
@@ -2465,7 +2665,11 @@ class V6Trainer:
         per step via the DDP wrapper; predictor/TGN grads are all-reduced
         manually in _train_step; embeddings + TGN memory sync at epoch
         boundaries via all-reduce.
+
+        Refuses before the first epoch when the graph is over the full-graph
+        cap and neither pyg-lib nor torch-sparse can sample neighborhoods.
         """
+        require_neighbor_sampler(self.num_nodes, self.n_edges)
         cfg = self.cfg
 
         # Estimate total steps (per rank)
@@ -2700,9 +2904,10 @@ class V6Trainer:
 def smoke_check_image() -> dict[str, Any]:
     """Cheap pre-flight: verify the training image actually works.
 
-    Checks the exact failure mode that cost V5 a 10x epoch slowdown: pyg_lib
-    silently missing, so NeighborLoader falls back to the Python sampler.
-    Also runs one tiny NeighborLoader batch end-to-end.
+    The image check requires pyg_lib. Without pyg-lib and without
+    torch-sparse, a graph over the full-graph cap refuses to start. A missing
+    sampler used to copy the whole graph into every batch (the V5 Python
+    sampler, about 10x slower). Also runs one tiny NeighborLoader batch.
     """
     import torch
 
@@ -2714,6 +2919,7 @@ def smoke_check_image() -> dict[str, Any]:
         import torch_geometric
         result["torch_geometric"] = torch_geometric.__version__
         result["with_pyg_lib"] = bool(torch_geometric.typing.WITH_PYG_LIB)
+        result["with_torch_sparse"] = bool(getattr(torch_geometric.typing, "WITH_TORCH_SPARSE", False))
     except Exception as exc:  # noqa: BLE001 — report, don't crash the smoke
         result["torch_geometric_error"] = repr(exc)
         return result
@@ -2970,8 +3176,16 @@ def main(
         for k, v in smoke.items():
             print(f"  {k}: {v}")
         if not smoke.get("with_pyg_lib"):
-            print("\n  *** pyg_lib NOT active — NeighborLoader will fall back to the")
-            print("  *** Python sampler (the V5 10x slowdown). DO NOT launch training.")
+            print(
+                "\n  *** pyg_lib is not active. This check requires pyg_lib. "
+                f"A graph over {_FULL_GRAPH_LOADER_MAX_NODES:,} nodes or "
+                f"{_FULL_GRAPH_LOADER_MAX_EDGES:,} edges refuses to start "
+                "when torch-sparse is also missing."
+            )
+            print(
+                "  *** A missing sampler used to copy the whole graph into every "
+                "batch (the V5 Python sampler, about 10x slower). DO NOT launch training."
+            )
         elif not smoke.get("sampler_ok"):
             print("\n  *** Sampler smoke failed — DO NOT launch training.")
         else:

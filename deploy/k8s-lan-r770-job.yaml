@@ -1,0 +1,93 @@
+# jcube V6/V6.3 training as a Kueue-queued GPU Job for the Darwin lab over LAN.
+#
+# Targets r770-proxmox (NVIDIA L4 24GB, Ada sm_89) by default using the
+# shared OrangeFS workspace (/orangefs/beagle-memory-lab/jcube) mounted at
+# /workspace. Rendered and submitted by scripts/send_lan_gpu_job.sh.
+#
+# Placeholder variables (${...}) are substituted by scripts/send_lan_gpu_job.sh:
+#   JOB_NAME, NAMESPACE, QUEUE, RUNTIME_CLASS, NODE_SELECTOR_BLOCK, IMAGE,
+#   GPU_COUNT, CPU_REQUEST, CPU_LIMIT, MEM_REQUEST, MEM_LIMIT, SHM_SIZE,
+#   NCCL_IFNAME, WORKSPACE_HOST_PATH, STAGE_COMMAND_INDENTED
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${JOB_NAME}
+  namespace: ${NAMESPACE}
+  labels:
+    app: jcube-train
+    kueue.x-k8s.io/queue-name: ${QUEUE}
+    sounio.dev/submitted-by: jcube-lan
+spec:
+  suspend: true # Kueue admits the job before pod creation
+  backoffLimit: 0 # Training is not idempotent mid-epoch; fail loudly
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: jcube-train
+        kueue.x-k8s.io/queue-name: ${QUEUE}
+        sounio.dev/submitted-by: jcube-lan
+      # GPU flavors on sounio-hpc are TAS-only (topology gpu-fabric-10-210).
+      # Without this, Kueue leaves the Workload Pending forever.
+      annotations:
+        kueue.x-k8s.io/podset-required-topology: kubernetes.io/hostname
+    spec:
+      restartPolicy: Never
+      runtimeClassName: ${RUNTIME_CLASS}
+${NODE_SELECTOR_BLOCK}
+      tolerations:
+        - key: sounio.dev/pool
+          operator: Exists
+          effect: NoSchedule
+        - key: sounio.dev/compute
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: trainer
+          image: ${IMAGE}
+          imagePullPolicy: IfNotPresent
+          command: ["bash", "-lc"]
+          args:
+            - |
+${STAGE_COMMAND_INDENTED}
+          env:
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: compute,utility
+            - name: NCCL_SOCKET_IFNAME
+              value: ${NCCL_IFNAME}
+            - name: PYTORCH_CUDA_ALLOC_CONF
+              value: expandable_segments:True
+            - name: NCCL_DEBUG
+              value: WARN
+            - name: HF_HOME
+              value: /workspace/.hf-cache
+            - name: PYTHONPATH
+              value: /workspace/src:/workspace/.pydeps-cu128
+          securityContext:
+            appArmorProfile:
+              type: Unconfined
+            capabilities:
+              add: [IPC_LOCK]
+          resources:
+            requests:
+              cpu: "${CPU_REQUEST}"
+              memory: "${MEM_REQUEST}"
+              nvidia.com/gpu: "${GPU_COUNT}"
+            limits:
+              cpu: "${CPU_LIMIT}"
+              memory: "${MEM_LIMIT}"
+              nvidia.com/gpu: "${GPU_COUNT}"
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: workspace
+          hostPath:
+            path: ${WORKSPACE_HOST_PATH}
+            type: DirectoryOrCreate
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: ${SHM_SIZE}

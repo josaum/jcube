@@ -1,0 +1,169 @@
+"""Scientific protocol regressions: partition leakage, ranks and resume."""
+
+from dataclasses import replace
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+import torch
+
+from event_jepa_cube.scale_pipeline_v7 import GraphTensors, V7Config, V7Trainer
+from event_jepa_cube.v7_benchmark import (
+    completion_split,
+    configure_benchmark,
+    ranking_metrics,
+    run_benchmark,
+)
+
+
+def graph(src, dst):
+    return GraphTensors([str(i) for i in range(8)], torch.tensor(src), torch.tensor(dst), torch.tensor([]).long(), None)
+
+
+def test_split_keeps_duplicates_and_reciprocals_together():
+    source = graph([0, 1, 0, 2, 3, 4, 5, 6], [1, 0, 1, 3, 4, 5, 6, 7])
+    indices = completion_split(source, 42)
+    sets = []
+    for rows in indices:
+        sets.append({tuple(sorted((int(source.edge_src[i]), int(source.edge_dst[i])))) for i in rows})
+    assert all(sets)
+    assert not sets[0] & sets[1] and not sets[0] & sets[2] and not sets[1] & sets[2]
+    assert sorted(torch.cat(indices).tolist()) == list(range(source.n_edges))
+    shuffled = graph(source.edge_src.flip(0).tolist(), source.edge_dst.flip(0).tolist())
+    for expected, rows in zip(sets, completion_split(shuffled, 42), strict=True):
+        assert expected == {tuple(sorted((int(shuffled.edge_src[i]), int(shuffled.edge_dst[i])))) for i in rows}
+
+
+def test_split_rejects_insufficient_pair_groups():
+    with pytest.raises(ValueError, match="distinct endpoint pairs"):
+        completion_split(graph([0, 1, 0], [1, 0, 1]), 42)
+
+
+def test_ranking_uses_average_tie_rank_and_rejects_nonfinite():
+    result = ranking_metrics(torch.tensor([1.0, 1.0]), torch.tensor([[0.0, 0.0], [1.0, 1.0]]))
+    assert result["mrr"] == pytest.approx(0.75)
+    assert result["hits_at_1"] == 0.5
+    with pytest.raises(ValueError, match="non-finite"):
+        ranking_metrics(torch.tensor([float("nan")]), torch.zeros(1, 2))
+
+
+def inputs(root):
+    edge_path, ontology_path = root / "edges.parquet", root / "ontology.parquet"
+    src = [i for i in range(18) for _ in range(2)]
+    dst = [(i + offset) % 18 for i in range(18) for offset in (1, 3)]
+    pq.write_table(
+        pa.table(
+            {
+                "subject_id": [str(i) for i in src],
+                "object_id": [str(i) for i in dst],
+                "predicate": ["R"] * len(src),
+                "t_epoch": list(range(len(src))),
+            }
+        ),
+        edge_path,
+    )
+    pq.write_table(
+        pa.table({"node_id": pa.array([], type=pa.string()), "text_payload": pa.array([], type=pa.string())}),
+        ontology_path,
+    )
+    cfg = V7Config(
+        latent_dim=8,
+        codebook_size=32,
+        n_hashes=2,
+        relation_buckets=16,
+        time_frequencies=2,
+        epochs=2,
+        batch_size=16,
+        negatives=3,
+        artifact_dir=str(root / "run"),
+    )
+    return cfg, str(edge_path), str(ontology_path)
+
+
+def test_training_filter_never_sees_validation_or_test(tmp_path):
+    cfg, edges, ontology = inputs(tmp_path)
+    trainer = V7Trainer(cfg, edges, ontology)
+    full, validation, test = configure_benchmark(trainer)
+    assert trainer.observed is trainer.graph
+    assert full.n_edges == trainer.graph.n_edges + validation.n_edges + test.n_edges
+    for held in (validation, test):
+        assert not trainer.observed.are_neighbors(held.edge_src, held.edge_dst).any()
+
+
+def test_resume_matches_uninterrupted_parameters_and_rejects_changed_data(tmp_path):
+    cfg, edges, ontology = inputs(tmp_path)
+    previous_threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        options = {"negatives": 5, "max_edges": 8, "patience": 5}
+        full = run_benchmark(cfg, edges, ontology, **options)
+        partial_cfg = replace(cfg, artifact_dir=str(tmp_path / "resumed"), epochs=1)
+        run_benchmark(partial_cfg, edges, ontology, **options)
+        resumed = run_benchmark(replace(partial_cfg, epochs=2), edges, ontology, resume=True, **options)
+        assert full["history"] == resumed["history"]
+        assert full["test"] == resumed["test"]
+        a = torch.load(tmp_path / "run/benchmark_latest.pt", weights_only=True)
+        b = torch.load(tmp_path / "resumed/benchmark_latest.pt", weights_only=True)
+        for name in a["model"]:
+            assert torch.equal(a["model"][name], b["model"][name]), name
+        with pytest.raises(FileExistsError, match="already exist"):
+            run_benchmark(cfg, edges, ontology, **options)
+        with pytest.raises(ValueError, match="mismatch"):
+            run_benchmark(replace(partial_cfg, lr=0.002), edges, ontology, resume=True, **options)
+        table = pq.read_table(edges)
+        pq.write_table(table.slice(1), edges)
+        with pytest.raises(ValueError, match="mismatch"):
+            run_benchmark(partial_cfg, edges, ontology, resume=True, **options)
+    finally:
+        torch.set_num_threads(previous_threads)
+
+
+def test_rejects_unsynchronized_multigpu(tmp_path, monkeypatch):
+    cfg, edges, ontology = inputs(tmp_path)
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    with pytest.raises(ValueError, match="single-process"):
+        run_benchmark(cfg, edges, ontology)
+
+
+def test_bounded_pilot_limits_batches_and_pins_budget_on_resume(tmp_path):
+    cfg, edges, ontology = inputs(tmp_path)
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        report = run_benchmark(cfg, edges, ontology, max_steps_per_epoch=1, negatives=5, max_edges=8)
+        assert report["edge_exposures"] == cfg.epochs * cfg.batch_size
+        assert all(row["steps"] == 1 for row in report["history"])
+        assert "initial_validation" in report
+        with pytest.raises(ValueError, match="mismatch"):
+            run_benchmark(cfg, edges, ontology, resume=True, max_steps_per_epoch=2, negatives=5, max_edges=8)
+    finally:
+        torch.set_num_threads(previous)
+
+
+def test_test_is_scored_once_after_restoring_validation_best(tmp_path, monkeypatch):
+    cfg, edges, ontology = inputs(tmp_path)
+    validations = []
+    tested = []
+
+    def controlled_ranking(trainer, partition, full, **kwargs):
+        if partition is trainer.holdout:
+            if trainer.total_steps == 0:
+                return {"mrr": 0.2}
+            validations.append(trainer.total_steps)
+            return {"mrr": 0.9 if len(validations) == 1 else 0.1}
+        tested.append({k: v.detach().cpu().clone() for k, v in trainer.model.state_dict().items()})
+        return {"mrr": 0.5}
+
+    monkeypatch.setattr("event_jepa_cube.v7_benchmark.evaluate_ranking", controlled_ranking)
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        report = run_benchmark(replace(cfg, epochs=10), edges, ontology, patience=2)
+    finally:
+        torch.set_num_threads(previous)
+    assert len(validations) == 3 and len(tested) == 1
+    assert report["best_epoch"] == 1 and report["completed_epochs"] == 3
+    best = torch.load(tmp_path / "run/benchmark_best.pt", weights_only=True)
+    latest = torch.load(tmp_path / "run/benchmark_latest.pt", weights_only=True)
+    assert any(not torch.equal(best["model"][key], latest["model"][key]) for key in tested[0])
+    assert all(torch.equal(value, best["model"][key]) for key, value in tested[0].items())

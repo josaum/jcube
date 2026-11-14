@@ -241,7 +241,7 @@ VOLUMES = {
 # CPU image for DuckDB materialization (no GPU needed)
 cpu_image = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install("duckdb>=1.5.2", "pyarrow>=23.0.1")
+    .pip_install("duckdb>=2.0", "pyarrow>=23.0.1")
 )
 
 # V5 GPU image — BGE-M3 via sentence-transformers, no peft/cugraph
