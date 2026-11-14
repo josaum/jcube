@@ -14,7 +14,6 @@ import pytest
 
 from event_jepa_cube.duckdb_connector import DuckDBConnector
 from event_jepa_cube.generic_materialize import materialize_generic, require_duckdb_2
-from event_jepa_cube.scale_pipeline_v7 import main
 
 _ROOT = Path(__file__).resolve().parents[2]
 _QUAD = _ROOT / "dataplane-rs" / "quad-fast-py"
@@ -146,6 +145,9 @@ def test_connector_rejects_older_duckdb(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_cli_requires_a_database_or_both_parquet_paths() -> None:
+    pytest.importorskip("torch")
+    from event_jepa_cube.scale_pipeline_v7 import main
+
     with pytest.raises(SystemExit):
         main([])
 

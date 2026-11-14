@@ -58,6 +58,7 @@ import pyarrow.parquet as pq
 import torch
 import torch.nn as nn
 
+from event_jepa_cube import native_graph
 from event_jepa_cube.identity import IDENTITY_VERSION, stable_node_key
 from event_jepa_cube.training import CooldownSchedule
 
@@ -107,6 +108,7 @@ class V7Config:
     hospital_filter: str = ""
     artifact_dir: str = "artifacts/tkg-v7"
     device: str = "cpu"
+    require_native_graph: bool = False
     # Wall-clock hospital run. 0 uses the epoch count.
     train_seconds: int = 0
     checkpoint_seconds: int = 900
@@ -158,9 +160,14 @@ class GraphTensors:
         self.node_ids = node_ids
         self.num_nodes = len(node_ids)
         if identity_keys is None:
-            self.identity_keys = torch.tensor([stable_node_key(node) for node in node_ids], dtype=torch.int64)
-            if torch.unique(self.identity_keys).numel() != self.num_nodes:
-                raise ValueError("duplicate external IDs or stable identity hash collision")
+            native_keys = native_graph.identity_keys(node_ids)
+            if native_keys is not None:
+                # Writable owned NumPy copy: Torch may safely retain this array.
+                self.identity_keys = torch.from_numpy(native_keys.to_numpy().copy())
+            else:
+                self.identity_keys = torch.tensor([stable_node_key(node) for node in node_ids], dtype=torch.int64)
+                if torch.unique(self.identity_keys).numel() != self.num_nodes:
+                    raise ValueError("duplicate external IDs or stable identity hash collision")
         else:
             self.identity_keys = identity_keys
         self.edge_src = edge_src.to(torch.int64)
@@ -330,6 +337,7 @@ class TemporalLinkEncoder(nn.Module):
     hash_primes: torch.Tensor
     onto_emb: torch.Tensor
     onto_positions: torch.Tensor
+    identity_keys: torch.Tensor | None
 
     def __init__(
         self,
@@ -458,6 +466,8 @@ class V7Trainer:
         self.cfg = cfg
         if cfg.identity_version != IDENTITY_VERSION:
             raise ValueError("unsupported identity version; legacy index-hashed weights need retraining")
+        if cfg.require_native_graph and native_graph.backend_info()["engine"] != "rust-graph-v1":
+            raise RuntimeError("native graph kernels required: build the pinned Rust crate or set JCUBE_RUST_LIB_PATH")
         if cfg.hospital_filter:
             safe = cfg.hospital_filter.replace("/", "_").replace(" ", "_")
             cfg.artifact_dir = cfg.artifact_dir + f"-{safe}"
@@ -799,6 +809,9 @@ def lcg_normal(numel: int, seed: int) -> torch.Tensor:
     The LCG stream is integer. ``math`` is only used on those exact dyadics,
     then each sample is packed to float32.
     """
+    native = native_graph.lcg_samples(numel, seed, normal=True)
+    if native is not None:
+        return torch.from_numpy(native.to_numpy().copy())
     state = int(seed) & 0xFFFFFFFF
     values: list[float] = []
     while len(values) < numel:
@@ -815,6 +828,9 @@ def lcg_normal(numel: int, seed: int) -> torch.Tensor:
 
 def lcg_uniform_signed(numel: int, seed: int) -> torch.Tensor:
     """Float32 values in (-1, 1) on exact dyadics. No libm and no torch RNG."""
+    native = native_graph.lcg_samples(numel, seed, normal=False)
+    if native is not None:
+        return torch.from_numpy(native.to_numpy().copy())
     state = int(seed) & 0xFFFFFFFF
     values: list[float] = []
     for _ in range(numel):

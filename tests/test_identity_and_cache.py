@@ -3,10 +3,11 @@
 from dataclasses import replace
 
 import pytest
-import torch
 
-from event_jepa_cube.identity import stable_node_key
-from event_jepa_cube.scale_pipeline_v7 import (
+torch = pytest.importorskip("torch")
+
+from event_jepa_cube.identity import stable_node_key  # noqa: E402
+from event_jepa_cube.scale_pipeline_v7 import (  # noqa: E402
     GraphTensors,
     TemporalLinkEncoder,
     V7Config,
@@ -37,6 +38,9 @@ def test_external_identity_and_neighbor_views_survive_vocabulary_growth():
 
 
 def test_duplicate_or_colliding_identity_is_rejected(monkeypatch):
+    # Inject the collision in the Python oracle; the native ABI separately
+    # rejects duplicate keys and is differentially checked against this oracle.
+    monkeypatch.setenv("JCUBE_NO_RUST", "1")
     monkeypatch.setattr("event_jepa_cube.scale_pipeline_v7.stable_node_key", lambda _: 1)
     with pytest.raises(ValueError, match="collision"):
         GraphTensors(["a", "b"], torch.tensor([0]), torch.tensor([1]), torch.tensor([]).long(), None)

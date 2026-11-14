@@ -1,0 +1,598 @@
+{
+  "schema": "jcube.native-graph-efficiency.v1",
+  "date": "2026-11-14",
+  "base_commit": "19e03093372bdbcc2800d42fdd103db505d33eec",
+  "measurement_scope": "warm CPU setup including Arrow transfers, with feature encoding excluded; no full training throughput or quality claim",
+  "rust_toolchain": "1.98.1",
+  "source_sha256": {
+    "rust-toolchain.toml": "a7a23801522d469e93021507fc88e9f5651056fce0e6aa22b3d3157c5f3dc6fe",
+    "rust/Cargo.toml": "2dc4a7227aa3f4ca7950ee8585632fa8f38021de6e2ff63a379c3cd86f31b6b6",
+    "rust/Cargo.lock": "0e3ac4f171f57d2b0d5f68e7e2e599d73cbf6ec56c4e4c603a58d0d714aea2b6",
+    "rust/src/lib.rs": "82535a4d78bd42f8d6b0c7b98e21eff33232d025ca60e2c1533a070e445dc2b2",
+    "rust/src/graph.rs": "b119142c45f60f44a6c11c8692a1e374fadd426ce060b7075e15061f2bad2d52",
+    "event_jepa_cube/arrow_ipc.py": "290a6e18a81e5443312b54374ae972bec9226a79b0b0a4b50c07b8a427dba5a1",
+    "event_jepa_cube/identity.py": "a98837cde1b5b5978e0bb6a26ff3c382d4f8e7216a4d484d9a752fcac96be45e",
+    "event_jepa_cube/native_graph.py": "4962319f5d14ce5b0036633ca6383816be1d059494d820da45781bc1e1cf1f54",
+    "event_jepa_cube/scale_pipeline_v7.py": "a6a393f691d5441e440dab14a4eeb66136ababa90e577d192ac222c91ffb025e",
+    "event_jepa_cube/v7_benchmark.py": "9c62aaf862aef4ce79b9010a2b230bd5f1c476cdd82ed6fffc84d001a48c1646",
+    "scripts/benchmark_native_graph.py": "7a0887e634f5f0869b41b55ffb72cff87d356cf8ef0574496ef6b37b422b7071",
+    "scripts/send_lan_gpu_job.sh": "d18c5d84f0335a62725739d9b33a6cdec1ab12febb40c577b42b20f9bdf956d2",
+    "tests/test_native_graph.py": "6aadce7365d08cdcd9653e8330de2b2542b4b42b4267e7fe4cebb858ff69b760",
+    ".github/workflows/ci.yml": "57039057be4b8b00a92f6ea401ed71b2cf3c8a9553db7cb38bfabdf7ba1cf91f",
+    "event_jepa_cube/v7_quality.py": "60af56273a7b36593b98b736df4be11ae528a2d825bc878ff6b82ca75615c2b0"
+  },
+  "macos": {
+    "platform": "macOS-26.5.2-arm64-arm-64bit",
+    "processor": "arm",
+    "torch": "2.11.0",
+    "backend": {
+      "engine": "rust-graph-v1",
+      "abi_version": 1,
+      "library_sha256": "1a0b8859c04e04a5b87bc4b10f634931ad55db45930ddfbac1c91a1ff0b73153"
+    },
+    "threads": 4,
+    "samples": 4194304,
+    "identities": 500000,
+    "setup_input_rows": 1000000,
+    "repeats": 3,
+    "feature_encoding": "excluded",
+    "results": [
+      {
+        "name": "normal_init",
+        "seconds": {
+          "python": [
+            2.032771292011603,
+            1.8732574580062646,
+            1.856804082999588
+          ],
+          "rust": [
+            0.01784791699901689,
+            0.015960708013153635,
+            0.01462516700848937
+          ]
+        },
+        "python_median_s": 1.8732574580062646,
+        "rust_median_s": 0.015960708013153635,
+        "output_sha256": "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd",
+        "trial_output_sha256": {
+          "python": [
+            "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd",
+            "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd",
+            "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd"
+          ],
+          "rust": [
+            "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd",
+            "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd",
+            "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd"
+          ]
+        },
+        "speedup": 117.36681458381824
+      },
+      {
+        "name": "uniform_init",
+        "seconds": {
+          "python": [
+            1.159906625005533,
+            1.2422410830040462,
+            1.3454239580023568
+          ],
+          "rust": [
+            0.005824541993206367,
+            0.004735416994662955,
+            0.004772125001181848
+          ]
+        },
+        "python_median_s": 1.2422410830040462,
+        "rust_median_s": 0.004772125001181848,
+        "output_sha256": "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725",
+        "trial_output_sha256": {
+          "python": [
+            "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725",
+            "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725",
+            "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725"
+          ],
+          "rust": [
+            "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725",
+            "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725",
+            "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725"
+          ]
+        },
+        "speedup": 260.311932880299
+      },
+      {
+        "name": "stable_identity_keys",
+        "seconds": {
+          "python": [
+            0.3737753750028787,
+            0.3649099159956677,
+            0.37560499999381136
+          ],
+          "rust": [
+            0.0691486249997979,
+            0.051810457996907644,
+            0.058611125001334585
+          ]
+        },
+        "python_median_s": 0.3737753750028787,
+        "rust_median_s": 0.058611125001334585,
+        "output_sha256": "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf",
+        "trial_output_sha256": {
+          "python": [
+            "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf",
+            "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf",
+            "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf"
+          ],
+          "rust": [
+            "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf",
+            "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf",
+            "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf"
+          ]
+        },
+        "speedup": 6.377208678290475
+      },
+      {
+        "name": "benchmark_setup_no_feature_encoding",
+        "seconds": {
+          "python": [
+            4.363137583000935,
+            3.7491578750050394,
+            4.025188416999299
+          ],
+          "rust": [
+            1.5679665419884259,
+            1.5312885000021197,
+            1.6112662910018116
+          ]
+        },
+        "python_median_s": 4.025188416999299,
+        "rust_median_s": 1.5679665419884259,
+        "output_sha256": "04a98c5bd5f1968ebcd3d336cdd662c6ca128e58a825d31fab69f877432acb22",
+        "trial_output_sha256": {
+          "python": [
+            "04a98c5bd5f1968ebcd3d336cdd662c6ca128e58a825d31fab69f877432acb22",
+            "04a98c5bd5f1968ebcd3d336cdd662c6ca128e58a825d31fab69f877432acb22",
+            "04a98c5bd5f1968ebcd3d336cdd662c6ca128e58a825d31fab69f877432acb22"
+          ],
+          "rust": [
+            "04a98c5bd5f1968ebcd3d336cdd662c6ca128e58a825d31fab69f877432acb22",
+            "04a98c5bd5f1968ebcd3d336cdd662c6ca128e58a825d31fab69f877432acb22",
+            "04a98c5bd5f1968ebcd3d336cdd662c6ca128e58a825d31fab69f877432acb22"
+          ]
+        },
+        "speedup": 2.5671392272788762
+      }
+    ]
+  },
+  "linux_lab": {
+    "platform": "Linux-7.0.2-5-pve-x86_64-with-glibc2.35",
+    "processor": "x86_64",
+    "torch": "2.7.1+cu128",
+    "backend": {
+      "engine": "rust-graph-v1",
+      "abi_version": 1,
+      "library_sha256": "bcfc578834fd8f37990306b2a65dc1a88a922adbf83edf35684b2a7f3d4461b8"
+    },
+    "threads": 4,
+    "samples": 4194304,
+    "identities": 500000,
+    "setup_input_rows": 1000000,
+    "repeats": 3,
+    "feature_encoding": "excluded",
+    "results": [
+      {
+        "name": "normal_init",
+        "seconds": {
+          "python": [
+            2.7197709551546723,
+            2.62801913311705,
+            2.6501705800183117
+          ],
+          "rust": [
+            0.06214721011929214,
+            0.05496175098232925,
+            0.061217352049425244
+          ]
+        },
+        "python_median_s": 2.6501705800183117,
+        "rust_median_s": 0.061217352049425244,
+        "output_sha256": "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd",
+        "trial_output_sha256": {
+          "python": [
+            "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd",
+            "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd",
+            "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd"
+          ],
+          "rust": [
+            "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd",
+            "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd",
+            "7daf121c566afdc5c284bfca90c7e90b8b52a84da593d2799841581ea8264fdd"
+          ]
+        },
+        "speedup": 43.29116649603915
+      },
+      {
+        "name": "uniform_init",
+        "seconds": {
+          "python": [
+            1.045206022914499,
+            1.029212440829724,
+            1.036035689059645
+          ],
+          "rust": [
+            0.04386005108244717,
+            0.03790859901346266,
+            0.03971973014995456
+          ]
+        },
+        "python_median_s": 1.036035689059645,
+        "rust_median_s": 0.03971973014995456,
+        "output_sha256": "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725",
+        "trial_output_sha256": {
+          "python": [
+            "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725",
+            "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725",
+            "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725"
+          ],
+          "rust": [
+            "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725",
+            "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725",
+            "d0fc01489c63a9d7b482a8bc8169356a39865f7b03bbbd27a8b8f955a58ff725"
+          ]
+        },
+        "speedup": 26.083653769758307
+      },
+      {
+        "name": "stable_identity_keys",
+        "seconds": {
+          "python": [
+            0.3036133339628577,
+            0.30325158196501434,
+            0.3030717680230737
+          ],
+          "rust": [
+            0.05428362707607448,
+            0.04029178596101701,
+            0.053848730167374015
+          ]
+        },
+        "python_median_s": 0.30325158196501434,
+        "rust_median_s": 0.053848730167374015,
+        "output_sha256": "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf",
+        "trial_output_sha256": {
+          "python": [
+            "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf",
+            "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf",
+            "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf"
+          ],
+          "rust": [
+            "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf",
+            "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf",
+            "ef3bc5dd361ded91b9fdcf295e347f7f8401c61727432b1f13c58ee4ceaf57cf"
+          ]
+        },
+        "speedup": 5.631545646897149
+      },
+      {
+        "name": "benchmark_setup_no_feature_encoding",
+        "seconds": {
+          "python": [
+            3.6562526780180633,
+            3.535936325090006,
+            3.9976657249499112
+          ],
+          "rust": [
+            1.2659981090109795,
+            1.2527477459516376,
+            1.285911533050239
+          ]
+        },
+        "python_median_s": 3.6562526780180633,
+        "rust_median_s": 1.2659981090109795,
+        "output_sha256": "4e85ec5bf8293b0258546fe906f3fe5757ad2c12f09e1a82c8d2126f55e2f006",
+        "trial_output_sha256": {
+          "python": [
+            "4e85ec5bf8293b0258546fe906f3fe5757ad2c12f09e1a82c8d2126f55e2f006",
+            "4e85ec5bf8293b0258546fe906f3fe5757ad2c12f09e1a82c8d2126f55e2f006",
+            "4e85ec5bf8293b0258546fe906f3fe5757ad2c12f09e1a82c8d2126f55e2f006"
+          ],
+          "rust": [
+            "4e85ec5bf8293b0258546fe906f3fe5757ad2c12f09e1a82c8d2126f55e2f006",
+            "4e85ec5bf8293b0258546fe906f3fe5757ad2c12f09e1a82c8d2126f55e2f006",
+            "4e85ec5bf8293b0258546fe906f3fe5757ad2c12f09e1a82c8d2126f55e2f006"
+          ]
+        },
+        "speedup": 2.8880396044780774
+      }
+    ]
+  },
+  "cuda_parity": {
+    "gpu": "NVIDIA L4",
+    "native_graph": {
+      "engine": "rust-graph-v1",
+      "abi_version": 1,
+      "library_sha256": "bcfc578834fd8f37990306b2a65dc1a88a922adbf83edf35684b2a7f3d4461b8"
+    },
+    "initialization_equal": true,
+    "max_cuda_parameter_abs_difference": 0.0,
+    "reference_final_loss": 2.248251438140869,
+    "native_final_loss": 2.248251438140869,
+    "fixture_nodes": 64,
+    "fixture_edges": 128,
+    "epochs": 2
+  },
+  "lab_execution": {
+    "cuda": {
+      "job": "jcube-rust-verify-20261114-032418-r3",
+      "namespace": "beagle",
+      "node_selector": {
+        "kubernetes.io/hostname": "r770-proxmox"
+      },
+      "succeeded": 1,
+      "conditions": [
+        {
+          "lastProbeTime": "2026-11-14T06:33:19Z",
+          "lastTransitionTime": "2026-11-14T06:33:19Z",
+          "message": "Reached expected number of succeeded pods",
+          "reason": "CompletionsReached",
+          "status": "True",
+          "type": "SuccessCriteriaMet"
+        },
+        {
+          "lastProbeTime": "2026-11-14T06:33:19Z",
+          "lastTransitionTime": "2026-11-14T06:33:19Z",
+          "message": "Reached expected number of succeeded pods",
+          "reason": "CompletionsReached",
+          "status": "True",
+          "type": "Complete"
+        }
+      ],
+      "image": "192.168.3.207:5003/sounio/pytorch-rdma@sha256:fe6c29c786f984eb46189487d536f17846a3efa27ad927c3d8848d01a62c4954",
+      "pod_snapshot_available": true,
+      "pod_status": [
+        {
+          "name": "jcube-rust-verify-20261114-032418-r3-6sxlt",
+          "phase": "Succeeded",
+          "containers": [
+            {
+              "allocatedResources": {
+                "cpu": "4",
+                "memory": "8Gi",
+                "nvidia.com/gpu": "1"
+              },
+              "containerID": "containerd://09426283608b8f76e4b86c9f1efff6375c0e0c21c154782bbe0221e1da55a70c",
+              "image": "sha256:7834deb771b2bcdc3ea509ea9b5c64396797fac7152fbacd116ba14a185e89ed",
+              "imageID": "192.168.3.207:5003/sounio/pytorch-rdma@sha256:fe6c29c786f984eb46189487d536f17846a3efa27ad927c3d8848d01a62c4954",
+              "lastState": {},
+              "name": "verify",
+              "ready": false,
+              "resources": {
+                "limits": {
+                  "cpu": "4",
+                  "memory": "16Gi",
+                  "nvidia.com/gpu": "1"
+                },
+                "requests": {
+                  "cpu": "4",
+                  "memory": "8Gi",
+                  "nvidia.com/gpu": "1"
+                }
+              },
+              "restartCount": 0,
+              "started": false,
+              "state": {
+                "terminated": {
+                  "containerID": "containerd://09426283608b8f76e4b86c9f1efff6375c0e0c21c154782bbe0221e1da55a70c",
+                  "exitCode": 0,
+                  "finishedAt": "2026-11-14T06:33:16Z",
+                  "reason": "Completed",
+                  "startedAt": "2026-11-14T06:32:30Z"
+                }
+              },
+              "user": {
+                "linux": {
+                  "gid": 0,
+                  "supplementalGroups": [
+                    0
+                  ],
+                  "uid": 0
+                }
+              },
+              "volumeMounts": [
+                {
+                  "mountPath": "/workspace",
+                  "name": "workspace"
+                },
+                {
+                  "mountPath": "/shared",
+                  "name": "shared",
+                  "readOnly": true,
+                  "recursiveReadOnly": "Disabled"
+                },
+                {
+                  "mountPath": "/dev/shm",
+                  "name": "shm"
+                },
+                {
+                  "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                  "name": "kube-api-access-lg474",
+                  "readOnly": true,
+                  "recursiveReadOnly": "Disabled"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "cpu_benchmark": {
+      "job": "jcube-rust-verify-20261114-032418-bench",
+      "namespace": "beagle",
+      "node_selector": {
+        "kubernetes.io/hostname": "r770-proxmox"
+      },
+      "succeeded": 1,
+      "conditions": [
+        {
+          "lastProbeTime": "2026-11-14T06:34:17Z",
+          "lastTransitionTime": "2026-11-14T06:34:17Z",
+          "message": "Reached expected number of succeeded pods",
+          "reason": "CompletionsReached",
+          "status": "True",
+          "type": "SuccessCriteriaMet"
+        },
+        {
+          "lastProbeTime": "2026-11-14T06:34:17Z",
+          "lastTransitionTime": "2026-11-14T06:34:17Z",
+          "message": "Reached expected number of succeeded pods",
+          "reason": "CompletionsReached",
+          "status": "True",
+          "type": "Complete"
+        }
+      ],
+      "image": "192.168.3.207:5003/sounio/pytorch-rdma@sha256:fe6c29c786f984eb46189487d536f17846a3efa27ad927c3d8848d01a62c4954",
+      "pod_snapshot_available": false,
+      "pod_status": []
+    },
+    "launcher": {
+      "job": "jcube-rust-verify-20261114-032418-loader",
+      "namespace": "beagle",
+      "node_selector": {
+        "kubernetes.io/hostname": "r770-proxmox"
+      },
+      "succeeded": 1,
+      "conditions": [
+        {
+          "lastProbeTime": "2026-11-14T06:37:22Z",
+          "lastTransitionTime": "2026-11-14T06:37:22Z",
+          "message": "Reached expected number of succeeded pods",
+          "reason": "CompletionsReached",
+          "status": "True",
+          "type": "SuccessCriteriaMet"
+        },
+        {
+          "lastProbeTime": "2026-11-14T06:37:22Z",
+          "lastTransitionTime": "2026-11-14T06:37:22Z",
+          "message": "Reached expected number of succeeded pods",
+          "reason": "CompletionsReached",
+          "status": "True",
+          "type": "Complete"
+        }
+      ],
+      "image": "192.168.3.207:5003/sounio/pytorch-rdma@sha256:fe6c29c786f984eb46189487d536f17846a3efa27ad927c3d8848d01a62c4954",
+      "pod_snapshot_available": true,
+      "pod_status": [
+        {
+          "name": "jcube-rust-verify-20261114-032418-loader-p4hx9",
+          "phase": "Succeeded",
+          "containers": [
+            {
+              "allocatedResources": {
+                "cpu": "1",
+                "memory": "2Gi"
+              },
+              "containerID": "containerd://f557e96724e4189e18629a0f14e4346e24368840657a267713f25f62edec98ba",
+              "image": "sha256:7834deb771b2bcdc3ea509ea9b5c64396797fac7152fbacd116ba14a185e89ed",
+              "imageID": "192.168.3.207:5003/sounio/pytorch-rdma@sha256:fe6c29c786f984eb46189487d536f17846a3efa27ad927c3d8848d01a62c4954",
+              "lastState": {},
+              "name": "verify",
+              "ready": false,
+              "resources": {
+                "limits": {
+                  "cpu": "2",
+                  "memory": "4Gi"
+                },
+                "requests": {
+                  "cpu": "1",
+                  "memory": "2Gi"
+                }
+              },
+              "restartCount": 0,
+              "started": false,
+              "state": {
+                "terminated": {
+                  "containerID": "containerd://f557e96724e4189e18629a0f14e4346e24368840657a267713f25f62edec98ba",
+                  "exitCode": 0,
+                  "finishedAt": "2026-11-14T06:37:19Z",
+                  "reason": "Completed",
+                  "startedAt": "2026-11-14T06:37:16Z"
+                }
+              },
+              "user": {
+                "linux": {
+                  "gid": 0,
+                  "supplementalGroups": [
+                    0
+                  ],
+                  "uid": 0
+                }
+              },
+              "volumeMounts": [
+                {
+                  "mountPath": "/workspace",
+                  "name": "workspace"
+                },
+                {
+                  "mountPath": "/shared",
+                  "name": "shared",
+                  "readOnly": true,
+                  "recursiveReadOnly": "Disabled"
+                },
+                {
+                  "mountPath": "/dev/shm",
+                  "name": "shm"
+                },
+                {
+                  "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                  "name": "kube-api-access-dh2sq",
+                  "readOnly": true,
+                  "recursiveReadOnly": "Disabled"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "local_verification": {
+    "python_tests_passed": 552,
+    "rust_tests_passed": 8,
+    "clippy_warnings_denied": true,
+    "changed_python_ruff_and_format": true,
+    "changed_training_modules_mypy": true,
+    "core_only_import_isolation": {
+      "passed": 72,
+      "skipped": 7,
+      "scope": "Torch imports blocked in existing environment; not a clean install"
+    },
+    "repository_ruff_passed": true,
+    "repository_format_passed": true,
+    "mypy_source_files_passed": 36,
+    "final_full_python_suite_seconds": 23.21
+  },
+  "launcher_verification": {
+    "native_manifest_parses": true,
+    "native_check_compiles": true,
+    "binary_digest_pinned": "bcfc578834fd8f37990306b2a65dc1a88a922adbf83edf35684b2a7f3d4461b8",
+    "required_native_enabled": true,
+    "reference_manifest_preserved": true,
+    "invalid_inputs_rejected": [
+      "v6 pipeline",
+      "macOS dylib",
+      "missing library"
+    ],
+    "submitted": false,
+    "lab_runtime_preflight_passed": true,
+    "disabled_native_rejected_at_runtime": true
+  },
+  "lab_validated_source_sha256": {
+    "rust/Cargo.toml": "2dc4a7227aa3f4ca7950ee8585632fa8f38021de6e2ff63a379c3cd86f31b6b6",
+    "rust/Cargo.lock": "0e3ac4f171f57d2b0d5f68e7e2e599d73cbf6ec56c4e4c603a58d0d714aea2b6",
+    "rust/src/lib.rs": "82535a4d78bd42f8d6b0c7b98e21eff33232d025ca60e2c1533a070e445dc2b2",
+    "rust/src/graph.rs": "b119142c45f60f44a6c11c8692a1e374fadd426ce060b7075e15061f2bad2d52",
+    "scripts/benchmark_native_graph.py": "7a0887e634f5f0869b41b55ffb72cff87d356cf8ef0574496ef6b37b422b7071",
+    "event_jepa_cube/native_graph.py": "4962319f5d14ce5b0036633ca6383816be1d059494d820da45781bc1e1cf1f54",
+    "event_jepa_cube/scale_pipeline_v7.py": "b8d42076c5cfe5ae02fb20690bd8bfc2553fb0d2270611ecaaa95de5954862f6"
+  },
+  "post_lab_source_changes": "The final pipeline adds a Tensor type annotation; the quality harness adds callback type annotations. The full Python suite was rerun on the final sources. Compiled Rust kernels and Python native bindings match the lab-validated hashes."
+}

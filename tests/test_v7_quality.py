@@ -7,9 +7,11 @@ import os
 
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
-import torch
+import pytest
 
-from event_jepa_cube.v7_quality import (
+torch = pytest.importorskip("torch")
+
+from event_jepa_cube.v7_quality import (  # noqa: E402
     evaluate_sample,
     evaluate_trainer,
     fixture_quality,

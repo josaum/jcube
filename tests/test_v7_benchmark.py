@@ -5,10 +5,11 @@ from dataclasses import replace
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-import torch
 
-from event_jepa_cube.scale_pipeline_v7 import GraphTensors, V7Config, V7Trainer
-from event_jepa_cube.v7_benchmark import (
+torch = pytest.importorskip("torch")
+
+from event_jepa_cube.scale_pipeline_v7 import GraphTensors, V7Config, V7Trainer  # noqa: E402
+from event_jepa_cube.v7_benchmark import (  # noqa: E402
     completion_split,
     configure_benchmark,
     ranking_metrics,

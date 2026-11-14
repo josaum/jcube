@@ -28,6 +28,8 @@ use arrow_schema::{DataType, Field, Schema};
 use memmap2::Mmap;
 use rayon::prelude::*;
 
+mod graph;
+
 const ARROW_MAGIC: &[u8; 6] = b"ARROW1";
 const VERSION_CSTR: &[u8] = b"0.3.0\0";
 

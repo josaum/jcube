@@ -29,9 +29,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - run: cargo +stable test --manifest-path rust/Cargo.toml && cargo +stable build --release --manifest-path rust/Cargo.toml
+      - run: rustup toolchain install 1.98.1 --profile minimal
+      - run: cargo test --manifest-path rust/Cargo.toml --locked && cargo build --release --manifest-path rust/Cargo.toml --locked
       - run: pip install -e ".[test]"
-      - run: pytest tests/ -v --tb=short
+      - run: JCUBE_REQUIRE_NATIVE=1 pytest tests/ -v --tb=short
 
   test-torch:
     runs-on: ubuntu-latest
@@ -40,5 +41,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
+      - run: rustup toolchain install 1.98.1 --profile minimal
+      - run: cargo build --release --manifest-path rust/Cargo.toml --locked
       - run: pip install -e ".[all]" --extra-index-url https://download.pytorch.org/whl/cpu
-      - run: pytest tests/ -v --tb=short
+      - run: JCUBE_REQUIRE_NATIVE=1 pytest tests/ -v --tb=short

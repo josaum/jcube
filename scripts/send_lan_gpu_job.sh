@@ -40,6 +40,8 @@ JOB_NAME_EXPLICIT=0
 CHECK_LAN=0
 DRY_RUN=0
 FORCE=0
+NATIVE_LIB_PATH=""
+NATIVE_LIB_SHA256=""
 
 usage() {
   cat <<'EOF'
@@ -56,6 +58,7 @@ send_lan_gpu_job.sh — stage & submit JCUBE V6 GPU jobs to Darwin lab over LAN
   --min-free-gb N        Minimum free GB guard on /workspace/artifacts (default: 32)
   --name NAME            Job name override
   --image IMAGE          Container image (default: 192.168.3.207:5003/sounio/pytorch-rdma:2.7.1-cuda12.8-rdma)
+  --native-lib FILE      Stage a target-compatible Linux .so and require Rust graph kernels (V7 only)
   --workspace PATH       Lab OrangeFS workspace path (default: /orangefs/beagle-memory-lab/jcube)
   --check-lan            Run Tailscale isolation + LAN socket reachability check and exit
   --dry-run              Print staging commands & rendered Kueue YAML without network access
@@ -78,6 +81,7 @@ while [[ $# -gt 0 ]]; do
     --min-free-gb) MIN_FREE_GB="$2"; shift 2 ;;
     --name) JOB_NAME="$2"; JOB_NAME_EXPLICIT=1; shift 2 ;;
     --image) IMAGE="$2"; shift 2 ;;
+    --native-lib) NATIVE_LIB_PATH="$2"; shift 2 ;;
     --workspace) WORKSPACE_HOST_PATH="$2"; shift 2 ;;
     --check-lan) CHECK_LAN=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -107,6 +111,27 @@ PY
 if [[ "$PIPELINE" != "v6" && "$PIPELINE" != "v7" ]]; then
   echo "ERROR: pipeline must be v6 or v7 (got ${PIPELINE})" >&2
   exit 2
+fi
+if [[ -n "$NATIVE_LIB_PATH" ]]; then
+  if [[ "$PIPELINE" != "v7" ]]; then
+    echo "ERROR: --native-lib requires pipeline=v7 in --config" >&2
+    exit 2
+  fi
+  NATIVE_LIB_SHA256="$(NATIVE_LIB_PATH="$NATIVE_LIB_PATH" python3 - <<'PY'
+import hashlib
+import os
+from pathlib import Path
+
+path = Path(os.environ["NATIVE_LIB_PATH"])
+if not path.is_file():
+    raise SystemExit(f"missing native library: {path}")
+with path.open("rb") as handle:
+    if handle.read(4) != b"\x7fELF":
+        raise SystemExit("--native-lib must be a Linux ELF library built for the target, not a macOS library")
+    handle.seek(0)
+    print(hashlib.file_digest(handle, "sha256").hexdigest())
+PY
+)"
 fi
 if [[ "$JOB_NAME_EXPLICIT" -eq 0 ]]; then
   JOB_NAME="jcube-${PIPELINE}-${STAGE}-$(date +%Y%m%d-%H%M%S)"
@@ -147,11 +172,13 @@ else
 fi
 
 EFFECTIVE_CONFIG="$(
-  STAGE="$STAGE" TRAIN_CONFIG="$TRAIN_CONFIG" python3 - <<'PY'
+  STAGE="$STAGE" TRAIN_CONFIG="$TRAIN_CONFIG" NATIVE_LIB_SHA256="$NATIVE_LIB_SHA256" python3 - <<'PY'
 import json
 import os
 stage = os.environ["STAGE"]
 cfg = json.loads(os.environ["TRAIN_CONFIG"])
+if os.environ["NATIVE_LIB_SHA256"]:
+    cfg["require_native_graph"] = True
 if stage == "ab":
     cfg["lookahead_mode"] = "same_entity"
 print(json.dumps(cfg, separators=(",", ":")))
@@ -173,7 +200,7 @@ fi
 STAGE_SCRIPT="$(
   STAGE="$STAGE" PARQUET_BASENAME="$PARQUET_BASENAME" ONTOLOGY_BASENAME="$ONTOLOGY_BASENAME" \
   ARTIFACT_SUBDIR="$ARTIFACT_SUBDIR" MIN_FREE_GB="$MIN_FREE_GB" EFFECTIVE_CONFIG="$EFFECTIVE_CONFIG" \
-  JOB_NAME="$JOB_NAME" \
+  JOB_NAME="$JOB_NAME" NATIVE_LIB_SHA256="$NATIVE_LIB_SHA256" \
   python3 - <<'PY'
 import json
 import os
@@ -188,6 +215,7 @@ cfg_json = os.environ["EFFECTIVE_CONFIG"]
 job_name = os.environ["JOB_NAME"]
 pipeline = json.loads(cfg_json).get("pipeline", "v6")
 overrides = json.loads(cfg_json)
+native_sha256 = os.environ["NATIVE_LIB_SHA256"]
 
 lines = [
     "set -euo pipefail",
@@ -216,10 +244,24 @@ lines = [
     "    \"${PY_BIN}\" -m pip install --no-cache-dir --no-deps --target \"${WORKSPACE}/.pydeps-cu128\" \\",
     "      pyg_lib -f \"https://data.pyg.org/whl/torch-${TORCH_BASE}+${CUDA_TAG}.html\"",
     "fi",
+]
+if native_sha256:
+    native_check = (
+        "import json; from event_jepa_cube.native_graph import backend_info; "
+        "info=backend_info(); "
+        f"assert info['engine']=='rust-graph-v1' and info['library_sha256']=='{native_sha256}', info; "
+        "print(json.dumps({'native_graph':info}))"
+    )
+    lines.extend([
+        f'export JCUBE_RUST_LIB_PATH="${{WORKSPACE}}/native/{native_sha256}/libjcube_arrow_ipc.so"',
+        'export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-4}"',
+        f'"${{PY_BIN}}" -c {shlex.quote(native_check)}',
+    ])
+lines.extend([
     "",
     "# Mandatory image gate: verify CUDA visibility and pyg_lib C++ sampler",
     "\"${PY_BIN}\" -m event_jepa_cube.train_local --check-image",
-]
+])
 
 if stage in ("smoke", "ab", "train") and pipeline == "v7":
     hospital = str(overrides.get("hospital_filter", ""))
@@ -378,6 +420,9 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "# rsync src: ${REPO_ROOT}/event_jepa_cube -> ${SSH_HOST}:${WORKSPACE_HOST_PATH}/src/"
   echo "# rsync data: ${PARQUET_PATH} -> ${SSH_HOST}:${WORKSPACE_HOST_PATH}/data/${PARQUET_BASENAME}"
   echo "# rsync onto: ${ONTOLOGY_PATH} -> ${SSH_HOST}:${WORKSPACE_HOST_PATH}/data/${ONTOLOGY_BASENAME}"
+  if [[ -n "$NATIVE_LIB_SHA256" ]]; then
+    echo "# rsync native: ${NATIVE_LIB_PATH} -> ${SSH_HOST}:${WORKSPACE_HOST_PATH}/native/${NATIVE_LIB_SHA256}/libjcube_arrow_ipc.so"
+  fi
   echo "# --- Rendered Kubernetes Manifest ---"
   printf '%s' "$RENDERED_YAML"
   exit 0
@@ -428,6 +473,12 @@ rsync -az --delete \
   --exclude 'data' --exclude 'rust/target' --exclude 'target' \
   "${REPO_ROOT}/event_jepa_cube" "${REPO_ROOT}/pyproject.toml" "${REPO_ROOT}/README.md" \
   "${SSH_HOST}:${WORKSPACE_HOST_PATH}/src/"
+
+if [[ -n "$NATIVE_LIB_SHA256" ]]; then
+  echo "[stage] Syncing native library SHA256=${NATIVE_LIB_SHA256}..."
+  ssh "$SSH_HOST" "mkdir -p '${WORKSPACE_HOST_PATH}/native/${NATIVE_LIB_SHA256}'"
+  rsync -az "$NATIVE_LIB_PATH" "${SSH_HOST}:${WORKSPACE_HOST_PATH}/native/${NATIVE_LIB_SHA256}/libjcube_arrow_ipc.so"
+fi
 
 if [[ "$STAGE" == "smoke" || "$STAGE" == "ab" || "$STAGE" == "train" ]]; then
   echo "[stage] Syncing Parquet data to ${SSH_HOST}:${WORKSPACE_HOST_PATH}/data/..."

@@ -22,6 +22,7 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 
+from .native_graph import backend_info as native_graph_info
 from .scale_pipeline_v7 import GraphTensors, V7Config, V7Trainer, subset_graph
 
 PROTOCOL = "v7-pair-disjoint-completion-v2"
@@ -224,7 +225,7 @@ def run_benchmark(
         "protocol": PROTOCOL,
         "source_sha256": {
             name: file_digest(str(Path(__file__).with_name(name)))
-            for name in ("identity.py", "scale_pipeline_v7.py", "v7_benchmark.py")
+            for name in ("identity.py", "native_graph.py", "scale_pipeline_v7.py", "v7_benchmark.py")
         },
         **identity,
         "config": config,
@@ -233,6 +234,7 @@ def run_benchmark(
         "max_edges": max_edges,
         "patience": patience,
         "max_steps_per_epoch": max_steps_per_epoch,
+        "native_graph": native_graph_info(),
     }
     epoch = stale = 0
     best_mrr = -math.inf
@@ -317,6 +319,7 @@ def run_benchmark(
         "parameter_bytes": trainer.parameter_nbytes(),
         "history": history,
         "initial_validation": initial_validation,
+        "native_graph": native_graph_info(),
         "max_steps_per_epoch": max_steps_per_epoch,
         "edge_exposures": sum(row["edge_exposures"] for row in history),
         "total_elapsed_seconds": time.monotonic() - run_started,

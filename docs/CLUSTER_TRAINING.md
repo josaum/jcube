@@ -156,3 +156,9 @@ and resumable checkpoints. Each benchmark job gets a unique artifact directory.
 
 Identity/caching corrections and the bounded five-seed hospital pilot protocol
 are documented in [DATA_IDENTITY_AND_HOSPITAL_PILOTS.md](DATA_IDENTITY_AND_HOSPITAL_PILOTS.md).
+
+For optional native setup acceleration, build the existing Rust crate and see
+[RUST_TRAINING_EFFICIENCY.md](RUST_TRAINING_EFFICIENCY.md). Use
+`"require_native_graph":true` to fail if a lab job did not load the native kernels.
+The LAN launcher can stage a tested Linux build with `--native-lib FILE`; it
+checks the loaded binary hash and enables that requirement automatically for V7.

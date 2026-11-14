@@ -17,9 +17,11 @@ from pathlib import Path
 # column is the CPU path the goal allows.
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
-import torch
+import pytest
 
-from event_jepa_cube.scale_pipeline_v7 import (
+torch = pytest.importorskip("torch")
+
+from event_jepa_cube.scale_pipeline_v7 import (  # noqa: E402
     V7Config,
     V7Trainer,
     _fixture_config,

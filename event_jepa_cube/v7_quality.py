@@ -30,6 +30,7 @@ The checks are:
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
 
 import torch
@@ -67,7 +68,7 @@ def _scan_negative(
     blocked: set[int],
     n_nodes: int,
     state: int,
-    type_of,
+    type_of: Callable[[int], str | None],
     *,
     match_type: bool,
 ) -> tuple[int, int | None]:
@@ -98,7 +99,7 @@ def _draw_negative(
     blocked: set[int],
     n_nodes: int,
     state: int,
-    type_of,
+    type_of: Callable[[int], str | None],
 ) -> tuple[int, int | None]:
     """One non-neighbor of the object's type. ``None`` when no non-neighbor exists.
 
@@ -114,7 +115,7 @@ def _draw_negative(
     return _scan_negative(anchor, obj, blocked, n_nodes, state, type_of, match_type=False)
 
 
-def _type_lookup(node_ids: list[str] | None, n_nodes: int):
+def _type_lookup(node_ids: list[str] | None, n_nodes: int) -> Callable[[int], str | None]:
     """Resolve types lazily. ``None`` ids means the graph cannot be typed."""
     if node_ids is None:
         return lambda _index: None
