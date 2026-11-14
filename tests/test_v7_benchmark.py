@@ -91,6 +91,67 @@ def test_training_filter_never_sees_validation_or_test(tmp_path):
         assert not trainer.observed.are_neighbors(held.edge_src, held.edge_dst).any()
 
 
+def test_direct_pair_partition_avoids_discarded_csrs_and_preserves_training(tmp_path, monkeypatch):
+    cfg, edges, ontology = inputs(tmp_path)
+    original_init = GraphTensors.__init__
+    builds = []
+
+    def counted_init(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        builds.append(self.n_edges)
+
+    monkeypatch.setattr(GraphTensors, "__init__", counted_init)
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        reference = V7Trainer(cfg, edges, ontology)
+        reference_full, reference_val, reference_test = configure_benchmark(reference)
+        assert len(builds) == 6
+        reference_rng = torch.get_rng_state()
+        builds.clear()
+
+        def forbidden_legacy_split(*args, **kwargs):
+            raise AssertionError("completion setup must not construct the discarded legacy split")
+
+        monkeypatch.setattr("event_jepa_cube.scale_pipeline_v7.holdout_edge_index", forbidden_legacy_split)
+        direct = V7Trainer(
+            replace(cfg, artifact_dir=str(tmp_path / "direct")), edges, ontology, completion_split=completion_split
+        )
+        full, validation, test = configure_benchmark(direct)
+        assert len(builds) == 4
+        assert torch.equal(torch.get_rng_state(), reference_rng)
+        assert direct.observed is direct.graph
+        assert configure_benchmark(direct) == (full, validation, test)
+        assert len(builds) == 4
+        for expected, actual in zip(
+            (reference_full, reference.graph, reference_val, reference_test),
+            (full, direct.graph, validation, test),
+            strict=True,
+        ):
+            for name in (
+                "edge_src",
+                "edge_dst",
+                "edge_rel",
+                "edge_time",
+                "identity_keys",
+                "indptr",
+                "indices",
+                "nbr_rel",
+                "nbr_time",
+                "pair_keys",
+            ):
+                assert torch.equal(getattr(expected, name), getattr(actual, name)), name
+        for name, value in reference.model.state_dict().items():
+            assert torch.equal(value, direct.model.state_dict()[name]), name
+        for step in range(4):
+            batch = torch.arange(step * 4, (step + 1) * 4)
+            assert reference._edge_step(batch) == direct._edge_step(batch)
+        for name, value in reference.model.state_dict().items():
+            assert torch.equal(value, direct.model.state_dict()[name]), name
+    finally:
+        torch.set_num_threads(previous)
+
+
 def test_resume_matches_uninterrupted_parameters_and_rejects_changed_data(tmp_path):
     cfg, edges, ontology = inputs(tmp_path)
     previous_threads = torch.get_num_threads()

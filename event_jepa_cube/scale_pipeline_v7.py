@@ -49,6 +49,7 @@ import pickle
 import struct
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -462,7 +463,14 @@ class TemporalLinkEncoder(nn.Module):
 class V7Trainer:
     """One-machine trainer. The encoder parameters do not grow with num_nodes."""
 
-    def __init__(self, cfg: V7Config, parquet_path: str, ontology_path: str) -> None:
+    def __init__(
+        self,
+        cfg: V7Config,
+        parquet_path: str,
+        ontology_path: str,
+        *,
+        completion_split: Callable[[GraphTensors, int], tuple[torch.Tensor, ...]] | None = None,
+    ) -> None:
         self.cfg = cfg
         if cfg.identity_version != IDENTITY_VERSION:
             raise ValueError("unsupported identity version; legacy index-hashed weights need retraining")
@@ -477,9 +485,18 @@ class V7Trainer:
         # the loss and ``sample_typed_neighbors`` never read a held-out edge.
         # ``observed`` keeps every edge so a held-out pair is not trained as a negative.
         self.observed = load_graph(cfg, parquet_path, ontology_path)
-        train_index, hold_index = holdout_edge_index(self.observed.n_edges, cfg.seed)
+        self.completion_partitions: tuple[GraphTensors, GraphTensors, GraphTensors] | None = None
+        if completion_split is None:
+            train_index, hold_index = holdout_edge_index(self.observed.n_edges, cfg.seed)
+        else:
+            # The benchmark's pair split is known before any CSR is built for
+            # an edge subset. Avoid constructing and transferring a legacy
+            # row holdout that configure_benchmark would immediately discard.
+            train_index, hold_index, test_index = completion_split(self.observed, cfg.seed)
         self.graph = subset_graph(self.observed, train_index)
         self.holdout = subset_graph(self.observed, hold_index)
+        if completion_split is not None:
+            self.completion_partitions = (self.observed, self.holdout, subset_graph(self.observed, test_index))
         onto_emb = self._frozen_ontology_rows()
         self.device = torch.device(cfg.device)
         self.model = TemporalLinkEncoder(cfg, onto_emb, self.graph.onto_positions, self.graph.identity_keys).to(

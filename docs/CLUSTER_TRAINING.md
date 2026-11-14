@@ -162,3 +162,6 @@ For optional native setup acceleration, build the existing Rust crate and see
 `"require_native_graph":true` to fail if a lab job did not load the native kernels.
 The LAN launcher can stage a tested Linux build with `--native-lib FILE`; it
 checks the loaded binary hash and enables that requirement automatically for V7.
+
+The completed five-seed end-to-end comparison and the subsequent graph-setup
+optimization are documented in [HOSPITAL_RUST_E2E.md](HOSPITAL_RUST_E2E.md).

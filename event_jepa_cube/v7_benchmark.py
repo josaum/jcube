@@ -50,10 +50,20 @@ def completion_split(graph: GraphTensors, seed: int) -> tuple[torch.Tensor, ...]
 
 
 def configure_benchmark(trainer: V7Trainer) -> tuple[GraphTensors, GraphTensors, GraphTensors]:
-    """Replace the legacy row holdout, leaving the frozen ontology/model intact."""
-    full = trainer.observed
-    indices = completion_split(full, trainer.cfg.seed)
-    train, validation, test = (subset_graph(full, index).to(trainer.device) for index in indices)
+    """Use the pair partition, leaving the frozen ontology/model intact.
+
+    A benchmark-aware constructor prepares each required CSR once. The
+    fallback retains compatibility with existing callers that initialized a
+    legacy trainer before requesting the completion benchmark.
+    """
+    if trainer.completion_partitions is None:
+        full = trainer.observed
+        indices = completion_split(full, trainer.cfg.seed)
+        train, validation, test = (subset_graph(full, index).to(trainer.device) for index in indices)
+    else:
+        full, validation, test = trainer.completion_partitions
+        train = trainer.graph
+        test.to(trainer.device)
     trainer.graph = train
     trainer.holdout = validation
     # V7 link_loss uses observed to reject negatives. Never expose held-out labels.
@@ -213,7 +223,7 @@ def run_benchmark(
     run_started = time.monotonic()
     cfg = replace(cfg)
     identity = {"edges_sha256": file_digest(parquet_path), "ontology_sha256": file_digest(ontology_path)}
-    trainer = V7Trainer(cfg, parquet_path, ontology_path)
+    trainer = V7Trainer(cfg, parquet_path, ontology_path, completion_split=completion_split)
     full, validation, test = configure_benchmark(trainer)
     directory = Path(cfg.artifact_dir)
     latest, best = directory / "benchmark_latest.pt", directory / "benchmark_best.pt"
