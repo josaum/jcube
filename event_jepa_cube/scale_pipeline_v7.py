@@ -110,6 +110,8 @@ class V7Config:
     artifact_dir: str = "artifacts/tkg-v7"
     device: str = "cpu"
     require_native_graph: bool = False
+    # None selects the fused native reduction on CUDA and the reference on CPU.
+    fused_hash_embedding: bool | None = None
     # Wall-clock hospital run. 0 uses the epoch count.
     train_seconds: int = 0
     checkpoint_seconds: int = 900
@@ -357,6 +359,7 @@ class TemporalLinkEncoder(nn.Module):
         self.codebook_size = cfg.codebook_size
         self.n_hashes = cfg.n_hashes
         self.relation_buckets = cfg.relation_buckets
+        self.fused_hash_embedding = cfg.fused_hash_embedding
         self.codebook = nn.Embedding(cfg.codebook_size, dim)
         with torch.no_grad():
             filled = lcg_normal(cfg.codebook_size * dim, seed=cfg.seed + 17)
@@ -391,6 +394,10 @@ class TemporalLinkEncoder(nn.Module):
         self.register_buffer("onto_positions", positions[order], persistent=True)
         self.onto_emb.requires_grad_(False)
 
+    @property
+    def uses_fused_hash_embedding(self) -> bool:
+        return self.codebook.weight.is_cuda if self.fused_hash_embedding is None else self.fused_hash_embedding
+
     def hash_embed(self, node_ids: torch.Tensor) -> torch.Tensor:
         """Signed multi-hash into the codebook. ``node_ids`` is int64, shape (...)."""
         ids = node_ids.to(torch.int64)
@@ -401,8 +408,19 @@ class TemporalLinkEncoder(nn.Module):
         # torch.remainder folds negatives into [0, codebook_size).
         buckets = torch.remainder(mixed, self.codebook_size)
         signs = torch.where(mixed >= 0, 1.0, -1.0).to(self.codebook.weight.dtype)
-        rows = self.codebook(buckets)
-        summed = (rows * signs.unsqueeze(-1)).sum(dim=-2)
+        if self.uses_fused_hash_embedding:
+            # Native weighted bag reduction avoids the (..., hashes, dim)
+            # gathered tensor and its signed copy. Keep scaling outside the
+            # reduction, as in the reference path, and retain dense gradients.
+            summed = torch.nn.functional.embedding_bag(
+                buckets.reshape(-1, self.n_hashes),
+                self.codebook.weight,
+                mode="sum",
+                per_sample_weights=signs.reshape(-1, self.n_hashes),
+            ).reshape(*node_ids.shape, self.latent_dim)
+        else:
+            rows = self.codebook(buckets)
+            summed = (rows * signs.unsqueeze(-1)).sum(dim=-2)
         scaled: torch.Tensor = summed / math.sqrt(self.n_hashes)
         return scaled
 

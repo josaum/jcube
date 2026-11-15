@@ -166,6 +166,7 @@ def test_resume_matches_uninterrupted_parameters_and_rejects_changed_data(tmp_pa
         assert full["test"] == resumed["test"]
         a = torch.load(tmp_path / "run/benchmark_latest.pt", weights_only=True)
         b = torch.load(tmp_path / "resumed/benchmark_latest.pt", weights_only=True)
+        assert full["hash_embedding_backend"] == a["contract"]["hash_embedding_backend"] == "gather-sign-sum"
         for name in a["model"]:
             assert torch.equal(a["model"][name], b["model"][name]), name
         with pytest.raises(FileExistsError, match="already exist"):

@@ -245,6 +245,7 @@ def run_benchmark(
         "patience": patience,
         "max_steps_per_epoch": max_steps_per_epoch,
         "native_graph": native_graph_info(),
+        "hash_embedding_backend": "weighted-bag" if trainer.model.uses_fused_hash_embedding else "gather-sign-sum",
     }
     epoch = stale = 0
     best_mrr = -math.inf
@@ -330,6 +331,7 @@ def run_benchmark(
         "history": history,
         "initial_validation": initial_validation,
         "native_graph": native_graph_info(),
+        "hash_embedding_backend": "weighted-bag" if trainer.model.uses_fused_hash_embedding else "gather-sign-sum",
         "max_steps_per_epoch": max_steps_per_epoch,
         "edge_exposures": sum(row["edge_exposures"] for row in history),
         "total_elapsed_seconds": time.monotonic() - run_started,

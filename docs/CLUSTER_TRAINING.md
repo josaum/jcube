@@ -165,3 +165,6 @@ checks the loaded binary hash and enables that requirement automatically for V7.
 
 The completed five-seed end-to-end comparison and the subsequent graph-setup
 optimization are documented in [HOSPITAL_RUST_E2E.md](HOSPITAL_RUST_E2E.md).
+
+The completed full run, selected test results, and subsequent CUDA hash-lookup
+optimization are documented in [FULL_TRAINING_AND_FUSED_HASH.md](FULL_TRAINING_AND_FUSED_HASH.md).
