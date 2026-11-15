@@ -861,17 +861,454 @@
     ],
     "defaults": "automatic fused CUDA, reference CPU; false forces reference, true forces weighted-bag",
     "measurement_scope": "Optimizer-step loops including forward/backward/update/scalar synchronization. Both variants preload identical shuffled edge indexes on GPU. Validation, checkpoint IO and initialization are outside these loop timings.",
-    "full_run_not_repeated_with_fused": true,
+    "full_run_not_repeated_with_fused": false,
     "optimizer_reset": "Each trial deep-copies the optimizer state, records common starting step 181818 and asserts original checkpoint CPU step tensors remain unchanged. Final optimizer hashes match."
   },
   "verification": {
-    "local_pytest_passed": 571,
+    "local_pytest_passed": 580,
     "local_pytest_skipped_cuda_only": 1,
-    "lab_pytest_passed": 92,
+    "lab_pytest_passed": 101,
     "full_pass_states_byte_equal": true,
     "full_pass_max_parameter_difference": 0.0,
     "selected_test_metrics_exact": true,
-    "optimizer_state_byte_equal": true
+    "optimizer_state_byte_equal": true,
+    "full_trajectory_exact": true,
+    "full_checkpoints_model_and_optimizer_exact": true,
+    "cuda_resume_exact": true
   },
-  "lab_profile_root": "/orangefs/beagle-memory-lab/jcube-runs/jcube-full-profile-20261115-034851"
+  "lab_profile_root": "/orangefs/beagle-memory-lab/jcube-runs/jcube-full-profile-20261115-034851",
+  "fused_full_run": {
+    "source_commit": "d5f4b0ea143588f145d2c4148bc3e15a05c6eb23",
+    "job": "jcube-hospital-fused-full-20261115-043738",
+    "remote_root": "/orangefs/beagle-memory-lab/jcube-runs/jcube-hospital-fused-full-20261115-043738",
+    "job_succeeded": 1,
+    "whole_job_wall_s": 1915.0,
+    "completed_at_utc": "2026-11-15T05:09:45Z",
+    "report": {
+      "schema": "jcube.hospital-backend-pilot.v1",
+      "backend": {
+        "engine": "rust-graph-v1",
+        "abi_version": 1,
+        "library_sha256": "bcfc578834fd8f37990306b2a65dc1a88a922adbf83edf35684b2a7f3d4461b8"
+      },
+      "seed": 42,
+      "profiled": false,
+      "threads": 4,
+      "gpu": "NVIDIA L4",
+      "torch": "2.7.1+cu128",
+      "benchmark_wall_s": 1873.1217868160456,
+      "timing_scope": "run_benchmark including hashing, setup, cache reads, training, evaluation, checkpoint IO and report write; excludes interpreter/imports and final audit hash",
+      "phases": {
+        "input_and_source_hashes": {
+          "calls": 6,
+          "total_s": 0.048987957183271646,
+          "median_s": 6.571249105036259e-05
+        },
+        "load_graph_nested": {
+          "calls": 1,
+          "total_s": 11.790341707877815,
+          "median_s": 11.790341707877815
+        },
+        "project_ontology_nested": {
+          "calls": 1,
+          "total_s": 0.04335603700019419,
+          "median_s": 0.04335603700019419
+        },
+        "trainer_init": {
+          "calls": 1,
+          "total_s": 16.846169168129563,
+          "median_s": 16.846169168129563
+        },
+        "audit_initial_state_hash": {
+          "calls": 1,
+          "total_s": 0.02898270799778402,
+          "median_s": 0.02898270799778402
+        },
+        "partition": {
+          "calls": 1,
+          "total_s": 0.024158403975889087,
+          "median_s": 0.024158403975889087
+        },
+        "evaluation": {
+          "calls": 16,
+          "total_s": 26.339640045072883,
+          "median_s": 1.6222056829137728
+        },
+        "optimizer_steps": {
+          "calls": 181818,
+          "total_s": 1822.5564094723668,
+          "median_s": 0.010001500137150288
+        },
+        "checkpoint_write": {
+          "calls": 19,
+          "total_s": 3.4616715372540057,
+          "median_s": 0.13703889795579016
+        }
+      },
+      "phase_note": "nested load_graph/projection are part of trainer_init; do not sum nested and parent times",
+      "initial_model_sha256": "f3c9b90b57f5d87e2f2f4c07bce8627c612bf2deda0ac1755327575b0198f5f5",
+      "selected_model_sha256": "cae3041fc5b5dd0c1f44c64f1f304ba044b90fe6f06cd8612a7cbf5addbbfe8f",
+      "selected_checkpoint": "/workspace/artifacts/full-seed42-GHO-BRADESCO/benchmark_best.pt",
+      "config": {
+        "identity_version": "external-sha256-v1",
+        "latent_dim": 64,
+        "codebook_size": 65536,
+        "n_hashes": 4,
+        "neighbor_k": 8,
+        "batch_size": 512,
+        "lr": 0.001,
+        "sigreg_lambda": 0.0,
+        "seed": 42,
+        "bge_hidden_dim": 8,
+        "bge_model": "BAAI/bge-m3",
+        "bge_revision": "5617a9f61b028005a4858fdac845db406aefb181",
+        "bge_cache_dir": "/workspace/features",
+        "bge_max_length": 128,
+        "bge_batch_size": 64,
+        "hospital_filter": "GHO-BRADESCO",
+        "require_native_graph": true,
+        "fused_hash_embedding": null,
+        "train_seconds": 0,
+        "checkpoint_seconds": 900,
+        "relation_buckets": 4096,
+        "time_frequencies": 8,
+        "negatives": 16,
+        "score_temperature": 0.1
+      },
+      "source_sha256": {
+        "identity.py": "a98837cde1b5b5978e0bb6a26ff3c382d4f8e7216a4d484d9a752fcac96be45e",
+        "native_graph.py": "4962319f5d14ce5b0036633ca6383816be1d059494d820da45781bc1e1cf1f54",
+        "scale_pipeline_v7.py": "d3aa0dfe7378a879ed9ebfdade3c56474a919cb6ac710b7122e954ab527c3755",
+        "v7_benchmark.py": "49371ae0dbb95aee11b07ee65dff7532a24ea24b30ee76744cece170e46bdcb4"
+      },
+      "result": {
+        "protocol": "v7-pair-disjoint-completion-v2",
+        "task": "completion_not_forecasting",
+        "identity": {
+          "edges_sha256": "250d509e59a52230dce44915bebf426eb7a69fd215e6a39465960e397ba2f715",
+          "ontology_sha256": "83b6c7cea7d95050914dcd50b71dab23ae953caaba7b72fbf8568d164738f74b"
+        },
+        "train_edges": 6648897,
+        "validation_edges": 1420219,
+        "test_edges": 1429853,
+        "best_epoch": 9,
+        "best_validation_mrr": 0.6421495950821478,
+        "completed_epochs": 14,
+        "test": {
+          "mrr": 0.6369868363127348,
+          "hits_at_1": 0.5339366515837104,
+          "hits_at_3": 0.7013574660633484,
+          "hits_at_10": 0.8280542986425339,
+          "queries": 442,
+          "dropped_queries": 70,
+          "mean_negatives": 86.97058823529412,
+          "requested_negatives": 100,
+          "popularity_baseline_mrr": 0.19310384598556418
+        },
+        "elapsed_seconds": 1854.1087278358173,
+        "device": "cuda",
+        "parameter_bytes": 21045280,
+        "history": [
+          {
+            "epoch": 1,
+            "loss": 0.4185021148422734,
+            "validation": {
+              "mrr": 0.5781246395435948,
+              "hits_at_1": 0.462882096069869,
+              "hits_at_3": 0.6441048034934498,
+              "hits_at_10": 0.777292576419214,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          },
+          {
+            "epoch": 2,
+            "loss": 0.3055455929205215,
+            "validation": {
+              "mrr": 0.6037808257098184,
+              "hits_at_1": 0.49563318777292575,
+              "hits_at_3": 0.6834061135371179,
+              "hits_at_10": 0.7925764192139738,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          },
+          {
+            "epoch": 3,
+            "loss": 0.28904844185476114,
+            "validation": {
+              "mrr": 0.6257278803902715,
+              "hits_at_1": 0.5283842794759825,
+              "hits_at_3": 0.6921397379912664,
+              "hits_at_10": 0.8034934497816594,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          },
+          {
+            "epoch": 4,
+            "loss": 0.2751580869076644,
+            "validation": {
+              "mrr": 0.6247009458081333,
+              "hits_at_1": 0.5305676855895196,
+              "hits_at_3": 0.6703056768558951,
+              "hits_at_10": 0.8013100436681223,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          },
+          {
+            "epoch": 5,
+            "loss": 0.2609550393099523,
+            "validation": {
+              "mrr": 0.632763692021256,
+              "hits_at_1": 0.537117903930131,
+              "hits_at_3": 0.6877729257641921,
+              "hits_at_10": 0.8078602620087336,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          },
+          {
+            "epoch": 6,
+            "loss": 0.24740882279957893,
+            "validation": {
+              "mrr": 0.6287821390600997,
+              "hits_at_1": 0.5349344978165939,
+              "hits_at_3": 0.6834061135371179,
+              "hits_at_10": 0.7991266375545851,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          },
+          {
+            "epoch": 7,
+            "loss": 0.2340795561330482,
+            "validation": {
+              "mrr": 0.6298250148630006,
+              "hits_at_1": 0.537117903930131,
+              "hits_at_3": 0.6877729257641921,
+              "hits_at_10": 0.8034934497816594,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          },
+          {
+            "epoch": 8,
+            "loss": 0.22106631347956757,
+            "validation": {
+              "mrr": 0.6286456655287976,
+              "hits_at_1": 0.537117903930131,
+              "hits_at_3": 0.6855895196506551,
+              "hits_at_10": 0.7860262008733624,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          },
+          {
+            "epoch": 9,
+            "loss": 0.20938673448051345,
+            "validation": {
+              "mrr": 0.6421495950821478,
+              "hits_at_1": 0.5567685589519651,
+              "hits_at_3": 0.6855895196506551,
+              "hits_at_10": 0.7903930131004366,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          },
+          {
+            "epoch": 10,
+            "loss": 0.1980540340119039,
+            "validation": {
+              "mrr": 0.6307913501458202,
+              "hits_at_1": 0.5414847161572053,
+              "hits_at_3": 0.6855895196506551,
+              "hits_at_10": 0.7925764192139738,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          },
+          {
+            "epoch": 11,
+            "loss": 0.18764261992251963,
+            "validation": {
+              "mrr": 0.6395794302530131,
+              "hits_at_1": 0.5589519650655022,
+              "hits_at_3": 0.6877729257641921,
+              "hits_at_10": 0.7903930131004366,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          },
+          {
+            "epoch": 12,
+            "loss": 0.17812320954889424,
+            "validation": {
+              "mrr": 0.6296541233990325,
+              "hits_at_1": 0.537117903930131,
+              "hits_at_3": 0.6834061135371179,
+              "hits_at_10": 0.7969432314410481,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          },
+          {
+            "epoch": 13,
+            "loss": 0.1688795310393569,
+            "validation": {
+              "mrr": 0.6274156314198855,
+              "hits_at_1": 0.537117903930131,
+              "hits_at_3": 0.6746724890829694,
+              "hits_at_10": 0.7816593886462883,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          },
+          {
+            "epoch": 14,
+            "loss": 0.16061526431783182,
+            "validation": {
+              "mrr": 0.6378274702133537,
+              "hits_at_1": 0.5524017467248908,
+              "hits_at_3": 0.6834061135371179,
+              "hits_at_10": 0.7903930131004366,
+              "queries": 458,
+              "dropped_queries": 54,
+              "mean_negatives": 85.35152838427948,
+              "requested_negatives": 100,
+              "popularity_baseline_mrr": 0.19924923760092544
+            },
+            "edge_exposures": 6648897,
+            "steps": 12987
+          }
+        ],
+        "initial_validation": {
+          "mrr": 0.10677480736267489,
+          "hits_at_1": 0.04148471615720524,
+          "hits_at_3": 0.0982532751091703,
+          "hits_at_10": 0.21397379912663755,
+          "queries": 458,
+          "dropped_queries": 54,
+          "mean_negatives": 85.35152838427948,
+          "requested_negatives": 100,
+          "popularity_baseline_mrr": 0.19924923760092544
+        },
+        "native_graph": {
+          "engine": "rust-graph-v1",
+          "abi_version": 1,
+          "library_sha256": "bcfc578834fd8f37990306b2a65dc1a88a922adbf83edf35684b2a7f3d4461b8"
+        },
+        "hash_embedding_backend": "weighted-bag",
+        "max_steps_per_epoch": 0,
+        "edge_exposures": 93084558,
+        "total_elapsed_seconds": 1873.013094210066,
+        "peak_cuda_allocated_bytes": 2089772032
+      }
+    },
+    "process_timing": {
+      "full_training_process_wall_s": 1875.2261077938601
+    },
+    "whole_job_timing_note": "Includes image check, 101 regression tests and separate two-step preflight. Main pipeline timing excludes those gates. Post-run verification is a separate Job.",
+    "measurement_note": "One full run per implementation, same seed 42 and L4. Shared-lab timings are descriptive."
+  },
+  "full_trajectory_comparison": {
+    "schema": "jcube.full-fused-trajectory-comparison.v1",
+    "checks": {
+      "initial_model_hash_exact": true,
+      "selected_model_hash_exact": true,
+      "history_exact": true,
+      "initial_validation_exact": true,
+      "test_metrics_exact": true,
+      "selection_exact": true,
+      "best_model_exact": true,
+      "best_optimizer_exact": true,
+      "latest_model_exact": true,
+      "latest_optimizer_exact": true,
+      "cuda_resume_history_exact": true,
+      "cuda_resume_test_exact": true,
+      "cuda_resume_backend_fused": true
+    },
+    "all_checks_passed": true,
+    "reference_pipeline_wall_s": 2544.4375331401825,
+    "fused_pipeline_wall_s": 1873.1217868160456,
+    "speedup": 1.3583940729584099,
+    "wall_time_reduction_percent": 26.383659947652237,
+    "resume_test": {
+      "mrr": 0.6369868363127348,
+      "hits_at_1": 0.5339366515837104,
+      "hits_at_3": 0.7013574660633484,
+      "hits_at_10": 0.8280542986425339,
+      "queries": 442,
+      "dropped_queries": 70,
+      "mean_negatives": 86.97058823529412,
+      "requested_negatives": 100,
+      "popularity_baseline_mrr": 0.19310384598556418
+    }
+  }
 }
