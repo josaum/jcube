@@ -14,12 +14,38 @@ import json
 import statistics
 import time
 from pathlib import Path
+from typing import Any
 
 import torch
 from torch.profiler import ProfilerActivity, profile
 
 from event_jepa_cube.scale_pipeline_v7 import V7Config, V7Trainer
 from event_jepa_cube.v7_benchmark import completion_split, configure_benchmark, evaluate_ranking
+
+
+def comparison_checks(rows: list[dict[str, Any]], metrics: dict[str, Any]) -> dict[str, Any]:
+    """Check every counterbalanced pair, including early repetitions."""
+    pairs = []
+    for repeat in sorted({row["repeat"] for row in rows}):
+        trials = [row for row in rows if row["repeat"] == repeat]
+        if len(trials) != 2 or {row["fused"] for row in trials} != {False, True}:
+            raise ValueError(f"repeat {repeat} requires one reference and one fused trial")
+        reference, fused = sorted(trials, key=lambda row: row["fused"])
+        pairs.append(
+            {
+                "repeat": repeat,
+                "state_exact": reference["model_sha256"] == fused["model_sha256"],
+                "optimizer_state_exact": reference["optimizer_sha256"] == fused["optimizer_sha256"],
+                "optimizer_start_steps_exact": reference["optimizer_start_steps"] == fused["optimizer_start_steps"],
+                "loss_exact": all(reference[name] == fused[name] for name in ("first_loss", "last_loss", "mean_loss")),
+                "validation_exact": reference.get("validation") == fused.get("validation"),
+            }
+        )
+    if not pairs:
+        raise ValueError("comparison requires at least one paired repetition")
+    checks = {name: all(pair[name] for pair in pairs) for name in pairs[0] if name != "repeat"}
+    checks["selected_test_exact"] = metrics["False"] == metrics["True"]
+    return {**checks, "all_checks_passed": all(checks.values()), "pairs": pairs}
 
 
 def main() -> None:
@@ -67,9 +93,10 @@ def main() -> None:
     count = t.graph.n_edges if a.full_pass else 512 * (256 + 8)
     order = torch.randperm(t.graph.n_edges, generator=torch.Generator().manual_seed(56))[:count].to("cuda")
     rows = []
-    states = {}
+    differences = []
     saved_steps = {k: v["step"].clone() for k, v in latest["optimizer"]["state"].items()}
     for rep in range(1 if a.full_pass else 3):
+        states = {}
         for mode in [False, True] if rep % 2 == 0 else [True, False]:
             t.model.fused_hash_embedding = mode
             t.model.load_state_dict(latest["model"])
@@ -90,7 +117,8 @@ def main() -> None:
                 losses.append(t._edge_step(order[start : start + 512])["loss"])
             torch.cuda.synchronize()
             elapsed = time.perf_counter() - s
-            assert all(torch.equal(v, latest["optimizer"]["state"][k]["step"]) for k, v in saved_steps.items())
+            if not all(torch.equal(v, latest["optimizer"]["state"][k]["step"]) for k, v in saved_steps.items()):
+                raise RuntimeError("a trial mutated the immutable checkpoint optimizer")
             optimizer_hash = hashlib.sha256()
             for key, value in sorted(t.optimizer.state_dict()["state"].items()):
                 for name, tensor in sorted(value.items()):
@@ -120,25 +148,26 @@ def main() -> None:
                 row["validation"] = evaluate_ranking(t, val, full, negatives=100, max_edges=256)
             rows.append(row)
             print(json.dumps({"phase": "timed_block", **row}), flush=True)
-    diff = {
-        k: float((v - states["True"][k]).abs().max())
-        for k, v in states["False"].items()
-        if v.is_floating_point() and v.numel()
-    }
+        differences.extend(
+            float((value - states["True"][name]).abs().max())
+            for name, value in states["False"].items()
+            if value.is_floating_point() and value.numel()
+        )
     result = {
         "full_pass": a.full_pass,
         "rows": rows,
         "selected_test": metrics,
-        "max_parameter_abs_difference": max(diff.values()),
-        "state_exact": all(torch.equal(v, states["True"][k]) for k, v in states["False"].items()),
+        "max_parameter_abs_difference": max(differences, default=0.0),
         "checkpoint_optimizer_pristine": True,
-        "optimizer_state_exact": rows[-1]["optimizer_sha256"] == rows[-2]["optimizer_sha256"],
+        **comparison_checks(rows, metrics),
         "torch": str(torch.__version__),
         "gpu": torch.cuda.get_device_name(),
     }
     (r / ("full-pass-comparison.json" if a.full_pass else "step-comparison.json")).write_text(
         json.dumps(result, indent=2)
     )
+    if not result["all_checks_passed"]:
+        raise RuntimeError("reference/fused parity failed; see the comparison receipt for every paired trial")
     if not a.full_pass:
         t.model.fused_hash_embedding = True
         with profile(

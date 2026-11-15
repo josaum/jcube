@@ -58,6 +58,41 @@ def test_automatic_hash_backend_preserves_cpu_reference():
     assert not model.uses_fused_hash_embedding
 
 
+@pytest.mark.parametrize(
+    "field", ["model_sha256", "optimizer_sha256", "optimizer_start_steps", "mean_loss", "validation"]
+)
+def test_comparison_checks_every_repetition(field):
+    from scripts.benchmark_hash_embedding import comparison_checks
+
+    rows = [
+        {
+            "repeat": repeat,
+            "fused": mode,
+            "model_sha256": "model",
+            "optimizer_sha256": "optimizer",
+            "optimizer_start_steps": [10.0],
+            "first_loss": 1.0,
+            "last_loss": 0.5,
+            "mean_loss": 0.75,
+            "validation": {"mrr": 0.6},
+        }
+        for repeat in range(3)
+        for mode in (False, True)
+    ]
+    metrics = {"False": {"mrr": 0.6}, "True": {"mrr": 0.6}}
+    assert comparison_checks(rows, metrics)["all_checks_passed"]
+    rows[1][field] = "different"
+    checks = comparison_checks(rows, metrics)
+    assert not checks["all_checks_passed"]
+    assert any(value is False for value in checks["pairs"][0].values())
+    assert all(value is not False for value in checks["pairs"][-1].values())
+    rows[1] = {**rows[0], "fused": True}
+    metrics["True"] = {"mrr": 0.5}
+    assert not comparison_checks(rows, metrics)["selected_test_exact"]
+    with pytest.raises(ValueError, match="one reference and one fused"):
+        comparison_checks(rows[:-1], metrics)
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA runtime required")
 def test_automatic_cuda_hash_backend_matches_reference_gradients():
     cfg = V7Config(latent_dim=64, codebook_size=256)

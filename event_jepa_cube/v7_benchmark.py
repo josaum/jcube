@@ -18,6 +18,7 @@ import tempfile
 import time
 from dataclasses import asdict, replace
 from pathlib import Path
+from typing import Any
 
 import torch
 import torch.nn.functional as F
@@ -196,6 +197,52 @@ def file_digest(path: str) -> str:
     return digest.hexdigest()
 
 
+def _load_checkpoint(path: Path, contract: dict[str, Any]) -> dict[str, Any]:
+    state: dict[str, Any] = torch.load(path, map_location="cpu", weights_only=True)
+    if state["contract"] != contract:
+        raise ValueError(f"{path.name} data, configuration or evaluation protocol mismatch")
+    history = state["history"]
+    if (
+        not history
+        or state["epoch"] != len(history)
+        or [row["epoch"] for row in history] != list(range(1, state["epoch"] + 1))
+        or state["total_steps"] != sum(row["steps"] for row in history)
+        or any(not math.isfinite(row["validation"]["mrr"]) for row in history)
+    ):
+        raise ValueError(f"{path.name} has inconsistent training history")
+    winner = max(history, key=lambda row: row["validation"]["mrr"])
+    if state["best_mrr"] != winner["validation"]["mrr"] or state["stale"] != state["epoch"] - winner["epoch"]:
+        raise ValueError(f"{path.name} has inconsistent validation selection")
+    return state
+
+
+def _resume_checkpoint(latest: Path, best: Path, contract: dict[str, Any], epochs: int) -> dict[str, Any]:
+    if not best.is_file():
+        raise ValueError("resume requires the validation-selected benchmark_best.pt")
+    selected = _load_checkpoint(best, contract)
+    if selected["stale"] != 0:
+        raise ValueError("benchmark_best.pt is not a validation-selected checkpoint")
+    state = _load_checkpoint(latest, contract) if latest.is_file() else selected
+    older, newer = sorted((state, selected), key=lambda item: item["epoch"])
+    if (
+        older["history"] != newer["history"][: older["epoch"]]
+        or older["initial_validation"] != newer["initial_validation"]
+    ):
+        raise ValueError("latest and selected-best checkpoint histories mismatch")
+    # Best is published first. A complete newer best can survive interruption
+    # before latest is replaced, including the first epoch of a fresh run.
+    if selected["epoch"] > state["epoch"]:
+        state = selected
+    winner = max(state["history"], key=lambda row: row["validation"]["mrr"])
+    if selected["epoch"] != winner["epoch"]:
+        raise ValueError("benchmark_best.pt does not match the latest validation selection")
+    if epochs < state["epoch"]:
+        raise ValueError("resume epoch budget is smaller than the completed checkpoint epoch")
+    if not latest.is_file() or selected["epoch"] > older["epoch"]:
+        atomic_save(state, latest)
+    return state
+
+
 def run_benchmark(
     cfg: V7Config,
     parquet_path: str,
@@ -252,17 +299,13 @@ def run_benchmark(
     history = []
     initial_validation = None
     if resume:
-        state = torch.load(latest, map_location=trainer.device, weights_only=True)
-        if state["contract"] != contract:
-            raise ValueError("checkpoint data, configuration or evaluation protocol mismatch")
+        state = _resume_checkpoint(latest, best, contract, cfg.epochs)
         trainer.model.load_state_dict(state["model"])
         trainer.optimizer.load_state_dict(state["optimizer"])
         trainer.total_steps = state["total_steps"]
         epoch, stale, best_mrr = state["epoch"], state["stale"], state["best_mrr"]
         history = state["history"]
         initial_validation = state["initial_validation"]
-        if not best.is_file():
-            raise ValueError("resume requires the validation-selected benchmark_best.pt")
     elif latest.exists() or best.exists():
         raise FileExistsError("benchmark artifacts already exist; choose a new artifact directory or --resume")
     if initial_validation is None:
@@ -312,7 +355,10 @@ def run_benchmark(
             atomic_save(state, best)
         atomic_save(state, latest)
         print(json.dumps(row, allow_nan=False), flush=True)
-    selected = torch.load(best, map_location=trainer.device, weights_only=True)
+    selected = _load_checkpoint(best, contract)
+    winner = max(history, key=lambda row: row["validation"]["mrr"])
+    if selected["epoch"] != winner["epoch"] or selected["history"] != history[: selected["epoch"]]:
+        raise ValueError("selected-best checkpoint does not match the completed training history")
     trainer.model.load_state_dict(selected["model"])
     result = {
         "protocol": PROTOCOL,

@@ -8,6 +8,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
+from event_jepa_cube import v7_benchmark as benchmark  # noqa: E402
 from event_jepa_cube.scale_pipeline_v7 import GraphTensors, V7Config, V7Trainer  # noqa: E402
 from event_jepa_cube.v7_benchmark import (  # noqa: E402
     completion_split,
@@ -186,6 +187,77 @@ def test_rejects_unsynchronized_multigpu(tmp_path, monkeypatch):
     monkeypatch.setenv("WORLD_SIZE", "2")
     with pytest.raises(ValueError, match="single-process"):
         run_benchmark(cfg, edges, ontology)
+
+
+def test_resume_validates_selected_checkpoint_and_epoch_budget(tmp_path):
+    cfg, edges, ontology = inputs(tmp_path)
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        options = {"negatives": 5, "max_edges": 8}
+        run_benchmark(cfg, edges, ontology, **options)
+        with pytest.raises(ValueError, match="epoch budget"):
+            run_benchmark(replace(cfg, epochs=1), edges, ontology, resume=True, **options)
+        best = tmp_path / "run/benchmark_best.pt"
+        selected = torch.load(best, weights_only=True)
+        selected["contract"]["negatives"] = 99
+        torch.save(selected, best)
+        with pytest.raises(ValueError, match="benchmark_best.pt.*mismatch"):
+            run_benchmark(cfg, edges, ontology, resume=True, **options)
+    finally:
+        torch.set_num_threads(previous)
+
+
+@pytest.mark.parametrize("interrupted_epoch", [1, 2])
+def test_resume_recovers_best_published_before_latest(tmp_path, monkeypatch, interrupted_epoch):
+    cfg, edges, ontology = inputs(tmp_path)
+    cfg = replace(cfg, epochs=3)
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    original_save = benchmark.atomic_save
+
+    def improving_ranking(trainer, partition, full, **kwargs):
+        return {"mrr": trainer.total_steps / 100}
+
+    def interrupt_latest(state, target):
+        if target.name == "benchmark_latest.pt" and state["epoch"] == interrupted_epoch:
+            raise InterruptedError("simulated interruption between best and latest publication")
+        original_save(state, target)
+
+    monkeypatch.setattr(benchmark, "evaluate_ranking", improving_ranking)
+    try:
+        expected = run_benchmark(cfg, edges, ontology)
+        resumed_cfg = replace(cfg, artifact_dir=str(tmp_path / "resumed"))
+        monkeypatch.setattr(benchmark, "atomic_save", interrupt_latest)
+        with pytest.raises(InterruptedError):
+            run_benchmark(resumed_cfg, edges, ontology)
+        monkeypatch.setattr(benchmark, "atomic_save", original_save)
+        actual = run_benchmark(resumed_cfg, edges, ontology, resume=True)
+        assert actual["history"] == expected["history"]
+        assert actual["test"] == expected["test"]
+        reference = torch.load(tmp_path / "run/benchmark_latest.pt", weights_only=True)
+        recovered = torch.load(tmp_path / "resumed/benchmark_latest.pt", weights_only=True)
+        assert recovered["total_steps"] == reference["total_steps"]
+        for name, value in reference["model"].items():
+            assert torch.equal(value, recovered["model"][name])
+    finally:
+        torch.set_num_threads(previous)
+
+
+def test_resume_rejects_divergent_selected_history(tmp_path):
+    cfg, edges, ontology = inputs(tmp_path)
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        run_benchmark(cfg, edges, ontology, negatives=5, max_edges=8)
+        best = tmp_path / "run/benchmark_best.pt"
+        selected = torch.load(best, weights_only=True)
+        selected["history"][0]["loss"] += 1
+        torch.save(selected, best)
+        with pytest.raises(ValueError, match="histories mismatch"):
+            run_benchmark(cfg, edges, ontology, resume=True, negatives=5, max_edges=8)
+    finally:
+        torch.set_num_threads(previous)
 
 
 def test_bounded_pilot_limits_batches_and_pins_budget_on_resume(tmp_path):
