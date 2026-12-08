@@ -40,6 +40,8 @@ from event_jepa_cube.tail_analytics import (
     fit_evt_ensemble,
     fit_gpd_mle,
     multivariate_angular_archetypes,
+    residualize_against_covariate,
+    rolling_evt_calibrate_scores,
     spherical_knn_anomaly_scores,
     tail_profile,
     upper_tail_dependence_matrix,
@@ -501,6 +503,182 @@ def _train_single_arm_arrow(
     return encoder, final_schema
 
 
+def _bootstrap_indices(n: int, n_boot: int = 500, seed: int = 777) -> NDArray[np.int64]:
+    rng = np.random.default_rng(seed)
+    return rng.integers(0, n, size=(n_boot, n), dtype=np.int64)
+
+
+def _bootstrap_auc_samples(
+    y_bin: NDArray[np.int64],
+    scores: FloatArray,
+    boot_idx: NDArray[np.int64],
+) -> NDArray[np.float64]:
+    """Exact tie-aware Mann-Whitney ROC-AUC across bootstrap resamples without per-draw sorting."""
+    n_boot = int(boot_idx.shape[0])
+    out = np.full(n_boot, np.nan, dtype=np.float64)
+    if np.unique(y_bin).size < 2:
+        return out
+    _, inv = np.unique(scores, return_inverse=True)
+    g = int(inv.max()) + 1
+    y_f = y_bin.astype(np.float64)
+    neg_f = 1.0 - y_f
+    for b_i, idx in enumerate(boot_idx):
+        inv_r = inv[idx]
+        p = np.bincount(inv_r, weights=y_f[idx], minlength=g)
+        q = np.bincount(inv_r, weights=neg_f[idx], minlength=g)
+        tot_p = float(p.sum())
+        tot_q = float(q.sum())
+        if tot_p <= 0.0 or tot_q <= 0.0:
+            continue
+        cum_q_before = np.cumsum(q) - q
+        out[b_i] = float(np.sum(p * (cum_q_before + 0.5 * q)) / (tot_p * tot_q))
+    return out
+
+
+def _bootstrap_auc_ci(
+    y_bin: NDArray[np.int64],
+    scores: FloatArray,
+    boot_idx: NDArray[np.int64],
+) -> list[float]:
+    if np.unique(y_bin).size < 2:
+        return [0.5, 0.5]
+    pt = roc_auc(y_bin, scores)
+    samples = _bootstrap_auc_samples(y_bin, scores, boot_idx)
+    valid = samples[~np.isnan(samples)]
+    if valid.size == 0:
+        return [pt, pt]
+    return [float(np.quantile(valid, 0.025)), float(np.quantile(valid, 0.975))]
+
+
+def _bootstrap_auc_delta_ci(
+    y_bin: NDArray[np.int64],
+    scores_a: FloatArray,
+    scores_b: FloatArray,
+    boot_idx: NDArray[np.int64],
+) -> dict[str, object]:
+    """Compute paired-bootstrap ROC-AUC difference (A - B), 95% CI, and p(delta <= 0)."""
+    if np.unique(y_bin).size < 2:
+        return {"delta_auc": 0.0, "delta_auc_ci95": [0.0, 0.0], "p_le_zero": 1.0}
+    pt = float(roc_auc(y_bin, scores_a) - roc_auc(y_bin, scores_b))
+    s_a = _bootstrap_auc_samples(y_bin, scores_a, boot_idx)
+    s_b = _bootstrap_auc_samples(y_bin, scores_b, boot_idx)
+    valid = ~np.isnan(s_a) & ~np.isnan(s_b)
+    if not np.any(valid):
+        return {"delta_auc": pt, "delta_auc_ci95": [pt, pt], "p_le_zero": float(pt <= 0.0)}
+    deltas = s_a[valid] - s_b[valid]
+    return {
+        "delta_auc": pt,
+        "delta_auc_ci95": [float(np.quantile(deltas, 0.025)), float(np.quantile(deltas, 0.975))],
+        "p_le_zero": float(np.mean(deltas <= 0.0)),
+    }
+
+
+def _bootstrap_evt_lift_ci(
+    ext_y: NDArray[np.float64],
+    flagged: NDArray[np.bool_],
+    boot_idx: NDArray[np.int64],
+) -> list[float]:
+    if not np.any(flagged):
+        return [0.0, 0.0]
+    ext_b = ext_y[boot_idx]
+    flg_b = flagged[boot_idx]
+    base_b = ext_b.mean(axis=1)
+    cnt_b = flg_b.sum(axis=1)
+    rate_b = np.where(cnt_b > 0, (ext_b * flg_b).sum(axis=1) / np.maximum(cnt_b, 1), 0.0)
+    lifts = np.where(base_b > 1e-12, rate_b / np.maximum(base_b, 1e-12), 0.0)
+    return [float(np.quantile(lifts, 0.025)), float(np.quantile(lifts, 0.975))]
+
+
+def _bootstrap_mass_lift_ci(
+    y_true: FloatArray,
+    rank_score: FloatArray,
+    frac: float,
+    boot_idx: NDArray[np.int64],
+) -> list[float]:
+    n = int(y_true.size)
+    k = max(1, int(frac * n))
+    y_b = y_true[boot_idx]
+    r_b = rank_score[boot_idx]
+    top_idx = np.argpartition(-r_b, k - 1, axis=1)[:, :k]
+    top_sum = np.take_along_axis(y_b, top_idx, axis=1).sum(axis=1)
+    tot_sum = np.maximum(y_b.sum(axis=1), 1e-9)
+    lifts = (top_sum / tot_sum) / frac
+    return [float(np.quantile(lifts, 0.025)), float(np.quantile(lifts, 0.975))]
+
+
+def _bootstrap_mean_ci(values: FloatArray, n_boot: int = 500, seed: int = 777) -> list[float]:
+    arr = np.asarray(values, dtype=np.float64)
+    if arr.size == 0:
+        return [0.0, 0.0]
+    if arr.size == 1:
+        v = float(arr[0])
+        return [v, v]
+    idx = _bootstrap_indices(int(arr.size), n_boot=n_boot, seed=seed)
+    means = arr[idx].mean(axis=1)
+    return [float(np.quantile(means, 0.025)), float(np.quantile(means, 0.975))]
+
+
+def _mean_pool_e5_and_lengths_arrow(
+    token_lists: pa.Array | pa.ChunkedArray,
+    ordered_tokens: list[str],
+    emb_matrix: FloatArray,
+) -> tuple[FloatArray, FloatArray]:
+    """Compute admission lengths ``log1p(count)`` and L2-normalized mean-pooled E5 vectors."""
+    n = len(token_lists)
+    v = len(ordered_tokens)
+    d = int(emb_matrix.shape[1])
+    enc_ids = encode_string_list_arrow(token_lists, ordered_tokens, unknown_id=v)
+    csr = list_array_to_csr_torch(enc_ids)
+    offsets = csr.offsets.cpu().numpy().astype(np.int64)
+    vals = csr.values.cpu().numpy().astype(np.int64)
+    lens = offsets[1:] - offsets[:-1]
+    row_ids = np.repeat(np.arange(n, dtype=np.int64), lens)
+
+    pooled = np.zeros((n, d), dtype=np.float64)
+    counts = np.zeros(n, dtype=np.float64)
+    if vals.size > 0:
+        valid = vals < v
+        if np.any(valid):
+            r_val = row_ids[valid]
+            np.add.at(pooled, r_val, emb_matrix[vals[valid]])
+            np.add.at(counts, r_val, 1.0)
+    has_tok = counts > 0.0
+    pooled[has_tok] /= counts[has_tok, None]
+    norms = np.linalg.norm(pooled, axis=1, keepdims=True)
+    pooled[has_tok] /= np.maximum(norms[has_tok], 1e-12)
+    return np.log1p(lens.astype(np.float64)), pooled
+
+
+def _compute_trivial_zeroshot_baselines_arrow(
+    cal_tbl: pa.Table,
+    eval_tbl: pa.Table,
+    vecs: dict[str, Tensor],
+) -> tuple[dict[str, FloatArray], dict[str, FloatArray]]:
+    """Build strictly unsupervised zero-shot raw-count & mean-pooled E5 baseline scores."""
+    ordered = sorted(vecs.keys())
+    emb_mat = torch.stack([vecs[t] for t in ordered], dim=0).cpu().numpy().astype(np.float64)
+
+    la_cal, ea_cal = _mean_pool_e5_and_lengths_arrow(cal_tbl["va_tokens"], ordered, emb_mat)
+    lb_cal, eb_cal = _mean_pool_e5_and_lengths_arrow(cal_tbl["vb_tokens"], ordered, emb_mat)
+    la_eval, ea_eval = _mean_pool_e5_and_lengths_arrow(eval_tbl["va_tokens"], ordered, emb_mat)
+    lb_eval, eb_eval = _mean_pool_e5_and_lengths_arrow(eval_tbl["vb_tokens"], ordered, emb_mat)
+
+    knn_a_cal, knn_a_eval = spherical_knn_anomaly_scores(ea_cal, ea_eval, k=15)
+    knn_b_cal, knn_b_eval = spherical_knn_anomaly_scores(eb_cal, eb_eval, k=15)
+
+    cal_scores = {
+        "baseline_raw_event_count": la_cal + lb_cal,
+        "baseline_e5_mean_pool_knn": knn_a_cal + knn_b_cal,
+        "baseline_e5_view_disagreement": 1.0 - np.sum(ea_cal * eb_cal, axis=1),
+    }
+    eval_scores = {
+        "baseline_raw_event_count": la_eval + lb_eval,
+        "baseline_e5_mean_pool_knn": knn_a_eval + knn_b_eval,
+        "baseline_e5_view_disagreement": 1.0 - np.sum(ea_eval * eb_eval, axis=1),
+    }
+    return cal_scores, eval_scores
+
+
 def _pinball(y_true: NDArray[np.float64], y_pred: NDArray[np.float64], tau: float) -> float:
     err = y_true - y_pred
     return float(np.mean(np.maximum(tau * err, (tau - 1.0) * err)))
@@ -511,12 +689,15 @@ def _score_tail_head(
     y_probe: FloatArray,
     x_test: FloatArray,
     y_test: FloatArray,
-) -> dict[str, float]:
-    head = fit_conditional_gpd_head(x_probe, y_probe, threshold_quantile=0.90, epochs=120, seed=SEED)
+    seed: int = SEED,
+    boot_idx: NDArray[np.int64] | None = None,
+) -> dict[str, object]:
+    head = fit_conditional_gpd_head(x_probe, y_probe, threshold_quantile=0.90, epochs=120, seed=seed)
     preds = head.predict(x_test)
     u90 = head.threshold
     u95 = float(np.quantile(y_probe, 0.95))
 
+    b_idx = boot_idx if boot_idx is not None else _bootstrap_indices(len(y_test))
     y_bin_90 = (y_test > u90).astype(np.int64)
     y_bin_95 = (y_test > u95).astype(np.int64)
     auc_90 = roc_auc(y_bin_90, preds["exceed_prob"])
@@ -534,20 +715,28 @@ def _score_tail_head(
         exc = y_test[exc_mask] - u90
         sig = preds["sigma"][exc_mask]
         xi = preds["xi"][exc_mask]
-        gpd_nll = float(np.mean(np.log(sig) + (1.0 + 1.0 / xi) * np.log1p(xi * exc / sig)))
+        nll_vec = np.asarray(np.log(sig) + (1.0 + 1.0 / xi) * np.log1p(xi * exc / sig), dtype=np.float64)
+        gpd_nll = float(np.mean(nll_vec))
+        gpd_nll_ci = _bootstrap_mean_ci(nll_vec)
     else:
         gpd_nll = 0.0
+        gpd_nll_ci = [0.0, 0.0]
 
     return {
         "u90": u90,
         "u95": u95,
         "exceed_p90_auc": auc_90,
+        "exceed_p90_auc_ci95": _bootstrap_auc_ci(y_bin_90, preds["exceed_prob"], b_idx),
         "exceed_p95_auc": auc_95,
+        "exceed_p95_auc_ci95": _bootstrap_auc_ci(y_bin_95, preds["expected_tail_excess"], b_idx),
         "top5pct_mass_capture": cap5,
         "top5pct_lift": cap5 / 0.05,
+        "top5pct_lift_ci95": _bootstrap_mass_lift_ci(y_test, preds["expected_tail_excess"], 0.05, b_idx),
         "top1pct_mass_capture": cap1,
         "top1pct_lift": cap1 / 0.01,
+        "top1pct_lift_ci95": _bootstrap_mass_lift_ci(y_test, preds["expected_tail_excess"], 0.01, b_idx),
         "gpd_nll": gpd_nll,
+        "gpd_nll_ci95": gpd_nll_ci,
         "pinball_q50": _pinball(y_test, preds["q50"], 0.50),
         "pinball_q90": _pinball(y_test, preds["q90"], 0.90),
         "pinball_q99": _pinball(y_test, preds["q99"], 0.99),
@@ -639,14 +828,16 @@ def _score_lgbm_binary_auc(
     x_test: FloatArray,
     y_test: NDArray[np.int64],
     seed: int = SEED,
-) -> float | None:
-    """Fit a regularized LightGBM binary booster in a subprocess and return held-out ROC-AUC."""
+    boot_idx: NDArray[np.int64] | None = None,
+) -> tuple[float, list[float]] | None:
+    """Fit a regularized LightGBM binary booster in a subprocess and return held-out ROC-AUC + 95% CI."""
     if np.unique(y_probe).size < 2 or np.unique(y_test).size < 2:
-        return 0.5
+        return 0.5, [0.5, 0.5]
     out = _run_lgbm_worker({"x_probe": x_probe, "y_probe": y_probe, "x_test": x_test}, mode="binary", seed=seed)
     if out is None:
         return None
-    return roc_auc(y_test, out["probs"])
+    b_idx = boot_idx if boot_idx is not None else _bootstrap_indices(len(y_test))
+    return roc_auc(y_test, out["probs"]), _bootstrap_auc_ci(y_test, out["probs"], b_idx)
 
 
 def _score_lgbm_tail_baseline(
@@ -655,7 +846,8 @@ def _score_lgbm_tail_baseline(
     x_test: FloatArray,
     y_test: FloatArray,
     seed: int = SEED,
-) -> dict[str, float | None] | None:
+    boot_idx: NDArray[np.int64] | None = None,
+) -> dict[str, object] | None:
     """Evaluate regularized LightGBM exceedance classifiers and quantile regressors in a subprocess."""
     u90 = float(np.quantile(y_probe, 0.90))
     u95 = float(np.quantile(y_probe, 0.95))
@@ -673,6 +865,7 @@ def _score_lgbm_tail_baseline(
     if out is None:
         return None
 
+    b_idx = boot_idx if boot_idx is not None else _bootstrap_indices(len(y_test))
     y_tst_90 = (y_test > u90).astype(np.int64)
     y_tst_95 = (y_test > u95).astype(np.int64)
     p90 = out["p90"]
@@ -695,11 +888,15 @@ def _score_lgbm_tail_baseline(
         "u90": u90,
         "u95": u95,
         "exceed_p90_auc": auc_90,
+        "exceed_p90_auc_ci95": _bootstrap_auc_ci(y_tst_90, p90, b_idx),
         "exceed_p95_auc": auc_95,
+        "exceed_p95_auc_ci95": _bootstrap_auc_ci(y_tst_95, p95, b_idx),
         "top5pct_mass_capture": cap5,
         "top5pct_lift": cap5 / 0.05,
+        "top5pct_lift_ci95": _bootstrap_mass_lift_ci(y_test, p95, 0.05, b_idx),
         "top1pct_mass_capture": cap1,
         "top1pct_lift": cap1 / 0.01,
+        "top1pct_lift_ci95": _bootstrap_mass_lift_ci(y_test, p95, 0.01, b_idx),
         "gpd_nll": None,
         "pinball_q50": _pinball(y_test, q50, 0.50),
         "pinball_q90": _pinball(y_test, q90, 0.90),
@@ -707,22 +904,29 @@ def _score_lgbm_tail_baseline(
     }
 
 
-def _unconditional_tail_baseline(y_probe: FloatArray, y_test: FloatArray) -> dict[str, float]:
+def _unconditional_tail_baseline(y_probe: FloatArray, y_test: FloatArray) -> dict[str, object]:
     u90 = float(np.quantile(y_probe, 0.90))
     exc_p = y_probe[y_probe > u90] - u90
     fit = fit_gpd_mle(exc_p, threshold=u90, tail_fraction=0.10)
     exc_mask = y_test > u90
     if np.any(exc_mask):
         exc_t = y_test[exc_mask] - u90
-        gpd_nll = float(np.mean(np.log(fit.sigma) + (1.0 + 1.0 / fit.xi) * np.log1p(fit.xi * exc_t / fit.sigma)))
+        nll_vec = np.asarray(
+            np.log(fit.sigma) + (1.0 + 1.0 / fit.xi) * np.log1p(fit.xi * exc_t / fit.sigma),
+            dtype=np.float64,
+        )
+        gpd_nll = float(np.mean(nll_vec))
+        gpd_nll_ci = _bootstrap_mean_ci(nll_vec)
     else:
         gpd_nll = 0.0
+        gpd_nll_ci = [0.0, 0.0]
     q50 = float(np.quantile(y_probe, 0.50))
     q90 = float(np.quantile(y_probe, 0.90))
     q99 = float(np.quantile(y_probe, 0.99))
     return {
         "u90": u90,
         "gpd_nll": gpd_nll,
+        "gpd_nll_ci95": gpd_nll_ci,
         "pinball_q50": _pinball(y_test, np.full_like(y_test, q50), 0.50),
         "pinball_q90": _pinball(y_test, np.full_like(y_test, q90), 0.90),
         "pinball_q99": _pinball(y_test, np.full_like(y_test, q99), 0.99),
@@ -740,18 +944,21 @@ class _TrainedDualEncoder:
     zca_b: FloatArray
     rot: FloatArray
     routed_weights: dict[str, float]
+    volume_augmented_weights: dict[str, float]
 
 
 def _score_evt_enrichment(
     detectors: list[tuple[str, Any, FloatArray]],
     ext_y_eval: NDArray[np.float64],
     g_eval: FloatArray | None = None,
+    boot_idx: NDArray[np.int64] | None = None,
 ) -> list[dict[str, object]]:
-    """Summarize p0.05/p0.01 exceedance enrichment and full ROC-AUC for EVT detectors."""
+    """Summarize p0.05/p0.01 exceedance enrichment, ROC-AUC, and 95% bootstrap CIs for EVT detectors."""
     base_ext_rate = float(ext_y_eval.mean())
     base_glosa = float(g_eval.mean()) if g_eval is not None else None
     ext_bin = ext_y_eval.astype(np.int64)
     has_both_classes = np.unique(ext_bin).size >= 2
+    b_idx = boot_idx if boot_idx is not None else _bootstrap_indices(len(ext_y_eval))
 
     rows: list[dict[str, object]] = []
     for name, res, raw_eval_score in detectors:
@@ -761,6 +968,7 @@ def _score_evt_enrichment(
             "gpd_sigma": res.sigma,
             "base_extreme_rate_p95": base_ext_rate,
             "extreme_auc_p95": roc_auc(ext_bin, raw_eval_score) if has_both_classes else 0.5,
+            "extreme_auc_p95_ci95": _bootstrap_auc_ci(ext_bin, raw_eval_score, b_idx),
         }
         for p_cut in (0.05, 0.01):
             mask = res.exceedance_probs <= p_cut
@@ -769,6 +977,7 @@ def _score_evt_enrichment(
             row[f"n_flagged_p{p_cut}"] = n_flagged
             row[f"extreme_rate_p{p_cut}"] = rate
             row[f"extreme_lift_p{p_cut}"] = rate / max(base_ext_rate, 1e-9)
+            row[f"extreme_lift_p{p_cut}_ci95"] = _bootstrap_evt_lift_ci(ext_y_eval, mask, b_idx)
             if g_eval is not None:
                 gr = float(g_eval[mask].mean()) if n_flagged > 0 else 0.0
                 row[f"glosa_rate_p{p_cut}"] = gr
@@ -782,27 +991,33 @@ def _run_pot_jepa_with_state(
     source: str,
     tbl: pa.Table,
     target_col: str = "rem_days",
+    *,
+    seed: int = SEED,
+    precomputed_vecs: dict[str, Tensor] | None = None,
 ) -> tuple[dict[str, object], _TrainedDualEncoder]:
     """Train HP-JEPA on Arrow tables, encode via encode_arrow, fit POT-JEPA tails, and score EVT anomalies."""
     print(
-        f"Running Arrow-first POT-JEPA & EVT audit on {source} (n={tbl.num_rows}, target={target_col})...",
+        f"Running Arrow-first POT-JEPA & EVT audit on {source} (n={tbl.num_rows}, target={target_col}, seed={seed})...",
         file=sys.stderr,
         flush=True,
     )
     enc_tbl, aln_tbl, prb_tbl, tst_tbl = _split_four_way_arrow(tbl)
 
-    va_flat = tbl["va_tokens"].combine_chunks().values
-    vb_flat = tbl["vb_tokens"].combine_chunks().values
-    uniq_toks = [str(t) for t in pc.unique(pa.chunked_array([va_flat, vb_flat])).to_pylist() if t is not None]
-    cards, _ = load_code_descriptions(db_path, source, uniq_toks)
-    vecs, _ = embed_code_cards(cards)
+    if precomputed_vecs is None:
+        va_flat = tbl["va_tokens"].combine_chunks().values
+        vb_flat = tbl["vb_tokens"].combine_chunks().values
+        uniq_toks = [str(t) for t in pc.unique(pa.chunked_array([va_flat, vb_flat])).to_pylist() if t is not None]
+        cards, _ = load_code_descriptions(db_path, source, uniq_toks)
+        vecs, _ = embed_code_cards(cards)
+    else:
+        vecs = precomputed_vecs
 
     vocab_a, embs_a, freqs_a = _build_schema_tensors_arrow(enc_tbl["va_tokens"], tbl["va_tokens"], vecs)
     vocab_b, embs_b, freqs_b = _build_schema_tensors_arrow(enc_tbl["vb_tokens"], tbl["vb_tokens"], vecs)
 
-    enc_a, sch_a = _train_single_arm_arrow(enc_tbl["va_tokens"], enc_tbl["va_hours"], vocab_a, embs_a, freqs_a, SEED)
+    enc_a, sch_a = _train_single_arm_arrow(enc_tbl["va_tokens"], enc_tbl["va_hours"], vocab_a, embs_a, freqs_a, seed)
     enc_b, sch_b = _train_single_arm_arrow(
-        enc_tbl["vb_tokens"], enc_tbl["vb_hours"], vocab_b, embs_b, freqs_b, SEED + 1000
+        enc_tbl["vb_tokens"], enc_tbl["vb_hours"], vocab_b, embs_b, freqs_b, seed + 1000
     )
 
     # Zero-copy Arrow encoding emitting embeddings, Angular-Radial (directions, radial_energy), & fast-weight surprise
@@ -916,17 +1131,69 @@ def _run_pot_jepa_with_state(
 
     has_glosa = "has_glosa" in tst_tbl.schema.names
     g_tst = arrow_array_to_numpy(tst_tbl["has_glosa"]) if has_glosa else None
+    tst_boot = _bootstrap_indices(len(y_tst))
+
+    base_prb, base_tst = _compute_trivial_zeroshot_baselines_arrow(prb_tbl, tst_tbl, vecs)
+    cov_prb = base_prb["baseline_raw_event_count"]
+    cov_tst = base_tst["baseline_raw_event_count"]
+    res_dis_prb, res_dis_tst = residualize_against_covariate(disagree_prb, cov_prb, disagree_tst, cov_tst)
+    res_surp_prb, res_surp_tst = residualize_against_covariate(tot_surp_prb, cov_prb, tot_surp_tst, cov_tst)
+    res_rad_prb, res_rad_tst = residualize_against_covariate(tot_rad_prb, cov_prb, tot_rad_tst, cov_tst)
+    res_knn_prb, res_knn_tst = residualize_against_covariate(tot_knn_prb, cov_prb, tot_knn_tst, cov_tst)
+
+    evt_res_dis = evt_calibrate_scores(res_dis_prb, res_dis_tst, threshold_quantile=0.95)
+    evt_res_surp = evt_calibrate_scores(res_surp_prb, res_surp_tst, threshold_quantile=0.95)
+    evt_res_rad = evt_calibrate_scores(res_rad_prb, res_rad_tst, threshold_quantile=0.95)
+    evt_res_knn = evt_calibrate_scores(res_knn_prb, res_knn_tst, threshold_quantile=0.95)
+
+    vol_aug_ens = fit_evt_ensemble(
+        {
+            "baseline_raw_event_count": cov_prb,
+            "resid_cross_view_disagreement": res_dis_prb,
+            "resid_fast_weight_surprise": res_surp_prb,
+            "resid_radial_tail_energy": res_rad_prb,
+            "resid_spherical_knn_density": res_knn_prb,
+        },
+        {
+            "baseline_raw_event_count": cov_tst,
+            "resid_cross_view_disagreement": res_dis_tst,
+            "resid_fast_weight_surprise": res_surp_tst,
+            "resid_radial_tail_energy": res_rad_tst,
+            "resid_spherical_knn_density": res_knn_tst,
+        },
+        y_train_extreme=ext_y_prb,
+        threshold_quantile=0.95,
+    )
+    evt_cnt = evt_calibrate_scores(cov_prb, cov_tst, threshold_quantile=0.95)
+    vol_aug_tst_score = (
+        vol_aug_ens.weights["baseline_raw_event_count"] * evt_cnt.surprise_bits
+        + vol_aug_ens.weights["resid_cross_view_disagreement"] * evt_res_dis.surprise_bits
+        + vol_aug_ens.weights["resid_fast_weight_surprise"] * evt_res_surp.surprise_bits
+        + vol_aug_ens.weights["resid_radial_tail_energy"] * evt_res_rad.surprise_bits
+        + vol_aug_ens.weights["resid_spherical_knn_density"] * evt_res_knn.surprise_bits
+    )
+    inc_vs_count = _bootstrap_auc_delta_ci(ext_y_tst.astype(np.int64), vol_aug_tst_score, cov_tst, tst_boot)
+
+    within_detectors: list[tuple[str, Any, FloatArray]] = [
+        ("cross_view_disagreement", evt_disagree, disagree_tst),
+        ("fast_weight_surprise", evt_surprise, tot_surp_tst),
+        ("radial_tail_energy", evt_radial, tot_rad_tst),
+        ("spherical_knn_density", evt_knn, tot_knn_tst),
+        ("combined_evt_bits", evt_combined, comb_tst_bits),
+        ("routed_evt_ensemble", routed_ens.evt, routed_tst_score),
+        ("resid_fast_weight_surprise", evt_res_surp, res_surp_tst),
+        ("volume_augmented_evt_ensemble", vol_aug_ens.evt, vol_aug_tst_score),
+        ("baseline_raw_event_count", evt_cnt, cov_tst),
+    ]
+    for bname in ("baseline_e5_mean_pool_knn", "baseline_e5_view_disagreement"):
+        evt_b = evt_calibrate_scores(base_prb[bname], base_tst[bname], threshold_quantile=0.95)
+        within_detectors.append((bname, evt_b, base_tst[bname]))
+
     anomaly_enrichment = _score_evt_enrichment(
-        [
-            ("cross_view_disagreement", evt_disagree, disagree_tst),
-            ("fast_weight_surprise", evt_surprise, tot_surp_tst),
-            ("radial_tail_energy", evt_radial, tot_rad_tst),
-            ("spherical_knn_density", evt_knn, tot_knn_tst),
-            ("combined_evt_bits", evt_combined, comb_tst_bits),
-            ("routed_evt_ensemble", routed_ens.evt, routed_tst_score),
-        ],
+        within_detectors,
         ext_y_tst,
         g_eval=g_tst,
+        boot_idx=tst_boot,
     )
 
     # Joint latent x outcome upper-tail dependence on held-out test
@@ -980,20 +1247,20 @@ def _run_pot_jepa_with_state(
 
     tail_models: dict[str, object] = {
         "unconditional_pareto": _unconditional_tail_baseline(y_prb, y_tst),
-        "raw_bow": _score_tail_head(bow_prb, y_prb, bow_tst, y_tst),
-        "hp_jepa": _score_tail_head(jepa_prb, y_prb, jepa_tst, y_tst),
-        "hybrid_jepa_bow": _score_tail_head(hyb_prb, y_prb, hyb_tst, y_tst),
+        "raw_bow": _score_tail_head(bow_prb, y_prb, bow_tst, y_tst, seed=seed, boot_idx=tst_boot),
+        "hp_jepa": _score_tail_head(jepa_prb, y_prb, jepa_tst, y_tst, seed=seed, boot_idx=tst_boot),
+        "hybrid_jepa_bow": _score_tail_head(hyb_prb, y_prb, hyb_tst, y_tst, seed=seed, boot_idx=tst_boot),
     }
     for mname, xp, xt in (
         ("lgbm_raw_bow", bow_prb, bow_tst),
         ("lgbm_hp_jepa", jepa_prb, jepa_tst),
         ("lgbm_hybrid_jepa_bow", hyb_prb, hyb_tst),
     ):
-        lgbm_res = _score_lgbm_tail_baseline(xp, y_prb, xt, y_tst, seed=SEED)
+        lgbm_res = _score_lgbm_tail_baseline(xp, y_prb, xt, y_tst, seed=seed, boot_idx=tst_boot)
         if lgbm_res is not None:
             tail_models[mname] = lgbm_res
 
-    glosa_models: dict[str, float] | None = None
+    glosa_models: dict[str, object] | None = None
     if has_glosa:
         g_prb = arrow_array_to_numpy(prb_tbl["has_glosa"]).astype(np.int64)
         g_bin_tst = arrow_array_to_numpy(tst_tbl["has_glosa"]).astype(np.int64)
@@ -1004,10 +1271,13 @@ def _run_pot_jepa_with_state(
             ("hybrid_jepa_bow", hyb_prb, hyb_tst),
         ):
             w, b = fit_logistic_head(xp, g_prb)
-            glosa_models[f"{mname}_auc"] = roc_auc(g_bin_tst, xt @ w + b)
-            lgbm_auc = _score_lgbm_binary_auc(xp, g_prb, xt, g_bin_tst, seed=SEED)
-            if lgbm_auc is not None:
-                glosa_models[f"lgbm_{mname}_auc"] = lgbm_auc
+            lin_scores = xt @ w + b
+            glosa_models[f"{mname}_auc"] = roc_auc(g_bin_tst, lin_scores)
+            glosa_models[f"{mname}_auc_ci95"] = _bootstrap_auc_ci(g_bin_tst, lin_scores, tst_boot)
+            lgbm_out = _score_lgbm_binary_auc(xp, g_prb, xt, g_bin_tst, seed=seed, boot_idx=tst_boot)
+            if lgbm_out is not None:
+                glosa_models[f"lgbm_{mname}_auc"] = lgbm_out[0]
+                glosa_models[f"lgbm_{mname}_auc_ci95"] = lgbm_out[1]
 
     report: dict[str, object] = {
         "source": source,
@@ -1032,6 +1302,8 @@ def _run_pot_jepa_with_state(
         "glosa_models": glosa_models,
         "evt_anomaly_enrichment": anomaly_enrichment,
         "routed_evt_weights": routed_ens.weights,
+        "volume_augmented_evt_weights": vol_aug_ens.weights,
+        "incremental_vs_event_count": inc_vs_count,
         "latent_outcome_tail_dependence_p95": {
             "columns": latent_dep_95.names,
             "upper_tail_dependence": latent_dep_95.upper_tail_dependence.tolist(),
@@ -1048,6 +1320,7 @@ def _run_pot_jepa_with_state(
         zca_b=zca_b,
         rot=rot,
         routed_weights=dict(routed_ens.weights),
+        volume_augmented_weights=dict(vol_aug_ens.weights),
     )
     return report, state
 
@@ -1068,6 +1341,9 @@ def _evaluate_zeroshot_evt_transfer(
     target_source: str,
     target_tbl: pa.Table,
     target_col: str = "rem_days",
+    *,
+    precomputed_vecs: dict[str, Tensor] | None = None,
+    precomputed_baselines: tuple[dict[str, FloatArray], dict[str, FloatArray]] | None = None,
 ) -> dict[str, object]:
     """Evaluate zero-shot cross-hospital EVT surprise transfer without any target weight updates or label fitting."""
     print(
@@ -1082,11 +1358,14 @@ def _evaluate_zeroshot_evt_transfer(
     cal_tbl = target_tbl.filter(pc.less(day_col, pa.scalar(mid_day - embargo, type=day_col.type)))
     eval_tbl = target_tbl.filter(pc.greater_equal(day_col, pa.scalar(mid_day, type=day_col.type)))
 
-    va_flat = target_tbl["va_tokens"].combine_chunks().values
-    vb_flat = target_tbl["vb_tokens"].combine_chunks().values
-    uniq_toks = [str(t) for t in pc.unique(pa.chunked_array([va_flat, vb_flat])).to_pylist() if t is not None]
-    cards, _ = load_code_descriptions(db_path, target_source, uniq_toks)
-    vecs, _ = embed_code_cards(cards)
+    if precomputed_vecs is None:
+        va_flat = target_tbl["va_tokens"].combine_chunks().values
+        vb_flat = target_tbl["vb_tokens"].combine_chunks().values
+        uniq_toks = [str(t) for t in pc.unique(pa.chunked_array([va_flat, vb_flat])).to_pylist() if t is not None]
+        cards, _ = load_code_descriptions(db_path, target_source, uniq_toks)
+        vecs, _ = embed_code_cards(cards)
+    else:
+        vecs = precomputed_vecs
 
     vocab_a, embs_a, freqs_a = _build_schema_tensors_arrow(cal_tbl["va_tokens"], target_tbl["va_tokens"], vecs)
     vocab_b, embs_b, freqs_b = _build_schema_tensors_arrow(cal_tbl["vb_tokens"], target_tbl["vb_tokens"], vecs)
@@ -1187,71 +1466,405 @@ def _evaluate_zeroshot_evt_transfer(
     u95_cal = float(np.quantile(y_cal, 0.95))
     ext_y_eval = (y_eval > u95_cal).astype(np.float64)
     g_eval = arrow_array_to_numpy(eval_tbl["has_glosa"]) if "has_glosa" in eval_tbl.schema.names else None
+    eval_boot = _bootstrap_indices(len(y_eval))
 
-    enrichment = _score_evt_enrichment(
-        [
-            ("cross_view_disagreement", evt_disagree, disagree_eval),
-            ("fast_weight_surprise", evt_surprise, tot_surp_eval),
-            ("radial_tail_energy", evt_radial, tot_rad_eval),
-            ("spherical_knn_density", evt_knn, tot_knn_eval),
-            ("combined_evt_bits", evt_combined, comb_eval_bits),
-            ("cnu_routed_evt_ensemble", evt_cnu_routed, routed_eval_bits),
-        ],
+    if precomputed_baselines is None:
+        base_cal, base_eval = _compute_trivial_zeroshot_baselines_arrow(cal_tbl, eval_tbl, vecs)
+    else:
+        base_cal, base_eval = precomputed_baselines
+
+    cov_cal = base_cal["baseline_raw_event_count"]
+    cov_eval = base_eval["baseline_raw_event_count"]
+    res_dis_cal, res_dis_eval = residualize_against_covariate(disagree_cal, cov_cal, disagree_eval, cov_eval)
+    res_surp_cal, res_surp_eval = residualize_against_covariate(tot_surp_cal, cov_cal, tot_surp_eval, cov_eval)
+    res_rad_cal, res_rad_eval = residualize_against_covariate(tot_rad_cal, cov_cal, tot_rad_eval, cov_eval)
+    res_knn_cal, res_knn_eval = residualize_against_covariate(tot_knn_cal, cov_cal, tot_knn_eval, cov_eval)
+
+    evt_res_dis = evt_calibrate_scores(res_dis_cal, res_dis_eval, threshold_quantile=0.95)
+    evt_res_surp = evt_calibrate_scores(res_surp_cal, res_surp_eval, threshold_quantile=0.95)
+    evt_res_rad = evt_calibrate_scores(res_rad_cal, res_rad_eval, threshold_quantile=0.95)
+    evt_res_knn = evt_calibrate_scores(res_knn_cal, res_knn_eval, threshold_quantile=0.95)
+    evt_cnt_static = evt_calibrate_scores(cov_cal, cov_eval, threshold_quantile=0.95)
+
+    vol_cal_bits = {
+        "baseline_raw_event_count": evt_calibrate_scores(cov_cal, cov_cal, threshold_quantile=0.95).surprise_bits,
+        "resid_cross_view_disagreement": evt_calibrate_scores(
+            res_dis_cal, res_dis_cal, threshold_quantile=0.95
+        ).surprise_bits,
+        "resid_fast_weight_surprise": evt_calibrate_scores(
+            res_surp_cal, res_surp_cal, threshold_quantile=0.95
+        ).surprise_bits,
+        "resid_radial_tail_energy": evt_calibrate_scores(
+            res_rad_cal, res_rad_cal, threshold_quantile=0.95
+        ).surprise_bits,
+        "resid_spherical_knn_density": evt_calibrate_scores(
+            res_knn_cal, res_knn_cal, threshold_quantile=0.95
+        ).surprise_bits,
+    }
+    vol_static_bits = {
+        "baseline_raw_event_count": evt_cnt_static.surprise_bits,
+        "resid_cross_view_disagreement": evt_res_dis.surprise_bits,
+        "resid_fast_weight_surprise": evt_res_surp.surprise_bits,
+        "resid_radial_tail_energy": evt_res_rad.surprise_bits,
+        "resid_spherical_knn_density": evt_res_knn.surprise_bits,
+    }
+    vol_cal_score = np.zeros(cal_tbl.num_rows, dtype=np.float64)
+    vol_static_score = np.zeros(eval_tbl.num_rows, dtype=np.float64)
+    for ch_name, w in model.volume_augmented_weights.items():
+        vol_cal_score += float(w) * vol_cal_bits[ch_name]
+        vol_static_score += float(w) * vol_static_bits[ch_name]
+    evt_vol_static = evt_calibrate_scores(vol_cal_score, vol_static_score, threshold_quantile=0.95)
+
+    static_detectors: list[tuple[str, Any, FloatArray]] = [
+        ("cross_view_disagreement", evt_disagree, disagree_eval),
+        ("fast_weight_surprise", evt_surprise, tot_surp_eval),
+        ("radial_tail_energy", evt_radial, tot_rad_eval),
+        ("spherical_knn_density", evt_knn, tot_knn_eval),
+        ("combined_evt_bits", evt_combined, comb_eval_bits),
+        ("cnu_routed_evt_ensemble", evt_cnu_routed, routed_eval_bits),
+        ("resid_fast_weight_surprise", evt_res_surp, res_surp_eval),
+        ("cnu_volume_augmented_evt_ensemble", evt_vol_static, vol_static_score),
+        ("baseline_raw_event_count", evt_cnt_static, cov_eval),
+    ]
+    for bname in ("baseline_e5_mean_pool_knn", "baseline_e5_view_disagreement"):
+        evt_b_static = evt_calibrate_scores(base_cal[bname], base_eval[bname], threshold_quantile=0.95)
+        static_detectors.append((bname, evt_b_static, base_eval[bname]))
+
+    static_enrichment = _score_evt_enrichment(
+        static_detectors,
         ext_y_eval,
         g_eval=g_eval,
+        boot_idx=eval_boot,
+    )
+
+    # Causal rolling-window EVT calibration adapting to multi-year covariate drift (zero target labels)
+    roll_disagree = rolling_evt_calibrate_scores(
+        disagree_cal, disagree_eval, threshold_quantile=0.95, window_size=500, refit_stride=64
+    )
+    roll_surprise = rolling_evt_calibrate_scores(
+        tot_surp_cal, tot_surp_eval, threshold_quantile=0.95, window_size=500, refit_stride=64
+    )
+    roll_radial = rolling_evt_calibrate_scores(
+        tot_rad_cal, tot_rad_eval, threshold_quantile=0.95, window_size=500, refit_stride=64
+    )
+    roll_knn = rolling_evt_calibrate_scores(
+        tot_knn_cal, tot_knn_eval, threshold_quantile=0.95, window_size=500, refit_stride=64
+    )
+    roll_eval_bits = {
+        "cross_view_disagreement": roll_disagree.surprise_bits,
+        "fast_weight_surprise": roll_surprise.surprise_bits,
+        "radial_tail_energy": roll_radial.surprise_bits,
+        "spherical_knn_density": roll_knn.surprise_bits,
+    }
+    comb_roll_eval = sum(roll_eval_bits.values())
+    roll_combined = rolling_evt_calibrate_scores(
+        comb_cal_bits, comb_roll_eval, threshold_quantile=0.95, window_size=500, refit_stride=64
+    )
+    routed_roll_eval = np.zeros(eval_tbl.num_rows, dtype=np.float64)
+    for ch_name, w in model.routed_weights.items():
+        routed_roll_eval += float(w) * roll_eval_bits[ch_name]
+    roll_cnu_routed = rolling_evt_calibrate_scores(
+        routed_cal_bits, routed_roll_eval, threshold_quantile=0.95, window_size=500, refit_stride=64
+    )
+
+    roll_res_dis = rolling_evt_calibrate_scores(
+        res_dis_cal, res_dis_eval, threshold_quantile=0.95, window_size=500, refit_stride=64
+    )
+    roll_res_surp = rolling_evt_calibrate_scores(
+        res_surp_cal, res_surp_eval, threshold_quantile=0.95, window_size=500, refit_stride=64
+    )
+    roll_res_rad = rolling_evt_calibrate_scores(
+        res_rad_cal, res_rad_eval, threshold_quantile=0.95, window_size=500, refit_stride=64
+    )
+    roll_res_knn = rolling_evt_calibrate_scores(
+        res_knn_cal, res_knn_eval, threshold_quantile=0.95, window_size=500, refit_stride=64
+    )
+    roll_cnt = rolling_evt_calibrate_scores(
+        cov_cal, cov_eval, threshold_quantile=0.95, window_size=500, refit_stride=64
+    )
+    vol_roll_bits = {
+        "baseline_raw_event_count": roll_cnt.surprise_bits,
+        "resid_cross_view_disagreement": roll_res_dis.surprise_bits,
+        "resid_fast_weight_surprise": roll_res_surp.surprise_bits,
+        "resid_radial_tail_energy": roll_res_rad.surprise_bits,
+        "resid_spherical_knn_density": roll_res_knn.surprise_bits,
+    }
+    vol_roll_eval = np.zeros(eval_tbl.num_rows, dtype=np.float64)
+    for ch_name, w in model.volume_augmented_weights.items():
+        vol_roll_eval += float(w) * vol_roll_bits[ch_name]
+    roll_vol_aug = rolling_evt_calibrate_scores(
+        vol_cal_score, vol_roll_eval, threshold_quantile=0.95, window_size=500, refit_stride=64
+    )
+    inc_vs_count = _bootstrap_auc_delta_ci(ext_y_eval.astype(np.int64), vol_roll_eval, cov_eval, eval_boot)
+
+    rolling_detectors: list[tuple[str, Any, FloatArray]] = [
+        ("cross_view_disagreement", roll_disagree, disagree_eval),
+        ("fast_weight_surprise", roll_surprise, tot_surp_eval),
+        ("radial_tail_energy", roll_radial, tot_rad_eval),
+        ("spherical_knn_density", roll_knn, tot_knn_eval),
+        ("combined_evt_bits", roll_combined, comb_roll_eval),
+        ("cnu_routed_evt_ensemble", roll_cnu_routed, routed_roll_eval),
+        ("resid_fast_weight_surprise", roll_res_surp, res_surp_eval),
+        ("cnu_volume_augmented_evt_ensemble", roll_vol_aug, vol_roll_eval),
+        ("baseline_raw_event_count", roll_cnt, cov_eval),
+    ]
+    for bname in ("baseline_e5_mean_pool_knn", "baseline_e5_view_disagreement"):
+        evt_b_roll = rolling_evt_calibrate_scores(
+            base_cal[bname], base_eval[bname], threshold_quantile=0.95, window_size=500, refit_stride=64
+        )
+        rolling_detectors.append((bname, evt_b_roll, base_eval[bname]))
+
+    rolling_enrichment = _score_evt_enrichment(
+        rolling_detectors,
+        ext_y_eval,
+        g_eval=g_eval,
+        boot_idx=eval_boot,
     )
 
     return {
         "trained_source": model.source,
         "target_source": target_source,
         "target_name": target_col,
+        "calibration_mode": "causal_rolling_w500_s64",
         "counts": {"total": target_tbl.num_rows, "calibration": cal_tbl.num_rows, "eval": eval_tbl.num_rows},
         "schema_sizes": {"vocab_a": len(vocab_a), "vocab_b": len(vocab_b)},
         "u95_cal": u95_cal,
         "base_extreme_rate_p95": float(ext_y_eval.mean()),
         "cnu_routed_weights_used": dict(model.routed_weights),
-        "evt_anomaly_enrichment": enrichment,
+        "cnu_volume_augmented_weights_used": dict(model.volume_augmented_weights),
+        "incremental_vs_event_count": inc_vs_count,
+        "evt_anomaly_enrichment": rolling_enrichment,
+        "static_evt_anomaly_enrichment": static_enrichment,
     }
 
 
-def run_audit(db_path: Path) -> dict[str, object]:
-    """Run the full multidimensional hospital fat-tail audit."""
+def _aggregate_flat_numeric_dict(items: list[dict[str, Any]], skip_sd_keys: set[str]) -> dict[str, Any]:
+    """Aggregate scalar metrics (mean + *_sd) and pair CIs ([mean_lo, mean_hi]) across seeds."""
+    if len(items) == 1:
+        return dict(items[0])
+    ref = items[0]
+    out: dict[str, Any] = {}
+    for k, val in ref.items():
+        vals = [it.get(k) for it in items]
+        if k.endswith("_ci95") and all(isinstance(v, list) and len(v) == 2 for v in vals):
+            lo = float(np.mean([float(v[0]) for v in vals if v is not None]))
+            hi = float(np.mean([float(v[1]) for v in vals if v is not None]))
+            out[k] = [lo, hi]
+        elif isinstance(val, (int, float)) and not isinstance(val, bool) and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals
+        ):
+            arr = np.asarray([float(v) for v in vals if v is not None], dtype=np.float64)
+            out[k] = float(np.mean(arr))
+            if k not in skip_sd_keys:
+                out[f"{k}_sd"] = float(np.std(arr, ddof=0))
+        else:
+            out[k] = val
+    return out
+
+
+def _aggregate_detector_lists(list_per_seed: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    order: list[str] = []
+    for rows in list_per_seed:
+        for row in rows:
+            name = str(row["detector"])
+            if name not in by_name:
+                by_name[name] = []
+                order.append(name)
+            by_name[name].append(row)
+    return [_aggregate_flat_numeric_dict(by_name[name], {"base_extreme_rate_p95"}) for name in order]
+
+
+def _aggregate_cohort_reports(reports: list[dict[str, Any]]) -> dict[str, object]:
+    """Aggregate single-cohort POT-JEPA / EVT reports across seeds."""
+    if len(reports) == 1:
+        return dict(reports[0])
+    ref = reports[0]
+    tail_keys = list(ref["pot_jepa_tail_models"].keys())
+    tail_agg: dict[str, object] = {}
+    for mk in tail_keys:
+        tail_agg[mk] = _aggregate_flat_numeric_dict(
+            [r["pot_jepa_tail_models"][mk] for r in reports],
+            {"u90", "u95"},
+        )
+    glosa_agg: dict[str, object] | None = None
+    if ref["glosa_models"] is not None:
+        glosa_agg = _aggregate_flat_numeric_dict([r["glosa_models"] for r in reports], set())
+    dep_mats = [
+        np.asarray(r["latent_outcome_tail_dependence_p95"]["upper_tail_dependence"], dtype=np.float64)
+        for r in reports
+    ]
+    corr_mats = [
+        np.asarray(r["latent_outcome_tail_dependence_p95"]["spearman_correlation"], dtype=np.float64)
+        for r in reports
+    ]
+    return {
+        "source": ref["source"],
+        "target_name": ref["target_name"],
+        "counts": ref["counts"],
+        "target_tail_profile_test": ref["target_tail_profile_test"],
+        "pot_jepa_tail_models": tail_agg,
+        "glosa_models": glosa_agg,
+        "evt_anomaly_enrichment": _aggregate_detector_lists([r["evt_anomaly_enrichment"] for r in reports]),
+        "routed_evt_weights": _aggregate_flat_numeric_dict([r["routed_evt_weights"] for r in reports], set()),
+        "volume_augmented_evt_weights": _aggregate_flat_numeric_dict(
+            [r["volume_augmented_evt_weights"] for r in reports], set()
+        ),
+        "incremental_vs_event_count": _aggregate_flat_numeric_dict(
+            [r["incremental_vs_event_count"] for r in reports], set()
+        ),
+        "latent_outcome_tail_dependence_p95": {
+            "columns": ref["latent_outcome_tail_dependence_p95"]["columns"],
+            "upper_tail_dependence": np.mean(dep_mats, axis=0).tolist(),
+            "spearman_correlation": np.mean(corr_mats, axis=0).tolist(),
+        },
+    }
+
+
+def _aggregate_transfer_reports(reports: list[dict[str, Any]]) -> dict[str, object]:
+    """Aggregate zero-shot cross-hospital EVT transfer reports across seeds."""
+    if len(reports) == 1:
+        return dict(reports[0])
+    ref = reports[0]
+    return {
+        "trained_source": ref["trained_source"],
+        "target_source": ref["target_source"],
+        "target_name": ref["target_name"],
+        "calibration_mode": ref["calibration_mode"],
+        "counts": ref["counts"],
+        "schema_sizes": ref["schema_sizes"],
+        "u95_cal": ref["u95_cal"],
+        "base_extreme_rate_p95": ref["base_extreme_rate_p95"],
+        "cnu_routed_weights_used": _aggregate_flat_numeric_dict([r["cnu_routed_weights_used"] for r in reports], set()),
+        "cnu_volume_augmented_weights_used": _aggregate_flat_numeric_dict(
+            [r["cnu_volume_augmented_weights_used"] for r in reports], set()
+        ),
+        "incremental_vs_event_count": _aggregate_flat_numeric_dict(
+            [r["incremental_vs_event_count"] for r in reports], set()
+        ),
+        "evt_anomaly_enrichment": _aggregate_detector_lists([r["evt_anomaly_enrichment"] for r in reports]),
+        "static_evt_anomaly_enrichment": _aggregate_detector_lists(
+            [r["static_evt_anomaly_enrichment"] for r in reports]
+        ),
+    }
+
+
+def _preload_vecs(db_path: Path, source: str, tbl: pa.Table) -> dict[str, Tensor]:
+    va_flat = tbl["va_tokens"].combine_chunks().values
+    vb_flat = tbl["vb_tokens"].combine_chunks().values
+    uniq_toks = [str(t) for t in pc.unique(pa.chunked_array([va_flat, vb_flat])).to_pylist() if t is not None]
+    cards, _ = load_code_descriptions(db_path, source, uniq_toks)
+    vecs, _ = embed_code_cards(cards)
+    return vecs
+
+
+def _cal_eval_split_arrow(tbl: pa.Table) -> tuple[pa.Table, pa.Table]:
+    day_col = tbl["admit_day"]
+    mid_day = day_col[tbl.num_rows // 2].as_py()
+    embargo = timedelta(days=LANDMARK_DAYS)
+    cal_tbl = tbl.filter(pc.less(day_col, pa.scalar(mid_day - embargo, type=day_col.type)))
+    eval_tbl = tbl.filter(pc.greater_equal(day_col, pa.scalar(mid_day, type=day_col.type)))
+    return cal_tbl, eval_tbl
+
+
+def run_audit(db_path: Path, seeds: tuple[int, ...] = (42, 43, 44)) -> dict[str, object]:
+    """Run the full multi-seed multidimensional hospital fat-tail audit."""
     t0 = time.perf_counter()
     extremistan_map = audit_extremistan_map(db_path)
     petro_mv = audit_petrobras_multivariate(db_path)
 
     cnu_tbl = load_dual_view_arrow(db_path, source=SOURCE)
-    cnu_pot, cnu_state = _run_pot_jepa_with_state(db_path, SOURCE, cnu_tbl, target_col="rem_days")
-
     petro_tbl = _load_petro_dual_view_arrow(db_path)
-    petro_pot = _run_pot_jepa_and_evt_for_source(db_path, PETRO_SOURCE, petro_tbl, target_col="vl_total")
-
     petro_los_tbl = load_dual_view_arrow(db_path, source=PETRO_SOURCE)
     pasa_los_tbl = load_dual_view_arrow(db_path, source="PASA")
     bradesco_los_tbl = load_dual_view_arrow(db_path, source="GHO-BRADESCO")
 
-    cross_evt_transfer = {
-        "GHO-PETROBRAS_los": _evaluate_zeroshot_evt_transfer(
-            db_path, cnu_state, PETRO_SOURCE, petro_los_tbl, target_col="rem_days"
-        ),
-        "GHO-PETROBRAS_billing": _evaluate_zeroshot_evt_transfer(
-            db_path, cnu_state, PETRO_SOURCE, petro_tbl, target_col="vl_total"
-        ),
-        "PASA_los": _evaluate_zeroshot_evt_transfer(
-            db_path, cnu_state, "PASA", pasa_los_tbl, target_col="rem_days"
-        ),
-        "GHO-BRADESCO_los": _evaluate_zeroshot_evt_transfer(
-            db_path, cnu_state, "GHO-BRADESCO", bradesco_los_tbl, target_col="rem_days"
-        ),
+    vecs_cnu = _preload_vecs(db_path, SOURCE, cnu_tbl)
+    vecs_petro_bill = _preload_vecs(db_path, PETRO_SOURCE, petro_tbl)
+    vecs_petro_los = _preload_vecs(db_path, PETRO_SOURCE, petro_los_tbl)
+    vecs_pasa = _preload_vecs(db_path, "PASA", pasa_los_tbl)
+    vecs_brad = _preload_vecs(db_path, "GHO-BRADESCO", bradesco_los_tbl)
+
+    base_petro_los = _compute_trivial_zeroshot_baselines_arrow(*_cal_eval_split_arrow(petro_los_tbl), vecs_petro_los)
+    base_petro_bill = _compute_trivial_zeroshot_baselines_arrow(*_cal_eval_split_arrow(petro_tbl), vecs_petro_bill)
+    base_pasa = _compute_trivial_zeroshot_baselines_arrow(*_cal_eval_split_arrow(pasa_los_tbl), vecs_pasa)
+    base_brad = _compute_trivial_zeroshot_baselines_arrow(*_cal_eval_split_arrow(bradesco_los_tbl), vecs_brad)
+
+    cnu_runs: list[dict[str, Any]] = []
+    petro_runs: list[dict[str, Any]] = []
+    transfer_runs: dict[str, list[dict[str, Any]]] = {
+        "GHO-PETROBRAS_los": [],
+        "GHO-PETROBRAS_billing": [],
+        "PASA_los": [],
+        "GHO-BRADESCO_los": [],
     }
+
+    for seed in seeds:
+        cnu_rep, cnu_state = _run_pot_jepa_with_state(
+            db_path, SOURCE, cnu_tbl, target_col="rem_days", seed=seed, precomputed_vecs=vecs_cnu
+        )
+        petro_rep, _ = _run_pot_jepa_with_state(
+            db_path, PETRO_SOURCE, petro_tbl, target_col="vl_total", seed=seed, precomputed_vecs=vecs_petro_bill
+        )
+        cnu_runs.append(cnu_rep)
+        petro_runs.append(petro_rep)
+
+        transfer_runs["GHO-PETROBRAS_los"].append(
+            _evaluate_zeroshot_evt_transfer(
+                db_path,
+                cnu_state,
+                PETRO_SOURCE,
+                petro_los_tbl,
+                target_col="rem_days",
+                precomputed_vecs=vecs_petro_los,
+                precomputed_baselines=base_petro_los,
+            )
+        )
+        transfer_runs["GHO-PETROBRAS_billing"].append(
+            _evaluate_zeroshot_evt_transfer(
+                db_path,
+                cnu_state,
+                PETRO_SOURCE,
+                petro_tbl,
+                target_col="vl_total",
+                precomputed_vecs=vecs_petro_bill,
+                precomputed_baselines=base_petro_bill,
+            )
+        )
+        transfer_runs["PASA_los"].append(
+            _evaluate_zeroshot_evt_transfer(
+                db_path,
+                cnu_state,
+                "PASA",
+                pasa_los_tbl,
+                target_col="rem_days",
+                precomputed_vecs=vecs_pasa,
+                precomputed_baselines=base_pasa,
+            )
+        )
+        transfer_runs["GHO-BRADESCO_los"].append(
+            _evaluate_zeroshot_evt_transfer(
+                db_path,
+                cnu_state,
+                "GHO-BRADESCO",
+                bradesco_los_tbl,
+                target_col="rem_days",
+                precomputed_vecs=vecs_brad,
+                precomputed_baselines=base_brad,
+            )
+        )
+
+    cross_evt_transfer = {k: _aggregate_transfer_reports(v) for k, v in transfer_runs.items()}
 
     return {
         "dataset": db_path.name,
+        "seeds": list(seeds),
+        "bootstrap_draws": 500,
         "runtime_seconds": time.perf_counter() - t0,
         "extremistan_map": extremistan_map,
         "petrobras_multivariate_extremes": petro_mv,
-        "pot_jepa_cnu_los": cnu_pot,
-        "pot_jepa_petrobras_billing": petro_pot,
+        "pot_jepa_cnu_los": _aggregate_cohort_reports(cnu_runs),
+        "pot_jepa_petrobras_billing": _aggregate_cohort_reports(petro_runs),
         "cross_hospital_evt_transfer": cross_evt_transfer,
     }
 
@@ -1259,8 +1872,10 @@ def run_audit(db_path: Path) -> dict[str, object]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=Path("data/aggregated_fixed_union.db"))
-    db_path: Path = parser.parse_args().db
-    print(json.dumps(run_audit(db_path), indent=2, allow_nan=False))
+    parser.add_argument("--seeds", type=str, default="42,43,44")
+    args = parser.parse_args()
+    seeds = tuple(int(s.strip()) for s in args.seeds.split(",") if s.strip())
+    print(json.dumps(run_audit(args.db, seeds=seeds), indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":

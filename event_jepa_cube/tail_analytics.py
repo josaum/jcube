@@ -651,6 +651,87 @@ def evt_calibrate_scores(
     )
 
 
+def rolling_evt_calibrate_scores(
+    warmup_scores: NDArray[np.float64],
+    stream_scores: NDArray[np.float64],
+    *,
+    threshold_quantile: float = 0.95,
+    window_size: int = 500,
+    refit_stride: int = 64,
+) -> EVTAnomalyResult:
+    """Strictly causal rolling-window EVT calibration adapting to non-stationary covariate drift."""
+    warmup = _to_1d_float64(warmup_scores)
+    stream = _to_1d_float64(stream_scores)
+    if warmup.size < 20:
+        raise ValueError("Need at least 20 warmup scores for rolling EVT calibration")
+    if window_size < 20:
+        raise ValueError("window_size must be at least 20")
+    if refit_stride < 1:
+        raise ValueError("refit_stride must be at least 1")
+
+    if stream.size == 0:
+        return evt_calibrate_scores(warmup, stream, threshold_quantile=threshold_quantile)
+
+    history = np.concatenate((warmup, stream))
+    m = int(warmup.size)
+    n = int(stream.size)
+    probs = np.empty(n, dtype=np.float64)
+    bits = np.empty(n, dtype=np.float64)
+    last_res: EVTAnomalyResult | None = None
+
+    for start in range(0, n, refit_stride):
+        end = min(n, start + refit_stride)
+        hi = m + start
+        lo = max(0, hi - window_size)
+        win = history[lo:hi]
+        blk = evt_calibrate_scores(win, stream[start:end], threshold_quantile=threshold_quantile)
+        probs[start:end] = blk.exceedance_probs
+        bits[start:end] = blk.surprise_bits
+        last_res = blk
+
+    assert last_res is not None
+    return EVTAnomalyResult(
+        threshold=last_res.threshold,
+        xi=last_res.xi,
+        sigma=last_res.sigma,
+        exceedance_probs=probs,
+        surprise_bits=bits,
+        alarm_thresholds=last_res.alarm_thresholds,
+    )
+
+
+def residualize_against_covariate(
+    scores_train: NDArray[np.float64],
+    covariate_train: NDArray[np.float64],
+    scores_test: NDArray[np.float64],
+    covariate_test: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Regress out a baseline covariate strictly on train and standardize residuals."""
+    s_tr = _to_1d_float64(scores_train)
+    c_tr = _to_1d_float64(covariate_train)
+    s_te = _to_1d_float64(scores_test)
+    c_te = _to_1d_float64(covariate_test)
+    if s_tr.size != c_tr.size or s_te.size != c_te.size:
+        raise ValueError("scores and covariate must have identical lengths within train and test splits")
+    if s_tr.size == 0:
+        raise ValueError("residualize_against_covariate requires non-empty training arrays")
+
+    c_mean = float(np.mean(c_tr))
+    s_mean = float(np.mean(s_tr))
+    c_centered = c_tr - c_mean
+    c_var = float(np.mean(c_centered * c_centered))
+    if c_var < 1e-12:
+        slope = 0.0
+    else:
+        slope = float(np.mean(c_centered * (s_tr - s_mean)) / c_var)
+    intercept = s_mean - slope * c_mean
+
+    r_tr = s_tr - (intercept + slope * c_tr)
+    r_te = s_te - (intercept + slope * c_te)
+    scale = max(float(np.std(r_tr)), 1e-9)
+    return r_tr / scale, r_te / scale
+
+
 def fit_evt_ensemble(
     channel_scores_train: dict[str, NDArray[np.float64]],
     channel_scores_test: dict[str, NDArray[np.float64]],

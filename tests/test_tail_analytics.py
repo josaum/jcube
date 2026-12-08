@@ -22,6 +22,8 @@ from event_jepa_cube import (
     inverse_dual_log_transform,
     max_to_sum_ratios,
     multivariate_angular_archetypes,
+    residualize_against_covariate,
+    rolling_evt_calibrate_scores,
     spherical_knn_anomaly_scores,
     tail_profile,
     taleb_kappa,
@@ -248,13 +250,114 @@ def test_lgbm_tail_and_binary_baseline_helpers() -> None:
     y_bin = (1.0 / (1.0 + np.exp(-sig)) > rng.random(n)).astype(np.int64)
     y_cont = np.where(sig > 1.2, 18.0 + rng.pareto(2.0, size=n) * 6.0, 2.0 + rng.uniform(0.0, 6.0, size=n))
 
-    auc_bin = _score_lgbm_binary_auc(x[:300], y_bin[:300], x[300:], y_bin[300:], seed=42)
-    assert auc_bin is not None
+    lgbm_bin = _score_lgbm_binary_auc(x[:300], y_bin[:300], x[300:], y_bin[300:], seed=42)
+    assert lgbm_bin is not None
+    auc_bin, auc_ci = lgbm_bin
     assert auc_bin > 0.78
+    assert 0.0 <= auc_ci[0] <= auc_ci[1] <= 1.0
 
     tail_res = _score_lgbm_tail_baseline(x[:300], y_cont[:300], x[300:], y_cont[300:], seed=42)
     assert tail_res is not None
     assert tail_res["gpd_nll"] is None
     assert float(tail_res["exceed_p90_auc"]) > 0.78
     assert float(tail_res["top5pct_lift"]) > 1.5
+
+
+def test_rolling_evt_calibrate_scores_adapts_to_drift_without_lookahead() -> None:
+    rng = np.random.default_rng(2026)
+    warmup = rng.normal(0.0, 1.0, size=400)
+    n_stream = 1200
+    drift = np.linspace(0.0, 4.0, n_stream)
+    is_spike = rng.random(n_stream) < 0.02
+    stream = drift + rng.normal(0.0, 1.0, size=n_stream) + np.where(is_spike, 6.0, 0.0)
+
+    static_res = evt_calibrate_scores(warmup, stream, threshold_quantile=0.95)
+    assert float(np.mean(static_res.exceedance_probs <= 0.05)) > 0.40
+
+    roll_res = rolling_evt_calibrate_scores(warmup, stream, threshold_quantile=0.95, window_size=250, refit_stride=32)
+    flagged = roll_res.exceedance_probs <= 0.05
+    flag_rate = float(np.mean(flagged))
+    assert 0.02 <= flag_rate <= 0.14
+    lift = float(np.mean(is_spike[flagged])) / max(float(np.mean(is_spike)), 1e-9)
+    assert lift > 4.0
+
+    # Strict causality: perturbing future elements stream[600:] cannot change prefix probabilities [:600]
+    stream_perturbed = stream.copy()
+    stream_perturbed[600:] += 50.0
+    roll_pert = rolling_evt_calibrate_scores(
+        warmup, stream_perturbed, threshold_quantile=0.95, window_size=250, refit_stride=32
+    )
+    assert np.allclose(roll_res.exceedance_probs[:600], roll_pert.exceedance_probs[:600], atol=0.0, rtol=0.0)
+
+
+def test_trivial_zeroshot_baselines_and_bootstrap_ci_helpers() -> None:
+    from examples.hospital_fat_tail_audit import (
+        _bootstrap_auc_ci,
+        _bootstrap_auc_delta_ci,
+        _bootstrap_auc_samples,
+        _bootstrap_evt_lift_ci,
+        _bootstrap_indices,
+        _compute_trivial_zeroshot_baselines_arrow,
+    )
+    from examples.platonic_hospital_jepa import roc_auc
+
+    vecs = {f"TOK:{i}": torch.randn(16) for i in range(6)}
+    cal_tbl = pa.table(
+        {
+            "va_tokens": pa.array([[f"TOK:{i % 3}", "TOK:0"] for i in range(30)]),
+            "vb_tokens": pa.array([[f"TOK:{3 + (i % 3)}"] * (1 + i % 4) for i in range(30)]),
+        }
+    )
+    eval_tbl = pa.table(
+        {
+            "va_tokens": pa.array([[f"TOK:{i % 3}"] for i in range(25)]),
+            "vb_tokens": pa.array([[f"TOK:{3 + (i % 3)}"] * (1 + i % 3) for i in range(25)]),
+        }
+    )
+    cal_b, eval_b = _compute_trivial_zeroshot_baselines_arrow(cal_tbl, eval_tbl, vecs)
+    assert set(cal_b.keys()) == {
+        "baseline_raw_event_count",
+        "baseline_e5_mean_pool_knn",
+        "baseline_e5_view_disagreement",
+    }
+    for k in cal_b:
+        assert cal_b[k].shape == (30,) and np.all(np.isfinite(cal_b[k]))
+        assert eval_b[k].shape == (25,) and np.all(np.isfinite(eval_b[k]))
+
+    rng = np.random.default_rng(7)
+    y_bin = (rng.random(120) > 0.7).astype(np.int64)
+    scores = y_bin * 1.2 + rng.normal(0.0, 0.5, size=120)
+    b_idx = _bootstrap_indices(120, n_boot=100, seed=7)
+    lo, hi = _bootstrap_auc_ci(y_bin, scores, b_idx)
+    assert 0.0 <= lo <= hi <= 1.0
+    l_lo, l_hi = _bootstrap_evt_lift_ci(y_bin.astype(np.float64), scores > np.quantile(scores, 0.90), b_idx)
+    assert 0.0 <= l_lo <= l_hi
+
+    # Fast exact Mann-Whitney bootstrap must match roc_auc on every draw even with heavy ties
+    tied_scores = np.round(scores * 2.0) / 2.0
+    fast_samples = _bootstrap_auc_samples(y_bin, tied_scores, b_idx)
+    for k in range(20):
+        idx = b_idx[k]
+        assert math.isclose(float(fast_samples[k]), roc_auc(y_bin[idx], tied_scores[idx]), abs_tol=1e-12)
+
+    stronger = scores + 0.8 * y_bin
+    delta = _bootstrap_auc_delta_ci(y_bin, stronger, scores, b_idx)
+    assert float(delta["delta_auc"]) > 0.0
+    assert float(delta["p_le_zero"]) < 0.05
+
+
+def test_residualize_against_covariate_orthogonality_and_no_leak() -> None:
+    rng = np.random.default_rng(99)
+    cov_tr = rng.normal(3.0, 1.5, size=300)
+    s_tr = 2.2 * cov_tr + rng.normal(0.0, 0.8, size=300)
+    cov_te = rng.normal(4.0, 2.0, size=150)
+    s_te = 2.2 * cov_te + rng.normal(0.0, 0.8, size=150)
+
+    r_tr, r_te = residualize_against_covariate(s_tr, cov_tr, s_te, cov_te)
+    assert abs(float(np.corrcoef(r_tr, cov_tr)[0, 1])) < 1e-10
+    assert math.isclose(float(np.std(r_tr)), 1.0, abs_tol=1e-6)
+
+    # Zero leakage: mutating test inputs does not alter train residuals
+    r_tr2, _ = residualize_against_covariate(s_tr, cov_tr, s_te + 100.0, cov_te - 50.0)
+    assert np.allclose(r_tr, r_tr2, atol=0.0, rtol=0.0)
 
