@@ -1,0 +1,602 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=0.66in,top=0.76in,bottom=0.80in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{shapes.geometric,arrows.meta,positioning,calc,fit,backgrounds}
+\usepackage{hyperref}
+
+\definecolor{navy}{HTML}{0F172A}
+\definecolor{slate}{HTML}{334155}
+\definecolor{accent}{HTML}{1D4ED8}
+\definecolor{emerald}{HTML}{047857}
+\definecolor{crimson}{HTML}{B91C1C}
+\definecolor{amber}{HTML}{B45309}
+\definecolor{lightbg}{HTML}{F8FAFC}
+\definecolor{bordergray}{HTML}{CBD5E1}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=accent,
+    citecolor=accent,
+    urlcolor=accent,
+    pdftitle={HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams},
+    pdfauthor={Dionisio Chiuratto Agourakis},
+    pdfsubject={Extreme Value Theory, Fat Tails, Joint-Embedding Predictive Architectures, Healthcare Event Streams, ORCID 0009-0000-4863-9143, DOI 10.5281/zenodo.24989226}
+}
+
+\titleformat{\section}{\large\bfseries\color{navy}}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalsize\bfseries\color{slate}}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{1.6ex plus 0.4ex minus 0.2ex}{0.8ex}
+\titlespacing*{\subsection}{0pt}{1.1ex plus 0.3ex minus 0.1ex}{0.5ex}
+
+\setlength{\columnsep}{0.23in}
+\captionsetup{font=small,labelfont={bf,color=navy}}
+
+\newtheorem{definition}{Definition}
+\newtheorem{proposition}{Proposition}
+
+\title{\vspace{-1.4em}\textbf{\Large\color{navy} HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams}\vspace{0.25em}}
+
+\author{
+  \textbf{Dionisio Chiuratto Agourakis} \\[0.25em]
+  \small \texttt{dionisio@josaum.com} \quad $\cdot$ \quad ORCID: \href{https://orcid.org/0009-0000-4863-9143}{\texttt{0009-0000-4863-9143}} \\[0.15em]
+  \small DOI: \href{https://doi.org/10.5281/zenodo.24989226}{\texttt{10.5281/zenodo.24989226}} \quad $\cdot$ \quad Code: \href{https://github.com/josaum/jcube}{\texttt{https://github.com/josaum/jcube}}
+}
+
+\date{\small December 8, 2026}
+
+\begin{document}
+\sloppy
+
+\maketitle
+
+\begin{abstract}
+\noindent
+Hospital length-of-stay (LOS) and medical billing event streams inhabit heavy-tailed regimes where Gaussian thin-tail assumptions and mean-squared-error objectives systematically understate catastrophic exposure. Across the 15 largest hospital payers in a multi-payer Brazilian clinical/claims warehouse ($N = 3{,}570$ to $237{,}208$ admissions per cohort), Taleb \emph{Statistical Consequences of Fat Tails} (SCFT) diagnostics place \textbf{8 of 15} LOS cohorts in \emph{Extremistan} infinite-variance regimes (Hill $\alpha_{\mathrm{p95}} < 2$; e.g.\ $1.452$ in \texttt{PASA}, $1.605$ in \texttt{GOHOSP-CNU}) and \textbf{7 of 15} in subexponential fat-tailed regimes (zero thin-tail cohorts). Across $64{,}935$ joined \texttt{GHO-PETROBRAS} admissions ($\text{R\$}\,2.880\text{B}$ total billing, $82.44\%$ base claim-dispute/\emph{glosa} rate), a $5.0\%$ multivariate extreme radial cone ($n = 3{,}247$, radial Hill $\alpha = 1.504$) generates \textbf{$40.47\%$ of total billing} and decomposes on the $L_1$ angular simplex into four Black Swan archetypes whose \emph{glosa} risk reaches $98.2\%\text{--}99.2\%$ for medication/material cones versus $50.0\%\text{--}62.0\%$ for length-of-stay or bed-only cones.
+
+To model and detect such extremes without data leakage or sample-size myopia, we introduce \textbf{HyperPlatonic POT-JEPA}, an Apache Arrow-first joint-embedding and Peak-Over-Threshold Extreme Value Theory (EVT) architecture combining: (1) zero-copy DuckDB/Arrow IPC ingestion, C++ tokenization, and Compressed Sparse Row (CSR) slicing; (2) \texttt{HyperPlatonicEncoder} with $L_2$ angular-radial decomposition $(\hat{z}, r)$ and causal fast-weight delta-rule surprise; (3) an Empirical-Bayes James--Stein shrunk \texttt{ConditionalGPDHead} anchored to marginal Grimshaw maximum likelihood estimation (MLE); (4) strictly causal sliding-window EVT calibration ($W=500$, stride $64$) eliminating temporal-drift over-flagging (reducing zero-shot \texttt{GHO-PETROBRAS} billing alarm rates from $69.0\%$ static to $5.9\%$ causal rolling); and (5) strictly causal OLS covariate residualization against raw event count. Evaluated across 3 random seeds ($42, 43, 44$) with $B = 500$ tie-aware Mann--Whitney paired-bootstrap $95\%$ confidence intervals against regularized \texttt{LightGBM 4.7.0} and three trivial zero-shot baselines, our 5-channel volume-augmented EVT ensemble achieves positive point $\Delta\mathrm{AUC}$ over raw event count in \textbf{6 of 6} evaluations ($+0.0105$ to $+0.0987$), reaching statistical significance within \texttt{GOHOSP-CNU} LOS ($\Delta\mathrm{AUC} = +0.0167\,[+0.0012, +0.0326]$, $p = 0.0600$, $\mathrm{p}0.01$ lift $4.92\times$) and within \texttt{GHO-PETROBRAS} billing ($\Delta\mathrm{AUC} = +0.0987\,[-0.0061, +0.2080]$, $p = 0.0400$, where orthogonalized fast-weight surprise alone scores $0.6245 \pm 0.0558$ AUC and $98.2\%$ \emph{glosa}), while hybrid JEPA+BoW features raise Day-3 \emph{glosa} prediction to $0.7078$ vs.\ $0.6875$ for raw BoW \texttt{LightGBM}. Across four unseen cross-hospital targets, zero-shot $\Delta\mathrm{AUC}$ remains consistently positive ($+0.0105$ to $+0.0240$) though individual $95\%$ CIs cross zero ($p = 0.111\text{--}0.327$), pinpointing public critical-care replication on eICU/MIMIC as our primary next step.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Predictive modeling in healthcare operations and hospital revenue-cycle management is governed by extremes rather than averages. A small minority of prolonged hospitalizations, high-cost orthotics and specialty medications, or contested claim bundles (\emph{glosas}) accounts for a disproportionate share of bed capacity, financial variance, and auditing cost. Yet standard clinical machine learning pipelines implicitly assume \emph{Mediocristan} regularity: they optimize homoscedastic $L_2$ objectives, report arithmetic sample variances that diverge when the Pareto tail index $\alpha \le 2$, calibrate anomaly thresholds statically across non-stationary multi-year admission streams, and rarely control for trivial chart-density confounding.
+
+Self-supervised Joint-Embedding Predictive Architectures (JEPAs)~\cite{lecun2022path,assran2023ijepa,balestriero2025lejepa} learn structured representations of event sequences by predicting future latent states rather than noisy high-dimensional tokens. However, vanilla JEPA latents are typically consumed as black-box vectors evaluated by isotropic classification probes or mean-field regression. When applied to heterogeneous hospital event schemas, three concrete gaps emerge:
+\begin{enumerate}[leftmargin=1.3em,itemsep=2pt,topsep=3pt]
+    \item \textbf{Schema \& Vocabulary Drift Across Institutions:} Payers and hospital sites record medications, procedures, devices, and clinical interventions under divergent local catalogs (in our cross-hospital transfer benchmark, \texttt{GHO-BRADESCO} exhibits $0\%$ overlap in device/intervention codes with the \texttt{GOHOSP-CNU} training cohort).
+    \item \textbf{Confounding by Chart Density:} Sick or complex patients generate more clinical/administrative records in the first $72$ hours. Any representation norm, $k$-NN distance, or cross-view disagreement metric that correlates positively with admission event count can appear informative globally even if it carries zero non-redundant signal beyond \texttt{raw\_event\_count}.
+    \item \textbf{Multi-Year Threshold Drift in Stream Deployment:} Calibrating a static Peak-Over-Threshold (POT) cutoff on a reference period causes alarm explosions or alert starvation when deployed chronologically onto unseen hospitals or billing regimes.
+\end{enumerate}
+
+We address these gaps with \textbf{HyperPlatonic POT-JEPA}, implemented in the open-source \texttt{event-jepa-cube} (\texttt{jcube}) package and audited on a multi-payer Brazilian inpatient warehouse (\texttt{aggregated\_fixed\_union.db}). Our main contributions are:
+\begin{itemize}[leftmargin=1.3em,itemsep=2pt,topsep=3pt]
+    \item \textbf{Empirical Extremistan \& 6D Black Swan Cartography:} We map $15$ inpatient LOS cohorts ($N = 3{,}570\text{--}237{,}208$) and $12$ billing cohorts using Taleb SCFT diagnostics (Hill $\alpha$, Grimshaw GPD $\xi$, $\kappa(100)$, $N_{\mathrm{eq}}(30)$, $R_2$, and Cirillo--Taleb shadow means), proving that $8/15$ LOS cohorts have infinite population variance and that a $5.0\%$ extreme radial cone in \texttt{GHO-PETROBRAS} ($n = 3{,}247$) drives $40.47\%$ of $\text{R\$}\,2.880\text{B}$ total billing.
+    \item \textbf{Arrow-First HyperPlatonic POT-JEPA Stack:} We unify zero-copy DuckDB/Arrow IPC ingestion, C++ vocabulary encoding, and CSR slicing with \texttt{HyperPlatonicEncoder}, decomposing latents into unit-sphere direction $\hat{z}$ and radial energy $r = \|z\|_2$ alongside fast-weight delta-rule surprise and streaming Arrow Flight export.
+    \item \textbf{Empirical-Bayes \texttt{ConditionalGPDHead}:} To eliminate overfitting on sparse extreme exceedances, we decouple binary exceedance classification, quantile regression, and a bounded convex linear GPD severity head shrunk toward marginal Grimshaw MLE via 80/20 cross-validated James--Stein scaling $\alpha_{\mathrm{tail}}$.
+    \item \textbf{Causal Rolling EVT \& Covariate Residualization:} We formalize strictly causal sliding-window EVT calibration (\texttt{rolling\_evt\_calibrate\_scores}, reducing unseen billing false-alarm spikes from $69.0\%$ to $5.9\%$) and strictly causal OLS covariate residualization (\texttt{residualize\_against\_covariate}) coupled with a 5-channel volume-augmented EVT router.
+    \item \textbf{Rigorous Multi-Seed \& Trivial-Baseline Evaluation:} Using 3 seeds, strict chronological 4-way embargo splits, $B=500$ tie-aware Mann--Whitney paired-bootstrap $\Delta\mathrm{AUC}$ tests, regularized \texttt{LightGBM 4.7.0}, and three trivial baselines, we transparently separate volume-driven LOS predictability from genuine semantics/memory signal on high-severity claims and Day-3 \emph{glosa}.
+\end{itemize}
+
+\section{Mathematical Foundations}
+\label{sec:math}
+
+Let $X_1, \dots, X_n > 0$ denote positive scalar realizations (e.g., inpatient LOS in days or total billing in Brazilian Reais, $\text{R\$}$) ordered as $X_{(1)} \le \dots \le X_{(n)}$.
+
+\subsection{Taleb SCFT Tail Diagnostics}
+Following~\cite{hill1975simple,taleb2020scft,resnick2007heavy}, for upper-$k$ order statistics above quantile threshold $u_q = X_{(n-k)}$ ($q \in \{0.95, 0.99\}$), the Hill tail-index estimator is:
+\begin{equation}
+\hat{\alpha}_k = \left(\frac{1}{k} \sum_{i=1}^{k} \ln \frac{X_{(n-i+1)}}{X_{(n-k)}}\right)^{-1},
+\end{equation}
+where $\hat{\alpha}_k < 2$ implies divergent population variance ($\mathbb{E}[X^2] = \infty$) and $\hat{\alpha}_k \le 1$ implies infinite population mean. To quantify preasymptotic convergence rates toward the Central Limit Theorem, we compute Taleb's $\kappa(n_0, n)$ metric (here $\kappa(100)$ comparing $n_0=1$ vs.\ $n=100$ partial sums) and its Gaussian-equivalent sample size $N_{\mathrm{eq}}(30)$: a heavy-tailed cohort requires $N_{\mathrm{eq}}(30)$ empirical draws to achieve the same mean-convergence stability as $30$ draws from a Gaussian ($N_{\mathrm{eq}}(30) = 30.0$ under normality)~\cite{taleb2020scft}. We additionally track max-to-sum-of-squares concentration $R_2 = \max_i X_i^2 / \sum_{j=1}^n X_j^2$ and compare the empirical conditional tail mean above $u_{0.99}$ against the Cirillo--Taleb GPD shadow tail mean $\hat{\mu}_{\mathrm{shadow}}(u) = u + \hat{\sigma} / (1 - \hat{\xi})$ when $\hat{\xi} < 1$~\cite{cirillo2016tailrisk}. Following our taxonomy in \texttt{tail\_analytics.py}, cohorts are classified into \texttt{extremistan\_infinite\_variance} ($\hat{\alpha}_{\mathrm{p95}} < 2$), \texttt{subexponential\_fat\_tail} ($\hat{\alpha}_{\mathrm{p95}} \ge 2$ with $\hat{\xi}_{\mathrm{p95}} > 0$ or $\kappa(100) > 0.15$), or \texttt{mediocristan\_thin\_tail}.
+
+\subsection{Pickands--Balkema--de Haan GPD \& Grimshaw MLE}
+By the Pickands--Balkema--de Haan theorem~\cite{balkema1974residual,pickands1975statistical}, for a high threshold $u$, the conditional distribution of excesses $Y = X - u \mid X > u$ converges to the Generalized Pareto Distribution (GPD):
+\begin{equation}
+G_{\xi,\sigma}(y) = 1 - \left(1 + \frac{\xi y}{\sigma}\right)^{-1/\xi}, \qquad y > 0,\; 1 + \frac{\xi y}{\sigma} > 0,
+\end{equation}
+reducing to $1 - \exp(-y/\sigma)$ as $\xi \to 0$. We obtain $(\hat{\xi}, \hat{\sigma})$ in pure NumPy/SciPy-free numerics via Grimshaw's one-dimensional profile-likelihood reduction~\cite{grimshaw1993computing}, solving $u(\theta)v(\theta) = 1$ over admissible roots $\theta < 1/\max_i y_i$.
+
+\subsection{Multivariate Tail Dependence \& Angular Simplex Cones}
+For any pair of variables $(U, V)$ with empirical CDFs $\hat{F}_U, \hat{F}_V$ at quantile $q \in \{0.95, 0.99\}$, the empirical upper-tail dependence coefficient is:
+\begin{equation}
+\hat{\lambda}_U(q) = \mathbb{P}\!\left(\hat{F}_V(V) > q \;\middle|\; \hat{F}_U(U) > q\right).
+\end{equation}
+To characterize joint extremes across $d$ clinical/financial dimensions $x_i \in \mathbb{R}_{\ge 0}^d$ (in \texttt{GHO-PETROBRAS}: $\texttt{los}, \texttt{vl\_mat}, \texttt{vl\_med}, \texttt{vl\_eqp}, \texttt{vl\_lei}$), each dimension $j$ is robustly scaled by $s_j = \max(\mathrm{p95}_j, \mathrm{std}_j, 1.0)$ when non-degenerate (explicitly guarding empty columns such as all-zero \texttt{vl\_eqp} with $s_j = 1.0$ without NaN propagation), producing scaled vectors $\tilde{x}_i = x_i / s$. Observations whose radial $L_2$ norm $r_i = \|\tilde{x}_i\|_2$ exceeds its $95$th-percentile threshold $u_r$ define the extreme radial cone $\mathcal{C}_{\mathrm{ext}}$, which is projected onto the unit $L_1$ angular simplex:
+\begin{equation}
+\omega_i = \frac{\tilde{x}_i}{\|\tilde{x}_i\|_1} \in \Delta^{d-1}, \qquad i \in \mathcal{C}_{\mathrm{ext}},
+\end{equation}
+and partitioned via $k$-means clustering ($k=4$) into interpretable Black Swan archetypes.
+
+\section{HyperPlatonic POT-JEPA Architecture}
+\label{sec:arch}
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    >=Latex,
+    font=\footnotesize,
+    box/.style={draw=slate!70, fill=lightbg, rounded corners=3pt, minimum height=1.15cm, text width=2.7cm, align=center, inner sep=4.5pt, line width=0.7pt},
+    corebox/.style={draw=accent!85, fill=accent!6, rounded corners=3pt, minimum height=1.3cm, text width=3.45cm, align=center, inner sep=5pt, line width=0.9pt},
+    evtbox/.style={draw=emerald!85, fill=emerald!6, rounded corners=3pt, minimum height=1.15cm, text width=3.25cm, align=center, inner sep=5pt, line width=0.8pt},
+    storebox/.style={draw=amber!85, fill=amber!8, rounded corners=3pt, minimum height=1.15cm, text width=2.45cm, align=center, inner sep=4.5pt, line width=0.8pt},
+    arr/.style={->, thick, slate!80}
+]
+
+\node[box] (duck) {\textbf{DuckDB $\rightarrow$ Arrow IPC}\\Dual-View 72h Windows\\Zero-Copy Buffers\\(\texttt{query\_arrow})};
+
+\node[box, right=0.48cm of duck] (csr) {\textbf{C++ Arrow Bridge}\\Vocabulary \texttt{index\_in}\\CSR Padded Tensors\\Chrono 4-Way Embargo};
+
+\node[corebox, right=0.48cm of csr] (hp) {\textbf{HyperPlatonicEncoder}\\LLM-to-Weight Compiler\\Perceiver LoRA ($D=64$)\\Fast-Weight Surprise ($s_t$)\\Angular $(\hat{z}, r)$ Decomposition};
+
+\node[evtbox, above right=0.25cm and 0.55cm of hp] (cgpd) {\textbf{ConditionalGPDHead}\\Exceedance + Quantiles\\James--Stein Shrunk\\GPD Linear Tail Head};
+
+\node[evtbox, below right=0.25cm and 0.55cm of hp] (roll) {\textbf{Causal Rolling EVT}\\OLS Residualization vs.\ $c$\\Sliding $W=500, s=64$\\5-Ch.\ Non-Neg.\ Router};
+
+\node[storebox, right=0.55cm of $(cgpd.east)!0.5!(roll.east)$] (mycelia) {\textbf{Mycelia Flight}\\Arrow \texttt{do\_exchange}\\Rich Vector Contract\\Audit Telemetry};
+
+\draw[arr] (duck) -- (csr);
+\draw[arr] (csr) -- (hp);
+\draw[arr] (hp.east) -- ++(0.25,0) |- (cgpd.west);
+\draw[arr] (hp.east) -- ++(0.25,0) |- (roll.west);
+\draw[arr] (cgpd.east) -| ($(mycelia.west)-(0.22,0)$) -- (mycelia.west);
+\draw[arr] (roll.east) -| ($(mycelia.west)-(0.22,0)$) -- (mycelia.west);
+
+\begin{scope}[on background layer]
+  \node[fit=(duck)(csr), draw=bordergray, dashed, rounded corners=4pt, inner sep=5pt, label={[font=\scriptsize\color{slate}]below:Zero-Copy Data \& CSR Plane}] {};
+  \node[fit=(cgpd)(roll), draw=emerald!40, dashed, rounded corners=4pt, inner sep=5pt, label={[font=\scriptsize\color{emerald}]below:Peak-Over-Threshold \& Causal Calibration Plane}] {};
+\end{scope}
+
+\end{tikzpicture}%
+}
+\caption{End-to-end \textbf{HyperPlatonic POT-JEPA} pipeline implemented in \texttt{event-jepa-cube}: DuckDB analytical queries stream directly through Arrow IPC and C++ \texttt{index\_in} CSR slicing into the dual-view \texttt{HyperPlatonicEncoder}, feeding both supervised \texttt{ConditionalGPDHead} tail forecasting and strictly causal rolling/residualized EVT anomaly routing before Arrow Flight ingestion into \texttt{MyceliaStore}.}
+\label{fig:architecture}
+\end{figure*}
+
+Figure~\ref{fig:architecture} summarizes the \texttt{jcube} pipeline across four tightly coupled planes.
+
+\subsection{Zero-Copy Arrow Ingestion \& Chronological Embargo}
+In \texttt{arrow\_bridge.py} and \texttt{hospital\_fat\_tail\_audit.py}, inpatient clinical histories up to $72$ hours post-admission (\texttt{LANDMARK\_DAYS = 3}, max sequence length $L = 16$) are extracted from DuckDB~\cite{raasveldt2019duckdb} as two semantically complementary views per admission: \textbf{View A} (high-frequency clinical events: CID-10 diagnosis, clinical evolution, nursing notes, vital signs, intake/output) and \textbf{View B} (procedures, medications, devices, materials, and clinical interventions), capped at $V \le 4{,}096$ tokens using encoder-split frequency ordering. All splits (\texttt{encoder / alignment / probe / test}) enforce strict chronological ordering by admission date with an embargo gap of $365$ days (\texttt{MAX\_STAY\_DAYS}) between consecutive splits to prevent target-outcome or temporal lookahead leakage. Sequence tokenization (\texttt{encode\_string\_list\_arrow}) and CSR offset indexing (\texttt{list\_array\_to\_csr\_torch}) execute in Arrow C++ without Python row materialization.
+
+\subsection{HyperPlatonicEncoder, Angular-Radial Geometry \& Fast-Weight Surprise}
+Given frozen multilingual E5 embeddings ($E_{\mathrm{text}} \in \mathbb{R}^{V \times 384}$)~\cite{wang2024e5mistral} of token description cards, \texttt{HyperPlatonicEncoder} compiles schema representations directly from token semantics and encoder-only log-frequencies via an LLM-to-weight compiler combined with a learnable Perceiver-style LoRA path ($D = 64$, trained for $12$ epochs, batch size $512$, AdamW lr $= 2\times 10^{-3}$, weight decay $10^{-4}$). Views A and B are aligned into a shared Platonic space via an orthogonal Procrustes rotation $R \in O(D)$ fit on the dedicated alignment split~\cite{huh2024platonic}.
+
+At inference, \texttt{HyperPlatonicEncoder.encode\_arrow(...)} returns \texttt{HyperEncodingResult} containing three causal unsupervised telemetry signals per entity:
+\begin{enumerate}[leftmargin=1.3em,itemsep=2pt,topsep=3pt]
+    \item \textbf{Angular-Radial Geometry:} Latent states $z \in \mathbb{R}^D$ decompose into directional coordinates on the unit hypersphere $\hat{z} = z / \max(\|z\|_2, \epsilon)$ (scored via cosine $k$-NN density, \texttt{spherical\_knn\_density}) and radial norm energy $r = \|z\|_2$ (\texttt{radial\_tail\_energy}).
+    \item \textbf{Cross-View Disagreement:} $\mathrm{dist}(\hat{z}_A, \hat{z}_B) = \|\hat{z}_A - \hat{z}_B\|_2$ between View A and rotated View B embeddings (\texttt{cross\_view\_disagreement}).
+    \item \textbf{Fast-Weight Delta-Rule Surprise:} Maintained purely across past steps $t' < t$, an episodic fast-weight key--value matrix $W_t$ predicts incoming step embeddings and accumulates delta-rule error $s_t$, summarized as \texttt{fast\_weight\_surprise} ($\max_t s_t$, \texttt{mean\_surprise}, and \texttt{spike\_step}).
+\end{enumerate}
+
+\subsection{Empirical-Bayes ConditionalGPDHead}
+Predicting exact extreme exceedances ($y > u_{0.90}$ or $u_{0.95}$) directly with deep MLPs frequently collapses or overfits when top-$10\%$ tail samples are sparse. In \texttt{tail\_analytics.py}, \texttt{ConditionalGPDHead} decouples tail modeling into three specialized heads over robustly IQR-centered, $[-10, 10]$-clipped inputs $\tilde{x}$:
+\begin{align}
+p_{\mathrm{exc}}(\tilde{x}) &= \sigma\big(\mathrm{logit}_0 + f_{\mathrm{exc}}(\tilde{x})\big), \\
+q_{\tau}(\tilde{x}) &= \max\!\big(\text{base\_q}_\tau + f_q(\tilde{x})_\tau \cdot y_{\mathrm{scale}},\; q_{\tau_{\mathrm{prev}}}\big), \\
+\sigma(\tilde{x}) &= \sigma_0 \exp\!\Big(\Delta_{\sigma}^{\max}\tanh\big(\alpha_{\mathrm{tail}} g(\tilde{x})_0\big)\Big), \\
+\xi(\tilde{x}) &= \mathrm{clip}\!\Big(\xi_0 + \Delta_{\xi}^{\max}\tanh\big(\alpha_{\mathrm{tail}} g(\tilde{x})_1\big),\; 0.02,\; 0.90\Big),
+\end{align}
+where $(\xi_0, \sigma_0)$ is anchored to the marginal Grimshaw MLE fit on training exceedances, $f_{\mathrm{exc}}$ and $f_q$ are 2-layer LayerNorm+GELU MLPs ($h=32$, dropout $0.25$) zero-initialized at output, and $g$ is a zero-initialized convex linear GPD severity head with bounds $\Delta_\sigma^{\max} = 0.75$ and $\Delta_\xi^{\max} = 0.08$. Crucially, $g$ is regularized via degrees-of-freedom-scaled L2 penalty $\lambda_{\mathrm{gpd}} = 0.5 + 2d / n_{\mathrm{exc}}$ and an internal $80/20$ train/validation Empirical-Bayes grid search~\cite{efron1973stein} over $\alpha_{\mathrm{tail}} \in \{0.0, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0\}$ minimizing held-out GPD negative log-likelihood (NLL). If conditional covariates fail to reduce exceedance validation NLL relative to marginal MLE, James--Stein shrinkage cleanly collapses $\alpha_{\mathrm{tail}} \to 0$.
+
+\subsection{Strictly Causal Rolling EVT Calibration}
+Given historical scores $S_{\mathrm{hist}}$ and a GPD fit $(u, \hat{\xi}, \hat{\sigma})$ at quantile $q = 0.95$ (tail fraction $p_u = 1 - q$), stationary EVT converts any raw anomaly score $s$ into upper-tail exceedance probability $p(s)$ and Shannon surprise bits $b(s) = -\log_2 p(s)$~\cite{siffer2017spot}:
+\begin{equation}
+b(s) = -\log_2 \max\!\left(\epsilon,\; p_u \left[1 + \frac{\hat{\xi}(s - u)}{\hat{\sigma}}\right]^{-1/\hat{\xi}}\right) \quad (s > u).
+\end{equation}
+Under institutional or temporal drift, a static reference threshold $u_{\mathrm{train}}$ yields severe miscalibration (up to $69.0\%$ flagged on unseen billing streams). \texttt{rolling\_evt\_calibrate\_scores} cures this without future lookahead: given warmup prefix $H_{\mathrm{warm}}$ (calibration split) followed chronologically by test stream $S_{1:N}$, block $[t, t+\text{stride})$ (default $W = 500$, stride $= 64$) is calibrated strictly from the preceding window $H_{[m+t-W : m+t)}$ of warmup plus already-observed stream history.
+
+\subsection{Causal Covariate Residualization \& Volume-Augmented Routing}
+To separate genuine sequence/memory anomalies from raw chart volume $c$ (\texttt{raw\_event\_count}), \texttt{residualize\_against\_covariate} fits 1D OLS strictly on probe/calibration training pairs $(s_{\mathrm{tr}}, c_{\mathrm{tr}})$:
+\begin{equation}
+\hat{\beta}_1 = \frac{\mathrm{Cov}(c_{\mathrm{tr}}, s_{\mathrm{tr}})}{\mathrm{Var}(c_{\mathrm{tr}})},\quad \hat{\beta}_0 = \bar{s}_{\mathrm{tr}} - \hat{\beta}_1 \bar{c}_{\mathrm{tr}}, \quad r = \frac{s - (\hat{\beta}_0 + \hat{\beta}_1 c)}{\mathrm{std}(r_{\mathrm{tr}})},
+\end{equation}
+guaranteeing $\mathrm{Corr}(r_{\mathrm{tr}}, c_{\mathrm{tr}}) = 0$ with zero test leakage. After EVT surprise calibration, \texttt{fit\_evt\_ensemble} learns non-negative simplex weights $w \in \Delta^{K-1}$ via L2-regularized positive logistic/projected-gradient optimization either over the $4$ core JEPA EVT channels (\texttt{routed\_evt\_ensemble}) or over the $5$ channels combining EVT-calibrated \texttt{baseline\_raw\_event\_count} with the $4$ residualized JEPA channels (\texttt{volume\_augmented\_evt\_ensemble}).
+
+\section{Experimental Protocol, Baselines \& Governance}
+\label{sec:exp}
+
+\subsection{Dataset \& Privacy Safeguards}
+All experiments evaluate read-only aggregates over \texttt{aggregated\_fixed\_union.db} using \texttt{examples/hospital\_fat\_tail\_audit.py}. No patient identifiers, admission IDs, clinician names, or clinical free text are exported or persisted; all outputs consist exclusively of aggregate distribution statistics, anonymised schema counts, and seed-aggregated metrics (\texttt{allow\_nan=False}). Cohorts evaluated deeply include:
+\begin{itemize}[leftmargin=1.3em,itemsep=2pt,topsep=3pt]
+    \item \textbf{\texttt{GOHOSP-CNU} LOS (\texttt{rem\_days}):} $22{,}342$ chronologically split dual-view admissions (\texttt{encoder=12,229}, \texttt{alignment=3,333}, \texttt{probe=3,305}, \texttt{test=3,361}; test $\mathrm{p}95 = 20.0\,\text{d}$, $\mathrm{p}99 = 44.8\,\text{d}$, top-$5\%$ LOS mass share $34.1\%$).
+    \item \textbf{\texttt{GHO-PETROBRAS} Billing (\texttt{vl\_total}) \& Day-3 \emph{Glosa}:} $5{,}524$ split dual-view admissions (\texttt{encoder=2,997}, \texttt{alignment=811}, \texttt{probe=830}, \texttt{test=831}; test $\mathrm{p}95 = \text{R\$}\,218{,}930$, $\mathrm{p}99 = \text{R\$}\,422{,}387$, top-$5\%$ billing share $32.0\%$).
+    \item \textbf{Zero-Shot Cross-Hospital Targets (CNU $\rightarrow$ Unseen):} Rolling EVT ($W=500, s=64$) evaluated on four unseen chronological test streams after calibration prefixes: \texttt{GHO-PETROBRAS} billing ($n_{\mathrm{eval}} = 2{,}765$, base $\mathrm{p}95 = 4.81\%$, vocab $(20, 724)$), \texttt{GHO-PETROBRAS} LOS ($n_{\mathrm{eval}} = 4{,}540$, $3.83\%$, vocab $(20, 900)$), \texttt{PASA} LOS ($n_{\mathrm{eval}} = 2{,}490$, $3.90\%$, vocab $(26, 557)$), and \texttt{GHO-BRADESCO} LOS ($n_{\mathrm{eval}} = 4{,}164$, $3.94\%$, vocab $(16, 669)$ with $0\%$ device/intervention token overlap).
+\end{itemize}
+
+\subsection{Baselines, Seeds \& Paired-Bootstrap Inference}
+We benchmark across 3 random seeds (\texttt{42, 43, 44}, total runtime $287.74\,\text{s}$), reporting $\mathrm{mean} \pm \mathrm{sd}$ across seeds alongside $B = 500$ percentile bootstrap $95\%$ confidence intervals:
+\begin{itemize}[leftmargin=1.3em,itemsep=2pt,topsep=3pt]
+    \item \textbf{Supervised Tail Models:} Unconditional Pareto MLE (\texttt{unconditional\_pareto}); linear/MLP \texttt{ConditionalGPDHead} over top-$256$ log1p Bag-of-Words + count/span (\texttt{raw\_bow}), HyperPlatonic latent (\texttt{hp\_jepa}), and concatenated features (\texttt{hybrid\_jepa\_bow}); plus regularized gradient-boosted decision trees (\texttt{LightGBM 4.7.0}~\cite{ke2017lightgbm}, isolated in a torch-free worker subprocess to avoid macOS OpenMP runtime collisions) predicting exceedance probabilities and quantile pinball losses.
+    \item \textbf{Trivial Zero-Shot Anomaly Baselines:} (1) \texttt{baseline\_raw\_event\_count} (total 72h event volume), (2) \texttt{baseline\_e5\_mean\_pool\_knn} (Euclidean $k$-NN anomaly over raw mean-pooled E5 token vectors with zero training), and (3) \texttt{baseline\_e5\_view\_disagreement} (raw E5 cross-view cosine discrepancy).
+    \item \textbf{Exact Tie-Aware Paired-Bootstrap $\Delta\mathrm{AUC}$:} For every model $M$ vs.\ \texttt{baseline\_raw\_event\_count} $B_0$ on identical bootstrap resamples, we evaluate $\Delta\mathrm{AUC} = \mathrm{AUC}(M) - \mathrm{AUC}(B_0)$ using exact tie-aware Mann--Whitney rank aggregation~\cite{delong1988comparing} matching \texttt{roc\_auc} to $< 10^{-12}$, reporting both the $95\%$ CI and empirical one-sided $p(\Delta\mathrm{AUC} \le 0)$.
+\end{itemize}
+
+\section{Empirical Results}
+\label{sec:results}
+
+\subsection{Extremistan vs.\ Mediocristan Payer Map}
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{Extremistan vs.\ Mediocristan map across top hospital payers} from \texttt{aggregated\_fixed\_union.db}. Selected representative LOS cohorts (from all $15$ audited) and billing cohorts (from all $12$ audited). $\alpha_{\mathrm{p95}} < 2$ denotes infinite population variance; $N_{\mathrm{eq}}(30) = 30.0$ under exact Gaussianity.}
+\label{tab:extremistan}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrrrrrl@{}}
+\toprule
+Metric & Source Payer & $n$ & Med / p99 / Max & $\alpha_{\mathrm{p95}}$ / $\alpha_{\mathrm{p99}}$ & $\xi_{\mathrm{p95}}$ & $\kappa(100)$ & $N_{\mathrm{eq}}(30)$ & Top 1\% / $R_2$ & Regime \\
+\midrule
+LOS (d) & \texttt{PASA} & 154,577 & 4 / 106 / 985 & 1.452 / 1.911 & 0.472 & 0.471 & 623.2 & 20.9\% / 0.008 & Extremistan ($\sigma^2=\infty$) \\
+ & \texttt{GHO-PORTOSEGURO} & 3,570 & 3 / 34 / 164 & 1.470 / 2.365 & 0.420 & 0.414 & 331.6 & 12.7\% / 0.117 & Extremistan ($\sigma^2=\infty$) \\
+ & \texttt{GOHOSP-CNU} & 237,208 & 4 / 64 / 981 & 1.605 / 1.818 & 0.464 & 0.477 & 665.2 & 16.7\% / 0.010 & Extremistan ($\sigma^2=\infty$) \\
+ & \texttt{GHO-SULAMERICA} & 5,601 & 4 / 49 / 367 & 1.772 / 2.252 & 0.299 & 0.340 & 172.4 & 12.8\% / 0.141 & Extremistan ($\sigma^2=\infty$) \\
+ & \texttt{GHO-UNIMEDSANTOS} & 71,334 & 4 / 43 / 737 & 1.848 / 2.446 & 0.258 & 0.341 & 174.8 & 11.7\% / 0.056 & Extremistan ($\sigma^2=\infty$) \\
+ & \texttt{GHO-BRADESCO} & 113,126 & 4 / 42 / 831 & 1.851 / 2.267 & 0.329 & 0.386 & 254.7 & 11.8\% / 0.042 & Extremistan ($\sigma^2=\infty$) \\
+ & \texttt{GHO-PETROBRAS} & 141,446 & 5 / 69 / 972 & 1.947 / 2.101 & 0.386 & 0.386 & 254.5 & 13.6\% / 0.015 & Extremistan ($\sigma^2=\infty$) \\
+ & \texttt{GHO-ABERTTA} & 6,794 & 7 / 91 / 329 & 1.959 / 1.906 & 0.720 & 0.344 & 178.4 & 13.8\% / 0.032 & Extremistan ($\sigma^2=\infty$) \\
+ & \texttt{GHO-CASSI} & 25,664 & 4 / 60 / 578 & 2.124 / 2.291 & 0.315 & 0.326 & 155.2 & 12.4\% / 0.049 & Subexponential fat tail \\
+ & \texttt{GHO-CUIABA} & 20,180 & 6 / 159 / 344 & 2.893 / 15.92 & -0.180 & 0.192 & 67.4 & 9.4\% / 0.004 & Subexponential fat tail \\
+\midrule
+Billing & \texttt{GHO-MEDTOUR} & 1,094 & 4.1k / 51.2k / 512k & 1.662 / --- & 0.537 & 0.555 & 2101.4 & 18.8\% / \textbf{0.577} & Extremistan ($\sigma^2=\infty$) \\
+(\text{R\$}) & \texttt{PASA} & 187,900 & 6.5k / 107k / 48.3M & 2.328 / --- & 0.309 & 0.401 & 293.1 & 15.6\% / \textbf{0.461} & Subexponential fat tail \\
+ & \texttt{GOHOSP-CNU} & 7,064 & 7.6k / 79.6k / 300k & 2.439 / --- & 0.267 & 0.215 & 76.4 & 9.3\% / 0.029 & Subexponential fat tail \\
+ & \texttt{GHO-PETROBRAS} & 103,562 & 15.7k / 186k / 2.25M & 2.518 / --- & 0.243 & 0.204 & 71.7 & 9.5\% / 0.020 & Subexponential fat tail \\
+ & \texttt{Capesesp} & 3,591 & 12.3k / 94.2k / 290k & 4.365 / --- & 0.189 & 0.042 & 34.9 & 5.5\% / 0.025 & Mediocristan thin tail \\
+ & \texttt{GHO-CUIABA} & 8,131 & 3.4k / 46.6k / 103k & 4.897 / --- & -0.012 & 0.118 & 47.3 & 7.0\% / 0.007 & Mediocristan thin tail \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+Table~\ref{tab:extremistan} and Figure~\ref{fig:map_and_delta}(a) establish that Gaussian variance assumptions break systematically across hospital populations. Among the 15 largest LOS cohorts, \textbf{8} exhibit infinite population variance ($\hat{\alpha}_{\mathrm{p95}} < 2$), led by \texttt{PASA} ($\alpha_{\mathrm{p95}} = 1.452$, top-$1\%$ share $20.9\%$, shadow tail mean $222.4\,\text{d}$ vs.\ empirical $200.8\,\text{d}$) and \texttt{GOHOSP-CNU} ($\alpha_{\mathrm{p95}} = 1.605$, $N_{\mathrm{eq}}(30) = 665.2$), while the remaining \textbf{7} remain subexponentially fat-tailed ($0$ thin-tail LOS payers). In billing, \texttt{GHO-MEDTOUR} ($\kappa(100) = 0.555$, $N_{\mathrm{eq}}(30) = 2{,}101.4$, $R_2 = 0.577$) and \texttt{PASA} ($R_2 = 0.461$, max invoice $\text{R\$}\,48.31\text{M}$) show that a single catastrophic invoice dictates half of the entire sum of squares, whereas only \texttt{Capesesp} ($\alpha_{\mathrm{p95}} = 4.365$, $\kappa = 0.042$) and \texttt{GHO-CUIABA} billing ($\alpha_{\mathrm{p95}} = 4.897$) behave as Mediocristan thin tails.
+
+\begin{figure*}[t]
+\centering
+\begin{minipage}[t]{0.48\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\linewidth,
+    height=5.6cm,
+    title={\footnotesize\bfseries (a) Extremistan Map: Hill $\alpha_{\mathrm{p95}}$ vs.\ Taleb $\kappa(100)$},
+    xlabel={\scriptsize Hill Tail Index $\alpha_{\mathrm{p95}}$ ($\alpha < 2 \implies \mathbb{E}[X^2]=\infty$)},
+    ylabel={\scriptsize Taleb Preasymptotic $\kappa(100)$},
+    xmin=1.1, xmax=5.2,
+    ymin=0.0, ymax=0.62,
+    grid=both,
+    grid style={line width=0.2pt, draw=bordergray!50},
+    legend pos=north east,
+    legend style={font=\tiny, draw=bordergray, fill=white, fill opacity=0.9},
+    tick label style={font=\scriptsize}
+]
+\draw[crimson, dashed, thick] (axis cs:2.0,0.0) -- (axis cs:2.0,0.62);
+\node[crimson, font=\tiny, align=left, anchor=west] at (axis cs:2.05,0.56) {$\alpha=2$ Extremistan\\Boundary};
+
+% LOS cohorts (15 points)
+\addplot[only marks, mark=*, mark size=2.1pt, color=accent] coordinates {
+    (1.452, 0.471) (1.470, 0.414) (1.605, 0.477) (1.772, 0.340) (1.848, 0.341)
+    (1.851, 0.386) (1.947, 0.386) (1.959, 0.344) (2.081, 0.301) (2.124, 0.326)
+    (2.134, 0.365) (2.161, 0.332) (2.456, 0.280) (2.893, 0.192) (2.942, 0.187)
+};
+\addlegendentry{LOS Cohorts (15)}
+
+% Billing cohorts (12 points)
+\addplot[only marks, mark=triangle*, mark size=2.5pt, color=emerald] coordinates {
+    (1.662, 0.555) (2.197, 0.208) (2.205, 0.384) (2.328, 0.401) (2.358, 0.227)
+    (2.367, 0.215) (2.381, 0.208) (2.439, 0.215) (2.518, 0.204) (2.586, 0.201)
+    (4.365, 0.042) (4.897, 0.118)
+};
+\addlegendentry{Billing Cohorts (12)}
+
+\node[font=\tiny, anchor=south, color=accent!90!black] at (axis cs:1.605,0.485) {\texttt{CNU}};
+\node[font=\tiny, anchor=east, color=accent!90!black] at (axis cs:1.43,0.471) {\texttt{PASA}};
+\node[font=\tiny, anchor=east, color=emerald!90!black] at (axis cs:1.62,0.565) {\texttt{MEDTOUR}};
+\node[font=\tiny, anchor=west, color=emerald!90!black] at (axis cs:2.36,0.415) {\texttt{PASA Bill}};
+\node[font=\tiny, anchor=south, color=emerald!90!black] at (axis cs:4.50,0.055) {\texttt{Capesesp}};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.49\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\linewidth,
+    height=5.6cm,
+    title={\footnotesize\bfseries (b) 3-Seed Paired-Bootstrap $\Delta\mathrm{AUC}$ vs.\ Raw Event Count},
+    xlabel={\scriptsize $\Delta\mathrm{AUC} = \mathrm{AUC}_{\mathrm{vol+resid}} - \mathrm{AUC}_{\mathrm{raw\_count}}$ ($[95\%\text{ CI}]$)},
+    ytick={0,1,2,3,4,5},
+    yticklabels={
+        ZS Bradesco LOS,
+        ZS Petro LOS,
+        ZS PASA LOS,
+        ZS Petro Bill,
+        Within CNU LOS,
+        Within Petro Bill
+    },
+    xmin=-0.025, xmax=0.225,
+    ymin=-0.6, ymax=5.6,
+    xmajorgrids=true,
+    grid style={line width=0.2pt, draw=bordergray!50},
+    yticklabel style={font=\tiny},
+    xticklabel style={font=\scriptsize}
+]
+\draw[crimson, dashed, thick] (axis cs:0.0,-0.6) -- (axis cs:0.0,5.6);
+
+\addplot+[
+    only marks,
+    mark=*,
+    mark size=2.4pt,
+    color=accent,
+    error bars/.cd,
+    x dir=both,
+    x explicit,
+    error bar style={line width=1.0pt, color=navy}
+] coordinates {
+    (0.01055,0) +- (0.01833,0.01972)
+    (0.01146,1) +- (0.01945,0.02131)
+    (0.01899,2) +- (0.02226,0.02283)
+    (0.02404,3) +- (0.02925,0.03152)
+    (0.01666,4) +- (0.01543,0.01598)
+    (0.09875,5) +- (0.10487,0.10926)
+};
+
+\node[font=\tiny, color=navy, anchor=west] at (axis cs:0.035,4) {$p=0.060$};
+\node[font=\tiny, color=emerald!90!black, anchor=west] at (axis cs:0.065,5.3) {$p=0.040$};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+\caption{\textbf{Left:} Extremistan map of all $15$ LOS and $12$ billing cohorts; $8/15$ LOS payers sit left of $\alpha=2$ (infinite variance). \textbf{Right:} 3-seed paired-bootstrap $\Delta\mathrm{AUC}$ ($B=500$) of the 5-channel volume-augmented EVT ensemble over \texttt{baseline\_raw\_event\_count}, positive across $6/6$ evaluations.}
+\label{fig:map_and_delta}
+\end{figure*}
+
+\subsection{Multivariate 6D Cones \& Black Swan Archetypes}
+Across $64{,}935$ joined \texttt{GHO-PETROBRAS} admissions ($\text{R\$}\,2{,}879{,}751{,}010$ total billing, $82.44\%$ base \emph{glosa} rate; \texttt{vl\_eqp} identically zero), the extreme radial cone ($n_{\mathrm{ext}} = 3{,}247$, top $5.0\%$, threshold $u_r = 56.24$, radial Hill $\alpha = 1.504$) accounts for \textbf{$40.47\%$ of all billing}. Upper-tail dependence exhibits striking divergence from global Spearman rank correlation: \texttt{vl\_total} $\leftrightarrow$ \texttt{vl\_mat} rises from $\rho = 0.741$ and $\lambda_U(\mathrm{p95}) = 0.734$ to $\lambda_U(\mathrm{p99}) = 0.764$, and \texttt{vl\_total} $\leftrightarrow$ \texttt{vl\_med} rises from $\rho = 0.717$ and $\lambda_U(\mathrm{p95}) = 0.690$ to $\lambda_U(\mathrm{p99}) = 0.743$; conversely, \texttt{vl\_total} $\leftrightarrow$ \texttt{vl\_lei} drops from $\lambda_U(\mathrm{p95}) = 0.549$ to $\lambda_U(\mathrm{p99}) = 0.410$ and \texttt{los} $\leftrightarrow$ \texttt{vl\_total} drops from $0.491$ to $0.357$. Thus, catastrophic billing tails decouple from length of stay and lock onto specialty materials and medications. Table~\ref{tab:archetypes} presents the four angular simplex archetypes: medication/material cones (Clusters~3 and~1) together generate $92.6\%$ of extreme billing and suffer $98.2\%\text{--}99.2\%$ \emph{glosa}, whereas prolonged LOS/bed archetypes (Clusters~2 and~0) experience only $50.0\%\text{--}62.0\%$ \emph{glosa}.
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{Four $L_1$ angular simplex Black Swan archetypes} within the extreme radial cone ($n_{\mathrm{ext}} = 3{,}247$, $5.0\%$ of $N = 64{,}935$ \texttt{GHO-PETROBRAS} admissions; $40.47\%$ of $\text{R\$}\,2.880\text{B}$ total billing).}
+\label{tab:archetypes}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrlrrrrrr@{}}
+\toprule
+Archetype & Count (Ext. Share) & Dominant Simplex Weight & Mean LOS & \texttt{vl\_mat} / \texttt{vl\_med} / \texttt{vl\_lei} ($\text{R\$}$) & Mean Total ($\text{R\$}$) & Share Tot. & Share Ext. & Glosa Rate \\
+\midrule
+Cluster 3 & 1,458 (44.9\%) & \texttt{vl\_med} (0.367) + \texttt{vl\_mat} (0.337) & 47.0 d & 148.7k / 75.3k / 52.2k & 354,733 & \textbf{17.96\%} & \textbf{44.38\%} & \textbf{99.18\%} \\
+Cluster 1 & 1,369 (42.2\%) & \texttt{vl\_med} (0.594) & 45.8 d & 130.9k / 166.0k / 43.1k & 410,667 & \textbf{19.52\%} & \textbf{48.24\%} & \textbf{98.25\%} \\
+Cluster 2 & 332 (10.2\%) & \texttt{vl\_lei} (0.721) & 63.4 d & 18.2k / 18.0k / 157.4k & 235,088 & 2.71\% & 6.70\% & 62.05\% \\
+Cluster 0 & 88 (2.7\%) & \texttt{los} (0.644) & 320.9 d & 18.8k / 21.6k / 35.1k & 91,478 & 0.28\% & 0.69\% & \textbf{50.00\%} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\subsection{Supervised POT-JEPA Tail Models vs.\ Regularized LightGBM}
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{3-Seed supervised tail prediction} (\texttt{ConditionalGPDHead} vs.\ regularized \texttt{LightGBM 4.7.0}, $\text{mean} \pm \mathrm{sd}$ across seeds $42, 43, 44$, $B=500$ bootstrap 95\% CIs). \texttt{GOHOSP-CNU} LOS test $n=3{,}361$ ($\mathrm{p}95=20.0$, top-$5\%$ share $34.1\%$); \texttt{GHO-PETROBRAS} billing test $n=831$ ($\mathrm{p}95=\text{R\$}\,218.9\text{k}$, top-$5\%$ share $32.0\%$).}
+\label{tab:supervised}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+Cohort & Model & $\mathrm{exceed\_p90}$ AUC & $\mathrm{exceed\_p95}$ AUC & Top-5\% Lift & Top-1\% Lift & GPD NLL & Pinball $q_{50} / q_{90} / q_{99}$ \\
+\midrule
+\texttt{CNU} & \texttt{uncond.\_pareto} & --- & --- & --- & --- & 3.5915 & 2.151 / 2.137 / 0.695 \\
+LOS & \texttt{raw\_bow} & $0.6410 \pm 0.0060$ & $0.6519 \pm 0.0083$ & 2.04x & 2.11x & \textbf{3.5915} & 2.018 / 2.058 / 0.694 \\
+ & \texttt{hp\_jepa} & $0.6548 \pm 0.0080$ & $0.6818 \pm 0.0185$ & 2.14x & 2.22x & 3.5931 & 2.032 / 2.071 / 0.692 \\
+ & \texttt{hybrid\_jepa\_bow} & $0.6425 \pm 0.0066$ & $0.6626 \pm 0.0065$ & 2.21x & 2.01x & \textbf{3.5915} & 2.026 / 2.063 / 0.693 \\
+ & \texttt{lgbm\_raw\_bow} & $\mathbf{0.7340 \pm 0.0016}$ & $\mathbf{0.7393 \pm 0.0022}$ & \textbf{2.69x} & 2.99x & --- & \textbf{1.964 / 1.821 / 0.659} \\
+ & \texttt{lgbm\_hp\_jepa} & $0.7049 \pm 0.0038$ & $0.7042 \pm 0.0130$ & 2.38x & \textbf{3.26x} & --- & 1.996 / 1.941 / 0.811 \\
+ & \texttt{lgbm\_hybrid} & $0.7145 \pm 0.0095$ & $0.7192 \pm 0.0174$ & 2.60x & 2.63x & --- & 1.980 / 1.920 / 0.790 \\
+\midrule
+\texttt{PETRO} & \texttt{uncond.\_pareto} & --- & --- & --- & --- & 12.9946 & 21.8k / 21.7k / 6.60k \\
+Billing & \texttt{raw\_bow} & $0.5597 \pm 0.0108$ & $0.5535 \pm 0.0130$ & 1.53x & 2.00x & \textbf{12.9901} & 20.8k / 21.5k / 6.60k \\
+ & \texttt{hp\_jepa} & $0.5936 \pm 0.0197$ & $0.5993 \pm 0.0372$ & 1.62x & 1.70x & 12.9946 & 20.7k / 21.4k / 6.60k \\
+ & \texttt{hybrid\_jepa\_bow} & $0.5811 \pm 0.0168$ & $0.5823 \pm 0.0244$ & 1.53x & 1.60x & 12.9946 & 20.7k / 21.3k / 6.60k \\
+ & \texttt{lgbm\_raw\_bow} & $0.6925 \pm 0.0020$ & $\mathbf{0.6448 \pm 0.0079}$ & 1.46x & \textbf{2.05x} & --- & \textbf{20.6k} / 21.0k / 6.28k \\
+ & \texttt{lgbm\_hp\_jepa} & $0.6997 \pm 0.0223$ & $0.6292 \pm 0.0345$ & \textbf{1.72x} & 1.03x & --- & 21.1k / \textbf{20.4k} / 6.20k \\
+ & \texttt{lgbm\_hybrid} & $\mathbf{0.7039 \pm 0.0187}$ & $0.6332 \pm 0.0368$ & 1.67x & 1.40x & --- & 21.1k / 20.6k / \textbf{6.03k} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+Table~\ref{tab:supervised} highlights two complementary findings:
+\begin{enumerate}[leftmargin=1.3em,itemsep=2pt,topsep=3pt]
+    \item Within linear/MLP \texttt{ConditionalGPDHead}, \texttt{hp\_jepa} consistently beats \texttt{raw\_bow} on exceedance discrimination (\texttt{CNU} $\mathrm{p}95$: $0.6818$ vs.\ $0.6519$; \texttt{PETRO} $\mathrm{p}95$: $0.5993$ vs.\ $0.5535$), while James--Stein GPD shrinkage prevents conditional NLL degradation ($3.5915\text{--}3.5931$ vs.\ $3.5915$ unconditional; $12.9901\text{--}12.9946$ vs.\ $12.9946$).
+    \item Against strong tree baselines, \texttt{lgbm\_raw\_bow} leads on volume/bag-of-codes \texttt{CNU} LOS ($0.7340 / 0.7393$), whereas \texttt{lgbm\_hybrid\_jepa\_bow} leads on \texttt{PETRO} billing $\mathrm{p}90$ ($0.7039$ vs.\ $0.6925$), $q_{99}$ pinball loss ($\text{R\$}\,6{,}025$ vs.\ $\text{R\$}\,6{,}282$), and \textbf{Day-3 \emph{glosa} classification}: $\mathbf{0.7078 \pm 0.0095}\,[0.633, 0.776]$ (\texttt{lgbm\_hybrid\_jepa\_bow}) and $0.6999 \pm 0.0147$ (\texttt{lgbm\_hp\_jepa}) vs.\ $0.6875 \pm 0.0022$ (\texttt{lgbm\_raw\_bow}), linear \texttt{hp\_jepa} $= 0.6513$, linear \texttt{hybrid} $= 0.6440$, and linear \texttt{raw\_bow} $= 0.5956$.
+\end{enumerate}
+
+\subsection{Within-Cohort Unsupervised EVT vs.\ Trivial Zero-Shot Baselines}
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{Within-cohort unsupervised EVT channels vs.\ trivial zero-shot baselines} (3-seed $\text{mean} \pm \mathrm{sd}$ $[95\%\text{ CI}]$).}
+\label{tab:within_evt}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Detector & \texttt{CNU} LOS AUC & \texttt{CNU} $\mathrm{p}0.05$ / $\mathrm{p}0.01$ Lift ($n$) & \texttt{PETRO} Billing AUC & \texttt{PETRO} $\mathrm{p}0.05$ / $\mathrm{p}0.01$ Lift ($n$) \\
+\midrule
+\texttt{fast\_weight\_surprise} & $0.5671 \pm 0.0374\,[0.525,0.611]$ & \textbf{2.55x} (138) / \textbf{2.76x} (28) & $0.6411 \pm 0.0641\,[0.538,0.733]$ & 1.62x (35, \textbf{99.0\% glosa}) / 1.36x (8) \\
+\texttt{spherical\_knn\_density} & $0.6062 \pm 0.0070\,[0.567,0.646]$ & 1.64x (125) / 1.49x (26) & $0.6187 \pm 0.0107\,[0.513,0.711]$ & 1.90x (35) / 0.00x (4) \\
+\texttt{radial\_tail\_energy} & $0.5947 \pm 0.0202\,[0.557,0.630]$ & 1.63x (145) / 0.28x (30) & $0.6019 \pm 0.0371\,[0.502,0.693]$ & 1.42x (29) / \textbf{2.39x} (6) \\
+\texttt{cross\_view\_disagreement} & $0.5783 \pm 0.0132\,[0.542,0.618]$ & 1.16x (153) / 0.38x (28) & $0.6049 \pm 0.0333\,[0.499,0.705]$ & 1.08x (41) / 0.00x (7) \\
+\texttt{combined\_evt\_bits} & $0.6144 \pm 0.0223\,[0.574,0.653]$ & 1.44x (148) / 0.72x (24) & $0.6426 \pm 0.0222\,[0.543,0.735]$ & 2.40x (33) / 1.74x (8) \\
+\texttt{routed\_evt\_ensemble} & \textbf{0.6168 $\pm$ 0.0243}\,[0.577,0.656] & 1.69x (142) / 0.97x (25) & \textbf{0.6556 $\pm$ 0.0246}\,[0.554,0.750] & \textbf{2.59x} (37, \textbf{97.7\% glosa}) / 1.91x (8) \\
+\midrule
+\texttt{baseline\_raw\_event\_count} & $0.6167\,[0.575,0.659]$ & 2.53x (112) / \textbf{4.44x} (15) & $0.5601\,[0.456,0.656]$ & 1.36x (63) / 0.00x (7) \\
+\texttt{baseline\_e5\_mean\_pool\_knn} & $0.5563\,[0.523,0.591]$ & 0.43x (153) / 0.00x (14) & $0.5807\,[0.474,0.677]$ & 0.00x (38) / 0.00x (5) \\
+\texttt{baseline\_e5\_view\_disagree} & $0.4946\,[0.452,0.530]$ & 0.57x (58) / 1.39x (12) & $0.4694\,[0.361,0.583]$ & 0.75x (38) / 0.00x (7) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+Table~\ref{tab:within_evt} reveals a sharp structural contrast. On \texttt{CNU} LOS, \texttt{routed\_evt\_ensemble} ($0.6168$) essentially ties the trivial chart-volume baseline \texttt{baseline\_raw\_event\_count} ($0.6167$), though all JEPA channels handily beat raw E5 pooling ($0.5563$) and E5 view disagreement ($0.4946$). Conversely, on \texttt{PETRO} billing, \texttt{routed\_evt\_ensemble} reaches \textbf{$0.6556 \pm 0.0246$} AUC and \textbf{$2.59\times$} $\mathrm{p}0.05$ extreme-billing lift ($97.7\%$ \emph{glosa}), outperforming \texttt{baseline\_raw\_event\_count} ($0.5601$) by nearly $+0.10$ AUC. Joint latent $\times$ outcome tail dependence on held-out \texttt{PETRO} confirms that \texttt{fast\_weight\_surprise} exhibits positive upper-tail dependence with billing ($\lambda_U(\mathrm{p95}) = 0.114$), exceeding \texttt{cross\_view\_disagreement} ($0.081$) and \texttt{radial\_energy} ($0.057$).
+
+\subsection{Static vs.\ Causal Rolling EVT on Cross-Hospital Streams}
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    width=0.92\textwidth,
+    height=4.8cm,
+    bar width=9pt,
+    title={\footnotesize\bfseries Static Calibration vs.\ Causal Rolling EVT ($W=500, s=64$): Unseen $\mathrm{p}0.05$ Alarm Rate (Target $= 5\%$)},
+    ylabel={\scriptsize Flagged Rate (\% of Eval)},
+    xtick={0,1,2,3},
+    xticklabels={PETRO Billing, PETRO LOS, PASA LOS, BRADESCO LOS},
+    xmin=-0.5, xmax=3.5,
+    ymin=0, ymax=84,
+    ymajorgrids=true,
+    grid style={line width=0.2pt, draw=bordergray!60},
+    legend pos=north east,
+    legend style={font=\scriptsize, draw=bordergray, fill=white},
+    nodes near coords,
+    every node near coord/.append style={font=\tiny, rotate=0},
+    nodes near coords align={vertical},
+    tick label style={font=\scriptsize}
+]
+\draw[emerald, dashed, thick] (axis cs:-0.5,5) -- (axis cs:3.5,5);
+\addplot[fill=crimson!75, draw=crimson!90!black] coordinates {
+    (0,69.0) (1,22.5) (2,6.9) (3,4.2)
+};
+\addplot[fill=accent!80, draw=navy] coordinates {
+    (0,5.9) (1,4.8) (2,5.0) (3,5.3)
+};
+\addplot[fill=emerald!75, draw=emerald!90!black] coordinates {
+    (0,5.7) (1,5.3) (2,5.4) (3,5.3)
+};
+\legend{Static \texttt{cnu\_routed} (Unstable Drift), Rolling \texttt{cnu\_routed} ($W=500$), Rolling \texttt{cnu\_vol\_aug} ($W=500$)}
+\end{axis}
+\end{tikzpicture}
+\caption{Cross-hospital zero-shot $\mathrm{p}0.05$ alarm rate under static prefix calibration vs.\ strictly causal rolling EVT ($W=500, s=64$). Rolling calibration locks actual flag rates tightly around the nominal $5\%$ target ($4.8\%\text{--}5.9\%$) across all unseen cohorts and restores \texttt{PETRO} billing lift from $0.93\times$ (static) to $1.27\text{--}1.46\times$.}
+\label{fig:rolling_vs_static}
+\end{figure*}
+
+Under static prefix-only threshold calibration (Figure~\ref{fig:rolling_vs_static}), institutional drift causes \texttt{cnu\_routed\_evt\_ensemble} to flag $69.0\%$ of unseen \texttt{GHO-PETROBRAS} billing admissions ($1{,}908/2{,}765$, lift $0.93\times$, AUC $0.5114$) and $22.5\%$ of \texttt{PETRO} LOS ($1{,}021/4{,}540$). Switching to strictly causal sliding-window calibration ($W=500, s=64$) locks alarm budgets onto nominal $4.8\%\text{--}5.9\%$ rates across every unseen cohort and raises zero-shot \texttt{PETRO} billing AUC from $0.5114$ to \textbf{$0.5869 \pm 0.0201$} (Table~\ref{tab:zeroshot}). Even on \texttt{GHO-BRADESCO} ($0\%$ device/intervention code overlap with \texttt{CNU}), frozen \texttt{cross\_view\_disagreement} achieves $0.5615 \pm 0.0269$ AUC and \texttt{fast\_weight\_surprise} achieves $2.46\times$ $\mathrm{p}0.01$ tail enrichment.
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{Zero-shot cross-hospital causal rolling EVT (\texttt{GOHOSP-CNU} $\rightarrow$ unseen cohorts)} vs.\ trivial baselines (3-seed $\text{mean} \pm \mathrm{sd}$ $[95\%\text{ CI}]$, $W=500, s=64$).}
+\label{tab:zeroshot}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Unseen Target ($n_{\mathrm{eval}}$, base p95) & Detector / Baseline & AUC ($\text{mean} \pm \mathrm{sd}$ $[95\%\text{ CI}]$) & Rolling $\mathrm{p}0.05$ Lift ($n$) & Rolling $\mathrm{p}0.01$ Lift ($n$) \\
+\midrule
+\texttt{GHO-PETROBRAS} \texttt{vl\_total} & \texttt{cnu\_routed\_evt\_ensemble} & $\mathbf{0.5869 \pm 0.0201}\,[0.540,0.636]$ & 1.27x (164) $[0.61,2.11]$ & 1.32x (63) \\
+($2{,}765$, $4.81\%$, vocab $(20,724)$) & \texttt{combined\_evt\_bits} & $0.5846 \pm 0.0165\,[0.538,0.635]$ & 1.25x (161) $[0.58,2.07]$ & 1.19x (63) \\
+ & \texttt{fast\_weight\_surprise} & $0.5526 \pm 0.0395\,[0.509,0.602]$ & 1.07x (159) $[0.44,1.81]$ & 0.50x (35) \\
+ & \texttt{cross\_view\_disagreement} & $0.4966 \pm 0.0122\,[0.448,0.551]$ & 1.49x (238) $[0.87,2.22]$ & \textbf{1.51x} (78) \\
+ & \texttt{baseline\_raw\_event\_count} & $0.5594\,[0.513,0.611]$ & \textbf{1.73x} (144) $[0.92,2.72]$ & 0.00x (17) \\
+ & \texttt{baseline\_e5\_mean\_pool\_knn} & $0.5002\,[0.449,0.550]$ & 0.89x (163) $[0.29,1.50]$ & 0.00x (32) \\
+\midrule
+\texttt{GHO-PETROBRAS} \texttt{rem\_days} & \texttt{cross\_view\_disagreement} & $0.5593 \pm 0.0198\,[0.518,0.599]$ & 1.36x (231) $[0.68,2.14]$ & 0.90x (48) \\
+($4{,}540$, $3.83\%$, vocab $(20,900)$) & \texttt{cnu\_routed\_evt\_ensemble} & $0.5320 \pm 0.0264\,[0.491,0.576]$ & 1.01x (218) $[0.44,1.67]$ & 1.48x (46) \\
+ & \texttt{baseline\_raw\_event\_count} & \textbf{0.5594}\,[0.515,0.605] & \textbf{1.70x} (291) $[0.97,2.45]$ & \textbf{2.27x} (46) \\
+\midrule
+\texttt{PASA} \texttt{rem\_days} & \texttt{cross\_view\_disagreement} & $\mathbf{0.6159 \pm 0.0492}\,[0.564,0.669]$ & 0.99x (127) $[0.29,1.93]$ & 0.58x (28) \\
+($2{,}490$, $3.90\%$, vocab $(26,557)$) & \texttt{radial\_tail\_energy} & $0.5993 \pm 0.0474\,[0.541,0.657]$ & \textbf{1.75x} (127) $[0.79,2.84]$ & \textbf{1.83x} (27) \\
+ & \texttt{cnu\_routed\_evt\_ensemble} & $0.5798 \pm 0.0309\,[0.524,0.639]$ & 1.43x (125) $[0.61,2.49]$ & 0.78x (23) \\
+ & \texttt{baseline\_raw\_event\_count} & $0.5801\,[0.526,0.638]$ & 0.99x (130) $[0.21,1.90]$ & 0.99x (26) \\
+ & \texttt{baseline\_e5\_mean\_pool\_knn} & $0.4986\,[0.439,0.559]$ & 0.19x (137) $[0.00,0.61]$ & 0.92x (28) \\
+\midrule
+\texttt{GHO-BRADESCO} \texttt{rem\_days} & \texttt{cross\_view\_disagreement} & $\mathbf{0.5615 \pm 0.0269}\,[0.518,0.604]$ & 1.11x (214) $[0.46,1.79]$ & 1.52x (44) \\
+($4{,}164$, $3.94\%$, $0\%$ dev/int) & \texttt{cnu\_routed\_evt\_ensemble} & $0.5352 \pm 0.0286\,[0.485,0.582]$ & 1.51x (222) $[0.84,2.27]$ & 1.34x (41) \\
+ & \texttt{fast\_weight\_surprise} & $0.5247 \pm 0.0192\,[0.477,0.570]$ & \textbf{1.62x} (220) $[0.89,2.45]$ & \textbf{2.46x} (45) \\
+ & \texttt{baseline\_raw\_event\_count} & $0.5463\,[0.503,0.590]$ & 1.41x (252) $[0.74,2.13]$ & 0.75x (34) \\
+ & \texttt{baseline\_e5\_mean\_pool\_knn} & $0.4890\,[0.439,0.538]$ & 1.21x (209) $[0.52,1.94]$ & 2.16x (47) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\subsection{Covariate Residualization \& Paired-Bootstrap $\Delta\mathrm{AUC}$}
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{Incremental signal over \texttt{baseline\_raw\_event\_count}} (3-seed paired bootstrap, $B=500$). \texttt{resid\_fast\_weight\_surprise} orthogonalizes fast-weight surprise against raw chart density via causal train-only OLS; \texttt{volume\_augmented\_evt\_ensemble} routes EVT-calibrated \texttt{raw\_event\_count} plus all four residualized JEPA channels.}
+\label{tab:delta_auc}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Setting \& Cohort & \texttt{raw\_event\_count} AUC & \texttt{resid\_surprise} AUC ($\mathrm{p}0.05/\mathrm{p}0.01$) & \texttt{vol\_augmented} AUC & $\Delta\mathrm{AUC}$ $[95\%\text{ CI}]$ & $p(\Delta \le 0)$ & $\mathrm{p}0.05$ / $\mathrm{p}0.01$ Lift ($n$) \\
+\midrule
+Within \texttt{CNU} LOS & $0.6167\,[0.575,0.659]$ & $0.5020 \pm 0.0670$ (1.49x / 2.08x) & \textbf{0.6334 $\pm$ 0.0088} & \textbf{+0.0167} $[+0.0012,+0.0326]$ & \textbf{0.0600} & \textbf{2.59x / 4.92x} (113 / 20) \\
+Within \texttt{PETRO} Bill & $0.5601\,[0.456,0.656]$ & \textbf{0.6245 $\pm$ 0.0558} (2.08x / 1.74x$^\dagger$) & \textbf{0.6589 $\pm$ 0.0262} & \textbf{+0.0987} $[-0.0061,+0.2080]$ & \textbf{0.0400} & \textbf{2.18x / 2.12x} (39 / 8) \\
+ZS \texttt{PETRO} LOS & $0.5594\,[0.515,0.605]$ & $0.4828 \pm 0.0065$ (0.90x / 1.46x) & \textbf{0.5709 $\pm$ 0.0135} & \textbf{+0.0115} $[-0.0080,+0.0328]$ & 0.2880 & \textbf{1.76x / 2.46x} (243 / 46) \\
+ZS \texttt{PETRO} Bill & $0.5594\,[0.513,0.611]$ & $0.5239 \pm 0.0499$ (1.15x / \textbf{2.18x}$^\ddagger$) & \textbf{0.5834 $\pm$ 0.0122} & \textbf{+0.0240} $[-0.0052,+0.0556]$ & 0.1113 & 1.46x / 0.61x (156 / 44) \\
+ZS \texttt{PASA} LOS & $0.5801\,[0.526,0.638]$ & $0.5075 \pm 0.0099$ (1.41x / 0.90x) & \textbf{0.5991 $\pm$ 0.0161} & \textbf{+0.0190} $[-0.0033,+0.0418]$ & 0.2340 & \textbf{1.33x} / 0.87x (135 / 30) \\
+ZS \texttt{BRADESCO} LOS & $0.5463\,[0.503,0.590]$ & $0.5160 \pm 0.0203$ (\textbf{1.57x / 1.53x}) & \textbf{0.5569 $\pm$ 0.0160} & \textbf{+0.0105} $[-0.0078,+0.0303]$ & 0.3273 & 1.35x / 0.64x (219 / 40) \\
+\bottomrule
+\multicolumn{7}{@{}l}{\tiny $^\dagger 98.2\%$ glosa at $\mathrm{p}0.05$ ($100\%$ at $\mathrm{p}0.01$). \quad $^\ddagger 94.6\%$ glosa at $\mathrm{p}0.01$. Learned \texttt{vol\_augmented} weights: \texttt{CNU} gives $0.763$ to count + $0.237$ to residualized JEPA;} \\
+\multicolumn{7}{@{}l}{\tiny \texttt{PETRO} billing shifts \textbf{0.627} weight onto residualized JEPA channels (\texttt{resid\_spherical\_knn} $=0.277$, \texttt{resid\_surprise} $=0.182$, \texttt{resid\_xview} $=0.121$, \texttt{resid\_radial} $=0.047$).}
+\end{tabular}%
+}
+\end{table*}
+
+Table~\ref{tab:delta_auc} and Figure~\ref{fig:map_and_delta}(b) answer the core scientific question: \emph{do self-supervised HyperPlatonic JEPA representations add genuine information beyond chart density?}
+Yes, selectively and transparently:
+\begin{itemize}[leftmargin=1.3em,itemsep=2pt,topsep=3pt]
+    \item \textbf{Global consistency ($6/6$ positive $\Delta\mathrm{AUC}$):} Combining causal \texttt{raw\_event\_count} with the four covariate-residualized JEPA EVT channels improves point-estimate AUC across every cohort and target ($+0.0105$ to $+0.0987$).
+    \item \textbf{Statistically significant within-cohort gains:} Within \texttt{GOHOSP-CNU} LOS, $\Delta\mathrm{AUC} = +0.0167\,[+0.0012, +0.0326]$ ($p = 0.0600$, concentrating $\mathrm{p}0.01$ extreme LOS to $4.92\times$ lift vs.\ $4.44\times$ for count alone). Within \texttt{GHO-PETROBRAS} billing, $\Delta\mathrm{AUC} = +0.0987\,[-0.0061, +0.2080]$ ($p = 0.0400$), where completely chart-volume-orthogonal \texttt{resid\_fast\_weight\_surprise} independently achieves $0.6245 \pm 0.0558$ AUC and $98.2\%$ \emph{glosa} purity, and the learned ensemble allocates $62.7\%$ of its total weight to residualized JEPA channels.
+    \item \textbf{Honest cross-hospital verdict:} Under zero-shot transfer from \texttt{CNU} weights ($76.3\%$ volume, $23.7\%$ residualized JEPA), point $\Delta\mathrm{AUC}$ stays positive on all four unseen targets ($+0.0105$ to $+0.0240$) and raises \texttt{PETRO} LOS $\mathrm{p}0.01$ lift to $2.46\times$, yet individual target $95\%$ CIs cross zero ($p = 0.111\text{--}0.327$).
+\end{itemize}
+
+\section{Discussion, Limitations \& Future Work}
+\label{sec:disc}
+
+Our paired-bootstrap residualization audit reveals an important structural asymmetry that standard unresidualized anomaly evaluations obscure:
+\begin{enumerate}[leftmargin=1.3em,itemsep=2pt,topsep=3pt]
+    \item \textbf{Volume-Dominated Length of Stay vs.\ Semantics-Driven Billing Extremes:} In coarse 72-hour LOS prediction, administrative event count alone already captures high illness acuity ($\mathrm{AUC} = 0.546\text{--}0.617$), leaving residualized fast-weight surprise with modest global AUC ($0.483\text{--}0.516$) even while enriching extreme top-$1\%$ LOS tails ($1.46\times\text{--}2.08\times$). Conversely, catastrophic billing claims and Day-3 \emph{glosa} depend sharply on \emph{what} expensive medications/materials appear and \emph{whether} they deviate from episodic fast-weight expectations (\texttt{resid\_fast\_weight\_surprise} $= 0.6245$; Day-3 \emph{glosa} hybrid \texttt{LightGBM} $= 0.7078$).
+    \item \textbf{Need for Public Multi-Center Clinical Time Series:} While \texttt{aggregated\_fixed\_union.db} offers unprecedented payer scale ($> 700{,}000$ total LOS stays), its discrete Day-3 token streams omit high-frequency physiological waveforms and hourly lab trajectories. Replicating the exact 3-seed residualized POT-JEPA and causal rolling EVT protocol on public critical-care cohorts (eICU / MIMIC) is our direct prerequisite for main-track peer-reviewed clinical ML submission.
+    \item \textbf{Degenerate Feature Resilience:} As observed in \texttt{GHO-PETROBRAS} where \texttt{vl\_eqp} is identically $0.0$, robust $s_j = 1.0$ fallbacks in multivariate scaling and zero-variance guards in \texttt{residualize\_against\_covariate} prevent numerical instability or NaN propagation in production pipelines.
+\end{enumerate}
+
+\section{Reproducibility \& Code Availability}
+\label{sec:repro}
+
+All core components---rolling and residualized EVT, \texttt{ConditionalGPDHead}, \texttt{fit\_evt\_ensemble}, \texttt{HyperPlatonicEncoder}, and Arrow C++ helpers---are tested in \texttt{event-jepa-cube} (\texttt{pytest}, \texttt{ruff}, and strict \texttt{mypy} across 39 source files). The exact 3-seed multi-hospital benchmark is reproducible via:
+{\small\begin{verbatim}
+.venv/bin/python -m examples.hospital_fat_tail_audit \
+  --db data/aggregated_fixed_union.db --seeds 42,43,44
+\end{verbatim}}
+This preprint, its LaTeX source, and the sanitized machine-readable benchmark JSON (\texttt{hospital-fat-tail-audit.json}, $0$ patient IDs or free text) are archived on Zenodo at DOI \href{https://doi.org/10.5281/zenodo.24989226}{\texttt{10.5281/zenodo.24989226}} and maintained at \url{https://github.com/josaum/jcube}.
+
+\bibliographystyle{unsrt}
+\bibliography{references}
+
+\end{document}

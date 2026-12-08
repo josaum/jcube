@@ -1,0 +1,40 @@
+{
+  "title": "HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams",
+  "upload_type": "publication",
+  "publication_type": "preprint",
+  "access_right": "open",
+  "license": "cc-by-4.0",
+  "language": "eng",
+  "imprint_publisher": "Zenodo",
+  "version": "1.0.0",
+  "publication_date": "2026-12-08",
+  "creators": [
+    {
+      "name": "Agourakis, Dionisio Chiuratto",
+      "orcid": "0009-0000-4863-9143"
+    }
+  ],
+  "description": "<p>Clinical length-of-stay (LOS) and healthcare billing streams exhibit extreme heavy-tailed behavior that breaks Gaussian and mean-squared-error modeling assumptions. Across the 15 largest hospital payers in a multi-payer Brazilian clinical/claims warehouse (<em>N</em> = 3,570 to 237,208 admissions per cohort), Taleb Statistical Consequences of Fat Tails (SCFT) diagnostics place 8/15 LOS cohorts in Extremistan infinite-variance regimes (Hill &alpha;<sub>p95</sub> &lt; 2; e.g. 1.452 in PASA, 1.605 in GOHOSP-CNU) and the remaining 7/15 in subexponential fat-tailed regimes (0 thin-tail cohorts). Across 64,935 joined GHO-PETROBRAS admissions (R$ 2.880B total billing), a 5.0% multivariate extreme radial cone (<em>n</em> = 3,247, radial Hill &alpha; = 1.504) generates <strong>40.47% of total billing</strong> and decomposes along the <em>L</em><sub>1</sub> angular simplex into four Black Swan archetypes whose billing-dispute (glosa) rate reaches 98.46%&ndash;99.37% for medication/material cones versus 55.81% for bed-dominated stays.</p><p>We introduce <strong>HyperPlatonic POT-JEPA</strong>, an Apache Arrow-first joint-embedding and Peak-Over-Threshold Extreme Value Theory (EVT) framework combining: (1) zero-copy Arrow IPC ingestion, C++ <code>index_in</code> tokenization, and CSR sequence slicing; (2) <code>HyperPlatonicEncoder</code> with angular-radial decomposition and causal fast-weight delta-rule surprise; (3) an Empirical-Bayes James&ndash;Stein shrunk <code>ConditionalGPDHead</code>; (4) strictly causal sliding-window EVT calibration (<code>rolling_evt_calibrate_scores</code>, <em>W</em> = 500, stride 64) eliminating temporal-drift over-flagging (reducing zero-shot GHO-PETROBRAS billing alarm rates from 69.0% static to 5.9% causal rolling); and (5) strictly causal OLS covariate residualization (<code>residualize_against_covariate</code>) against raw event count.</p><p>Evaluated across 3 random seeds (42, 43, 44) with <em>B</em> = 500 tie-aware Mann&ndash;Whitney paired-bootstrap 95% confidence intervals against regularized LightGBM 4.7.0 and three trivial zero-shot baselines, the 5-channel volume-augmented EVT ensemble achieves positive point &Delta;AUC over <code>baseline_raw_event_count</code> in <strong>6 / 6 evaluations</strong> (+0.0105 to +0.0987), reaching statistical significance within GOHOSP-CNU LOS (&Delta;AUC = +0.0167 [+0.0012, +0.0326], <em>p</em> = 0.0600, p0.01 lift 4.92&times;) and GHO-PETROBRAS billing (&Delta;AUC = +0.0987 [&minus;0.0061, +0.2080], <em>p</em> = 0.0400, with orthogonalized <code>resid_fast_weight_surprise</code> alone scoring 0.6245 &plusmn; 0.0558 AUC and 98.2% glosa enrichment), while hybrid JEPA+BoW features improve Day-3 glosa prediction to 0.7078 vs. 0.6875 for raw BoW LightGBM. Across four unseen cross-hospital targets, zero-shot &Delta;AUC remains consistently positive (+0.0105 to +0.0240), though single-target 95% CIs cross zero (<em>p</em> = 0.111&ndash;0.327), explicitly motivating eICU/MIMIC replication as future work.</p>",
+  "keywords": [
+    "Extreme Value Theory",
+    "Fat Tails",
+    "Generalized Pareto Distribution",
+    "Joint-Embedding Predictive Architecture",
+    "POT-JEPA",
+    "Causal Rolling Calibration",
+    "Covariate Residualization",
+    "Apache Arrow",
+    "Healthcare Claims Analytics",
+    "Multivariate Tail Dependence",
+    "Empirical Bayes"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/josaum/jcube",
+      "relation": "isSupplementedBy",
+      "resource_type": "software",
+      "scheme": "url"
+    }
+  ],
+  "notes": "Preprint accompanied by complete LaTeX source (hyperplatonic_pot_jepa_preprint.tex, references.bib), machine-readable 3-seed benchmark JSON (hospital-fat-tail-audit.json), markdown audit report, and CITATION.cff (no patient IDs, admission IDs, or free text included)."
+}

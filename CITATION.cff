@@ -1,0 +1,50 @@
+cff-version: 1.2.0
+title: "HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams"
+message: >-
+  If you use this software or preprint, please cite it using the
+  metadata from this file.
+type: software
+authors:
+  - given-names: Dionisio
+    family-names: Chiuratto Agourakis
+    alias: josaum
+    email: dionisio@josaum.com
+    orcid: 'https://orcid.org/0009-0000-4863-9143'
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.24989226
+    description: Zenodo preprint DOI
+  - type: url
+    value: 'https://github.com/josaum/jcube'
+    description: GitHub repository
+repository-code: 'https://github.com/josaum/jcube'
+abstract: >-
+  event-jepa-cube (jcube) implements Arrow-first HyperPlatonic encoders,
+  Taleb SCFT fat-tail diagnostics, Grimshaw GPD MLE, Empirical-Bayes
+  ConditionalGPDHead, strictly causal rolling EVT calibration, and
+  causal OLS covariate residualization for heavy-tailed multidimensional
+  event streams.
+keywords:
+  - Extreme Value Theory
+  - Fat Tails
+  - Generalized Pareto Distribution
+  - Joint-Embedding Predictive Architecture
+  - POT-JEPA
+  - Causal Rolling Calibration
+  - Covariate Residualization
+  - Apache Arrow
+  - Empirical Bayes
+license: MIT
+version: 0.3.0
+date-released: '2026-12-08'
+preferred-citation:
+  type: article
+  authors:
+    - given-names: Dionisio
+      family-names: Chiuratto Agourakis
+      orcid: 'https://orcid.org/0009-0000-4863-9143'
+  doi: 10.5281/zenodo.24989226
+  title: "HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams"
+  year: 2026
+  publisher:
+    name: Zenodo
