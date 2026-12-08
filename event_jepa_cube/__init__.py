@@ -136,6 +136,24 @@ from .masking import relation_aware_mask
 __all__ += ["SharedGraphStore", "temporal_probe_split", "truncate_sequence_at_time", "relation_aware_mask"]
 
 # Low-level Arrow IPC engine (Rust + PyArrow IPC)
+from .arrow_bridge import (
+    ArrowBatchLoader,
+    ArrowCSRSequence,
+    arrow_array_to_numpy,
+    arrow_array_to_torch,
+    encode_string_list_arrow,
+    fixed_size_list_to_numpy,
+    fixed_size_list_to_torch,
+    list_array_to_csr_torch,
+    mmap_arrow_ipc,
+    numpy_to_fixed_size_list,
+    query_arrow,
+    read_arrow_ipc_mmap,
+    stream_arrow,
+    torch_to_fixed_size_list,
+    transform_arrow_sql,
+    write_arrow_ipc,
+)
 from .arrow_ipc import (
     ArrowIpcSharedTensor,
     ArrowIpcTensorView,
@@ -177,7 +195,83 @@ __all__ += [
     "batch_cosine_similarity_arrow_ipc",
     "top_k_cosine_arrow_ipc",
     "centroid_anomalies_arrow_ipc",
+    "ArrowBatchLoader",
+    "ArrowCSRSequence",
+    "arrow_array_to_numpy",
+    "arrow_array_to_torch",
+    "encode_string_list_arrow",
+    "fixed_size_list_to_numpy",
+    "fixed_size_list_to_torch",
+    "list_array_to_csr_torch",
+    "mmap_arrow_ipc",
+    "numpy_to_fixed_size_list",
+    "query_arrow",
+    "read_arrow_ipc_mmap",
+    "stream_arrow",
+    "torch_to_fixed_size_list",
+    "transform_arrow_sql",
+    "write_arrow_ipc",
 ]
+
+# Taleb SCFT fat-tail analytics, multivariate extremes, and POT-JEPA heads
+from .tail_analytics import (
+    AngularArchetype,
+    AngularArchetypeResult,
+    ConditionalGPDHead,
+    EVTAnomalyResult,
+    EVTEnsembleResult,
+    GPDFit,
+    HillEstimate,
+    TailDependenceResult,
+    TailProfile,
+    compute_surprise_trajectory,
+    dual_log_transform,
+    equivalent_gaussian_n,
+    evt_calibrate_scores,
+    fit_conditional_gpd_head,
+    fit_evt_ensemble,
+    fit_gpd_mle,
+    hill_estimator,
+    inverse_dual_log_transform,
+    max_to_sum_ratios,
+    multivariate_angular_archetypes,
+    spherical_knn_anomaly_scores,
+    tail_profile,
+    taleb_kappa,
+    upper_tail_dependence_matrix,
+)
+
+__all__ += [
+    "AngularArchetype",
+    "AngularArchetypeResult",
+    "ConditionalGPDHead",
+    "EVTAnomalyResult",
+    "EVTEnsembleResult",
+    "GPDFit",
+    "HillEstimate",
+    "TailDependenceResult",
+    "TailProfile",
+    "compute_surprise_trajectory",
+    "dual_log_transform",
+    "equivalent_gaussian_n",
+    "evt_calibrate_scores",
+    "fit_conditional_gpd_head",
+    "fit_evt_ensemble",
+    "fit_gpd_mle",
+    "hill_estimator",
+    "inverse_dual_log_transform",
+    "max_to_sum_ratios",
+    "multivariate_angular_archetypes",
+    "spherical_knn_anomaly_scores",
+    "tail_profile",
+    "taleb_kappa",
+    "upper_tail_dependence_matrix",
+]
+
+# Mycelia Flight bridge helper
+from .jcube_bridge import BridgeConfig, push_hyper_encodings_to_mycelia
+
+__all__ += ["BridgeConfig", "push_hyper_encodings_to_mycelia"]
 
 # Bandit client (no external deps — uses stdlib urllib)
 from .bandit import BanditClient, BanditError, CascadeBandit
@@ -218,5 +312,33 @@ try:
     from .materializer import MaterializationResult, Materializer, result_to_mycelia_payloads
 
     __all__ += ["Materializer", "MaterializationResult", "result_to_mycelia_payloads"]
+except ImportError:
+    pass
+
+# HyperPlatonic-JEPA encoder is optional (requires PyTorch)
+try:
+    from .hyper_encoder import (
+        CompiledCodebook,
+        CompiledSchema,
+        FastWeightTemporalMemory,
+        HyperEncodingResult,
+        HyperPlatonicEncoder,
+        PerceiverLoRAHypernet,
+        SchemaToWeightHypernet,
+        TemporalJEPAPredictor,
+        hyper_platonic_loss,
+    )
+
+    __all__ += [
+        "CompiledCodebook",
+        "CompiledSchema",
+        "FastWeightTemporalMemory",
+        "HyperEncodingResult",
+        "HyperPlatonicEncoder",
+        "PerceiverLoRAHypernet",
+        "SchemaToWeightHypernet",
+        "TemporalJEPAPredictor",
+        "hyper_platonic_loss",
+    ]
 except ImportError:
     pass

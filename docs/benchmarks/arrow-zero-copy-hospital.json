@@ -1,0 +1,45 @@
+{
+  "dataset": "aggregated_fixed_union.db",
+  "source": "GOHOSP-CNU",
+  "admissions": 22342,
+  "zero_copy_contracts": {
+    "duckdb_arrow_to_torch_1d_ptr_equal": true,
+    "duckdb_arrow_to_torch_2d_ptr_equal": true,
+    "duckdb_stream_batch_to_torch_ptr_equal": true,
+    "torch_to_arrow_2d_ptr_equal": true,
+    "arrow_sql_transform_roundtrip": true,
+    "mmap_ipc_arrow_to_torch_ptr_equal": true,
+    "shared_tensor_writable_torch_ptr_equal": true,
+    "shared_tensor_in_place_mutation_persisted": true
+  },
+  "parity": {
+    "row_count_equal": true,
+    "tok_a_equal": true,
+    "tok_b_equal": true,
+    "len_a_equal": true,
+    "len_b_equal": true,
+    "dt_a_max_abs_diff": 7.62939453125e-06,
+    "dt_b_max_abs_diff": 7.62939453125e-06,
+    "span_a_max_abs_diff": 1.1920928955078125e-07,
+    "span_b_max_abs_diff": 1.1920928955078125e-07,
+    "mmap_batch_ptr_equal": true,
+    "csr_values_ptr_equal": true
+  },
+  "timings_seconds": {
+    "legacy_query_fetchall": 1.243934708996676,
+    "legacy_python_pack": 1.3462202499940759,
+    "legacy_total": 2.5901549589907518,
+    "arrow_query_to_table": 0.5151568339933874,
+    "arrow_cpp_tokenize_and_csr_pack": 0.012222917008330114,
+    "arrow_total": 0.5273797510017175,
+    "ipc_write": 0.0012097500002710149,
+    "mmap_reload_and_stream_batches": 0.0024308749998454005,
+    "pack_speedup_x": 110.13903220291893,
+    "total_speedup_x": 4.911365963655128
+  },
+  "python_traced_peak_mib": {
+    "legacy_mib": 61.01028347015381,
+    "arrow_mib": 0.1423025131225586,
+    "python_heap_reduction_x": 428.7365144254934
+  }
+}

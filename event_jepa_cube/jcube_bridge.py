@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -271,6 +272,170 @@ def push_embeddings_to_mycelia(
     }
 
 
+def _extract_vals(seq: Any, n: int, name: str) -> list[Any]:
+    raw = seq.detach().cpu().tolist() if hasattr(seq, "detach") else seq
+    vals = raw.tolist() if hasattr(raw, "tolist") else list(raw)
+    if len(vals) != n:
+        raise ValueError(f"Mismatch: {n} entity_ids vs {len(vals)} entries in {name}")
+    return list(vals)
+
+
+def _to_float_list(seq: Any, n: int, name: str) -> list[float]:
+    return [float(v) for v in _extract_vals(seq, n, name)]
+
+
+def _to_int_list(seq: Any, n: int, name: str) -> list[int]:
+    return [int(v) for v in _extract_vals(seq, n, name)]
+
+
+def push_hyper_encodings_to_mycelia(
+    store: Any,
+    config: BridgeConfig,
+    entity_ids: Sequence[str],
+    encoding: Any,
+    *,
+    use_directions: bool = True,
+    evt_surprise_bits: Any | None = None,
+    evt_exceedance_probs: Any | None = None,
+    tail_exceed_probs: Any | None = None,
+    archetype_labels: Sequence[str | int] | None = None,
+    extra_metadata_by_id: dict[str, dict[str, Any]] | None = None,
+    verify: bool = True,
+) -> dict[str, Any]:
+    """Push ``HyperEncodingResult`` Angular-Radial + Surprise + EVT/POT-JEPA telemetry over Flight."""
+    vec_tensor = encoding.directions if use_directions else encoding.embeddings
+    vec_rows = vec_tensor.detach().cpu().tolist() if hasattr(vec_tensor, "detach") else list(vec_tensor)
+    n = len(entity_ids)
+    if len(vec_rows) != n:
+        raise ValueError(f"Mismatch: {n} entity_ids vs {len(vec_rows)} encoding vectors")
+    if n == 0:
+        return {
+            "collection": config.collection,
+            "selected": 0,
+            "inserted": 0,
+            "batch_count": 0,
+            "dimension": 0,
+            "verification": None,
+        }
+
+    dimension = len(vec_rows[0])
+    if dimension <= 0:
+        raise ValueError("No embeddings to push")
+
+    radial_list = _to_float_list(encoding.radial_energy, n, "radial_energy")
+    max_surp_list = _to_float_list(encoding.max_surprise, n, "max_surprise")
+    mean_surp_list = _to_float_list(encoding.mean_surprise, n, "mean_surprise")
+    spike_list = _to_int_list(encoding.spike_step, n, "spike_step")
+
+    bits_list = _to_float_list(evt_surprise_bits, n, "evt_surprise_bits") if evt_surprise_bits is not None else None
+    pval_list = (
+        _to_float_list(evt_exceedance_probs, n, "evt_exceedance_probs") if evt_exceedance_probs is not None else None
+    )
+    tail_p_list = _to_float_list(tail_exceed_probs, n, "tail_exceed_probs") if tail_exceed_probs is not None else None
+    arch_list = [str(a) for a in archetype_labels] if archetype_labels is not None else None
+    if arch_list is not None and len(arch_list) != n:
+        raise ValueError(f"Mismatch: {n} entity_ids vs {len(arch_list)} archetype_labels")
+
+    extra_meta = extra_metadata_by_id or {}
+    store.ensure_collection(config.collection, dimension=dimension, modality="tabular")
+
+    total_inserted = 0
+    batch_count = 0
+    for batch_start in range(0, n, config.batch_size):
+        batch_end = min(n, batch_start + config.batch_size)
+        batch_vectors: dict[str, list[float]] = {}
+        metadata_by_id: dict[str, dict[str, Any]] = {}
+        relations_by_id: dict[str, list[str]] = {}
+        text_by_id: dict[str, str] = {}
+        scalar_fields_by_id: dict[str, dict[str, Any]] = {}
+
+        for idx in range(batch_start, batch_end):
+            eid = str(entity_ids[idx])
+            batch_vectors[eid] = [float(x) for x in vec_rows[idx]]
+            metadata, relations, text_snippet = build_node_payload(eid, repo=config.repo, rev=config.rev)
+            metadata["radial_energy"] = radial_list[idx]
+            metadata["max_surprise"] = max_surp_list[idx]
+            metadata["mean_surprise"] = mean_surp_list[idx]
+            metadata["spike_step"] = spike_list[idx]
+
+            scalars = build_node_scalar_fields(eid)
+            scalars["radial_energy"] = radial_list[idx]
+            scalars["max_surprise"] = max_surp_list[idx]
+            scalars["spike_step"] = spike_list[idx]
+
+            relations.append("kind:hyper_encoding")
+            text_parts = [
+                text_snippet,
+                f"radial={radial_list[idx]:.3f}",
+                f"max_surp={max_surp_list[idx]:.3f}",
+            ]
+            if bits_list is not None:
+                metadata["evt_surprise_bits"] = bits_list[idx]
+                scalars["evt_surprise_bits"] = bits_list[idx]
+                text_parts.append(f"evt_bits={bits_list[idx]:.2f}")
+            if pval_list is not None:
+                pv = pval_list[idx]
+                metadata["evt_p_value"] = pv
+                scalars["evt_p_value"] = pv
+                if pv <= 0.01:
+                    relations.extend(["evt_alert:p01", "evt_alert:p05"])
+                elif pv <= 0.05:
+                    relations.append("evt_alert:p05")
+            if tail_p_list is not None:
+                metadata["tail_exceed_prob"] = tail_p_list[idx]
+                scalars["tail_exceed_prob"] = tail_p_list[idx]
+            if arch_list is not None:
+                arch = arch_list[idx]
+                metadata["tail_archetype"] = arch
+                scalars["tail_archetype"] = arch
+                relations.append(f"tail_archetype:{arch}")
+                text_parts.append(f"archetype={arch}")
+            if eid in extra_meta:
+                metadata.update(extra_meta[eid])
+
+            metadata_by_id[eid] = metadata
+            relations_by_id[eid] = relations
+            text_by_id[eid] = " ".join(text_parts)
+            scalar_fields_by_id[eid] = scalars
+
+        response = store.store_vectors(
+            config.collection,
+            batch_vectors,
+            filter_tag=config.filter_tag,
+            tenant_id=config.tenant_id,
+            repo=config.repo,
+            rev=config.rev,
+            metadata_by_id=metadata_by_id,
+            relations_by_id=relations_by_id,
+            text_by_id=text_by_id,
+            scalar_fields_by_id=scalar_fields_by_id,
+        )
+        inserted = response.get("inserted") if isinstance(response, dict) else None
+        total_inserted += int(inserted) if isinstance(inserted, int) else len(batch_vectors)
+        batch_count += 1
+
+    verification = None
+    if verify:
+        verification = store.search_similar(
+            config.collection,
+            vector=[float(x) for x in vec_rows[0]],
+            limit=5,
+            tenant_id=config.tenant_id,
+            repo=config.repo,
+            rev=config.rev,
+            filter_tag=config.filter_tag,
+        )
+
+    return {
+        "collection": config.collection,
+        "selected": n,
+        "inserted": total_inserted,
+        "batch_count": batch_count,
+        "dimension": dimension,
+        "verification": verification,
+    }
+
+
 def _push_embeddings_impl() -> dict[str, Any]:
     import pyarrow as pa
     import pyarrow.compute as pc
@@ -346,5 +511,6 @@ __all__ = [
     "load_bridge_config",
     "push_embeddings",
     "push_embeddings_to_mycelia",
+    "push_hyper_encodings_to_mycelia",
     "should_push_node",
 ]

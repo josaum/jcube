@@ -1,0 +1,235 @@
+"""Unit tests for event_jepa_cube.tail_analytics (Taleb SCFT, EVT, and POT-JEPA)."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pyarrow as pa
+import pytest
+import torch
+
+from event_jepa_cube import (
+    EVTEnsembleResult,
+    HyperPlatonicEncoder,
+    compute_surprise_trajectory,
+    dual_log_transform,
+    evt_calibrate_scores,
+    fit_conditional_gpd_head,
+    fit_evt_ensemble,
+    fit_gpd_mle,
+    inverse_dual_log_transform,
+    max_to_sum_ratios,
+    multivariate_angular_archetypes,
+    spherical_knn_anomaly_scores,
+    tail_profile,
+    taleb_kappa,
+    upper_tail_dependence_matrix,
+)
+from examples.platonic_hospital_jepa import roc_auc
+
+
+def test_pareto_vs_gaussian_taleb_diagnostics_and_arrow_input() -> None:
+    rng = np.random.default_rng(42)
+    n = 15_000
+    pareto_15 = (1.0 - rng.random(n)) ** (-1.0 / 1.5)
+    pareto_30 = (1.0 - rng.random(n)) ** (-1.0 / 3.0)
+    gauss = np.abs(rng.normal(loc=10.0, scale=1.0, size=n))
+
+    p_arrow = pa.array(pareto_15, type=pa.float64())
+    prof_15 = tail_profile(p_arrow, seed=42)
+    prof_30 = tail_profile(pareto_30, seed=42)
+    prof_g = tail_profile(gauss, seed=42)
+
+    assert prof_15.regime == "extremistan_infinite_variance"
+    assert prof_g.regime == "mediocristan_thin_tail"
+    assert prof_15.kappa_100 > 0.35
+    assert prof_g.kappa_100 < 0.12
+    assert prof_15.kappa_100 > prof_30.kappa_100 > prof_g.kappa_100
+    assert prof_15.equivalent_gaussian_n30 > prof_30.equivalent_gaussian_n30 > prof_g.equivalent_gaussian_n30
+
+    h95_15 = next(h for h in prof_15.hill_estimates if abs(h.quantile - 0.95) < 1e-6)
+    h95_30 = next(h for h in prof_30.hill_estimates if abs(h.quantile - 0.95) < 1e-6)
+    assert abs(h95_15.alpha - 1.5) < 0.20
+    assert abs(h95_30.alpha - 3.0) < 0.35
+
+    r_15 = max_to_sum_ratios(p_arrow)
+    r_g = max_to_sum_ratios(gauss)
+    assert r_15[2] > r_g[2]
+    assert r_15[4] > r_g[4]
+    assert taleb_kappa(np.sort(pareto_15), n=100, seed=42) == pytest.approx(prof_15.kappa_100)
+
+
+def test_fit_gpd_mle_and_dual_log_transform() -> None:
+    rng = np.random.default_rng(7)
+    u = rng.uniform(1e-6, 1.0 - 1e-6, size=4000)
+    xi_true, sigma_true = 0.5, 2.0
+    y_gpd = (sigma_true / xi_true) * (np.power(1.0 - u, -xi_true) - 1.0)
+    fit = fit_gpd_mle(y_gpd, threshold=10.0)
+    assert abs(fit.xi - xi_true) < 0.08
+    assert abs(fit.sigma - sigma_true) < 0.20
+    assert fit.shadow_mean_excess == pytest.approx(10.0 + fit.sigma / (1.0 - fit.xi))
+
+    y_exp = rng.exponential(scale=3.0, size=4000)
+    fit_exp = fit_gpd_mle(y_exp, threshold=0.0)
+    assert abs(fit_exp.xi) < 0.08
+    assert abs(fit_exp.sigma - 3.0) < 0.25
+
+    x_bounded = np.array([0.0, 2.5, 10.0, 29.9])
+    z = dual_log_transform(x_bounded, lower=0.0, upper=30.0)
+    x_back = inverse_dual_log_transform(z, lower=0.0, upper=30.0)
+    np.testing.assert_allclose(x_back, x_bounded, atol=1e-6)
+
+
+def test_upper_tail_dependence_and_angular_archetypes() -> None:
+    rng = np.random.default_rng(11)
+    n = 4000
+    # Independent columns -> low tail dependence
+    indep = rng.normal(size=(n, 3))
+    dep_ind = upper_tail_dependence_matrix(indep, ["a", "b", "c"], quantile=0.95)
+    assert dep_ind.upper_tail_dependence[0, 1] < 0.12
+
+    # Shared Pareto shock -> strong upper-tail dependence
+    shock = (1.0 - rng.random(n)) ** (-1.0 / 1.5)
+    coupled = np.column_stack(
+        [
+            shock + rng.normal(0, 0.1, size=n),
+            shock + rng.normal(0, 0.1, size=n),
+            rng.normal(size=n),
+        ]
+    )
+    dep_cpl = upper_tail_dependence_matrix(coupled, ["s1", "s2", "noise"], quantile=0.95)
+    assert dep_cpl.upper_tail_dependence[0, 1] > 0.75
+    assert dep_cpl.upper_tail_dependence[0, 2] < 0.15
+
+    # Three planted extreme angular rays in 3D positive orthant
+    base = rng.uniform(0.1, 1.0, size=(3000, 3))
+    ext_1 = np.column_stack([rng.uniform(40, 80, 100), np.ones(100), np.ones(100)])
+    ext_2 = np.column_stack([np.ones(100), rng.uniform(40, 80, 100), np.ones(100)])
+    ext_3 = np.column_stack([np.ones(100), np.ones(100), rng.uniform(40, 80, 100)])
+    all_x = np.vstack([base, ext_1, ext_2, ext_3])
+    arch = multivariate_angular_archetypes(all_x, ["los", "mat", "med"], quantile=0.92, n_archetypes=3, seed=42)
+    dominant = {a.dominant_feature for a in arch.archetypes}
+    assert dominant == {"los", "mat", "med"}
+    assert arch.extreme_count >= 250
+
+
+def test_evt_calibration_surprise_trajectory_and_spherical_knn() -> None:
+    rng = np.random.default_rng(19)
+    train_s = (1.0 - rng.random(3000)) ** (-1.0 / 2.0)
+    test_s = (1.0 - rng.random(3000)) ** (-1.0 / 2.0)
+    evt = evt_calibrate_scores(train_s, test_s, threshold_quantile=0.95)
+    assert evt.alarm_thresholds["p_0.001"] > evt.alarm_thresholds["p_0.01"] > evt.alarm_thresholds["p_0.05"]
+    frac_01 = float(np.mean(evt.exceedance_probs < 0.01))
+    assert 0.004 < frac_01 < 0.02
+
+    # Surprise trajectory detects injected novel token at step 3
+    torch.manual_seed(42)
+    enc = HyperPlatonicEncoder(
+        text_dim=8,
+        embed_dim=6,
+        key_dim=6,
+        val_dim=6,
+        num_probes=2,
+        lora_rank=2,
+        hidden_dim=16,
+        latent_dim=4,
+    )
+    cards = torch.eye(8)[:6]
+    # Make token 5 orthogonal to token 0
+    cards[0] = torch.tensor([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    cards[5] = torch.tensor([0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    schema = enc.compile_schema(cards, torch.ones(6))
+    toks = torch.tensor([[0, 0, 0, 5, 0], [0, 0, 0, 0, 0]], dtype=torch.long)
+    dts = torch.ones(2, 5, dtype=torch.float32) * 0.2
+    dts[:, 0] = 0.0
+    max_s, mean_s, spike = compute_surprise_trajectory(enc, schema, toks, dts, pad_id=6)
+    assert int(spike[0].item()) == 3
+    assert float(max_s[0].item()) > float(max_s[1].item())
+    assert float(mean_s[0].item()) > 0.0
+
+    # Spherical kNN flags distant direction
+    tr_z = np.vstack([np.tile([1.0, 0.0, 0.0], (50, 1)), np.tile([0.0, 1.0, 0.0], (50, 1))])
+    te_z = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    _, te_knn = spherical_knn_anomaly_scores(tr_z, te_z, k=5)
+    assert te_knn[1] > 0.9 and te_knn[0] < 0.05
+
+
+def test_conditional_gpd_head_learns_tail_risk() -> None:
+    rng = np.random.default_rng(23)
+    n = 1200
+    x = rng.normal(size=(n, 4))
+    risk = x[:, 0] > 0.3
+    y = np.where(
+        risk,
+        5.0 + 4.0 * ((1.0 - rng.random(n) * 0.99) ** (-0.5) - 1.0),
+        1.0 + rng.exponential(1.0, size=n),
+    )
+    head = fit_conditional_gpd_head(x[:800], y[:800], threshold_quantile=0.85, epochs=100, seed=42)
+    preds = head.predict(x[800:])
+    auc = roc_auc((y[800:] > head.threshold).astype(np.int64), preds["exceed_prob"])
+    assert auc > 0.85
+    assert np.all(np.isfinite(preds["conditional_shadow_mean"]))
+    assert np.all(preds["q99"] >= preds["q90"]) and np.all(preds["q90"] >= preds["q50"])
+
+
+def test_conditional_gpd_head_high_dim_shrinkage_prevents_nll_overfit() -> None:
+    rng = np.random.default_rng(101)
+    n_train, n_test, d = 600, 600, 64
+    x = rng.normal(size=(n_train + n_test, d))
+    sig_latent = 3.0 * x[:, 0]
+    p_exc = 1.0 / (1.0 + np.exp(-sig_latent + 2.5))
+    is_exc = rng.random(n_train + n_test) < p_exc
+    # Heteroscedastic GPD exceedances correlated with x[:, 1]
+    scale_true = np.where(x[:, 1] > 0.0, 6.0, 2.0)
+    gpd_draw = (scale_true / 0.35) * ((1.0 - rng.random(n_train + n_test) * 0.99) ** (-0.35) - 1.0)
+    y = np.where(is_exc, 20.0 + gpd_draw, 1.0 + rng.uniform(0.0, 8.0, size=n_train + n_test))
+
+    x_tr, y_tr = x[:n_train], y[:n_train]
+    x_te, y_te = x[n_train:], y[n_train:]
+
+    head = fit_conditional_gpd_head(x_tr, y_tr, threshold_quantile=0.90, epochs=120, seed=42)
+    preds = head.predict(x_te)
+    u = head.threshold
+    auc = roc_auc((y_te > u).astype(np.int64), preds["exceed_prob"])
+    assert auc > 0.78
+
+    marg = fit_gpd_mle(y_tr[y_tr > u] - u, threshold=u, tail_fraction=float(np.mean(y_tr > u)))
+    te_mask = y_te > u
+    assert np.any(te_mask)
+    exc = y_te[te_mask] - u
+    cond_nll = float(
+        np.mean(
+            np.log(preds["sigma"][te_mask])
+            + (1.0 + 1.0 / preds["xi"][te_mask]) * np.log1p(preds["xi"][te_mask] * exc / preds["sigma"][te_mask])
+        )
+    )
+    marg_nll = float(np.mean(math.log(marg.sigma) + (1.0 + 1.0 / marg.xi) * np.log1p(marg.xi * exc / marg.sigma)))
+    # Empirical-Bayes shrinkage prevents overfitting GPD NLL in d=64
+    assert cond_nll <= marg_nll + 0.05
+
+
+def test_evt_ensemble_routes_away_from_noise_and_anti_correlated_channels() -> None:
+    rng = np.random.default_rng(77)
+    n = 1500
+    base_y = np.exp(rng.normal(size=2 * n))
+    y_ext = base_y > np.quantile(base_y[:n], 0.95)
+
+    inf = np.where(y_ext, 10.0 + rng.exponential(3.0, size=2 * n), rng.exponential(1.0, size=2 * n))
+    noise = rng.uniform(0.0, 1.0, size=2 * n)
+    anti = -inf
+
+    res = fit_evt_ensemble(
+        {"informative": inf[:n], "noise": noise[:n], "anti": anti[:n]},
+        {"informative": inf[n:], "noise": noise[n:], "anti": anti[n:]},
+        y_ext[:n].astype(np.float64),
+        threshold_quantile=0.95,
+    )
+    assert isinstance(res, EVTEnsembleResult)
+    assert res.weights["informative"] > 0.90
+    assert res.weights["noise"] < 0.05
+    assert res.weights["anti"] < 0.05
+    flagged = res.evt.exceedance_probs <= 0.05
+    assert np.any(flagged)
+    lift = float(np.mean(y_ext[n:][flagged])) / max(float(np.mean(y_ext[n:])), 1e-9)
+    assert lift > 5.0

@@ -1,0 +1,871 @@
+"""Multidimensional Taleb SCFT fat-tail audit, POT-JEPA prediction, and EVT anomaly detection."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from dataclasses import asdict
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+import torch
+from numpy.typing import NDArray
+from torch import Tensor
+
+from event_jepa_cube.arrow_bridge import (
+    arrow_array_to_numpy,
+    encode_string_list_arrow,
+    list_array_to_csr_torch,
+    query_arrow,
+)
+from event_jepa_cube.hyper_encoder import (
+    CompiledSchema,
+    HyperPlatonicEncoder,
+    TemporalJEPAPredictor,
+    hyper_platonic_loss,
+)
+from event_jepa_cube.tail_analytics import (
+    evt_calibrate_scores,
+    fit_conditional_gpd_head,
+    fit_evt_ensemble,
+    fit_gpd_mle,
+    multivariate_angular_archetypes,
+    spherical_knn_anomaly_scores,
+    tail_profile,
+    upper_tail_dependence_matrix,
+)
+from examples.hyper_platonic_hospital import (
+    BATCH_SIZE,
+    E5_DIM,
+    EPOCHS,
+    LATENT_DIM,
+    LEARNING_RATE,
+    MAX_SCHEMA_TOKENS,
+    WEIGHT_DECAY,
+    arrow_view_to_padded_tensors,
+    embed_code_cards,
+    fit_zca,
+    load_code_descriptions,
+    load_dual_view_arrow,
+)
+from examples.platonic_hospital_jepa import (
+    LANDMARK_DAYS,
+    MAX_LEN,
+    MAX_STAY_DAYS,
+    SOURCE,
+    VIEW_A_SOURCES,
+    VIEW_B_SOURCES,
+    fit_logistic_head,
+    roc_auc,
+)
+from examples.platonic_views import FloatArray, fit_rotation
+
+PETRO_SOURCE = "GHO-PETROBRAS"
+SEED = 42
+
+
+def _arrow_stream_cte(
+    sources: tuple[tuple[str, str, str, str, str, str], ...],
+    prefix: str,
+) -> str:
+    parts = []
+    for family, table, row_id, code, occurred, updated in sources:
+        available = f"greatest(e.{occurred}, e.dh_cadastro, e.{updated})"
+        token = f"trim(e.{code}::VARCHAR)"
+        parts.append(
+            f"""
+            SELECT c.id_cd_internacao, '{family}' AS family, e.{row_id} AS obs,
+                   '{family}:' || {token} AS token,
+                   least(72.0, greatest(0.0, extract('epoch' FROM ({available} - c.admitted)) / 3600.0)) AS hours
+            FROM cohort c JOIN agg_tb_{table} e USING (id_cd_internacao)
+            WHERE e.source_db = $source AND e.{row_id} > 0
+              AND regexp_full_match({token}, '[A-Za-z0-9._/-]{{1,24}}')
+              AND e.{occurred} >= c.admitted AND e.dh_cadastro IS NOT NULL
+              AND {available} < c.admitted + INTERVAL '{LANDMARK_DAYS} days'
+            """
+        )
+    union_sql = " UNION ALL ".join(parts)
+    return f"""
+        {prefix}_raw AS ({union_sql}),
+        {prefix}_unique AS (
+            SELECT * FROM {prefix}_raw QUALIFY count(*) OVER (PARTITION BY id_cd_internacao, family, obs) = 1
+        ),
+        {prefix}_dedup AS (
+            SELECT DISTINCT id_cd_internacao, hours, token FROM {prefix}_unique
+        ),
+        {prefix}_agg AS (
+            SELECT id_cd_internacao,
+                   list(hours::FLOAT4 ORDER BY hours, token) AS hours,
+                   list(token ORDER BY hours, token) AS tokens
+            FROM {prefix}_dedup
+            GROUP BY id_cd_internacao
+            HAVING count(DISTINCT hours) >= 2
+        )
+    """
+
+
+def audit_extremistan_map(db_path: Path) -> dict[str, object]:
+    """Profile LOS and Billing fat tails across top hospital sources using Arrow zero-copy."""
+    with duckdb.connect(str(db_path), read_only=True, config={"threads": 3, "memory_limit": "1400MB"}) as con:
+        los_tbl = query_arrow(
+            con,
+            """
+            SELECT source_db,
+                   datediff('day', dh_admissao_hosp::DATE, dh_finalizacao::DATE)::FLOAT8 AS los
+            FROM agg_tb_capta_internacao_cain
+            WHERE in_situacao = 2
+              AND dh_admissao_hosp BETWEEN DATE '2000-01-01' AND DATE '2026-03-13'
+              AND dh_finalizacao > dh_admissao_hosp
+              AND dh_finalizacao <= dh_admissao_hosp + INTERVAL '1000 days'
+            """,
+        )
+        bill_tbl = query_arrow(
+            con,
+            """
+            SELECT source_db, vl_total::FLOAT8 AS vl_total
+            FROM agg_tb_fatura_fatu
+            WHERE vl_total > 0 AND vl_total < 1e9
+            """,
+        )
+
+    def _by_source(tbl: pa.Table, col: str, min_n: int = 500, limit: int = 15) -> list[dict[str, object]]:
+        sources = tbl["source_db"].to_pylist()
+        vals = arrow_array_to_numpy(tbl[col])
+        buckets: dict[str, list[int]] = {}
+        for idx, src in enumerate(sources):
+            buckets.setdefault(str(src), []).append(idx)
+        rows: list[dict[str, object]] = []
+        for src, idxs in sorted(buckets.items(), key=lambda kv: -len(kv[1])):
+            if len(idxs) < min_n:
+                continue
+            sub = vals[np.array(idxs, dtype=np.int64)]
+            prof = tail_profile(sub, seed=SEED)
+            h95 = next((h for h in prof.hill_estimates if abs(h.quantile - 0.95) < 1e-6), prof.hill_estimates[-1])
+            h99 = next((h for h in prof.hill_estimates if abs(h.quantile - 0.99) < 1e-6), prof.hill_estimates[-1])
+            rows.append(
+                {
+                    "source_db": src,
+                    "n": prof.n,
+                    "median": prof.median,
+                    "mean": prof.mean,
+                    "p99": prof.p99,
+                    "max": prof.max_val,
+                    "hill_alpha_p95": h95.alpha,
+                    "hill_alpha_p99": h99.alpha,
+                    "gpd_xi_p95": prof.gpd_p95.xi,
+                    "kappa_100": prof.kappa_100,
+                    "eq_gaussian_n30": prof.equivalent_gaussian_n30,
+                    "top1pct_share": prof.top_1pct_empirical_share,
+                    "top10pct_share": prof.top_10pct_empirical_share,
+                    "r2": prof.max_to_sum[2],
+                    "r4": prof.max_to_sum[4],
+                    "pareto_shadow_tail_mean_p99": h99.shadow_tail_mean,
+                    "emp_tail_mean_p99": h99.empirical_tail_mean,
+                    "regime": prof.regime,
+                }
+            )
+            if len(rows) >= limit:
+                break
+        rows.sort(key=lambda r: float(r["hill_alpha_p95"]))  # type: ignore[arg-type]
+        return rows
+
+    return {
+        "los_by_source": _by_source(los_tbl, "los", min_n=500, limit=15),
+        "billing_by_source": _by_source(bill_tbl, "vl_total", min_n=500, limit=12),
+    }
+
+
+def audit_petrobras_multivariate(db_path: Path) -> dict[str, object]:
+    """Compute 6D upper-tail dependence and angular Black Swan archetypes on GHO-PETROBRAS."""
+    with duckdb.connect(str(db_path), read_only=True, config={"threads": 3, "memory_limit": "1400MB"}) as con:
+        tbl = query_arrow(
+            con,
+            """
+            WITH adm AS (
+                SELECT id_cd_internacao,
+                       datediff('day', min(dh_admissao_hosp)::DATE, min(dh_finalizacao)::DATE)::FLOAT8 AS los
+                FROM agg_tb_capta_internacao_cain
+                WHERE source_db = $s AND in_situacao = 2
+                  AND dh_admissao_hosp BETWEEN DATE '2000-01-01' AND DATE '2026-03-13'
+                  AND dh_finalizacao > dh_admissao_hosp
+                  AND dh_finalizacao <= dh_admissao_hosp + INTERVAL '1000 days'
+                GROUP BY 1
+            ), fatu AS (
+                SELECT id_cd_internacao,
+                       sum(coalesce(vl_total, 0))::FLOAT8 AS vl_total,
+                       sum(coalesce(vl_mat, 0))::FLOAT8 AS vl_mat,
+                       sum(coalesce(vl_med, 0))::FLOAT8 AS vl_med,
+                       sum(coalesce(vl_eqp, 0))::FLOAT8 AS vl_eqp,
+                       sum(coalesce(vl_lei, 0))::FLOAT8 AS vl_lei,
+                       max(CASE WHEN fl_glosa = 'S' THEN 1.0 ELSE 0.0 END)::FLOAT8 AS has_glosa
+                FROM agg_tb_fatura_fatu
+                WHERE source_db = $s AND id_cd_internacao IS NOT NULL
+                GROUP BY 1
+            )
+            SELECT a.los, f.vl_total, f.vl_mat, f.vl_med, f.vl_eqp, f.vl_lei, f.has_glosa
+            FROM adm a JOIN fatu f USING (id_cd_internacao)
+            WHERE f.vl_total > 0 AND f.vl_total < 1e9
+            """,
+            params={"s": PETRO_SOURCE},
+        )
+
+    names_6d = ["los", "vl_total", "vl_mat", "vl_med", "vl_eqp", "vl_lei"]
+    mat_6d = np.column_stack([arrow_array_to_numpy(tbl[c]) for c in names_6d])
+    glosa = arrow_array_to_numpy(tbl["has_glosa"])
+
+    dep_95 = upper_tail_dependence_matrix(mat_6d, names_6d, quantile=0.95)
+    dep_99 = upper_tail_dependence_matrix(mat_6d, names_6d, quantile=0.99)
+
+    names_5d = ["los", "vl_mat", "vl_med", "vl_eqp", "vl_lei"]
+    mat_5d = np.column_stack([arrow_array_to_numpy(tbl[c]) for c in names_5d])
+    arch_res = multivariate_angular_archetypes(mat_5d, names_5d, quantile=0.95, n_archetypes=4, seed=SEED)
+
+    # Compute cluster-level billing and glosa enrichment on the exact extreme subset
+    scales_list: list[float] = []
+    for j in range(mat_5d.shape[1]):
+        pos = mat_5d[:, j][mat_5d[:, j] > 0.0]
+        scales_list.append(max(float(np.median(pos)), 1e-6) if pos.size > 0 else 1.0)
+    scales = np.array(scales_list, dtype=np.float64)
+    radii = (np.maximum(mat_5d, 0.0) / scales[None, :]).sum(axis=1)
+    ext_mask = radii > arch_res.radial_threshold
+    ext_angles = (np.maximum(mat_5d[ext_mask], 0.0) / scales[None, :]) / radii[ext_mask, None]
+    ext_bill = mat_6d[ext_mask, 1]
+    ext_glosa = glosa[ext_mask]
+
+    centroid_mat = np.array([[a.simplex_weights[k] for k in names_5d] for a in arch_res.archetypes])
+    assign = np.argmin(((ext_angles[:, None, :] - centroid_mat[None, :, :]) ** 2).sum(axis=-1), axis=1)
+
+    archetype_rows: list[dict[str, object]] = []
+    total_ext_bill = float(ext_bill.sum())
+    total_all_bill = float(mat_6d[:, 1].sum())
+    for idx, a in enumerate(arch_res.archetypes):
+        m = assign == idx
+        row = asdict(a)
+        row["mean_vl_total"] = float(ext_bill[m].mean()) if m.any() else 0.0
+        row["share_of_total_billing"] = float(ext_bill[m].sum() / max(total_all_bill, 1e-9))
+        row["share_of_extreme_billing"] = float(ext_bill[m].sum() / max(total_ext_bill, 1e-9))
+        row["glosa_rate"] = float(ext_glosa[m].mean()) if m.any() else 0.0
+        archetype_rows.append(row)
+
+    return {
+        "n_joined_admissions": int(tbl.num_rows),
+        "base_glosa_rate": float(glosa.mean()),
+        "total_billing_sum": total_all_bill,
+        "extreme_radial_threshold": arch_res.radial_threshold,
+        "extreme_radial_hill_alpha": arch_res.radial_hill_alpha,
+        "extreme_count": arch_res.extreme_count,
+        "names_6d": names_6d,
+        "upper_tail_dependence_p95": dep_95.upper_tail_dependence.tolist(),
+        "upper_tail_dependence_p99": dep_99.upper_tail_dependence.tolist(),
+        "spearman_correlation": dep_95.spearman_correlation.tolist(),
+        "angular_archetypes": archetype_rows,
+    }
+
+
+def _load_petro_dual_view_arrow(db_path: Path) -> pa.Table:
+    """Extract GHO-PETROBRAS dual-view admissions joined with billing vl_total and has_glosa directly as Arrow."""
+    sql = f"""
+        WITH cohort AS (
+            SELECT id_cd_internacao,
+                   min(id_cd_paciente) AS patient,
+                   min(dh_admissao_hosp) AS admitted,
+                   min(dh_finalizacao) AS finalized
+            FROM agg_tb_capta_internacao_cain
+            WHERE source_db = $source AND in_situacao = 2
+              AND id_cd_paciente > 0 AND id_cd_internacao > 0
+              AND dh_admissao_hosp BETWEEN DATE '2000-01-01' AND DATE '2026-03-13'
+              AND dh_finalizacao > dh_admissao_hosp + INTERVAL '{LANDMARK_DAYS} days'
+              AND dh_finalizacao <= dh_admissao_hosp + INTERVAL '{MAX_STAY_DAYS} days'
+            GROUP BY id_cd_internacao
+            HAVING count(DISTINCT dh_admissao_hosp) = 1
+               AND count(DISTINCT id_cd_paciente) = 1
+               AND count(DISTINCT dh_finalizacao::DATE) = 1
+        ),
+        fatu AS (
+            SELECT id_cd_internacao,
+                   sum(coalesce(vl_total, 0))::FLOAT8 AS vl_total,
+                   max(CASE WHEN fl_glosa = 'S' THEN 1.0 ELSE 0.0 END)::FLOAT8 AS has_glosa
+            FROM agg_tb_fatura_fatu
+            WHERE source_db = $source AND id_cd_internacao IS NOT NULL
+            GROUP BY 1
+            HAVING sum(coalesce(vl_total, 0)) > 0 AND sum(coalesce(vl_total, 0)) < 1e9
+        ),
+        {_arrow_stream_cte(VIEW_A_SOURCES, "va")},
+        {_arrow_stream_cte(VIEW_B_SOURCES, "vb")},
+        selected AS (
+            SELECT c.admitted::DATE AS admit_day,
+                   c.id_cd_internacao,
+                   datediff('day', (c.admitted + INTERVAL '{LANDMARK_DAYS} days')::DATE, c.finalized::DATE)::FLOAT8
+                       AS rem_days,
+                   f.vl_total,
+                   f.has_glosa,
+                   va.hours AS va_hours,
+                   va.tokens AS va_tokens,
+                   vb.hours AS vb_hours,
+                   vb.tokens AS vb_tokens
+            FROM cohort c
+            JOIN fatu f USING (id_cd_internacao)
+            JOIN va_agg va USING (id_cd_internacao)
+            JOIN vb_agg vb USING (id_cd_internacao)
+            QUALIFY row_number() OVER (PARTITION BY c.patient ORDER BY c.admitted, c.id_cd_internacao) = 1
+        )
+        SELECT admit_day, rem_days, vl_total, has_glosa, va_hours, va_tokens, vb_hours, vb_tokens
+        FROM selected
+        ORDER BY admit_day, id_cd_internacao
+    """
+    with duckdb.connect(str(db_path), read_only=True, config={"threads": 3, "memory_limit": "1400MB"}) as con:
+        return query_arrow(con, sql, params={"source": PETRO_SOURCE})
+
+
+def _split_four_way_arrow(
+    tbl: pa.Table,
+    embargo_days: int = LANDMARK_DAYS,
+) -> tuple[pa.Table, pa.Table, pa.Table, pa.Table]:
+    """Chronologically partition an Arrow admission table into disjoint 4-way splits with landmark embargo."""
+    n = tbl.num_rows
+    day_col = tbl["admit_day"]
+    align_day = day_col[int(n * 0.55)].as_py()
+    probe_day = day_col[int(n * 0.70)].as_py()
+    test_day = day_col[int(n * 0.85)].as_py()
+    embargo = timedelta(days=embargo_days)
+
+    s_align_emb = pa.scalar(align_day - embargo, type=day_col.type)
+    s_align = pa.scalar(align_day, type=day_col.type)
+    s_probe_emb = pa.scalar(probe_day - embargo, type=day_col.type)
+    s_probe = pa.scalar(probe_day, type=day_col.type)
+    s_test = pa.scalar(test_day, type=day_col.type)
+
+    enc_tbl = tbl.filter(pc.less(day_col, s_align_emb))
+    aln_tbl = tbl.filter(pc.and_(pc.greater_equal(day_col, s_align), pc.less(day_col, s_probe_emb)))
+    prb_tbl = tbl.filter(pc.and_(pc.greater_equal(day_col, s_probe), pc.less(day_col, s_test)))
+    # Note: strictly preserve original split_four_way embargo between probe and test (`day + embargo < test_day`)
+    s_test_emb = pa.scalar(test_day - embargo, type=day_col.type)
+    prb_tbl = tbl.filter(pc.and_(pc.greater_equal(day_col, s_probe), pc.less(day_col, s_test_emb)))
+    tst_tbl = tbl.filter(pc.greater_equal(day_col, s_test))
+    return enc_tbl, aln_tbl, prb_tbl, tst_tbl
+
+
+def _value_counts_arrow(list_col: pa.Array | pa.ChunkedArray) -> dict[str, int]:
+    flat = list_col.combine_chunks().values
+    vc = pc.value_counts(flat)
+    vals = vc.field("values").to_pylist()
+    cnts = vc.field("counts").to_pylist()
+    return {str(v): int(c) for v, c in zip(vals, cnts, strict=True) if v is not None}
+
+
+def _build_schema_tensors_arrow(
+    enc_toks: pa.Array | pa.ChunkedArray,
+    all_toks: pa.Array | pa.ChunkedArray,
+    card_vectors: dict[str, Tensor],
+    max_tokens: int = MAX_SCHEMA_TOKENS,
+) -> tuple[dict[str, int], Tensor, Tensor]:
+    """Build schema vocab, frozen LLM matrix (V, E5_DIM), and encoder-only log-freqs via Arrow C++."""
+    enc_counts = _value_counts_arrow(enc_toks)
+    all_counts = _value_counts_arrow(all_toks)
+    ordered = sorted(
+        all_counts.keys(),
+        key=lambda tok: (-enc_counts.get(tok, 0), -all_counts[tok], tok),
+    )[:max_tokens]
+    vocab = {tok: idx for idx, tok in enumerate(ordered)}
+    code_embs = torch.stack([card_vectors[tok] for tok in ordered], dim=0).float()
+    log_freqs = torch.tensor([float(np.log1p(enc_counts.get(tok, 0))) for tok in ordered], dtype=torch.float32)
+    return vocab, code_embs, log_freqs
+
+
+def _build_bow_vocab_arrow(enc_toks: pa.Array | pa.ChunkedArray, max_tokens: int = 256) -> dict[str, int]:
+    """Build capped top-K BoW vocabulary purely from Arrow value_counts."""
+    counts = _value_counts_arrow(enc_toks)
+    ordered = [tok for tok, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:max_tokens]]
+    vocab = {tok: idx for idx, tok in enumerate(ordered)}
+    vocab["<UNK>"] = len(vocab)
+    return vocab
+
+
+def _raw_bow_arrow(
+    token_lists: pa.Array | pa.ChunkedArray,
+    hour_lists: pa.Array | pa.ChunkedArray,
+    bow_vocab: dict[str, int],
+) -> FloatArray:
+    """Build log1p BoW + count + span features using Arrow C++ tokenization and CSR NumPy scatter."""
+    n = len(token_lists)
+    width = len(bow_vocab)
+    unk_id = bow_vocab["<UNK>"]
+    ordered = [tok for tok, _ in sorted(bow_vocab.items(), key=lambda kv: kv[1])]
+    enc_ids = encode_string_list_arrow(token_lists, ordered, unknown_id=unk_id)
+    tok_csr = list_array_to_csr_torch(enc_ids)
+    hr_csr = list_array_to_csr_torch(hour_lists)
+
+    offsets = tok_csr.offsets.cpu().numpy().astype(np.int64)
+    vals = tok_csr.values.cpu().numpy().astype(np.int64)
+    hrs = hr_csr.values.cpu().numpy().astype(np.float64)
+    lens = offsets[1:] - offsets[:-1]
+    row_ids = np.repeat(np.arange(n, dtype=np.int64), lens)
+
+    feats = np.zeros((n, width + 2), dtype=np.float64)
+    if vals.size > 0:
+        np.add.at(feats, (row_ids, vals), 1.0)
+        feats[:, :width] = np.log1p(feats[:, :width])
+    feats[:, width] = np.log1p(lens.astype(np.float64))
+    has_span = lens > 1
+    if np.any(has_span):
+        first_h = hrs[offsets[:-1][has_span]]
+        last_h = hrs[offsets[1:][has_span] - 1]
+        feats[has_span, width + 1] = np.maximum(0.0, last_h - first_h) / 72.0
+    return feats
+
+
+def _train_single_arm_arrow(
+    token_lists: pa.Array | pa.ChunkedArray,
+    hour_lists: pa.Array | pa.ChunkedArray,
+    vocab: dict[str, int],
+    code_embs: Tensor,
+    code_log_freqs: Tensor,
+    seed: int,
+) -> tuple[HyperPlatonicEncoder, CompiledSchema]:
+    """Train one HyperPlatonicEncoder arm cleanly from zero-copy Arrow CSR tensors."""
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+    encoder = HyperPlatonicEncoder(text_dim=E5_DIM, latent_dim=LATENT_DIM)
+    predictor = TemporalJEPAPredictor(latent_dim=LATENT_DIM, hidden_dim=64)
+    optimizer = torch.optim.AdamW(
+        list(encoder.parameters()) + list(predictor.parameters()),
+        lr=LEARNING_RATE,
+        weight_decay=WEIGHT_DECAY,
+    )
+    pad_id = len(vocab)
+    vocab_size = int(code_embs.shape[0])
+    ft, fd, fs, fl = arrow_view_to_padded_tensors(token_lists, hour_lists, vocab, max_len=MAX_LEN)
+    n, seq_len = ft.shape
+    rel_h = torch.cumsum(fd, dim=1)
+    col_idx = torch.arange(seq_len, dtype=torch.long).unsqueeze(0)
+    row_idx = torch.arange(n, dtype=torch.long)
+
+    for _epoch in range(EPOCHS):
+        encoder.train()
+        predictor.train()
+        u1 = torch.from_numpy(rng.random(n)).float()
+        u2 = torch.from_numpy(rng.random(n)).float()
+        pref_len = torch.where(fl >= 2, (u1 * (fl - 1).float()).floor().long() + 1, torch.ones_like(fl))
+        rem_len = (fl - pref_len).clamp(min=1)
+        fut_pos = torch.where(fl >= 2, pref_len + (u2 * rem_len.float()).floor().long(), torch.zeros_like(fl))
+        fut_pos = fut_pos.clamp(max=seq_len - 1)
+
+        keep_pref = col_idx < pref_len.unsqueeze(1)
+        pt = torch.where(keep_pref, ft, torch.full_like(ft, pad_id))
+        pd = torch.where(keep_pref, fd, torch.zeros_like(fd))
+        pl = pref_len.clamp(min=1)
+        last_pref = (pl - 1).clamp(min=0)
+        last_full = (fl - 1).clamp(min=0)
+        ps = (rel_h[row_idx, last_pref] - rel_h[:, 0]).clamp(min=0.0) / 72.0
+        gaps = torch.log1p((rel_h[row_idx, last_full] - rel_h[row_idx, last_pref]).clamp(min=0.0))
+
+        held_raw = ft[row_idx, fut_pos]
+        held_idx = torch.where(held_raw < vocab_size, held_raw, torch.zeros_like(held_raw))
+
+        perm = torch.from_numpy(rng.permutation(n))
+        for start in range(0, n, BATCH_SIZE):
+            idx = perm[start : start + BATCH_SIZE]
+            if idx.numel() < 4:
+                continue
+            optimizer.zero_grad()
+            schema = encoder.compile_schema(code_embs, code_log_freqs)
+            zp, mem_p = encoder.encode_with_memory(pt[idx], pd[idx], ps[idx], pl[idx], schema, pad_id)
+            zf = encoder(ft[idx], fd[idx], fs[idx], fl[idx], schema, pad_id)
+            z_hat = predictor(zp, gaps[idx])
+            h_tok = held_idx[idx]
+            loss, _ = hyper_platonic_loss(
+                z_hat,
+                zf,
+                torch.cat((zp, zf), dim=0),
+                mem_state=mem_p,
+                held_keys=schema.codebook.keys[h_tok],
+                held_values=schema.codebook.values[h_tok],
+            )
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(list(encoder.parameters()) + list(predictor.parameters()), 1.0)
+            optimizer.step()
+
+    encoder.eval()
+    with torch.inference_mode():
+        final_schema = encoder.compile_schema(code_embs, code_log_freqs)
+    return encoder, final_schema
+
+
+def _pinball(y_true: NDArray[np.float64], y_pred: NDArray[np.float64], tau: float) -> float:
+    err = y_true - y_pred
+    return float(np.mean(np.maximum(tau * err, (tau - 1.0) * err)))
+
+
+def _score_tail_head(
+    x_probe: FloatArray,
+    y_probe: FloatArray,
+    x_test: FloatArray,
+    y_test: FloatArray,
+) -> dict[str, float]:
+    head = fit_conditional_gpd_head(x_probe, y_probe, threshold_quantile=0.90, epochs=120, seed=SEED)
+    preds = head.predict(x_test)
+    u90 = head.threshold
+    u95 = float(np.quantile(y_probe, 0.95))
+
+    y_bin_90 = (y_test > u90).astype(np.int64)
+    y_bin_95 = (y_test > u95).astype(np.int64)
+    auc_90 = roc_auc(y_bin_90, preds["exceed_prob"])
+    auc_95 = roc_auc(y_bin_95, preds["expected_tail_excess"])
+
+    total_mass = float(np.sum(y_test))
+    order = np.argsort(-preds["expected_tail_excess"])
+    k5 = max(1, int(0.05 * len(y_test)))
+    k1 = max(1, int(0.01 * len(y_test)))
+    cap5 = float(np.sum(y_test[order[:k5]]) / max(total_mass, 1e-9))
+    cap1 = float(np.sum(y_test[order[:k1]]) / max(total_mass, 1e-9))
+
+    exc_mask = y_test > u90
+    if np.any(exc_mask):
+        exc = y_test[exc_mask] - u90
+        sig = preds["sigma"][exc_mask]
+        xi = preds["xi"][exc_mask]
+        gpd_nll = float(np.mean(np.log(sig) + (1.0 + 1.0 / xi) * np.log1p(xi * exc / sig)))
+    else:
+        gpd_nll = 0.0
+
+    return {
+        "u90": u90,
+        "u95": u95,
+        "exceed_p90_auc": auc_90,
+        "exceed_p95_auc": auc_95,
+        "top5pct_mass_capture": cap5,
+        "top5pct_lift": cap5 / 0.05,
+        "top1pct_mass_capture": cap1,
+        "top1pct_lift": cap1 / 0.01,
+        "gpd_nll": gpd_nll,
+        "pinball_q50": _pinball(y_test, preds["q50"], 0.50),
+        "pinball_q90": _pinball(y_test, preds["q90"], 0.90),
+        "pinball_q99": _pinball(y_test, preds["q99"], 0.99),
+    }
+
+
+def _unconditional_tail_baseline(y_probe: FloatArray, y_test: FloatArray) -> dict[str, float]:
+    u90 = float(np.quantile(y_probe, 0.90))
+    exc_p = y_probe[y_probe > u90] - u90
+    fit = fit_gpd_mle(exc_p, threshold=u90, tail_fraction=0.10)
+    exc_mask = y_test > u90
+    if np.any(exc_mask):
+        exc_t = y_test[exc_mask] - u90
+        gpd_nll = float(np.mean(np.log(fit.sigma) + (1.0 + 1.0 / fit.xi) * np.log1p(fit.xi * exc_t / fit.sigma)))
+    else:
+        gpd_nll = 0.0
+    q50 = float(np.quantile(y_probe, 0.50))
+    q90 = float(np.quantile(y_probe, 0.90))
+    q99 = float(np.quantile(y_probe, 0.99))
+    return {
+        "u90": u90,
+        "gpd_nll": gpd_nll,
+        "pinball_q50": _pinball(y_test, np.full_like(y_test, q50), 0.50),
+        "pinball_q90": _pinball(y_test, np.full_like(y_test, q90), 0.90),
+        "pinball_q99": _pinball(y_test, np.full_like(y_test, q99), 0.99),
+    }
+
+
+def _run_pot_jepa_and_evt_for_source(
+    db_path: Path,
+    source: str,
+    tbl: pa.Table,
+    target_col: str = "rem_days",
+) -> dict[str, object]:
+    """Train HP-JEPA on Arrow tables, encode via encode_arrow, fit POT-JEPA tails, and score EVT anomalies."""
+    print(
+        f"Running Arrow-first POT-JEPA & EVT audit on {source} (n={tbl.num_rows}, target={target_col})...",
+        file=sys.stderr,
+        flush=True,
+    )
+    enc_tbl, aln_tbl, prb_tbl, tst_tbl = _split_four_way_arrow(tbl)
+
+    va_flat = tbl["va_tokens"].combine_chunks().values
+    vb_flat = tbl["vb_tokens"].combine_chunks().values
+    uniq_toks = [str(t) for t in pc.unique(pa.chunked_array([va_flat, vb_flat])).to_pylist() if t is not None]
+    cards, _ = load_code_descriptions(db_path, source, uniq_toks)
+    vecs, _ = embed_code_cards(cards)
+
+    vocab_a, embs_a, freqs_a = _build_schema_tensors_arrow(enc_tbl["va_tokens"], tbl["va_tokens"], vecs)
+    vocab_b, embs_b, freqs_b = _build_schema_tensors_arrow(enc_tbl["vb_tokens"], tbl["vb_tokens"], vecs)
+
+    enc_a, sch_a = _train_single_arm_arrow(enc_tbl["va_tokens"], enc_tbl["va_hours"], vocab_a, embs_a, freqs_a, SEED)
+    enc_b, sch_b = _train_single_arm_arrow(
+        enc_tbl["vb_tokens"], enc_tbl["vb_hours"], vocab_b, embs_b, freqs_b, SEED + 1000
+    )
+
+    # Zero-copy Arrow encoding emitting embeddings, Angular-Radial (directions, radial_energy), & fast-weight surprise
+    res_a_enc = enc_a.encode_arrow(enc_tbl["va_tokens"], enc_tbl["va_hours"], vocab_a, sch_a, max_len=MAX_LEN)
+    res_b_enc = enc_b.encode_arrow(enc_tbl["vb_tokens"], enc_tbl["vb_hours"], vocab_b, sch_b, max_len=MAX_LEN)
+    res_a_aln = enc_a.encode_arrow(aln_tbl["va_tokens"], aln_tbl["va_hours"], vocab_a, sch_a, max_len=MAX_LEN)
+    res_b_aln = enc_b.encode_arrow(aln_tbl["vb_tokens"], aln_tbl["vb_hours"], vocab_b, sch_b, max_len=MAX_LEN)
+    res_a_prb = enc_a.encode_arrow(prb_tbl["va_tokens"], prb_tbl["va_hours"], vocab_a, sch_a, max_len=MAX_LEN)
+    res_b_prb = enc_b.encode_arrow(prb_tbl["vb_tokens"], prb_tbl["vb_hours"], vocab_b, sch_b, max_len=MAX_LEN)
+    res_a_tst = enc_a.encode_arrow(tst_tbl["va_tokens"], tst_tbl["va_hours"], vocab_a, sch_a, max_len=MAX_LEN)
+    res_b_tst = enc_b.encode_arrow(tst_tbl["vb_tokens"], tst_tbl["vb_hours"], vocab_b, sch_b, max_len=MAX_LEN)
+
+    za_enc = res_a_enc.embeddings.numpy().astype(np.float64)
+    zb_enc = res_b_enc.embeddings.numpy().astype(np.float64)
+    za_aln = res_a_aln.embeddings.numpy().astype(np.float64)
+    zb_aln = res_b_aln.embeddings.numpy().astype(np.float64)
+    za_prb = res_a_prb.embeddings.numpy().astype(np.float64)
+    zb_prb = res_b_prb.embeddings.numpy().astype(np.float64)
+    za_tst = res_a_tst.embeddings.numpy().astype(np.float64)
+    zb_tst = res_b_tst.embeddings.numpy().astype(np.float64)
+
+    mu_a, zca_a = fit_zca(za_enc)
+    mu_b, zca_b = fit_zca(zb_enc)
+    rot = fit_rotation((zb_aln - mu_b) @ zca_b, (za_aln - mu_a) @ zca_a)
+
+    def cross_disagree(za: FloatArray, zb: FloatArray) -> NDArray[np.float64]:
+        za_w = (za - mu_a) @ zca_a
+        zb_w = ((zb - mu_b) @ zca_b) @ rot
+        return np.asarray(np.linalg.norm(za_w - zb_w, axis=1), dtype=np.float64)
+
+    disagree_prb = cross_disagree(za_prb, zb_prb)
+    disagree_tst = cross_disagree(za_tst, zb_tst)
+
+    dir_a_enc = res_a_enc.directions.numpy().astype(np.float64)
+    dir_b_enc = res_b_enc.directions.numpy().astype(np.float64)
+    dir_a_prb = res_a_prb.directions.numpy().astype(np.float64)
+    dir_b_prb = res_b_prb.directions.numpy().astype(np.float64)
+    dir_a_tst = res_a_tst.directions.numpy().astype(np.float64)
+    dir_b_tst = res_b_tst.directions.numpy().astype(np.float64)
+
+    rad_a_prb = res_a_prb.radial_energy.numpy().astype(np.float64)
+    rad_b_prb = res_b_prb.radial_energy.numpy().astype(np.float64)
+    rad_a_tst = res_a_tst.radial_energy.numpy().astype(np.float64)
+    rad_b_tst = res_b_tst.radial_energy.numpy().astype(np.float64)
+
+    surp_a_prb = res_a_prb.max_surprise.numpy().astype(np.float64)
+    surp_b_prb = res_b_prb.max_surprise.numpy().astype(np.float64)
+    surp_a_tst = res_a_tst.max_surprise.numpy().astype(np.float64)
+    surp_b_tst = res_b_tst.max_surprise.numpy().astype(np.float64)
+
+    _, knn_a_prb = spherical_knn_anomaly_scores(dir_a_enc, dir_a_prb, k=15)
+    _, knn_b_prb = spherical_knn_anomaly_scores(dir_b_enc, dir_b_prb, k=15)
+    _, knn_a_tst = spherical_knn_anomaly_scores(dir_a_enc, dir_a_tst, k=15)
+    _, knn_b_tst = spherical_knn_anomaly_scores(dir_b_enc, dir_b_tst, k=15)
+
+    tot_surp_prb = surp_a_prb + surp_b_prb
+    tot_surp_tst = surp_a_tst + surp_b_tst
+    tot_rad_prb = np.log1p(rad_a_prb) + np.log1p(rad_b_prb)
+    tot_rad_tst = np.log1p(rad_a_tst) + np.log1p(rad_b_tst)
+    tot_knn_prb = knn_a_prb + knn_b_prb
+    tot_knn_tst = knn_a_tst + knn_b_tst
+
+    # 5 EVT-calibrated anomaly detectors calibrated on probe -> evaluated on held-out test
+    evt_disagree = evt_calibrate_scores(disagree_prb, disagree_tst, threshold_quantile=0.95)
+    evt_surprise = evt_calibrate_scores(tot_surp_prb, tot_surp_tst, threshold_quantile=0.95)
+    evt_radial = evt_calibrate_scores(tot_rad_prb, tot_rad_tst, threshold_quantile=0.95)
+    evt_knn = evt_calibrate_scores(tot_knn_prb, tot_knn_tst, threshold_quantile=0.95)
+
+    comb_prb_bits = (
+        evt_calibrate_scores(disagree_prb, disagree_prb, threshold_quantile=0.95).surprise_bits
+        + evt_calibrate_scores(tot_surp_prb, tot_surp_prb, threshold_quantile=0.95).surprise_bits
+        + evt_calibrate_scores(tot_rad_prb, tot_rad_prb, threshold_quantile=0.95).surprise_bits
+        + evt_calibrate_scores(tot_knn_prb, tot_knn_prb, threshold_quantile=0.95).surprise_bits
+    )
+    comb_tst_bits = (
+        evt_disagree.surprise_bits
+        + evt_surprise.surprise_bits
+        + evt_radial.surprise_bits
+        + evt_knn.surprise_bits
+    )
+    evt_combined = evt_calibrate_scores(comb_prb_bits, comb_tst_bits, threshold_quantile=0.95)
+
+    y_prb = arrow_array_to_numpy(prb_tbl[target_col])
+    y_tst = arrow_array_to_numpy(tst_tbl[target_col])
+    u95_probe = float(np.quantile(y_prb, 0.95))
+    ext_y_prb = (y_prb > u95_probe).astype(np.float64)
+    ext_y_tst = (y_tst > u95_probe).astype(np.float64)
+    base_ext_rate = float(ext_y_tst.mean())
+
+    routed_ens = fit_evt_ensemble(
+        {
+            "cross_view_disagreement": disagree_prb,
+            "fast_weight_surprise": tot_surp_prb,
+            "radial_tail_energy": tot_rad_prb,
+            "spherical_knn_density": tot_knn_prb,
+        },
+        {
+            "cross_view_disagreement": disagree_tst,
+            "fast_weight_surprise": tot_surp_tst,
+            "radial_tail_energy": tot_rad_tst,
+            "spherical_knn_density": tot_knn_tst,
+        },
+        y_train_extreme=ext_y_prb,
+        threshold_quantile=0.95,
+    )
+
+    has_glosa = "has_glosa" in tst_tbl.schema.names
+    g_tst = arrow_array_to_numpy(tst_tbl["has_glosa"]) if has_glosa else None
+    base_glosa = float(g_tst.mean()) if g_tst is not None else None
+
+    def _enrichment(name: str, res: Any) -> dict[str, object]:
+        row: dict[str, object] = {
+            "detector": name,
+            "gpd_xi": res.xi,
+            "gpd_sigma": res.sigma,
+            "base_extreme_rate_p95": base_ext_rate,
+        }
+        for p_cut in (0.05, 0.01):
+            mask = res.exceedance_probs <= p_cut
+            n_flagged = int(mask.sum())
+            rate = float(ext_y_tst[mask].mean()) if n_flagged > 0 else 0.0
+            row[f"n_flagged_p{p_cut}"] = n_flagged
+            row[f"extreme_rate_p{p_cut}"] = rate
+            row[f"extreme_lift_p{p_cut}"] = rate / max(base_ext_rate, 1e-9)
+            if g_tst is not None:
+                gr = float(g_tst[mask].mean()) if n_flagged > 0 else 0.0
+                row[f"glosa_rate_p{p_cut}"] = gr
+                row[f"glosa_lift_p{p_cut}"] = gr / max(base_glosa or 1.0, 1e-9)
+        return row
+
+    anomaly_enrichment = [
+        _enrichment("cross_view_disagreement", evt_disagree),
+        _enrichment("fast_weight_surprise", evt_surprise),
+        _enrichment("radial_tail_energy", evt_radial),
+        _enrichment("spherical_knn_density", evt_knn),
+        _enrichment("combined_evt_bits", evt_combined),
+        _enrichment("routed_evt_ensemble", routed_ens.evt),
+    ]
+
+    # Joint latent x outcome upper-tail dependence on held-out test
+    if "vl_total" in tst_tbl.schema.names:
+        joint_cols = ["rem_days", "vl_total", "cross_view_disagreement", "fast_weight_surprise", "radial_energy"]
+        joint_mat = np.column_stack(
+            [
+                arrow_array_to_numpy(tst_tbl["rem_days"]),
+                arrow_array_to_numpy(tst_tbl["vl_total"]),
+                disagree_tst,
+                tot_surp_tst,
+                rad_a_tst + rad_b_tst,
+            ]
+        )
+    else:
+        joint_cols = ["rem_days", "cross_view_disagreement", "fast_weight_surprise", "radial_energy"]
+        joint_mat = np.column_stack(
+            [
+                arrow_array_to_numpy(tst_tbl["rem_days"]),
+                disagree_tst,
+                tot_surp_tst,
+                rad_a_tst + rad_b_tst,
+            ]
+        )
+    latent_dep_95 = upper_tail_dependence_matrix(joint_mat, joint_cols, quantile=0.95)
+
+    # Angular-Radial + Surprise representation for POT-JEPA tail prediction vs Raw BoW vs Hybrid
+    bow_va = _build_bow_vocab_arrow(enc_tbl["va_tokens"])
+    bow_vb = _build_bow_vocab_arrow(enc_tbl["vb_tokens"])
+    bow_prb = np.hstack(
+        [
+            _raw_bow_arrow(prb_tbl["va_tokens"], prb_tbl["va_hours"], bow_va),
+            _raw_bow_arrow(prb_tbl["vb_tokens"], prb_tbl["vb_hours"], bow_vb),
+        ]
+    )
+    bow_tst = np.hstack(
+        [
+            _raw_bow_arrow(tst_tbl["va_tokens"], tst_tbl["va_hours"], bow_va),
+            _raw_bow_arrow(tst_tbl["vb_tokens"], tst_tbl["vb_hours"], bow_vb),
+        ]
+    )
+
+    jepa_prb = np.column_stack(
+        [dir_a_prb, dir_b_prb, np.log1p(rad_a_prb), np.log1p(rad_b_prb), surp_a_prb, surp_b_prb, disagree_prb]
+    )
+    jepa_tst = np.column_stack(
+        [dir_a_tst, dir_b_tst, np.log1p(rad_a_tst), np.log1p(rad_b_tst), surp_a_tst, surp_b_tst, disagree_tst]
+    )
+    hyb_prb = np.hstack([jepa_prb, bow_prb])
+    hyb_tst = np.hstack([jepa_tst, bow_tst])
+
+    tail_models: dict[str, object] = {
+        "unconditional_pareto": _unconditional_tail_baseline(y_prb, y_tst),
+        "raw_bow": _score_tail_head(bow_prb, y_prb, bow_tst, y_tst),
+        "hp_jepa": _score_tail_head(jepa_prb, y_prb, jepa_tst, y_tst),
+        "hybrid_jepa_bow": _score_tail_head(hyb_prb, y_prb, hyb_tst, y_tst),
+    }
+
+    glosa_models: dict[str, float] | None = None
+    if has_glosa:
+        g_prb = arrow_array_to_numpy(prb_tbl["has_glosa"]).astype(np.int64)
+        g_bin_tst = arrow_array_to_numpy(tst_tbl["has_glosa"]).astype(np.int64)
+        glosa_models = {}
+        for mname, xp, xt in (
+            ("raw_bow", bow_prb, bow_tst),
+            ("hp_jepa", jepa_prb, jepa_tst),
+            ("hybrid_jepa_bow", hyb_prb, hyb_tst),
+        ):
+            w, b = fit_logistic_head(xp, g_prb)
+            glosa_models[f"{mname}_auc"] = roc_auc(g_bin_tst, xt @ w + b)
+
+    return {
+        "source": source,
+        "target_name": target_col,
+        "counts": {
+            "total": tbl.num_rows,
+            "encoder": enc_tbl.num_rows,
+            "alignment": aln_tbl.num_rows,
+            "probe": prb_tbl.num_rows,
+            "test": tst_tbl.num_rows,
+        },
+        "target_tail_profile_test": {
+            "median": float(np.median(y_tst)),
+            "mean": float(np.mean(y_tst)),
+            "p95": float(np.quantile(y_tst, 0.95)),
+            "p99": float(np.quantile(y_tst, 0.99)),
+            "top5pct_empirical_mass_share": float(
+                np.sum(np.sort(y_tst)[-max(1, int(0.05 * len(y_tst))) :]) / max(float(np.sum(y_tst)), 1e-9)
+            ),
+        },
+        "pot_jepa_tail_models": tail_models,
+        "glosa_models": glosa_models,
+        "evt_anomaly_enrichment": anomaly_enrichment,
+        "routed_evt_weights": routed_ens.weights,
+        "latent_outcome_tail_dependence_p95": {
+            "columns": latent_dep_95.names,
+            "upper_tail_dependence": latent_dep_95.upper_tail_dependence.tolist(),
+            "spearman_correlation": latent_dep_95.spearman_correlation.tolist(),
+        },
+    }
+
+
+def run_audit(db_path: Path) -> dict[str, object]:
+    """Run the full multidimensional hospital fat-tail audit."""
+    t0 = time.perf_counter()
+    extremistan_map = audit_extremistan_map(db_path)
+    petro_mv = audit_petrobras_multivariate(db_path)
+
+    cnu_tbl = load_dual_view_arrow(db_path, source=SOURCE)
+    cnu_pot = _run_pot_jepa_and_evt_for_source(db_path, SOURCE, cnu_tbl, target_col="rem_days")
+
+    petro_tbl = _load_petro_dual_view_arrow(db_path)
+    petro_pot = _run_pot_jepa_and_evt_for_source(db_path, PETRO_SOURCE, petro_tbl, target_col="vl_total")
+
+    return {
+        "dataset": db_path.name,
+        "runtime_seconds": time.perf_counter() - t0,
+        "extremistan_map": extremistan_map,
+        "petrobras_multivariate_extremes": petro_mv,
+        "pot_jepa_cnu_los": cnu_pot,
+        "pot_jepa_petrobras_billing": petro_pot,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", type=Path, default=Path("data/aggregated_fixed_union.db"))
+    db_path: Path = parser.parse_args().db
+    print(json.dumps(run_audit(db_path), indent=2, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

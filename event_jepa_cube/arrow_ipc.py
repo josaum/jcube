@@ -993,6 +993,18 @@ class ArrowIpcSharedTensor:
         if hasattr(self, "_mmap") and not self._mmap.closed:
             self._mmap.flush()
 
+    def to_numpy(self) -> Any:
+        """Return a writable zero-copy NumPy view over the memory-mapped `.arrow` payload."""
+        import numpy as np
+
+        return np.frombuffer(self._typed_view, dtype=np.dtype(self.dtype)).reshape(self.shape)
+
+    def to_torch(self) -> Any:
+        """Return a writable zero-copy PyTorch tensor backed directly by the `.arrow` mmap."""
+        import torch
+
+        return torch.from_numpy(self.to_numpy())
+
     def read_arrow(self) -> pa.Table:
         """Read the `.arrow` IPC file zero-copy as a `pyarrow.Table`."""
         self.flush()

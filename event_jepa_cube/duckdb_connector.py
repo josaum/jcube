@@ -266,8 +266,36 @@ class DuckDBConnector:
         return row_counts
 
     # ------------------------------------------------------------------
-    # Data loading
+    # Data loading & Arrow-first zero-copy queries
     # ------------------------------------------------------------------
+
+    def query_arrow(self, sql: str, params: Any = None) -> Any:
+        """Execute a DuckDB 2.0 query via ``conn.sql`` and return a zero-copy ``pyarrow.Table``."""
+        from .arrow_bridge import query_arrow as _query_arrow
+
+        return _query_arrow(self._ensure_open(), sql, params=params)
+
+    def stream_arrow(self, sql: str, params: Any = None, *, batch_size: int = 65_536) -> Any:
+        """Stream a DuckDB 2.0 query as an Arrow ``RecordBatchReader`` without copying rows."""
+        from .arrow_bridge import stream_arrow as _stream_arrow
+
+        return _stream_arrow(self._ensure_open(), sql, params=params, batch_size=batch_size)
+
+    def register_arrow(self, name: str, data: Any) -> None:
+        """Register an Arrow Table or RecordBatchReader zero-copy for DuckDB SQL queries."""
+        safe_name = _validate_identifier(name)
+        self._ensure_open().register(safe_name.strip('"'), data)
+
+    def load_sequences_arrow(
+        self,
+        table: str = "event_sequences",
+        *,
+        query: str | None = None,
+        params: Any = None,
+    ) -> Any:
+        """Return event sequences directly as a zero-copy columnar ``pyarrow.Table``."""
+        sql = query if query is not None else f"SELECT * FROM {_validate_identifier(table)}"
+        return self.query_arrow(sql, params=params)
 
     def load_sequences(
         self,

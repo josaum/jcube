@@ -1,0 +1,245 @@
+{
+  "dataset": "aggregated_fixed_union.db",
+  "source": "GOHOSP-CNU",
+  "torch": "2.11.0",
+  "exact_training_tokens": 128,
+  "vocabulary_size": 136,
+  "contexts": [
+    2,
+    8
+  ],
+  "epochs_per_arm": 4,
+  "train_targets": 368535,
+  "validation_targets": 108126,
+  "test_targets": 103265,
+  "test_admissions": 22176,
+  "test_targets_with_older_context": 63982,
+  "test_targets_with_reorderable_older_context": 49487,
+  "mean_test_log_loss_gain": 0.14542334420844702,
+  "sd_test_log_loss_gain": 0.010718144671440295,
+  "consistently_improved_log_loss": true,
+  "seeds": [
+    {
+      "seed": 42,
+      "runs": {
+        "two_tokens": {
+          "selection_epoch": 4,
+          "validation_log_loss_by_epoch": [
+            2.986273907654611,
+            2.879504974366928,
+            2.8363929114763247,
+            2.824545792676195
+          ],
+          "test": {
+            "top1": 0.3178133927274488,
+            "top1_exact": 0.332943730171982,
+            "top1_changed": 0.30998419983447445,
+            "top5": 0.7037815329492083,
+            "log_loss": 2.746485953660641,
+            "perplexity": 15.587759419535512
+          },
+          "test_with_older_context": {
+            "top1": 0.4649120065018286,
+            "top1_exact": 0.47599668798336947,
+            "top1_changed": 0.46523640683213047,
+            "top5": 0.7432715451220656,
+            "log_loss": 2.315569862152268,
+            "perplexity": 10.130694373419932
+          }
+        },
+        "eight_tokens": {
+          "selection_epoch": 4,
+          "validation_log_loss_by_epoch": [
+            2.869215684141433,
+            2.753726443362735,
+            2.697270686143582,
+            2.655406646166856
+          ],
+          "test": {
+            "top1": 0.3371132523120128,
+            "top1_exact": 0.3744309010964546,
+            "top1_changed": 0.3440244203918871,
+            "top5": 0.7165254442453881,
+            "log_loss": 2.613176088028836,
+            "perplexity": 13.642311297570943
+          },
+          "test_with_older_context": {
+            "top1": 0.49345128317339254,
+            "top1_exact": 0.5362472032838292,
+            "top1_changed": 0.5193571030039056,
+            "top5": 0.7625894782907693,
+            "log_loss": 2.1298299298122876,
+            "perplexity": 8.413435815150285
+          },
+          "order_check": {
+            "observed": {
+              "top1": 0.5054458746741568,
+              "top1_exact": 0.5402042334482992,
+              "top1_changed": 0.528278055854423,
+              "top5": 0.7592903186695495,
+              "log_loss": 2.135696879429287,
+              "perplexity": 8.46294210262582
+            },
+            "older_reversed": {
+              "top1": 0.4875219754683048,
+              "top1_exact": 0.5293162913369852,
+              "top1_changed": 0.5167001917949198,
+              "top5": 0.7432052862367895,
+              "log_loss": 2.358504900009078,
+              "perplexity": 10.575128752220268
+            }
+          }
+        }
+      },
+      "test_log_loss_gain": 0.13330986563180502
+    },
+    {
+      "seed": 43,
+      "runs": {
+        "two_tokens": {
+          "selection_epoch": 4,
+          "validation_log_loss_by_epoch": [
+            3.006102657612704,
+            2.9103008070084324,
+            2.845966693958683,
+            2.8416415578399996
+          ],
+          "test": {
+            "top1": 0.32026339999031617,
+            "top1_exact": 0.3372961540602215,
+            "top1_changed": 0.3096295022410439,
+            "top5": 0.7043916138091318,
+            "log_loss": 2.75331034983689,
+            "perplexity": 15.69450027198279
+          },
+          "test_with_older_context": {
+            "top1": 0.46108280453877654,
+            "top1_exact": 0.4717685816464951,
+            "top1_changed": 0.4557153398966901,
+            "top5": 0.7420680816479635,
+            "log_loss": 2.3146303267492554,
+            "perplexity": 10.121180697316593
+          }
+        },
+        "eight_tokens": {
+          "selection_epoch": 4,
+          "validation_log_loss_by_epoch": [
+            2.8392724741237942,
+            2.7456919417128947,
+            2.716294154306232,
+            2.6694234285622214
+          ],
+          "test": {
+            "top1": 0.3451314578995788,
+            "top1_exact": 0.37148104858908,
+            "top1_changed": 0.34034846351451575,
+            "top5": 0.7235752675156152,
+            "log_loss": 2.604027162509232,
+            "perplexity": 13.518068020463534
+          },
+          "test_with_older_context": {
+            "top1": 0.4994060829608327,
+            "top1_exact": 0.5241794831140003,
+            "top1_changed": 0.5049225175932759,
+            "top5": 0.764339970616736,
+            "log_loss": 2.105223629496044,
+            "perplexity": 8.208938565140356
+          },
+          "order_check": {
+            "observed": {
+              "top1": 0.5126598904762867,
+              "top1_exact": 0.5278059556817926,
+              "top1_changed": 0.5115310848107779,
+              "top5": 0.7591286600521349,
+              "log_loss": 2.114743974807295,
+              "perplexity": 8.287463694989437
+            },
+            "older_reversed": {
+              "top1": 0.49285670984298907,
+              "top1_exact": 0.5195554653862627,
+              "top1_changed": 0.505987743836834,
+              "top5": 0.7451856043001193,
+              "log_loss": 2.2993071318385465,
+              "perplexity": 9.967274054936787
+            }
+          }
+        }
+      },
+      "test_log_loss_gain": 0.14928318732765788
+    },
+    {
+      "seed": 44,
+      "runs": {
+        "two_tokens": {
+          "selection_epoch": 4,
+          "validation_log_loss_by_epoch": [
+            3.0028622691838542,
+            2.9001040195401373,
+            2.868319424818542,
+            2.8027120734540896
+          ],
+          "test": {
+            "top1": 0.3203021352830097,
+            "top1_exact": 0.34101408137140315,
+            "top1_changed": 0.31526167008824446,
+            "top5": 0.700634290417857,
+            "log_loss": 2.7199302717574168,
+            "perplexity": 15.179263784664625
+          },
+          "test_with_older_context": {
+            "top1": 0.4670532337219843,
+            "top1_exact": 0.48388915314553493,
+            "top1_changed": 0.4720397401054697,
+            "top5": 0.736160170047826,
+            "log_loss": 2.3129310616326784,
+            "perplexity": 10.103996732210199
+          }
+        },
+        "eight_tokens": {
+          "selection_epoch": 4,
+          "validation_log_loss_by_epoch": [
+            2.8870317551434495,
+            2.751704203214378,
+            2.703804857332244,
+            2.6508572075706236
+          ],
+          "test": {
+            "top1": 0.33976661986152135,
+            "top1_exact": 0.37401903489731175,
+            "top1_changed": 0.34516375205563377,
+            "top5": 0.720282767636663,
+            "log_loss": 2.5662532920915386,
+            "perplexity": 13.016962206590986
+          },
+          "test_with_older_context": {
+            "top1": 0.49793691975868215,
+            "top1_exact": 0.5363352888325141,
+            "top1_changed": 0.5214988931084754,
+            "top5": 0.7676690319152262,
+            "log_loss": 2.087172125322166,
+            "perplexity": 8.062084334017513
+          },
+          "order_check": {
+            "observed": {
+              "top1": 0.5109624749934326,
+              "top1_exact": 0.5412637226392552,
+              "top1_changed": 0.53171633063573,
+              "top5": 0.7631095035059713,
+              "log_loss": 2.0969601930555086,
+              "perplexity": 8.14138402380194
+            },
+            "older_reversed": {
+              "top1": 0.48612766989310324,
+              "top1_exact": 0.5256644349766687,
+              "top1_changed": 0.5162557889320297,
+              "top5": 0.7414876634267585,
+              "log_loss": 2.336626226464213,
+              "perplexity": 10.346271636584255
+            }
+          }
+        }
+      },
+      "test_log_loss_gain": 0.15367697966587812
+    }
+  ]
+}

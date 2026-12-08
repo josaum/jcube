@@ -1,0 +1,80 @@
+{
+  "dataset": "aggregated_fixed_union.db",
+  "source": "GOHOSP-CNU",
+  "duckdb": "2.0.0",
+  "numpy": "2.4.3",
+  "torch": "2.11.0",
+  "seed": 42,
+  "observation_days": 7,
+  "context_tokens": 8,
+  "vocabulary_size": 136,
+  "exact_training_tokens": 128,
+  "cohorts": {
+    "train": {
+      "admissions": 102753,
+      "first_day": "2015-10-20",
+      "last_day": "2023-02-16",
+      "targets": 368535
+    },
+    "validation": {
+      "admissions": 21947,
+      "first_day": "2023-02-24",
+      "last_day": "2024-02-07",
+      "targets": 108126
+    },
+    "test": {
+      "admissions": 22176,
+      "first_day": "2024-02-15",
+      "last_day": "2026-03-13",
+      "targets": 103265
+    }
+  },
+  "test_exact_targets": 89835,
+  "test_changed_targets": 93037,
+  "validation_gru_log_loss_by_epoch": [
+    2.869215684141433,
+    2.753726443362735,
+    2.697270686143582,
+    2.655406646166856
+  ],
+  "selected_gru_epoch": 4,
+  "test_metrics": {
+    "copy_last": {
+      "top1": 0.0990461434174212,
+      "top1_exact": 0.06380586631045806,
+      "top1_changed": 0.0
+    },
+    "unigram": {
+      "top1": 0.19735631627366484,
+      "top1_exact": 0.22686035509545277,
+      "top1_changed": 0.2165697518191687,
+      "top5": 0.42533288142158526,
+      "log_loss": 3.665036740330878,
+      "perplexity": 39.05757112482513
+    },
+    "bigram": {
+      "top1": 0.2696944753788796,
+      "top1_exact": 0.3076974453164134,
+      "top1_changed": 0.277201543471952,
+      "top5": 0.6223793153537016,
+      "log_loss": 3.1509320394739526,
+      "perplexity": 23.357824853440068
+    },
+    "trigram": {
+      "top1": 0.30774221662712437,
+      "top1_exact": 0.3260867145321979,
+      "top1_changed": 0.2914646860926298,
+      "top5": 0.7063767975596765,
+      "log_loss": 2.8442757956838793,
+      "perplexity": 17.189105735671674
+    },
+    "gru": {
+      "top1": 0.3371132523120128,
+      "top1_exact": 0.3744309010964546,
+      "top1_changed": 0.3440244203918871,
+      "top5": 0.7165254442453881,
+      "log_loss": 2.613176088028836,
+      "perplexity": 13.642311297570943
+    }
+  }
+}
