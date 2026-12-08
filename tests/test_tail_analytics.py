@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import math
 
 import numpy as np
@@ -233,3 +234,27 @@ def test_evt_ensemble_routes_away_from_noise_and_anti_correlated_channels() -> N
     assert np.any(flagged)
     lift = float(np.mean(y_ext[n:][flagged])) / max(float(np.mean(y_ext[n:])), 1e-9)
     assert lift > 5.0
+
+
+def test_lgbm_tail_and_binary_baseline_helpers() -> None:
+    if importlib.util.find_spec("lightgbm") is None:
+        pytest.skip("lightgbm not installed")
+    from examples.hospital_fat_tail_audit import _score_lgbm_binary_auc, _score_lgbm_tail_baseline
+
+    rng = np.random.default_rng(123)
+    n, d = 500, 12
+    x = rng.normal(size=(n, d))
+    sig = 2.5 * x[:, 0] - 1.5 * x[:, 1]
+    y_bin = (1.0 / (1.0 + np.exp(-sig)) > rng.random(n)).astype(np.int64)
+    y_cont = np.where(sig > 1.2, 18.0 + rng.pareto(2.0, size=n) * 6.0, 2.0 + rng.uniform(0.0, 6.0, size=n))
+
+    auc_bin = _score_lgbm_binary_auc(x[:300], y_bin[:300], x[300:], y_bin[300:], seed=42)
+    assert auc_bin is not None
+    assert auc_bin > 0.78
+
+    tail_res = _score_lgbm_tail_baseline(x[:300], y_cont[:300], x[300:], y_cont[300:], seed=42)
+    assert tail_res is not None
+    assert tail_res["gpd_nll"] is None
+    assert float(tail_res["exceed_p90_auc"]) > 0.78
+    assert float(tail_res["top5pct_lift"]) > 1.5
+

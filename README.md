@@ -15,6 +15,13 @@ All code lives under the sovereign namespace: `https://github.com/josaum/jcube`.
 
 ## Project Goals
 
+JCube tests whether independently trained JEPA encoders can learn compatible representations of the
+same evolving entity state. The [Platonic representation experiment](docs/platonic-representation.md)
+tests how the choice of positive pairs affects alignment and downstream transfer, extended with
+zero-copy [Arrow-first pipelines](docs/arrow-first-pipeline.md), the
+[HyperPlatonic-JEPA schema compiler & fast-weight encoder](docs/hyper-platonic-encoder.md), and
+[Taleb SCFT fat-tail & POT-JEPA hospital audits](docs/fat-tail-multidimensional-audit.md).
+
 1. **Process irregular event sequences at scale** — Handle 5K-10K+ events with O(m log m) memory complexity, compared to O(n^2) in standard Transformers, using hierarchical temporal aggregation that respects irregular timestamps.
 
 2. **Unify multi-modal entity representations** — Combine text, image, audio, sensor, and behavioral embeddings into a single entity representation (the "Embedding Cube") with cross-modal relationship discovery via cosine similarity.
@@ -348,6 +355,35 @@ total_loss = processor.compute_regularized_loss(embeddings, prediction_loss)
 
 ---
 
+## Arrow-First HyperPlatonic-JEPA & Fat-Tail Analytics
+
+Event-JEPA-Cube pairs zero-copy Arrow C++ data movement with LLM-to-weight fast-weight sequence encoding and Taleb *Statistical Consequences of Fat Tails* (SCFT) / Extreme Value Theory (EVT) diagnostics:
+
+- **Arrow-First Zero-Copy (`event_jepa_cube.arrow_bridge`)**: `query_arrow`, `stream_arrow`, `encode_string_list_arrow`, `list_array_to_csr_torch`, and uncompressed memory-mapped Arrow IPC (`write_arrow_ipc`, `read_arrow_ipc_mmap`, `ArrowBatchLoader`) move DuckDB 2.0 streams and tokenized sequences directly into PyTorch tensors without Python object copies.
+- **Schema-to-Weight Encoder (`HyperPlatonicEncoder.encode_arrow`)**: Compiles frozen text/LLM code-card vectors into per-token embeddings, key/value pairs, decay rates, and rank-8 Perceiver LoRA adapters, returning `HyperEncodingResult` with Angular-Radial decomposition (`directions`, `radial_energy`) and fast-weight surprise telemetry (`max_surprise`, `mean_surprise`, `spike_step`).
+- **Taleb SCFT, EVT & `POT-JEPA` (`event_jepa_cube.tail_analytics`)**: Pure-NumPy Hill estimators, `taleb_kappa`, `equivalent_gaussian_n`, `max_to_sum_ratios`, Grimshaw GPD MLE (`fit_gpd_mle`), upper-tail dependence (`upper_tail_dependence_matrix`), angular simplex archetypes (`multivariate_angular_archetypes`), probe-learned `fit_evt_ensemble`, and decoupled Empirical-Bayes `ConditionalGPDHead` (`fit_conditional_gpd_head`).
+- **Flight-First Telemetry Ingestion (`push_hyper_encodings_to_mycelia`)**: Streams unit-sphere directions/embeddings plus radial energy, fast-weight surprise, `tail_archetype:*`, and `evt_alert:p01`/`evt_alert:p05` tags to Mycelia/Milvus over Arrow Flight.
+
+```python
+import pyarrow as pa
+import torch
+from event_jepa_cube import HyperPlatonicEncoder, fit_conditional_gpd_head, tail_profile
+
+# Zero-copy Arrow C++ encoding + Angular-Radial & fast-weight surprise telemetry
+enc = HyperPlatonicEncoder(text_dim=384, latent_dim=32)
+schema = enc.compile_schema(code_card_embs, log_freqs)
+tok_arr = pa.array([["CODE_A", "CODE_B"], ["CODE_A", "CODE_C"]], type=pa.list_(pa.string()))
+hr_arr = pa.array([[0.0, 4.0], [0.0, 12.0]], type=pa.list_(pa.float32()))
+encoded = enc.encode_arrow(tok_arr, hr_arr, vocab={"CODE_A": 0, "CODE_B": 1, "CODE_C": 2}, schema=schema)
+
+# Fit Empirical-Bayes Grimshaw-anchored ConditionalGPDHead & inspect Extremistan regime
+profile = tail_profile(outcomes)  # hill_estimates, kappa_100, equivalent_gaussian_n30, regime
+head = fit_conditional_gpd_head(features_train, outcomes_train, threshold_quantile=0.90)
+tail_preds = head.predict(features_test)  # exceed_prob, sigma, xi, conditional_shadow_mean, q50/q90/q99
+```
+
+---
+
 ## Extensibility
 
 ### Custom Embedding Types
@@ -411,6 +447,10 @@ event_jepa_cube/
 ├── bijepa.py            # Bidirectional cycle-consistent training
 ├── materializer.py      # DuckDB → temporal event sequences
 ├── digital_twin.py      # Warehouse profiling and metadata graphs
+├── arrow_bridge.py      # Zero-copy DuckDB/Arrow IPC, C++ tokenization & CSR bridge
+├── tail_analytics.py    # Taleb SCFT diagnostics, EVT calibration, fit_evt_ensemble & ConditionalGPDHead
+├── hyper_encoder.py     # HyperPlatonicEncoder (LLM-to-weight + Perceiver LoRA + fast-weight memory)
+├── jcube_bridge.py      # Flight-first vector & HyperEncodingResult ingestion to Mycelia/Milvus
 └── mycelia_store.py     # Vector storage, search, and Flight ingestion
 ```
 
@@ -478,6 +518,14 @@ Run the five synthetic research-gap experiments (leakage-free probes, shared gra
 python -m examples.representation_gap_experiments
 ```
 
+Run the Arrow-first, HyperPlatonic-JEPA, and multidimensional SCFT hospital fat-tail benchmarks against a DuckDB warehouse:
+
+```bash
+python -m examples.arrow_zero_copy_benchmark --db data/aggregated_fixed_union.db
+python -m examples.hyper_platonic_hospital --db data/aggregated_fixed_union.db
+python -m examples.hospital_fat_tail_audit --db data/aggregated_fixed_union.db
+```
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development guide and [CHANGELOG.md](CHANGELOG.md) for recent fixes.
 
 ---
@@ -501,6 +549,12 @@ The regularizer implementations are based on the following papers:
 - **MotionJEPA** — Preventing Temporal Feature Collapse by Capturing Visual Changes in Latent Space. Motivates temporal-difference prediction objectives. [arXiv:2609.23881](https://arxiv.org/abs/2609.23881)
 
 - **MM-LeJEPA** — Correlated Gaussian Regularization for Multimodal Joint-Embedding Predictive Architectures. Motivates correlated covariance targets across modalities. [arXiv:2610.24681](https://arxiv.org/abs/2610.24681)
+
+- **Text-to-LoRA & Doc-to-LoRA** — Hypernetwork parameter & adapter generation conditioned on text/document representations (`SchemaToWeightHypernet`, `PerceiverLoRAHypernet`). [arXiv:2506.06105](https://arxiv.org/abs/2506.06105) · [arXiv:2602.15902](https://arxiv.org/abs/2602.15902)
+
+- **LaCT / Test-Time Training** — Fast-weight associative state updates over irregular streams (`FastWeightTemporalMemory`). [arXiv:2505.23884](https://arxiv.org/abs/2505.23884)
+
+- **Statistical Consequences of Fat Tails** — Nassim Nicholas Taleb (STEM Academic Press, 2020). Motivates `taleb_kappa`, `equivalent_gaussian_n`, `max_to_sum_ratios`, Pareto shadow tail means, and subexponential vs. Extremistan regime classification in `tail_analytics.py`.
 
 ## Citation
 

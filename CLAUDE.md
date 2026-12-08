@@ -29,6 +29,8 @@ The package has a layered dependency structure — PyArrow and DuckDB are requir
 - `training.py` — `CooldownSchedule` (V-JEPA 2.1 two-phase LR schedule)
 - `streaming.py` — `StreamingJEPA` for O(1) per-event incremental processing with numpy acceleration
 - `mycelia_store.py` — Mycelia vector DB client (Flight-first for bulk vector ingestion, HTTP for search/admin APIs, preserves scope + metadata + relations + text snippets)
+- `arrow_bridge.py` — Zero-copy DuckDB/Arrow IPC buffers, C++ `index_in` tokenization, CSR sequence slicing, and uncompressed mmap `ArrowBatchLoader`
+- `tail_analytics.py` — Taleb SCFT fat-tail diagnostics, Grimshaw GPD MLE, multivariate angular archetypes, EVT calibration/`fit_evt_ensemble`, and Empirical-Bayes `ConditionalGPDHead`
 - `code_ingestion.py` — LEIO Code / code-symbol ingestion adapters (query-cache → rich Mycelia payloads)
 - `bandit.py` — Contextual bandit client for adaptive decisions (LinUCB via Mycelia API)
 - `gepa.py` — GEPA evolutionary embedding search (remote via Mycelia or local in-memory)
@@ -45,6 +47,7 @@ The package has a layered dependency structure — PyArrow and DuckDB are requir
 - `regularizers.py` — Eight regularizers plus effective-rank diagnostics (SIGReg/WeakSIGReg/RDMReg/NormReg/SACReg/SubSIGReg/TemporalDifferenceReg/CorrelatedSIGReg)
 - `predictors.py` — `MLPPredictor`, `TransformerPredictor` (replace trend extrapolation with trained models)
 - `bijepa.py` — `BiJEPATrainer` bidirectional cycle-consistent JEPA training (BiJEPA, arXiv:2603.00049; see `docs/SOTA_2026.md`)
+- `hyper_encoder.py` — `HyperPlatonicEncoder` (LLM-to-weight schema compiler + Perceiver LoRA + surprise-gated fast-weight memory + `encode_arrow` Angular-Radial/surprise telemetry)
 
 ### Training Layer (requires `torch` + `transformers` + `duckdb` + `pyarrow`)
 - `lora_encoder.py` — Qwen backbone with LoRA; Phase A: extract/cache hidden states, Phase B: train projection
@@ -56,7 +59,7 @@ The package has a layered dependency structure — PyArrow and DuckDB are requir
 ### Deployment / Bridge
 - `twin_api.py` — FastAPI server exposing digital twin + materializer (entry point: `digital-twin` CLI)
 - `exploit_twin.py` — Semantic search / anomaly detection on trained embeddings (numpy, cosine similarity)
-- `jcube_bridge.py` — Push embeddings to Mycelia/Milvus for production search through `MyceliaStore.store_vectors()` over Arrow Flight `do_exchange("vectors:{collection}")`
+- `jcube_bridge.py` — Push graph embeddings and `HyperEncodingResult` Angular-Radial/EVT telemetry (`push_hyper_encodings_to_mycelia`) to Mycelia/Milvus through `MyceliaStore.store_vectors()` over Arrow Flight `do_exchange("vectors:{collection}")`
 - `code_ingestion.py` keeps code-symbol sync backend-agnostic: training may happen on Modal, but ingestion into Mycelia should consume artifacts through a stable adapter instead of ad hoc scripts
 - `modal_gpu.py` — Modal cloud GPU backend for training (A100-80GB)
 - `run_probe.py` / `run_probe_sweep.py` — LogisticRegression + Ridge probes on Modal CPU
@@ -69,6 +72,9 @@ DB tables → Materializer → (S,P,O,T) Parquet → scale_pipeline_v6 (Modal GP
 
 LEIO Code query-cache → code_ingestion.py → MyceliaStore.store_code_symbols()
     → code-symbol collections in Mycelia/Milvus
+
+DuckDB query_arrow → arrow_bridge CSR → HyperPlatonicEncoder.encode_arrow()
+    → tail_analytics (EVT / ConditionalGPDHead) → push_hyper_encodings_to_mycelia() → Mycelia Flight
 ```
 
 ### Mycelia transport rules

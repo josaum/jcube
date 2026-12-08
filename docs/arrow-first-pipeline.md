@@ -47,3 +47,11 @@ All 8 zero-copy memory-pointer contracts and exact tensor parity checks passed
 (`tok_a_equal = true`, `tok_b_equal = true`, `csr_values_ptr_equal = true`,
 `mmap_batch_ptr_equal = true`; float32 `dt` max abs diff `7.63e-6`). See
 [arrow-zero-copy-hospital.json](benchmarks/arrow-zero-copy-hospital.json).
+
+## Downstream Integration
+
+This Arrow-first layer directly powers `HyperPlatonicEncoder.encode_arrow(...)`,
+[`tail_analytics.py`](../event_jepa_cube/tail_analytics.py),
+[`examples/hospital_fat_tail_audit.py`](../examples/hospital_fat_tail_audit.py),
+and Flight-first vector ingestion via `push_hyper_encodings_to_mycelia(...)`
+([fat-tail-multidimensional-audit.md](fat-tail-multidimensional-audit.md)).

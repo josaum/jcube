@@ -13,9 +13,9 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
-from .regularizers import CorrelatedSIGReg, NormReg, SACReg
+from .regularizers import CorrelatedSIGReg, NormReg, SACReg, WeakSIGReg
 
 try:
     import torch
@@ -87,14 +87,20 @@ class SchemaToWeightHypernet(nn.Module):
         self.embed_dim = embed_dim
         self.key_dim = key_dim
         self.val_dim = val_dim
+        self.in_norm = nn.LayerNorm(text_dim)
+        self.sem_proj = nn.Linear(text_dim, embed_dim, bias=False)
+        nn.init.orthogonal_(self.sem_proj.weight)
+        self.key_proj = nn.Linear(text_dim, key_dim, bias=False)
+        nn.init.orthogonal_(self.key_proj.weight)
         self.trunk = nn.Sequential(
-            nn.LayerNorm(text_dim),
             nn.Linear(text_dim, hidden_dim),
             nn.GELU(),
             nn.Linear(hidden_dim, hidden_dim),
             nn.GELU(),
         )
         self.emb_head = nn.Linear(hidden_dim, embed_dim)
+        nn.init.normal_(self.emb_head.weight, std=0.01)
+        nn.init.zeros_(self.emb_head.bias)
         self.key_head = nn.Linear(hidden_dim, key_dim)
         self.val_head = nn.Linear(hidden_dim, val_dim)
         self.decay_head = nn.Linear(hidden_dim, 1)
@@ -103,9 +109,10 @@ class SchemaToWeightHypernet(nn.Module):
         """Compile frozen code vectors of shape ``(V, text_dim)`` into a codebook."""
         if code_embeddings.ndim != 2 or code_embeddings.shape[-1] != self.text_dim:
             raise ValueError(f"Expected shape (V, {self.text_dim}), got {tuple(code_embeddings.shape)}")
-        h = self.trunk(code_embeddings)
-        token_emb = self.emb_head(h)
-        keys = F.normalize(self.key_head(h), dim=-1, eps=1e-6)
+        x = self.in_norm(code_embeddings)
+        h = self.trunk(x)
+        token_emb = self.sem_proj(x) + self.emb_head(h)
+        keys = F.normalize(self.key_proj(x) + 0.2 * self.key_head(h), dim=-1, eps=1e-6)
         values = F.normalize(self.val_head(h), dim=-1, eps=1e-6)
         decay_rates = F.softplus(self.decay_head(h).squeeze(-1)) + 1e-4
         return CompiledCodebook(
@@ -162,7 +169,10 @@ class PerceiverLoRAHypernet(nn.Module):
             raise ValueError(f"Expected code_embeddings (V, {self.text_dim}), got {tuple(code_embeddings.shape)}")
         if code_log_freqs.ndim != 1 or code_log_freqs.shape[0] != code_embeddings.shape[0]:
             raise ValueError("code_log_freqs must be 1D matching V")
-        schema_in = torch.cat((code_embeddings, code_log_freqs.unsqueeze(-1)), dim=-1)
+        lf = code_log_freqs.clamp(min=0.0)
+        if lf.numel() > 1:
+            lf = (lf - lf.mean()) / lf.std(unbiased=False).clamp(min=1e-4)
+        schema_in = torch.cat((code_embeddings, lf.unsqueeze(-1)), dim=-1)
         kv = self.kv_proj(schema_in)
         keys = self.k_proj(kv)
         values = self.v_proj(kv)
@@ -303,6 +313,7 @@ class HyperPlatonicEncoder(nn.Module):
             val_dim=val_dim,
             num_probes=num_probes,
         )
+        self.lora_scale = nn.Parameter(torch.tensor(0.05))
         self.base_in = nn.Linear(self.readout_in_dim, hidden_dim)
         self.out_proj = nn.Linear(hidden_dim, latent_dim)
 
@@ -310,6 +321,7 @@ class HyperPlatonicEncoder(nn.Module):
         """Synthesize per-code primitives and domain LoRA weights for one schema."""
         codebook = self.schema_net(code_embeddings)
         lora_a, lora_b, delta_w = self.lora_net(code_embeddings, code_log_freqs)
+        delta_w = delta_w * (0.1 * torch.tanh(self.lora_scale))
         idf_weights = 1.0 / (1.0 + code_log_freqs.clamp(min=0.0))
         return CompiledSchema(
             codebook=codebook,
@@ -342,8 +354,7 @@ class HyperPlatonicEncoder(nn.Module):
         state = self.memory(e, k, v, dt_eff, mask)
         mem_readout = F.layer_norm(self.memory.readout(state), (self.num_probes * self.val_dim,))
 
-        w_idf = schema.idf_weights[safe_tokens].unsqueeze(-1) * valid_f
-        skip = (e * w_idf).sum(dim=1) / w_idf.sum(dim=1).clamp(min=1e-6)
+        skip = e.sum(dim=1) / valid_f.sum(dim=1).clamp(min=1.0)
         skip_norm = F.layer_norm(skip, (self.embed_dim,))
 
         feats = torch.cat(
@@ -512,29 +523,62 @@ def hyper_platonic_loss(
     mem_state: Tensor | None = None,
     held_keys: Tensor | None = None,
     held_values: Tensor | None = None,
+    codebook_values: Tensor | None = None,
+    held_indices: Tensor | None = None,
+    mem_temp: float = 0.15,
     mem_weight: float = 0.5,
     cov_weight: float = 0.5,
     sac_weight: float = 0.5,
     norm_weight: float = 0.05,
     var_weight: float = 1.0,
     mean_weight: float = 0.1,
+    reg_mode: Literal["full", "weak"] = "full",
+    jepa_mode: Literal["mse", "infonce"] = "mse",
+    infonce_temp: float = 0.15,
 ) -> tuple[Tensor, dict[str, float]]:
-    """Compute HyperPlatonic-JEPA loss with CorrelatedSIGReg(rho=0), SACReg, and NormReg."""
+    """Compute HyperPlatonic-JEPA loss with MSE or InfoNCE JEPA, vocab CE/MSE memory, and full/weak SIGReg."""
     _require_torch()
-    jepa_loss = F.mse_loss(z_pred, z_target.detach())
-    if mem_state is not None and held_keys is not None and held_values is not None:
+    if jepa_mode == "infonce":
+        u1 = F.normalize(z_pred, dim=-1, eps=1e-6)
+        u2 = F.normalize(z_target, dim=-1, eps=1e-6)
+        logits = (u1 @ u2.t()) / infonce_temp
+        labels = torch.arange(len(u1), device=u1.device)
+        jepa_loss = 0.5 * (F.cross_entropy(logits, labels) + F.cross_entropy(logits.t(), labels))
+    else:
+        jepa_loss = F.mse_loss(z_pred, z_target.detach())
+
+    if mem_state is not None and held_keys is not None and (
+        (codebook_values is not None and held_indices is not None) or held_values is not None
+    ):
         pred_held = torch.einsum("bkv,bk->bv", mem_state, held_keys)
-        mem_loss = F.mse_loss(pred_held, held_values.detach())
+        if codebook_values is not None and held_indices is not None:
+            pred_u = F.normalize(pred_held, dim=-1, eps=1e-6)
+            logits_v = (pred_u @ codebook_values.t()) / mem_temp
+            mem_loss = F.cross_entropy(logits_v, held_indices)
+        else:
+            assert held_values is not None
+            mem_loss = F.mse_loss(pred_held, held_values.detach())
     else:
         mem_loss = z_pred.new_tensor(0.0)
 
-    dim = float(max(1, z_reg.shape[1]))
     z_centered = z_reg - z_reg.mean(dim=0, keepdim=True)
-    cov_loss = CorrelatedSIGReg(rho=0.0).compute_loss(z_reg) / dim
-    sac_loss = SACReg(eps=5e-3).compute_loss(z_reg) / dim
     norm_loss = NormReg().compute_loss(z_centered)
-    var_floor = F.relu(1.0 - torch.sqrt(z_centered.var(dim=0, unbiased=False) + 1e-4)).mean()
     mean_loss = z_reg.mean(dim=0).pow(2).mean()
+    if reg_mode == "weak":
+        z_weak = (
+            F.normalize(z_reg, dim=-1, eps=1e-6) * math.sqrt(float(max(1, z_reg.shape[1])))
+            if jepa_mode == "infonce"
+            else z_reg
+        )
+        cov_loss = WeakSIGReg(sketch_dim=64).compute_loss(z_weak)
+        sac_loss = z_pred.new_tensor(0.0)
+        var_floor = z_pred.new_tensor(0.0)
+    else:
+        dim = float(max(1, z_reg.shape[1]))
+        cov_loss = CorrelatedSIGReg(rho=0.0).compute_loss(z_reg) / dim
+        sac_loss = SACReg(eps=5e-3).compute_loss(z_reg) / dim
+        var_floor = F.relu(1.0 - torch.sqrt(z_centered.var(dim=0, unbiased=False) + 1e-4)).mean()
+
     total = (
         jepa_loss
         + mem_weight * mem_loss

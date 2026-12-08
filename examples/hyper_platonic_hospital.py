@@ -1,41 +1,60 @@
-"""Head-to-head benchmark of HyperPlatonic-JEPA on hospital timelines and cross-hospital transfer."""
+"""Head-to-head benchmark of HyperPlatonic-JEPA on hospital timelines and cross-hospital transfer.
+
+Implements Arrow-first zero-copy ingestion and C++ CSR tokenization, HyperPlatonicEncoder
+with residual orthogonal LLM semantic anchoring, EVT / Taleb SCFT tail calibration and
+decoupled Empirical-Bayes GPD scoring, uncompressed mmap Arrow IPC export, and Flight-first
+Mycelia ingestion.
+"""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import math
 import os
 import sys
-from collections import Counter
 from collections.abc import Sequence
+from datetime import timedelta
 from pathlib import Path
 from statistics import mean, stdev
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 
 import duckdb
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 import torch
 from torch import Tensor
 from torch.nn import functional as F
 
 from event_jepa_cube.arrow_bridge import (
+    arrow_array_to_numpy,
     encode_string_list_arrow,
     list_array_to_csr_torch,
+    numpy_to_fixed_size_list,
     query_arrow,
     read_arrow_ipc_mmap,
     write_arrow_ipc,
 )
 from event_jepa_cube.hyper_encoder import (
     CompiledSchema,
+    HyperEncodingResult,
     HyperPlatonicEncoder,
     TemporalJEPAPredictor,
     hyper_platonic_loss,
 )
+from event_jepa_cube.jcube_bridge import BridgeConfig, load_bridge_config, push_hyper_encodings_to_mycelia
 from event_jepa_cube.regularizers import effective_rank
+from event_jepa_cube.tail_analytics import (
+    evt_calibrate_scores,
+    fit_conditional_gpd_head,
+    fit_evt_ensemble,
+    fit_gpd_mle,
+    spherical_knn_anomaly_scores,
+    tail_profile,
+)
 from examples.platonic_hospital_jepa import (
+    EXACT_CODES,
     LABEL_BUDGETS,
     LANDMARK_DAYS,
     MAX_LEN,
@@ -46,17 +65,11 @@ from examples.platonic_hospital_jepa import (
     TARGET_SOURCE,
     VIEW_A_SOURCES,
     VIEW_B_SOURCES,
-    DualViewAdmission,
-    FourWaySplit,
     _predict_auc,
     _predict_mae,
-    build_view_vocabulary,
     fit_logistic_head,
-    load_dual_view_admissions,
-    raw_bow_features,
     retrieval_metrics,
     roc_auc,
-    split_four_way,
 )
 from examples.platonic_views import FloatArray, IntArray, _ridge_head, fit_rotation
 
@@ -64,13 +77,15 @@ E5_MODEL_ID = "intfloat/multilingual-e5-small"
 E5_MODEL_REV = "614241f622f5"
 E5_DIM = 384
 MAX_SCHEMA_TOKENS = 4096
-LATENT_DIM = 32
+EMBED_DIM = 64
+HIDDEN_DIM = 128
+LATENT_DIM = 64
 EPOCHS = 12
 BATCH_SIZE = 512
 LEARNING_RATE = 2e-3
 WEIGHT_DECAY = 1e-4
 DROP_RATE = 0.25
-ZCA_REG = 1e-2
+ZCA_REG = 1.0
 
 Arm = Literal["matched_admission", "same_observation", "shuffled_admission", "paired_multimodal"]
 ARMS: tuple[Arm, ...] = ("matched_admission", "same_observation", "shuffled_admission", "paired_multimodal")
@@ -180,16 +195,10 @@ def load_code_descriptions(
         desc: str | None = None
         if family == "evolution":
             raw = evo_src.get(code) or evo_any.get(code)
-            if raw:
-                desc = f"evolucao clinica: {_clean_text(str(raw))}"
-            else:
-                desc = f"evolucao clinica status {code}"
+            desc = f"evolucao clinica: {_clean_text(str(raw))}" if raw else f"evolucao clinica status {code}"
         elif family == "bed":
             raw = bed_src.get(code) or bed_any.get(code)
-            if raw:
-                desc = f"leito unidade hospitalar: {_clean_text(str(raw))}"
-            else:
-                desc = f"leito unidade origem {code}"
+            desc = f"leito unidade hospitalar: {_clean_text(str(raw))}" if raw else f"leito unidade origem {code}"
         elif family == "intervention":
             if code == "S":
                 desc = "intervencao hospitalar ativa"
@@ -200,22 +209,17 @@ def load_code_descriptions(
             raw = "resolved"
         elif family == "procedure":
             raw = proc_short.get(code) or proc_any.get(code)
-            if raw:
-                desc = f"procedimento clinico: {_clean_text(str(raw))}"
-            else:
-                desc = f"procedimento clinico codigo {code}"
+            desc = f"procedimento clinico: {_clean_text(str(raw))}" if raw else f"procedimento clinico codigo {code}"
         elif family == "exam":
             raw = exam_src.get(code) or exam_any.get(code)
-            if raw:
-                desc = f"exame diagnostico: {_clean_text(str(raw))}"
-            else:
-                desc = f"exame diagnostico tipo {code}"
+            desc = f"exame diagnostico: {_clean_text(str(raw))}" if raw else f"exame diagnostico tipo {code}"
         elif family == "specialist":
             raw = spec_src.get(code) or spec_any.get(code)
-            if raw:
-                desc = f"avaliacao especialista: {_clean_text(str(raw))}"
-            else:
-                desc = f"avaliacao especialista codigo {code}"
+            desc = (
+                f"avaliacao especialista: {_clean_text(str(raw))}"
+                if raw
+                else f"avaliacao especialista codigo {code}"
+            )
         elif family == "device":
             raw = None
             desc = f"dispositivo hospitalar invasivo tipo {code}"
@@ -289,22 +293,39 @@ def embed_code_cards(
     return {tok: matrix[i] for i, tok in enumerate(tok_names)}, False
 
 
+def _value_counts_arrow(list_col: pa.Array | pa.ChunkedArray) -> dict[str, int]:
+    flat = list_col.combine_chunks().values
+    vc = pc.value_counts(flat)
+    vals = vc.field("values").to_pylist()
+    cnts = vc.field("counts").to_pylist()
+    return {str(v): int(c) for v, c in zip(vals, cnts, strict=True) if v is not None}
+
+
 def build_schema_tensors(
-    encoder_sequences: Sequence[Sequence[tuple[float, str]]],
-    all_sequences: Sequence[Sequence[tuple[float, str]]],
+    encoder_tokens: pa.Array | pa.ChunkedArray | Sequence[Sequence[tuple[float, str]]],
+    all_tokens: pa.Array | pa.ChunkedArray | Sequence[Sequence[tuple[float, str]]],
     card_vectors: dict[str, Tensor],
     max_tokens: int = MAX_SCHEMA_TOKENS,
 ) -> tuple[dict[str, int], Tensor, Tensor]:
-    """Build full schema vocab, frozen LLM matrix (V, E5_DIM), and encoder-only log-freqs."""
-    enc_counts = Counter(tok for seq in encoder_sequences for _, tok in seq)
-    all_counts = Counter(tok for seq in all_sequences for _, tok in seq)
+    """Build full schema vocab, frozen LLM matrix ``(V, E5_DIM)``, and encoder-only log-freqs."""
+    if isinstance(encoder_tokens, (pa.Array, pa.ChunkedArray)) and isinstance(
+        all_tokens, (pa.Array, pa.ChunkedArray)
+    ):
+        enc_counts = _value_counts_arrow(encoder_tokens)
+        all_counts = _value_counts_arrow(all_tokens)
+    else:
+        from collections import Counter
+
+        enc_counts = Counter(tok for seq in encoder_tokens for _, tok in seq)  # type: ignore[misc]
+        all_counts = Counter(tok for seq in all_tokens for _, tok in seq)  # type: ignore[misc]
+
     ordered = sorted(
         all_counts.keys(),
         key=lambda tok: (-enc_counts.get(tok, 0), -all_counts[tok], tok),
     )[:max_tokens]
     vocab = {tok: idx for idx, tok in enumerate(ordered)}
     code_embs = torch.stack([card_vectors[tok] for tok in ordered], dim=0).float()
-    log_freqs = torch.tensor([math.log1p(float(enc_counts.get(tok, 0))) for tok in ordered], dtype=torch.float32)
+    log_freqs = torch.tensor([float(np.log1p(enc_counts.get(tok, 0))) for tok in ordered], dtype=torch.float32)
     return vocab, code_embs, log_freqs
 
 
@@ -406,6 +427,93 @@ def load_dual_view_arrow(
     return table
 
 
+def split_four_way_arrow(
+    tbl: pa.Table,
+    embargo_days: int = LANDMARK_DAYS,
+) -> tuple[pa.Table, pa.Table, pa.Table, pa.Table]:
+    """Chronological 55/15/15/15 Arrow table split holding calendar days together with strict embargoes."""
+    n = tbl.num_rows
+    if n < 40:
+        raise ValueError("Insufficient admissions for a four-way embargoed split")
+    ordered = tbl.sort_by([("admit_day", "ascending")])
+    day_col = ordered["admit_day"]
+    align_day = day_col[int(n * 0.55)].as_py()
+    probe_day = day_col[int(n * 0.70)].as_py()
+    test_day = day_col[int(n * 0.85)].as_py()
+    embargo = timedelta(days=embargo_days)
+
+    s_align_emb = pa.scalar(align_day - embargo, type=day_col.type)
+    s_align = pa.scalar(align_day, type=day_col.type)
+    s_probe_emb = pa.scalar(probe_day - embargo, type=day_col.type)
+    s_probe = pa.scalar(probe_day, type=day_col.type)
+    s_test_emb = pa.scalar(test_day - embargo, type=day_col.type)
+    s_test = pa.scalar(test_day, type=day_col.type)
+
+    enc_tbl = ordered.filter(pc.less(day_col, s_align_emb))
+    aln_tbl = ordered.filter(pc.and_(pc.greater_equal(day_col, s_align), pc.less(day_col, s_probe_emb)))
+    prb_tbl = ordered.filter(pc.and_(pc.greater_equal(day_col, s_probe), pc.less(day_col, s_test_emb)))
+    tst_tbl = ordered.filter(pc.greater_equal(day_col, s_test))
+    if not enc_tbl.num_rows or not aln_tbl.num_rows or not prb_tbl.num_rows or not tst_tbl.num_rows:
+        raise ValueError("One or more chronological cohorts are empty after the embargo")
+    return enc_tbl, aln_tbl, prb_tbl, tst_tbl
+
+
+def build_view_bow_vocab_arrow(
+    token_lists: pa.Array | pa.ChunkedArray,
+    sources: tuple[tuple[str, str, str, str, str, str], ...],
+    exact_limit: int = EXACT_CODES,
+) -> dict[str, int]:
+    """Fit top-K exact BoW vocab on Arrow token lists plus one ``<family>:<rare>`` bucket per family."""
+    counts = _value_counts_arrow(token_lists)
+    common = sorted(counts, key=lambda tok: (-counts[tok], tok))[:exact_limit]
+    vocab_tokens = common + [f"{family}:<rare>" for family, *_ in sources]
+    return {tok: idx for idx, tok in enumerate(vocab_tokens)}
+
+
+def raw_bow_features_arrow(
+    token_lists: pa.Array | pa.ChunkedArray,
+    hour_lists: pa.Array | pa.ChunkedArray,
+    vocab: dict[str, int],
+    sources: tuple[tuple[str, str, str, str, str, str], ...],
+) -> FloatArray:
+    """Build log1p bag-of-tokens + count + time-span features via Arrow C++ and CSR scatter."""
+    n = len(token_lists)
+    width = len(vocab)
+    ordered = [tok for tok, _ in sorted(vocab.items(), key=lambda kv: kv[1])]
+    enc_ids = encode_string_list_arrow(token_lists, ordered, unknown_id=-1)
+    tok_csr = list_array_to_csr_torch(enc_ids)
+    hr_csr = list_array_to_csr_torch(hour_lists)
+
+    offsets = tok_csr.offsets.cpu().numpy().astype(np.int64)
+    vals = tok_csr.values.cpu().numpy().astype(np.int64).copy()
+    hrs = hr_csr.values.cpu().numpy().astype(np.float64)
+    lens = offsets[1:] - offsets[:-1]
+    row_ids = np.repeat(np.arange(n, dtype=np.int64), lens)
+
+    unk_mask = vals < 0
+    if np.any(unk_mask):
+        flat_strs = token_lists.combine_chunks().values
+        unk_strs = flat_strs.filter(pa.array(unk_mask))
+        unk_ids = np.full(int(unk_mask.sum()), width - 1, dtype=np.int64)
+        for family, *_ in sources:
+            rare_id = vocab[f"{family}:<rare>"]
+            hit = pc.starts_with(unk_strs, f"{family}:").to_numpy(zero_copy_only=False)
+            unk_ids[hit] = rare_id
+        vals[unk_mask] = unk_ids
+
+    feats = np.zeros((n, width + 2), dtype=np.float64)
+    if vals.size > 0:
+        np.add.at(feats, (row_ids, vals), 1.0)
+        feats[:, :width] = np.log1p(feats[:, :width])
+    feats[:, width] = np.log1p(lens.astype(np.float64))
+    has_span = lens > 1
+    if np.any(has_span):
+        first_h = hrs[offsets[:-1][has_span]]
+        last_h = hrs[offsets[1:][has_span] - 1]
+        feats[has_span, width + 1] = np.maximum(0.0, last_h - first_h) / 72.0
+    return feats
+
+
 def arrow_view_to_padded_tensors(
     token_lists: pa.Array | pa.ChunkedArray,
     hour_lists: pa.Array | pa.ChunkedArray,
@@ -421,7 +529,10 @@ def arrow_view_to_padded_tensors(
     hr_csr = list_array_to_csr_torch(hour_lists)
 
     toks_i32, lens = tok_csr.slice_padded(max_len=max_len, pad_value=pad_id, tail=True)
-    hours, _ = hr_csr.slice_padded(max_len=max_len, pad_value=0.0, tail=True)
+    hours_raw, _ = hr_csr.slice_padded(max_len=max_len, pad_value=0.0, tail=True)
+    toks = toks_i32.long()
+    hours = hours_raw.float()
+
     dts = torch.zeros_like(hours)
     if max_len > 1:
         pos = torch.arange(max_len, dtype=torch.long).unsqueeze(0)
@@ -430,114 +541,69 @@ def arrow_view_to_padded_tensors(
         dts[:, 1:] = torch.where(valid_step[:, 1:], diffs, torch.zeros_like(diffs))
     last_idx = (lens - 1).clamp(min=0)
     spans = (hours[torch.arange(len(lens)), last_idx] - hours[:, 0]).clamp(min=0.0) / 72.0
-    return toks_i32.long(), dts, spans, lens
-
-
-def _pack_events(
-    events: Sequence[tuple[float, str]],
-    vocab: dict[str, int],
-    pad_id: int,
-    max_len: int = MAX_LEN,
-) -> tuple[list[int], list[float], float]:
-    """Convert raw ``(hours, token)`` events into capped IDs, relative deltas, and span."""
-    kept = [ev for ev in events if ev[1] in vocab][-max_len:]
-    if not kept:
-        return [0], [0.0], 0.0
-    ids: list[int] = []
-    dts: list[float] = []
-    prev_h = kept[0][0]
-    for hours, tok in kept:
-        ids.append(vocab.get(tok, pad_id))
-        dts.append(max(0.0, hours - prev_h))
-        prev_h = hours
-    span = max(0.0, kept[-1][0] - kept[0][0]) / 72.0
-    return ids, dts, span
-
-
-def _collate_packed(
-    packed: Sequence[tuple[list[int], list[float], float]],
-    pad_id: int,
-    max_len: int = MAX_LEN,
-) -> tuple[Tensor, Tensor, Tensor, Tensor]:
-    n = len(packed)
-    toks = torch.full((n, max_len), pad_id, dtype=torch.long)
-    dts = torch.zeros((n, max_len), dtype=torch.float32)
-    spans = torch.zeros(n, dtype=torch.float32)
-    lens = torch.empty(n, dtype=torch.long)
-    for i, (ids, deltas, span) in enumerate(packed):
-        length = len(ids)
-        toks[i, :length] = torch.tensor(ids, dtype=torch.long)
-        dts[i, :length] = torch.tensor(deltas, dtype=torch.float32)
-        spans[i] = span
-        lens[i] = length
     return toks, dts, spans, lens
 
 
-def _build_prefix_and_held(
-    sequences: Sequence[Sequence[tuple[float, str]]],
-    vocab: dict[str, int],
+def _sample_prefix_and_held_tensors(
+    ft: Tensor,
+    fd: Tensor,
+    fl: Tensor,
+    pad_id: int,
+    vocab_size: int,
+    rng: np.random.Generator,
+) -> tuple[tuple[Tensor, Tensor, Tensor, Tensor], Tensor, Tensor]:
+    """Sample causal prefix, true prefix span, held future token index, and log1p gap."""
+    n, seq_len = ft.shape
+    rel_h = torch.cumsum(fd, dim=1)
+    col_idx = torch.arange(seq_len, dtype=torch.long).unsqueeze(0)
+    row_idx = torch.arange(n, dtype=torch.long)
+
+    u1 = torch.from_numpy(rng.random(n)).float()
+    u2 = torch.from_numpy(rng.random(n)).float()
+    pl = torch.where(fl >= 2, (u1 * (fl - 1).float()).floor().long() + 1, torch.ones_like(fl))
+    rem_len = (fl - pl).clamp(min=1)
+    fpos = torch.where(fl >= 2, pl + (u2 * rem_len.float()).floor().long(), torch.zeros_like(fl)).clamp(max=seq_len - 1)
+
+    keep_pref = col_idx < pl.unsqueeze(1)
+    pt = torch.where(keep_pref, ft, torch.full_like(ft, pad_id))
+    pd = torch.where(keep_pref, fd, torch.zeros_like(fd))
+    last_pref = (pl - 1).clamp(min=0)
+    last_full = (fl - 1).clamp(min=0)
+    ps = (rel_h[row_idx, last_pref] - rel_h[:, 0]).clamp(min=0.0) / 72.0
+    gaps = torch.log1p((rel_h[row_idx, last_full] - rel_h[row_idx, last_pref]).clamp(min=0.0))
+
+    held_raw = ft[row_idx, fpos]
+    held_idx = torch.where(held_raw < vocab_size, held_raw, torch.zeros_like(held_raw))
+    return (pt, pd, ps, pl), held_idx, gaps
+
+
+def _sample_dropped_tensors(
+    ft: Tensor,
+    fd: Tensor,
+    fl: Tensor,
     pad_id: int,
     rng: np.random.Generator,
-) -> tuple[
-    tuple[Tensor, Tensor, Tensor, Tensor],
-    tuple[Tensor, Tensor, Tensor, Tensor],
-    Tensor,
-    Tensor,
-]:
-    """Build causal prefix + held-out future token + full sequence tensors per admission."""
-    pref_packed: list[tuple[list[int], list[float], float]] = []
-    full_packed: list[tuple[list[int], list[float], float]] = []
-    held_tokens = np.empty(len(sequences), dtype=np.int64)
-    delta_gaps = np.empty(len(sequences), dtype=np.float32)
-
-    for idx, seq in enumerate(sequences):
-        clipped = [ev for ev in seq if ev[1] in vocab][-MAX_LEN:]
-        full_packed.append(_pack_events(clipped, vocab, pad_id))
-        unique_ts = sorted({ts for ts, _ in clipped})
-        if len(unique_ts) >= 2:
-            split_idx = int(rng.integers(1, len(unique_ts)))
-            cutoff = unique_ts[split_idx]
-            prefix = [ev for ev in clipped if ev[0] < cutoff]
-            future = [ev for ev in clipped if ev[0] >= cutoff]
-        else:
-            split_pos = max(1, len(clipped) // 2)
-            prefix = clipped[:split_pos]
-            future = clipped[split_pos:] if len(clipped) > split_pos else clipped[-1:]
-
-        pref_packed.append(_pack_events(prefix, vocab, pad_id))
-        held_ev = future[int(rng.integers(len(future)))]
-        held_tokens[idx] = vocab[held_ev[1]]
-        delta_gaps[idx] = math.log1p(max(0.0, clipped[-1][0] - prefix[-1][0]))
-
-    return (
-        _collate_packed(pref_packed, pad_id),
-        _collate_packed(full_packed, pad_id),
-        torch.from_numpy(held_tokens),
-        torch.from_numpy(delta_gaps),
-    )
+) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+    """Sample random subset view with accurate true subset span."""
+    n, seq_len = ft.shape
+    rel_h = torch.cumsum(fd, dim=1)
+    col_idx = torch.arange(seq_len, dtype=torch.long).unsqueeze(0)
+    keep = (torch.from_numpy(rng.random((n, seq_len))).float() >= DROP_RATE) & (col_idx < fl.unsqueeze(1))
+    empty = ~keep.any(dim=1)
+    if empty.any():
+        keep[empty, 0] = True
+    lt = torch.where(keep, ft, torch.full_like(ft, pad_id))
+    ld = torch.where(keep, fd, torch.zeros_like(fd))
+    ll = keep.sum(dim=1).clamp(min=1)
+    min_h = torch.where(keep, rel_h, torch.full_like(rel_h, 1e9)).min(dim=1).values
+    max_h = torch.where(keep, rel_h, torch.full_like(rel_h, -1e9)).max(dim=1).values
+    ls = (max_h - min_h).clamp(min=0.0) / 72.0
+    return lt, ld, ls, ll
 
 
-def _build_dropped_pair(
-    sequences: Sequence[Sequence[tuple[float, str]]],
-    vocab: dict[str, int],
-    pad_id: int,
-    rng: np.random.Generator,
-) -> tuple[tuple[Tensor, Tensor, Tensor, Tensor], tuple[Tensor, Tensor, Tensor, Tensor]]:
-    left_packed: list[tuple[list[int], list[float], float]] = []
-    right_packed: list[tuple[list[int], list[float], float]] = []
-    for seq in sequences:
-        clipped = [ev for ev in seq if ev[1] in vocab][-MAX_LEN:]
-        for out in (left_packed, right_packed):
-            keep = rng.random(len(clipped)) >= DROP_RATE
-            if not keep.any():
-                keep[int(rng.integers(len(clipped)))] = True
-            sub = [ev for ev, k in zip(clipped, keep, strict=True) if k]
-            out.append(_pack_events(sub, vocab, pad_id))
-    return _collate_packed(left_packed, pad_id), _collate_packed(right_packed, pad_id)
-
-
-def _train_single_arm(
-    sequences: Sequence[Sequence[tuple[float, str]]],
+def _train_single_arm_arrow(
+    token_lists: pa.Array | pa.ChunkedArray,
+    hour_lists: pa.Array | pa.ChunkedArray,
     vocab: dict[str, int],
     code_embs: Tensor,
     code_log_freqs: Tensor,
@@ -546,15 +612,22 @@ def _train_single_arm(
 ) -> tuple[HyperPlatonicEncoder, CompiledSchema, dict[str, float]]:
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    encoder = HyperPlatonicEncoder(text_dim=E5_DIM, latent_dim=LATENT_DIM)
-    predictor = TemporalJEPAPredictor(latent_dim=LATENT_DIM, hidden_dim=64)
+    encoder = HyperPlatonicEncoder(
+        text_dim=E5_DIM,
+        embed_dim=EMBED_DIM,
+        hidden_dim=HIDDEN_DIM,
+        latent_dim=LATENT_DIM,
+    )
+    predictor = TemporalJEPAPredictor(latent_dim=LATENT_DIM, hidden_dim=96)
     optimizer = torch.optim.AdamW(
         list(encoder.parameters()) + list(predictor.parameters()),
         lr=LEARNING_RATE,
         weight_decay=WEIGHT_DECAY,
     )
     pad_id = len(vocab)
-    n = len(sequences)
+    vocab_size = int(code_embs.shape[0])
+    ft, fd, fs, fl = arrow_view_to_padded_tensors(token_lists, hour_lists, vocab, max_len=MAX_LEN)
+    n = ft.shape[0]
     last_stats = {"total": 0.0, "jepa": 0.0, "mem": 0.0, "cov": 0.0, "sac": 0.0}
 
     for _epoch in range(EPOCHS):
@@ -562,10 +635,11 @@ def _train_single_arm(
         predictor.train()
         perm = torch.from_numpy(rng.permutation(n))
         if arm == "same_observation":
-            (lt, ld, ls, ll), (rt, rd, rs, rl) = _build_dropped_pair(sequences, vocab, pad_id, rng)
+            lt, ld, ls, ll = _sample_dropped_tensors(ft, fd, fl, pad_id, rng)
+            rt, rd, rs, rl = _sample_dropped_tensors(ft, fd, fl, pad_id, rng)
             for start in range(0, n, BATCH_SIZE):
                 idx = perm[start : start + BATCH_SIZE]
-                if idx.numel() < 4:
+                if idx.numel() < 8:
                     continue
                 optimizer.zero_grad()
                 schema = encoder.compile_schema(code_embs, code_log_freqs)
@@ -576,39 +650,58 @@ def _train_single_arm(
                     zr,
                     torch.cat((zl, zr), dim=0),
                     mem_weight=0.0,
+                    cov_weight=0.05,
+                    sac_weight=0.0,
+                    norm_weight=0.02,
+                    var_weight=0.0,
+                    mean_weight=0.0,
+                    reg_mode="weak",
+                    jepa_mode="infonce",
                 )
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(list(encoder.parameters()) + list(predictor.parameters()), 1.0)
                 optimizer.step()
                 last_stats = st
         else:
-            (pt, pd, ps, pl), (ft, fd, fs, fl), held_idx, gaps = _build_prefix_and_held(
-                sequences, vocab, pad_id, rng
+            (pt, pd, ps, pl), held_idx, gaps = _sample_prefix_and_held_tensors(
+                ft, fd, fl, pad_id, vocab_size, rng
             )
+            tft, tfd, tfs, tfl = ft, fd, fs, fl
+            theld, tgaps = held_idx, gaps
             if arm == "shuffled_admission":
                 order = rng.permutation(n)
                 deranged = np.empty_like(order)
                 deranged[order] = np.roll(order, 1)
                 d_t = torch.from_numpy(deranged)
-                ft, fd, fs, fl = ft[d_t], fd[d_t], fs[d_t], fl[d_t]
+                tft, tfd, tfs, tfl = ft[d_t], fd[d_t], fs[d_t], fl[d_t]
+                theld, tgaps = held_idx[d_t], gaps[d_t]
 
             for start in range(0, n, BATCH_SIZE):
                 idx = perm[start : start + BATCH_SIZE]
-                if idx.numel() < 4:
+                if idx.numel() < 8:
                     continue
                 optimizer.zero_grad()
                 schema = encoder.compile_schema(code_embs, code_log_freqs)
                 zp, mem_p = encoder.encode_with_memory(pt[idx], pd[idx], ps[idx], pl[idx], schema, pad_id)
-                zf = encoder(ft[idx], fd[idx], fs[idx], fl[idx], schema, pad_id)
-                z_hat = predictor(zp, gaps[idx])
-                h_tok = held_idx[idx]
+                zf = encoder(tft[idx], tfd[idx], tfs[idx], tfl[idx], schema, pad_id)
+                z_hat = predictor(zp, tgaps[idx])
+                h_tok = theld[idx]
                 loss, st = hyper_platonic_loss(
                     z_hat,
                     zf,
                     torch.cat((zp, zf), dim=0),
                     mem_state=mem_p,
                     held_keys=schema.codebook.keys[h_tok],
-                    held_values=schema.codebook.values[h_tok],
+                    codebook_values=schema.codebook.values,
+                    held_indices=h_tok,
+                    mem_weight=0.5,
+                    cov_weight=0.05,
+                    sac_weight=0.0,
+                    norm_weight=0.02,
+                    var_weight=0.0,
+                    mean_weight=0.0,
+                    reg_mode="weak",
+                    jepa_mode="infonce",
                 )
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(list(encoder.parameters()) + list(predictor.parameters()), 1.0)
@@ -621,9 +714,11 @@ def _train_single_arm(
     return encoder, final_schema, last_stats
 
 
-def _train_paired_multimodal(
-    va_seqs: Sequence[Sequence[tuple[float, str]]],
-    vb_seqs: Sequence[Sequence[tuple[float, str]]],
+def _train_paired_multimodal_arrow(
+    va_tokens: pa.Array | pa.ChunkedArray,
+    va_hours: pa.Array | pa.ChunkedArray,
+    vb_tokens: pa.Array | pa.ChunkedArray,
+    vb_hours: pa.Array | pa.ChunkedArray,
     vocab_a: dict[str, int],
     vocab_b: dict[str, int],
     embs_a: Tensor,
@@ -638,15 +733,15 @@ def _train_paired_multimodal(
     CompiledSchema,
     dict[str, float],
 ]:
-    """Jointly train View A and View B HP-JEPA encoders with symmetric cross-view prediction."""
+    """Jointly train View A and View B HP-JEPA encoders directly from zero-copy Arrow tensors."""
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    enc_a = HyperPlatonicEncoder(text_dim=E5_DIM, latent_dim=LATENT_DIM)
-    enc_b = HyperPlatonicEncoder(text_dim=E5_DIM, latent_dim=LATENT_DIM)
-    pred_a = TemporalJEPAPredictor(latent_dim=LATENT_DIM, hidden_dim=64)
-    pred_b = TemporalJEPAPredictor(latent_dim=LATENT_DIM, hidden_dim=64)
-    pred_ab = TemporalJEPAPredictor(latent_dim=LATENT_DIM, hidden_dim=64)
-    pred_ba = TemporalJEPAPredictor(latent_dim=LATENT_DIM, hidden_dim=64)
+    enc_a = HyperPlatonicEncoder(text_dim=E5_DIM, embed_dim=EMBED_DIM, hidden_dim=HIDDEN_DIM, latent_dim=LATENT_DIM)
+    enc_b = HyperPlatonicEncoder(text_dim=E5_DIM, embed_dim=EMBED_DIM, hidden_dim=HIDDEN_DIM, latent_dim=LATENT_DIM)
+    pred_a = TemporalJEPAPredictor(latent_dim=LATENT_DIM, hidden_dim=96)
+    pred_b = TemporalJEPAPredictor(latent_dim=LATENT_DIM, hidden_dim=96)
+    pred_ab = TemporalJEPAPredictor(latent_dim=LATENT_DIM, hidden_dim=96)
+    pred_ba = TemporalJEPAPredictor(latent_dim=LATENT_DIM, hidden_dim=96)
 
     params = (
         list(enc_a.parameters())
@@ -658,23 +753,27 @@ def _train_paired_multimodal(
     )
     optimizer = torch.optim.AdamW(params, lr=LEARNING_RATE, weight_decay=WEIGHT_DECAY)
     pad_a, pad_b = len(vocab_a), len(vocab_b)
-    n = len(va_seqs)
+    vocab_size_a, vocab_size_b = int(embs_a.shape[0]), int(embs_b.shape[0])
+
+    fta, fda, fsa, fla = arrow_view_to_padded_tensors(va_tokens, va_hours, vocab_a, max_len=MAX_LEN)
+    ftb, fdb, fsb, flb = arrow_view_to_padded_tensors(vb_tokens, vb_hours, vocab_b, max_len=MAX_LEN)
+    n = fta.shape[0]
     last_a = {"total": 0.0}
     last_b = {"total": 0.0}
 
     for _epoch in range(EPOCHS):
         enc_a.train()
         enc_b.train()
-        (pta, pda, psa, pla), (fta, fda, fsa, fla), held_a, gap_a = _build_prefix_and_held(
-            va_seqs, vocab_a, pad_a, rng
+        (pta, pda, psa, pla), held_a, gap_a = _sample_prefix_and_held_tensors(
+            fta, fda, fla, pad_a, vocab_size_a, rng
         )
-        (ptb, pdb, psb, plb), (ftb, fdb, fsb, flb), held_b, gap_b = _build_prefix_and_held(
-            vb_seqs, vocab_b, pad_b, rng
+        (ptb, pdb, psb, plb), held_b, gap_b = _sample_prefix_and_held_tensors(
+            ftb, fdb, flb, pad_b, vocab_size_b, rng
         )
         perm = torch.from_numpy(rng.permutation(n))
         for start in range(0, n, BATCH_SIZE):
             idx = perm[start : start + BATCH_SIZE]
-            if idx.numel() < 4:
+            if idx.numel() < 8:
                 continue
             optimizer.zero_grad()
             sch_a = enc_a.compile_schema(embs_a, freqs_a)
@@ -685,25 +784,53 @@ def _train_paired_multimodal(
             zfa = enc_a(fta[idx], fda[idx], fsa[idx], fla[idx], sch_a, pad_a)
             zfb = enc_b(ftb[idx], fdb[idx], fsb[idx], flb[idx], sch_b, pad_b)
 
+            ha_tok = held_a[idx]
+            hb_tok = held_b[idx]
             loss_a, st_a = hyper_platonic_loss(
                 pred_a(zpa, gap_a[idx]),
                 zfa,
                 torch.cat((zpa, zfa), dim=0),
                 mem_state=mem_a,
-                held_keys=sch_a.codebook.keys[held_a[idx]],
-                held_values=sch_a.codebook.values[held_a[idx]],
+                held_keys=sch_a.codebook.keys[ha_tok],
+                codebook_values=sch_a.codebook.values,
+                held_indices=ha_tok,
+                mem_weight=0.5,
+                cov_weight=0.05,
+                sac_weight=0.0,
+                norm_weight=0.02,
+                var_weight=0.0,
+                mean_weight=0.0,
+                reg_mode="weak",
+                jepa_mode="infonce",
             )
             loss_b, st_b = hyper_platonic_loss(
                 pred_b(zpb, gap_b[idx]),
                 zfb,
                 torch.cat((zpb, zfb), dim=0),
                 mem_state=mem_b,
-                held_keys=sch_b.codebook.keys[held_b[idx]],
-                held_values=sch_b.codebook.values[held_b[idx]],
+                held_keys=sch_b.codebook.keys[hb_tok],
+                codebook_values=sch_b.codebook.values,
+                held_indices=hb_tok,
+                mem_weight=0.5,
+                cov_weight=0.05,
+                sac_weight=0.0,
+                norm_weight=0.02,
+                var_weight=0.0,
+                mean_weight=0.0,
+                reg_mode="weak",
+                jepa_mode="infonce",
             )
             zeros = torch.zeros_like(gap_a[idx])
-            cross_ab = F.mse_loss(pred_ab(zfa, zeros), zfb.detach())
-            cross_ba = F.mse_loss(pred_ba(zfb, zeros), zfa.detach())
+            u_ab = F.normalize(pred_ab(zfa, zeros), dim=-1, eps=1e-6)
+            u_ba = F.normalize(pred_ba(zfb, zeros), dim=-1, eps=1e-6)
+            ua = F.normalize(zfa, dim=-1, eps=1e-6)
+            ub = F.normalize(zfb, dim=-1, eps=1e-6)
+            labels = torch.arange(len(ua), device=ua.device)
+            logits_ab = (u_ab @ ub.t()) / 0.15
+            logits_ba = (u_ba @ ua.t()) / 0.15
+            cross_ab = 0.5 * (F.cross_entropy(logits_ab, labels) + F.cross_entropy(logits_ab.t(), labels))
+            cross_ba = 0.5 * (F.cross_entropy(logits_ba, labels) + F.cross_entropy(logits_ba.t(), labels))
+
             loss = loss_a + loss_b + 0.5 * (cross_ab + cross_ba)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(params, 1.0)
@@ -719,27 +846,6 @@ def _train_paired_multimodal(
     return enc_a, enc_b, final_a, final_b, {"loss_a": last_a["total"], "loss_b": last_b["total"]}
 
 
-def encode_with_schema(
-    encoder: HyperPlatonicEncoder,
-    schema: CompiledSchema,
-    sequences: Sequence[Sequence[tuple[float, str]]],
-    vocab: dict[str, int],
-    batch_size: int = 1024,
-) -> FloatArray:
-    """Encode sequences into float64 numpy arrays using a compiled schema."""
-    pad_id = len(vocab)
-    packed = [_pack_events(seq, vocab, pad_id) for seq in sequences]
-    toks, dts, spans, lens = _collate_packed(packed, pad_id)
-    chunks: list[FloatArray] = []
-    encoder.eval()
-    with torch.inference_mode():
-        for start in range(0, len(packed), batch_size):
-            end = start + batch_size
-            z = encoder(toks[start:end], dts[start:end], spans[start:end], lens[start:end], schema, pad_id)
-            chunks.append(z.cpu().numpy().astype(np.float64))
-    return np.concatenate(chunks, axis=0)
-
-
 def fit_zca(x_train: FloatArray, reg: float = ZCA_REG) -> tuple[FloatArray, FloatArray]:
     """Fit centering mean and regularized ZCA whitening matrix on encoder split only."""
     mu = x_train.mean(axis=0, keepdims=True)
@@ -752,20 +858,29 @@ def fit_zca(x_train: FloatArray, reg: float = ZCA_REG) -> tuple[FloatArray, Floa
 
 
 def _evaluate_arm_metrics(
-    za_enc_raw: FloatArray,
-    zb_enc_raw: FloatArray,
-    za_align_raw: FloatArray,
-    zb_align_raw: FloatArray,
-    za_probe_raw: FloatArray,
-    zb_probe_raw: FloatArray,
-    za_test_raw: FloatArray,
-    zb_test_raw: FloatArray,
+    res_a_enc: HyperEncodingResult,
+    res_b_enc: HyperEncodingResult,
+    res_a_aln: HyperEncodingResult,
+    res_b_aln: HyperEncodingResult,
+    res_a_prb: HyperEncodingResult,
+    res_b_prb: HyperEncodingResult,
+    res_a_tst: HyperEncodingResult,
+    res_b_tst: HyperEncodingResult,
     bow_a: tuple[FloatArray, FloatArray],
     bow_b: tuple[FloatArray, FloatArray],
     y_probe: FloatArray,
     y_test: FloatArray,
     probe_perm: IntArray,
 ) -> tuple[dict[str, float], tuple[FloatArray, FloatArray, FloatArray, FloatArray, FloatArray]]:
+    za_enc_raw = res_a_enc.directions.numpy().astype(np.float64)
+    zb_enc_raw = res_b_enc.directions.numpy().astype(np.float64)
+    za_align_raw = res_a_aln.directions.numpy().astype(np.float64)
+    zb_align_raw = res_b_aln.directions.numpy().astype(np.float64)
+    za_probe_raw = res_a_prb.directions.numpy().astype(np.float64)
+    zb_probe_raw = res_b_prb.directions.numpy().astype(np.float64)
+    za_test_raw = res_a_tst.directions.numpy().astype(np.float64)
+    zb_test_raw = res_b_tst.directions.numpy().astype(np.float64)
+
     mu_a, zca_a = fit_zca(za_enc_raw)
     mu_b, zca_b = fit_zca(zb_enc_raw)
 
@@ -782,8 +897,8 @@ def _evaluate_arm_metrics(
 
     metrics: dict[str, float] = {
         "alignment_rmse": float(np.sqrt(np.square(za_test - aligned_b_test).mean())),
-        "effective_rank_a": float(effective_rank(torch.from_numpy(za_test_raw))),
-        "effective_rank_b": float(effective_rank(torch.from_numpy(zb_test_raw))),
+        "effective_rank_a": float(effective_rank(res_a_tst.embeddings)),
+        "effective_rank_b": float(effective_rank(res_b_tst.embeddings)),
     }
     metrics.update(retrieval_metrics(aligned_b_test, za_test))
 
@@ -816,7 +931,7 @@ def _evaluate_arm_metrics(
     return metrics, (mu_a, zca_a, mu_b, zca_b, rotation)
 
 
-def _evaluate_cross_hospital_arm(
+def _evaluate_cross_hospital_arm_arrow(
     enc_a: HyperPlatonicEncoder,
     enc_b: HyperPlatonicEncoder,
     target_embs_a: Tensor,
@@ -826,15 +941,15 @@ def _evaluate_cross_hospital_arm(
     target_freqs_b: Tensor,
     target_vocab_b: dict[str, int],
     cnu_vocab_b: dict[str, int],
-    target_admissions: Sequence[DualViewAdmission],
+    target_tbl: pa.Table,
     transform: tuple[FloatArray, FloatArray, FloatArray, FloatArray, FloatArray],
     za_probe_whitened: FloatArray,
     zb_probe_whitened: FloatArray,
     y_probe: FloatArray,
     seed: int,
 ) -> dict[str, float]:
-    """Compile target hospital schema in one forward pass and run zero-shot evaluation."""
-    mu_a, zca_a, mu_b, zca_b, rotation = transform
+    """Compile target hospital schema in one forward pass and run zero-shot Arrow evaluation."""
+    _, zca_a, _, zca_b, rotation = transform
     y_bin_probe = (y_probe >= PROLONGED_THRESHOLD_DAYS).astype(np.int64)
     w_los_a, b_los_a = _ridge_head(za_probe_whitened, np.log1p(y_probe))
     w_los_b, b_los_b = _ridge_head(zb_probe_whitened, np.log1p(y_probe))
@@ -847,21 +962,32 @@ def _evaluate_cross_hospital_arm(
         t_schema_a = enc_a.compile_schema(target_embs_a, target_freqs_a)
         t_schema_b = enc_b.compile_schema(target_embs_b, target_freqs_b)
 
-    va_seqs = [row.view_a for row in target_admissions]
-    vb_seqs = [row.view_b for row in target_admissions]
-    y_all = np.array([row.remaining_days for row in target_admissions], dtype=np.float64)
-    y_bin_all = (y_all >= PROLONGED_THRESHOLD_DAYS).astype(np.int64)
+    res_a_all = enc_a.encode_arrow(
+        target_tbl["va_tokens"], target_tbl["va_hours"], target_vocab_a, t_schema_a, max_len=MAX_LEN
+    )
+    res_b_all = enc_b.encode_arrow(
+        target_tbl["vb_tokens"], target_tbl["vb_hours"], target_vocab_b, t_schema_b, max_len=MAX_LEN
+    )
 
-    za_all = (encode_with_schema(enc_a, t_schema_a, va_seqs, target_vocab_a) - mu_a) @ zca_a
-    zb_all = (encode_with_schema(enc_b, t_schema_b, vb_seqs, target_vocab_b) - mu_b) @ zca_b
+    za_raw = res_a_all.directions.numpy().astype(np.float64)
+    zb_raw = res_b_all.directions.numpy().astype(np.float64)
+    # Unsupervised target-cohort mean centering (zero target labels touched).
+    za_all = (za_raw - za_raw.mean(axis=0, keepdims=True)) @ zca_a
+    zb_all = (zb_raw - zb_raw.mean(axis=0, keepdims=True)) @ zca_b
     aligned_b_all = zb_all @ rotation
 
-    cut = int(len(target_admissions) * 0.70)
+    y_all = arrow_array_to_numpy(target_tbl["rem_days"]).astype(np.float64)
+    y_bin_all = (y_all >= PROLONGED_THRESHOLD_DAYS).astype(np.int64)
+
+    n_target = target_tbl.num_rows
+    cut = int(n_target * 0.70)
     rng = np.random.default_rng(seed)
     sup_idx = rng.permutation(cut)[:128]
-    cnu_bow_b = raw_bow_features(vb_seqs, cnu_vocab_b)
-    native_vocab_b = build_view_vocabulary(vb_seqs[:cut], VIEW_B_SOURCES)
-    native_bow_b = raw_bow_features(vb_seqs, native_vocab_b)
+    cnu_bow_b = raw_bow_features_arrow(target_tbl["vb_tokens"], target_tbl["vb_hours"], cnu_vocab_b, VIEW_B_SOURCES)
+    native_vocab_b = build_view_bow_vocab_arrow(target_tbl["vb_tokens"].slice(0, cut), VIEW_B_SOURCES)
+    native_bow_b = raw_bow_features_arrow(
+        target_tbl["vb_tokens"], target_tbl["vb_hours"], native_vocab_b, VIEW_B_SOURCES
+    )
 
     preds_aa = np.expm1(np.clip(za_all @ w_los_a + b_los_a, 0.0, 20.0))
     preds_bb = np.expm1(np.clip(zb_all @ w_los_b + b_los_b, 0.0, 20.0))
@@ -873,8 +999,8 @@ def _evaluate_cross_hospital_arm(
     ret_holdout = retrieval_metrics(aligned_b_all[cut:], za_all[cut:])
 
     return {
-        "n_target": float(len(target_admissions)),
-        "n_holdout": float(len(target_admissions) - cut),
+        "n_target": float(n_target),
+        "n_holdout": float(n_target - cut),
         "zeroshot_alignment_rmse_all": float(np.sqrt(np.square(za_all - aligned_b_all).mean())),
         "zeroshot_b_to_a_mrr_holdout": ret_holdout["b_to_a_mrr"],
         "zeroshot_a_to_b_mrr_holdout": ret_holdout["a_to_b_mrr"],
@@ -906,8 +1032,289 @@ def _evaluate_cross_hospital_arm(
     }
 
 
+def _compute_evt_scft_telemetry(
+    res_a_enc: HyperEncodingResult,
+    res_b_enc: HyperEncodingResult,
+    res_a_prb: HyperEncodingResult,
+    res_b_prb: HyperEncodingResult,
+    res_a_tst: HyperEncodingResult,
+    res_b_tst: HyperEncodingResult,
+    transform: tuple[FloatArray, FloatArray, FloatArray, FloatArray, FloatArray],
+    y_probe: FloatArray,
+    y_test: FloatArray,
+    y_target: FloatArray | None = None,
+    seed: int = 42,
+) -> tuple[dict[str, object], tuple[FloatArray, FloatArray, FloatArray]]:
+    """Compute Taleb SCFT tail diagnostics, EVT anomaly calibration, and Empirical-Bayes GPD scoring."""
+    mu_a, zca_a, mu_b, zca_b, rotation = transform
+
+    def cross_disagree(da: FloatArray, db: FloatArray) -> FloatArray:
+        zw_a = (da - mu_a) @ zca_a
+        zw_b = ((db - mu_b) @ zca_b) @ rotation
+        return np.asarray(np.linalg.norm(zw_a - zw_b, axis=1), dtype=np.float64)
+
+    dir_a_enc = res_a_enc.directions.numpy().astype(np.float64)
+    dir_b_enc = res_b_enc.directions.numpy().astype(np.float64)
+    dir_a_prb = res_a_prb.directions.numpy().astype(np.float64)
+    dir_b_prb = res_b_prb.directions.numpy().astype(np.float64)
+    dir_a_tst = res_a_tst.directions.numpy().astype(np.float64)
+    dir_b_tst = res_b_tst.directions.numpy().astype(np.float64)
+
+    disagree_prb = cross_disagree(dir_a_prb, dir_b_prb)
+    disagree_tst = cross_disagree(dir_a_tst, dir_b_tst)
+
+    surp_a_prb = res_a_prb.max_surprise.numpy().astype(np.float64)
+    surp_b_prb = res_b_prb.max_surprise.numpy().astype(np.float64)
+    surp_a_tst = res_a_tst.max_surprise.numpy().astype(np.float64)
+    surp_b_tst = res_b_tst.max_surprise.numpy().astype(np.float64)
+    tot_surp_prb = surp_a_prb + surp_b_prb
+    tot_surp_tst = surp_a_tst + surp_b_tst
+
+    rad_a_prb = res_a_prb.radial_energy.numpy().astype(np.float64)
+    rad_b_prb = res_b_prb.radial_energy.numpy().astype(np.float64)
+    rad_a_tst = res_a_tst.radial_energy.numpy().astype(np.float64)
+    rad_b_tst = res_b_tst.radial_energy.numpy().astype(np.float64)
+    tot_rad_prb = np.log1p(rad_a_prb) + np.log1p(rad_b_prb)
+    tot_rad_tst = np.log1p(rad_a_tst) + np.log1p(rad_b_tst)
+
+    _, knn_a_prb = spherical_knn_anomaly_scores(dir_a_enc, dir_a_prb, k=15)
+    _, knn_b_prb = spherical_knn_anomaly_scores(dir_b_enc, dir_b_prb, k=15)
+    _, knn_a_tst = spherical_knn_anomaly_scores(dir_a_enc, dir_a_tst, k=15)
+    _, knn_b_tst = spherical_knn_anomaly_scores(dir_b_enc, dir_b_tst, k=15)
+    tot_knn_prb = knn_a_prb + knn_b_prb
+    tot_knn_tst = knn_a_tst + knn_b_tst
+
+    u95_probe = float(np.quantile(y_probe, 0.95))
+    ext_y_prb = (y_probe > u95_probe).astype(np.float64)
+    ext_y_tst = (y_test > u95_probe).astype(np.float64)
+    base_ext_rate = float(ext_y_tst.mean())
+
+    evt_dis = evt_calibrate_scores(disagree_prb, disagree_tst, threshold_quantile=0.95)
+    evt_sur = evt_calibrate_scores(tot_surp_prb, tot_surp_tst, threshold_quantile=0.95)
+    evt_rad = evt_calibrate_scores(tot_rad_prb, tot_rad_tst, threshold_quantile=0.95)
+    evt_knn = evt_calibrate_scores(tot_knn_prb, tot_knn_tst, threshold_quantile=0.95)
+    routed_ens = fit_evt_ensemble(
+        {
+            "cross_view_disagreement": disagree_prb,
+            "fast_weight_surprise": tot_surp_prb,
+            "radial_tail_energy": tot_rad_prb,
+            "spherical_knn_density": tot_knn_prb,
+        },
+        {
+            "cross_view_disagreement": disagree_tst,
+            "fast_weight_surprise": tot_surp_tst,
+            "radial_tail_energy": tot_rad_tst,
+            "spherical_knn_density": tot_knn_tst,
+        },
+        y_train_extreme=ext_y_prb,
+        threshold_quantile=0.95,
+    )
+
+    def _det_row(name: str, res: Any) -> dict[str, object]:
+        row: dict[str, object] = {
+            "detector": name,
+            "gpd_xi": float(res.xi),
+            "gpd_sigma": float(res.sigma),
+            "base_extreme_rate_p95": base_ext_rate,
+        }
+        for p_cut in (0.05, 0.01):
+            mask = res.exceedance_probs <= p_cut
+            n_flag = int(mask.sum())
+            rate = float(ext_y_tst[mask].mean()) if n_flag > 0 else 0.0
+            row[f"n_flagged_p{p_cut}"] = n_flag
+            row[f"extreme_lift_p{p_cut}"] = rate / max(base_ext_rate, 1e-9)
+        return row
+
+    # Empirical-Bayes ConditionalGPDHead on Angular-Radial + Surprise + Cross-view Disagreement
+    x_prb = np.column_stack(
+        [dir_a_prb, dir_b_prb, np.log1p(rad_a_prb), np.log1p(rad_b_prb), surp_a_prb, surp_b_prb, disagree_prb]
+    )
+    x_tst = np.column_stack(
+        [dir_a_tst, dir_b_tst, np.log1p(rad_a_tst), np.log1p(rad_b_tst), surp_a_tst, surp_b_tst, disagree_tst]
+    )
+    gpd_head = fit_conditional_gpd_head(x_prb, y_probe, threshold_quantile=0.90, epochs=120, seed=seed)
+    gpd_preds = gpd_head.predict(x_tst)
+    u90 = float(gpd_head.threshold)
+    exc_mask = y_test > u90
+    if np.any(exc_mask):
+        exc = y_test[exc_mask] - u90
+        sig = gpd_preds["sigma"][exc_mask]
+        xi = gpd_preds["xi"][exc_mask]
+        cond_nll = float(np.mean(np.log(sig) + (1.0 + 1.0 / xi) * np.log1p(xi * exc / sig)))
+        uncond_fit = fit_gpd_mle(y_probe[y_probe > u90] - u90, threshold=u90, tail_fraction=0.10)
+        uncond_nll = float(
+            np.mean(
+                np.log(uncond_fit.sigma)
+                + (1.0 + 1.0 / uncond_fit.xi) * np.log1p(uncond_fit.xi * exc / uncond_fit.sigma)
+            )
+        )
+    else:
+        cond_nll = 0.0
+        uncond_nll = 0.0
+
+    total_mass = float(np.sum(y_test))
+    order = np.argsort(-gpd_preds["expected_tail_excess"])
+    k5 = max(1, int(0.05 * len(y_test)))
+    top5_cap = float(np.sum(y_test[order[:k5]]) / max(total_mass, 1e-9))
+
+    def _prof_summary(arr: FloatArray) -> dict[str, object]:
+        prof = tail_profile(arr, seed=seed)
+        h95 = next((h for h in prof.hill_estimates if abs(h.quantile - 0.95) < 1e-6), prof.hill_estimates[-1])
+        return {
+            "n": prof.n,
+            "median": prof.median,
+            "mean": prof.mean,
+            "p95": prof.p95,
+            "p99": prof.p99,
+            "hill_alpha_p95": h95.alpha,
+            "gpd_xi_p95": prof.gpd_p95.xi,
+            "kappa_100": prof.kappa_100,
+            "top1pct_empirical_share": prof.top_1pct_empirical_share,
+            "regime": prof.regime,
+        }
+
+    telemetry: dict[str, object] = {
+        "cnu_test_tail_profile": _prof_summary(y_test),
+        "target_tail_profile": _prof_summary(y_target) if y_target is not None and y_target.size > 0 else None,
+        "detectors": [
+            _det_row("cross_view_disagreement", evt_dis),
+            _det_row("fast_weight_surprise", evt_sur),
+            _det_row("radial_tail_energy", evt_rad),
+            _det_row("spherical_knn_density", evt_knn),
+            _det_row("routed_evt_ensemble", routed_ens.evt),
+        ],
+        "routed_evt_weights": routed_ens.weights,
+        "conditional_gpd_head": {
+            "u90": u90,
+            "u95": u95_probe,
+            "exceed_p90_auc": roc_auc((y_test > u90).astype(np.int64), gpd_preds["exceed_prob"]),
+            "exceed_p95_auc": roc_auc((y_test > u95_probe).astype(np.int64), gpd_preds["expected_tail_excess"]),
+            "top5pct_lift": (top5_cap / 0.05),
+            "gpd_nll": cond_nll,
+            "unconditional_gpd_nll": uncond_nll,
+        },
+    }
+    arrays = (
+        np.asarray(routed_ens.evt.surprise_bits, dtype=np.float64),
+        np.asarray(routed_ens.evt.exceedance_probs, dtype=np.float64),
+        np.asarray(gpd_preds["exceed_prob"], dtype=np.float64),
+    )
+    return telemetry, arrays
+
+
+def export_hyper_encodings_arrow_ipc(
+    path: Path,
+    encoding_a: HyperEncodingResult,
+    encoding_b: HyperEncodingResult,
+    *,
+    rem_days: FloatArray,
+    evt_surprise_bits: FloatArray,
+    evt_p_values: FloatArray,
+    tail_exceed_probs: FloatArray,
+    source: str = SOURCE,
+) -> Path:
+    """Export anonymous Angular-Radial + fast-weight surprise + EVT telemetry to uncompressed Arrow IPC."""
+    n = len(rem_days)
+    entity_ids = [f"{source}/test_{i}" for i in range(n)]
+    dir_a_np = np.ascontiguousarray(encoding_a.directions.detach().cpu().numpy(), dtype=np.float32)
+    dir_b_np = np.ascontiguousarray(encoding_b.directions.detach().cpu().numpy(), dtype=np.float32)
+
+    table = pa.table(
+        {
+            "entity_id": pa.array(entity_ids, type=pa.string()),
+            "rem_days": pa.array(np.asarray(rem_days, dtype=np.float32), type=pa.float32()),
+            "view_a_dir": numpy_to_fixed_size_list(dir_a_np),
+            "view_b_dir": numpy_to_fixed_size_list(dir_b_np),
+            "radial_energy_a": pa.array(encoding_a.radial_energy.detach().cpu().numpy().astype(np.float32)),
+            "radial_energy_b": pa.array(encoding_b.radial_energy.detach().cpu().numpy().astype(np.float32)),
+            "max_surprise_a": pa.array(encoding_a.max_surprise.detach().cpu().numpy().astype(np.float32)),
+            "max_surprise_b": pa.array(encoding_b.max_surprise.detach().cpu().numpy().astype(np.float32)),
+            "mean_surprise_a": pa.array(encoding_a.mean_surprise.detach().cpu().numpy().astype(np.float32)),
+            "mean_surprise_b": pa.array(encoding_b.mean_surprise.detach().cpu().numpy().astype(np.float32)),
+            "spike_step_a": pa.array(encoding_a.spike_step.detach().cpu().numpy().astype(np.int64)),
+            "spike_step_b": pa.array(encoding_b.spike_step.detach().cpu().numpy().astype(np.int64)),
+            "evt_surprise_bits": pa.array(np.asarray(evt_surprise_bits, dtype=np.float32)),
+            "evt_p_value": pa.array(np.asarray(evt_p_values, dtype=np.float32)),
+            "tail_exceed_prob": pa.array(np.asarray(tail_exceed_probs, dtype=np.float32)),
+        }
+    )
+    write_arrow_ipc(table, path)
+    return path
+
+
+def push_hospital_encodings_to_mycelia(
+    encoding: HyperEncodingResult,
+    *,
+    source: str = SOURCE,
+    collection: str = "hospital_hyper_platonic",
+    evt_surprise_bits: FloatArray | None = None,
+    evt_p_values: FloatArray | None = None,
+    tail_exceed_probs: FloatArray | None = None,
+    store: Any | None = None,
+    verify: bool = True,
+) -> dict[str, Any]:
+    """Stream anonymous ``HyperEncodingResult`` directions + EVT telemetry to Mycelia over Arrow Flight."""
+    n = int(encoding.embeddings.shape[0])
+    entity_ids = [f"{source}/test_{i}" for i in range(n)]
+    if store is None:
+        from event_jepa_cube.mycelia_store import MyceliaStore
+
+        base_cfg = load_bridge_config()
+        cfg = BridgeConfig(
+            base_url=base_cfg.base_url,
+            api_key=base_cfg.api_key,
+            namespace=base_cfg.namespace,
+            collection=collection,
+            filter_tag="hyper_platonic_hospital",
+            batch_size=base_cfg.batch_size,
+            graph_path="",
+            weights_path="",
+            tenant_id=base_cfg.tenant_id,
+            repo=base_cfg.repo,
+            rev=base_cfg.rev,
+            key_types=base_cfg.key_types,
+        )
+        store_obj: Any = MyceliaStore(
+            base_url=cfg.base_url,
+            api_key=cfg.api_key,
+            namespace=cfg.namespace,
+            vector_ingest_transport="flight",
+        )
+    else:
+        cfg = BridgeConfig(
+            base_url="http://localhost:8000",
+            api_key="",
+            namespace="hospital",
+            collection=collection,
+            filter_tag="hyper_platonic_hospital",
+            batch_size=512,
+            graph_path="",
+            weights_path="",
+            tenant_id=None,
+            repo=None,
+            rev=None,
+            key_types=frozenset(),
+        )
+        store_obj = store
+
+    return push_hyper_encodings_to_mycelia(
+        store_obj,
+        cfg,
+        entity_ids,
+        encoding,
+        use_directions=True,
+        evt_surprise_bits=evt_surprise_bits,
+        evt_exceedance_probs=evt_p_values,
+        tail_exceed_probs=tail_exceed_probs,
+        verify=verify,
+    )
+
+
 def run_seed(
-    split: FourWaySplit,
+    enc_tbl: pa.Table,
+    aln_tbl: pa.Table,
+    prb_tbl: pa.Table,
+    tst_tbl: pa.Table,
     vocab_a: dict[str, int],
     vocab_b: dict[str, int],
     embs_a: Tensor,
@@ -917,7 +1324,7 @@ def run_seed(
     bow_vocab_b: dict[str, int],
     bow_a: tuple[FloatArray, FloatArray],
     bow_b: tuple[FloatArray, FloatArray],
-    target_admissions: Sequence[DualViewAdmission],
+    target_tbl: pa.Table | None,
     target_vocab_a: dict[str, int],
     target_vocab_b: dict[str, int],
     target_embs_a: Tensor,
@@ -925,35 +1332,43 @@ def run_seed(
     target_freqs_a: Tensor,
     target_freqs_b: Tensor,
     seed: int,
-) -> ArmResult:
+    *,
+    capture_canonical_artifacts: bool = False,
+) -> tuple[ArmResult, dict[str, Any] | None]:
     """Run all four HyperPlatonic-JEPA arms for a single seed."""
-    enc_va = [row.view_a for row in split.encoder]
-    enc_vb = [row.view_b for row in split.encoder]
-    align_va = [row.view_a for row in split.alignment]
-    align_vb = [row.view_b for row in split.alignment]
-    probe_va = [row.view_a for row in split.probe]
-    probe_vb = [row.view_b for row in split.probe]
-    test_va = [row.view_a for row in split.test]
-    test_vb = [row.view_b for row in split.test]
-
-    y_probe = np.array([row.remaining_days for row in split.probe], dtype=np.float64)
-    y_test = np.array([row.remaining_days for row in split.test], dtype=np.float64)
+    y_probe = arrow_array_to_numpy(prb_tbl["rem_days"]).astype(np.float64)
+    y_test = arrow_array_to_numpy(tst_tbl["rem_days"]).astype(np.float64)
     rng = np.random.default_rng(seed)
-    probe_perm = rng.permutation(len(split.probe)).astype(np.int64)
+    probe_perm = rng.permutation(prb_tbl.num_rows).astype(np.int64)
 
     arm_metrics: dict[str, dict[str, float]] = {}
     cross_metrics: dict[str, dict[str, float]] = {}
+    canonical: dict[str, Any] | None = None
 
     for arm in ARMS:
         print(f"Training HyperPlatonic seed={seed} arm={arm}", file=sys.stderr, flush=True)
         if arm == "paired_multimodal":
-            enc_a, enc_b, sch_a, sch_b, tr_stats = _train_paired_multimodal(
-                enc_va, enc_vb, vocab_a, vocab_b, embs_a, embs_b, freqs_a, freqs_b, seed
+            enc_a, enc_b, sch_a, sch_b, tr_stats = _train_paired_multimodal_arrow(
+                enc_tbl["va_tokens"],
+                enc_tbl["va_hours"],
+                enc_tbl["vb_tokens"],
+                enc_tbl["vb_hours"],
+                vocab_a,
+                vocab_b,
+                embs_a,
+                embs_b,
+                freqs_a,
+                freqs_b,
+                seed,
             )
             train_scalars = {"train_loss_a": tr_stats["loss_a"], "train_loss_b": tr_stats["loss_b"]}
         else:
-            enc_a, sch_a, st_a = _train_single_arm(enc_va, vocab_a, embs_a, freqs_a, arm, seed)
-            enc_b, sch_b, st_b = _train_single_arm(enc_vb, vocab_b, embs_b, freqs_b, arm, seed + 1000)
+            enc_a, sch_a, st_a = _train_single_arm_arrow(
+                enc_tbl["va_tokens"], enc_tbl["va_hours"], vocab_a, embs_a, freqs_a, arm, seed
+            )
+            enc_b, sch_b, st_b = _train_single_arm_arrow(
+                enc_tbl["vb_tokens"], enc_tbl["vb_hours"], vocab_b, embs_b, freqs_b, arm, seed + 1000
+            )
             train_scalars = {
                 "train_loss_a": st_a["total"],
                 "train_loss_b": st_b["total"],
@@ -961,24 +1376,24 @@ def run_seed(
                 "train_mem_b": st_b["mem"],
             }
 
-        za_enc = encode_with_schema(enc_a, sch_a, enc_va, vocab_a)
-        zb_enc = encode_with_schema(enc_b, sch_b, enc_vb, vocab_b)
-        za_align = encode_with_schema(enc_a, sch_a, align_va, vocab_a)
-        zb_align = encode_with_schema(enc_b, sch_b, align_vb, vocab_b)
-        za_probe = encode_with_schema(enc_a, sch_a, probe_va, vocab_a)
-        zb_probe = encode_with_schema(enc_b, sch_b, probe_vb, vocab_b)
-        za_test = encode_with_schema(enc_a, sch_a, test_va, vocab_a)
-        zb_test = encode_with_schema(enc_b, sch_b, test_vb, vocab_b)
+        res_a_enc = enc_a.encode_arrow(enc_tbl["va_tokens"], enc_tbl["va_hours"], vocab_a, sch_a, max_len=MAX_LEN)
+        res_b_enc = enc_b.encode_arrow(enc_tbl["vb_tokens"], enc_tbl["vb_hours"], vocab_b, sch_b, max_len=MAX_LEN)
+        res_a_aln = enc_a.encode_arrow(aln_tbl["va_tokens"], aln_tbl["va_hours"], vocab_a, sch_a, max_len=MAX_LEN)
+        res_b_aln = enc_b.encode_arrow(aln_tbl["vb_tokens"], aln_tbl["vb_hours"], vocab_b, sch_b, max_len=MAX_LEN)
+        res_a_prb = enc_a.encode_arrow(prb_tbl["va_tokens"], prb_tbl["va_hours"], vocab_a, sch_a, max_len=MAX_LEN)
+        res_b_prb = enc_b.encode_arrow(prb_tbl["vb_tokens"], prb_tbl["vb_hours"], vocab_b, sch_b, max_len=MAX_LEN)
+        res_a_tst = enc_a.encode_arrow(tst_tbl["va_tokens"], tst_tbl["va_hours"], vocab_a, sch_a, max_len=MAX_LEN)
+        res_b_tst = enc_b.encode_arrow(tst_tbl["vb_tokens"], tst_tbl["vb_hours"], vocab_b, sch_b, max_len=MAX_LEN)
 
         metrics, transform = _evaluate_arm_metrics(
-            za_enc,
-            zb_enc,
-            za_align,
-            zb_align,
-            za_probe,
-            zb_probe,
-            za_test,
-            zb_test,
+            res_a_enc,
+            res_b_enc,
+            res_a_aln,
+            res_b_aln,
+            res_a_prb,
+            res_b_prb,
+            res_a_tst,
+            res_b_tst,
             bow_a,
             bow_b,
             y_probe,
@@ -988,9 +1403,24 @@ def run_seed(
         metrics.update(train_scalars)
         arm_metrics[arm] = metrics
 
-        if arm in ("matched_admission", "paired_multimodal") and target_admissions:
+        if capture_canonical_artifacts and arm == "matched_admission":
+            canonical = {
+                "res_a_enc": res_a_enc,
+                "res_b_enc": res_b_enc,
+                "res_a_prb": res_a_prb,
+                "res_b_prb": res_b_prb,
+                "res_a_tst": res_a_tst,
+                "res_b_tst": res_b_tst,
+                "transform": transform,
+                "y_probe": y_probe,
+                "y_test": y_test,
+            }
+
+        if arm in ("matched_admission", "paired_multimodal") and target_tbl is not None and target_tbl.num_rows > 0:
             mu_a, zca_a, mu_b, zca_b, _ = transform
-            cross_metrics[arm] = _evaluate_cross_hospital_arm(
+            za_probe_w = (res_a_prb.directions.numpy().astype(np.float64) - mu_a) @ zca_a
+            zb_probe_w = (res_b_prb.directions.numpy().astype(np.float64) - mu_b) @ zca_b
+            cross_metrics[arm] = _evaluate_cross_hospital_arm_arrow(
                 enc_a,
                 enc_b,
                 target_embs_a,
@@ -1000,31 +1430,39 @@ def run_seed(
                 target_freqs_b,
                 target_vocab_b,
                 bow_vocab_b,
-                target_admissions,
+                target_tbl,
                 transform,
-                (za_probe - mu_a) @ zca_a,
-                (zb_probe - mu_b) @ zca_b,
+                za_probe_w,
+                zb_probe_w,
                 y_probe,
                 seed,
             )
 
-    return {"arms": arm_metrics, "cross_hospital": cross_metrics}
+    return {"arms": arm_metrics, "cross_hospital": cross_metrics}, canonical
 
 
-def benchmark(db_path: Path, source: str = SOURCE, target_source: str = TARGET_SOURCE) -> dict[str, object]:
-    """Run the full HyperPlatonic-JEPA hospital benchmark and return JSON-serializable results."""
-    print(f"Loading {source} and {target_source} from {db_path}...", file=sys.stderr, flush=True)
-    admissions = load_dual_view_admissions(db_path, source=source)
-    target_admissions = load_dual_view_admissions(db_path, source=target_source)
-    split = split_four_way(admissions)
+def benchmark(
+    db_path: Path,
+    source: str = SOURCE,
+    target_source: str = TARGET_SOURCE,
+    *,
+    export_arrow_ipc: Path | None = None,
+    push_mycelia: bool = False,
+    mycelia_collection: str = "hospital_hyper_platonic",
+) -> dict[str, object]:
+    """Run the full Arrow-first HyperPlatonic-JEPA hospital benchmark and return JSON-serializable results."""
+    print(f"Loading {source} and {target_source} (Arrow-first) from {db_path}...", file=sys.stderr, flush=True)
+    cnu_tbl = load_dual_view_arrow(db_path, source=source)
+    target_tbl = load_dual_view_arrow(db_path, source=target_source)
+    enc_tbl, aln_tbl, prb_tbl, tst_tbl = split_four_way_arrow(cnu_tbl)
 
-    cnu_va_tokens = [tok for row in admissions for _, tok in row.view_a]
-    cnu_vb_tokens = [tok for row in admissions for _, tok in row.view_b]
-    tgt_va_tokens = [tok for row in target_admissions for _, tok in row.view_a]
-    tgt_vb_tokens = [tok for row in target_admissions for _, tok in row.view_b]
+    def _unique_tokens(tbl: pa.Table) -> list[str]:
+        va_flat = tbl["va_tokens"].combine_chunks().values
+        vb_flat = tbl["vb_tokens"].combine_chunks().values
+        return [str(t) for t in pc.unique(pa.chunked_array([va_flat, vb_flat])).to_pylist() if t is not None]
 
-    cnu_cards, cnu_card_stats = load_code_descriptions(db_path, source, cnu_va_tokens + cnu_vb_tokens)
-    tgt_cards, tgt_card_stats = load_code_descriptions(db_path, target_source, tgt_va_tokens + tgt_vb_tokens)
+    cnu_cards, cnu_card_stats = load_code_descriptions(db_path, source, _unique_tokens(cnu_tbl))
+    tgt_cards, tgt_card_stats = load_code_descriptions(db_path, target_source, _unique_tokens(target_tbl))
     cnu_vecs, cnu_hit = embed_code_cards(cnu_cards)
     tgt_vecs, tgt_hit = embed_code_cards(tgt_cards)
     print(
@@ -1035,33 +1473,34 @@ def benchmark(db_path: Path, source: str = SOURCE, target_source: str = TARGET_S
         flush=True,
     )
 
-    vocab_a, embs_a, freqs_a = build_schema_tensors(
-        [r.view_a for r in split.encoder], [r.view_a for r in admissions], cnu_vecs
-    )
-    vocab_b, embs_b, freqs_b = build_schema_tensors(
-        [r.view_b for r in split.encoder], [r.view_b for r in admissions], cnu_vecs
-    )
+    vocab_a, embs_a, freqs_a = build_schema_tensors(enc_tbl["va_tokens"], cnu_tbl["va_tokens"], cnu_vecs)
+    vocab_b, embs_b, freqs_b = build_schema_tensors(enc_tbl["vb_tokens"], cnu_tbl["vb_tokens"], cnu_vecs)
     target_vocab_a, target_embs_a, target_freqs_a = build_schema_tensors(
-        [r.view_a for r in target_admissions], [r.view_a for r in target_admissions], tgt_vecs
+        target_tbl["va_tokens"], target_tbl["va_tokens"], tgt_vecs
     )
     target_vocab_b, target_embs_b, target_freqs_b = build_schema_tensors(
-        [r.view_b for r in target_admissions], [r.view_b for r in target_admissions], tgt_vecs
+        target_tbl["vb_tokens"], target_tbl["vb_tokens"], tgt_vecs
     )
 
-    bow_vocab_a = build_view_vocabulary([r.view_a for r in split.encoder], VIEW_A_SOURCES)
-    bow_vocab_b = build_view_vocabulary([r.view_b for r in split.encoder], VIEW_B_SOURCES)
+    bow_vocab_a = build_view_bow_vocab_arrow(enc_tbl["va_tokens"], VIEW_A_SOURCES)
+    bow_vocab_b = build_view_bow_vocab_arrow(enc_tbl["vb_tokens"], VIEW_B_SOURCES)
     bow_a = (
-        raw_bow_features([r.view_a for r in split.probe], bow_vocab_a),
-        raw_bow_features([r.view_a for r in split.test], bow_vocab_a),
+        raw_bow_features_arrow(prb_tbl["va_tokens"], prb_tbl["va_hours"], bow_vocab_a, VIEW_A_SOURCES),
+        raw_bow_features_arrow(tst_tbl["va_tokens"], tst_tbl["va_hours"], bow_vocab_a, VIEW_A_SOURCES),
     )
     bow_b = (
-        raw_bow_features([r.view_b for r in split.probe], bow_vocab_b),
-        raw_bow_features([r.view_b for r in split.test], bow_vocab_b),
+        raw_bow_features_arrow(prb_tbl["vb_tokens"], prb_tbl["vb_hours"], bow_vocab_b, VIEW_B_SOURCES),
+        raw_bow_features_arrow(tst_tbl["vb_tokens"], tst_tbl["vb_hours"], bow_vocab_b, VIEW_B_SOURCES),
     )
 
-    runs = {
-        seed: run_seed(
-            split,
+    runs: dict[int, ArmResult] = {}
+    canonical_artifacts: dict[str, Any] | None = None
+    for idx, seed in enumerate(SEEDS):
+        res, can = run_seed(
+            enc_tbl,
+            aln_tbl,
+            prb_tbl,
+            tst_tbl,
             vocab_a,
             vocab_b,
             embs_a,
@@ -1071,7 +1510,7 @@ def benchmark(db_path: Path, source: str = SOURCE, target_source: str = TARGET_S
             bow_vocab_b,
             bow_a,
             bow_b,
-            target_admissions,
+            target_tbl,
             target_vocab_a,
             target_vocab_b,
             target_embs_a,
@@ -1079,9 +1518,51 @@ def benchmark(db_path: Path, source: str = SOURCE, target_source: str = TARGET_S
             target_freqs_a,
             target_freqs_b,
             seed,
+            capture_canonical_artifacts=(idx == 0),
         )
-        for seed in SEEDS
-    }
+        runs[seed] = res
+        if can is not None:
+            canonical_artifacts = can
+
+    evt_scft_telemetry: dict[str, object] | None = None
+    arrow_ipc_export_info: dict[str, object] | None = None
+    mycelia_push_info: dict[str, object] | None = None
+    if canonical_artifacts is not None:
+        y_target = arrow_array_to_numpy(target_tbl["rem_days"]).astype(np.float64) if target_tbl.num_rows > 0 else None
+        evt_scft_telemetry, (evt_bits, evt_pvals, tail_probs) = _compute_evt_scft_telemetry(
+            canonical_artifacts["res_a_enc"],
+            canonical_artifacts["res_b_enc"],
+            canonical_artifacts["res_a_prb"],
+            canonical_artifacts["res_b_prb"],
+            canonical_artifacts["res_a_tst"],
+            canonical_artifacts["res_b_tst"],
+            canonical_artifacts["transform"],
+            canonical_artifacts["y_probe"],
+            canonical_artifacts["y_test"],
+            y_target=y_target,
+            seed=SEEDS[0],
+        )
+        if export_arrow_ipc is not None:
+            out_path = export_hyper_encodings_arrow_ipc(
+                export_arrow_ipc,
+                canonical_artifacts["res_a_tst"],
+                canonical_artifacts["res_b_tst"],
+                rem_days=canonical_artifacts["y_test"],
+                evt_surprise_bits=evt_bits,
+                evt_p_values=evt_pvals,
+                tail_exceed_probs=tail_probs,
+                source=source,
+            )
+            arrow_ipc_export_info = {"path": str(out_path), "rows": int(tst_tbl.num_rows)}
+        if push_mycelia:
+            mycelia_push_info = push_hospital_encodings_to_mycelia(
+                canonical_artifacts["res_b_tst"],
+                source=source,
+                collection=mycelia_collection,
+                evt_surprise_bits=evt_bits,
+                evt_p_values=evt_pvals,
+                tail_exceed_probs=tail_probs,
+            )
 
     summary: dict[str, dict[str, dict[str, float]]] = {}
     for arm in ARMS:
@@ -1092,7 +1573,7 @@ def benchmark(db_path: Path, source: str = SOURCE, target_source: str = TARGET_S
             summary[arm][key] = {"mean": mean(vals), "sd": stdev(vals) if len(vals) > 1 else 0.0}
 
     cross_summary: dict[str, dict[str, dict[str, float]]] = {}
-    if target_admissions:
+    if target_tbl.num_rows > 0:
         for arm in ("matched_admission", "paired_multimodal"):
             cross_summary[arm] = {}
             c_keys = list(runs[SEEDS[0]]["cross_hospital"][arm].keys())
@@ -1138,7 +1619,7 @@ def benchmark(db_path: Path, source: str = SOURCE, target_source: str = TARGET_S
         ),
     }
 
-    return {
+    payload: dict[str, object] = {
         "dataset": db_path.name,
         "duckdb": duckdb.__version__,
         "numpy": np.__version__,
@@ -1159,25 +1640,40 @@ def benchmark(db_path: Path, source: str = SOURCE, target_source: str = TARGET_S
         },
         "code_resolution_stats": {"cnu": cnu_card_stats, "target": tgt_card_stats},
         "counts": {
-            "total": len(admissions),
-            "encoder": len(split.encoder),
-            "alignment": len(split.alignment),
-            "probe": len(split.probe),
-            "test": len(split.test),
-            "target_hospital": len(target_admissions),
+            "total": cnu_tbl.num_rows,
+            "encoder": enc_tbl.num_rows,
+            "alignment": aln_tbl.num_rows,
+            "probe": prb_tbl.num_rows,
+            "test": tst_tbl.num_rows,
+            "target_hospital": target_tbl.num_rows,
         },
         "gates": gates,
+        "evt_scft_telemetry": evt_scft_telemetry,
         "summary": summary,
         "cross_hospital_summary": cross_summary,
         "runs": runs,
     }
+    if arrow_ipc_export_info is not None:
+        payload["arrow_ipc_export"] = arrow_ipc_export_info
+    if mycelia_push_info is not None:
+        payload["mycelia_flight_push"] = mycelia_push_info
+    return payload
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=Path("data/aggregated_fixed_union.db"))
-    db_path: Path = parser.parse_args().db
-    print(json.dumps(benchmark(db_path), indent=2, allow_nan=False))
+    parser.add_argument("--export-arrow-ipc", type=Path, default=None)
+    parser.add_argument("--push-mycelia", action="store_true", default=False)
+    parser.add_argument("--mycelia-collection", type=str, default="hospital_hyper_platonic")
+    args = parser.parse_args()
+    out = benchmark(
+        args.db,
+        export_arrow_ipc=args.export_arrow_ipc,
+        push_mycelia=args.push_mycelia,
+        mycelia_collection=args.mycelia_collection,
+    )
+    print(json.dumps(out, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":

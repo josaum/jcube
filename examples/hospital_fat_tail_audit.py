@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
+import subprocess
 import sys
+import tempfile
 import time
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -551,6 +554,159 @@ def _score_tail_head(
     }
 
 
+_LGBM_WORKER_SCRIPT = """
+import sys
+import numpy as np
+import lightgbm as lgb
+
+mode, seed_s, in_path, out_path = sys.argv[1:5]
+seed = int(seed_s)
+data = np.load(in_path)
+x_probe = data["x_probe"]
+y_probe = data["y_probe"]
+x_test = data["x_test"]
+
+base_params = {
+    "learning_rate": 0.05,
+    "num_leaves": 15,
+    "min_data_in_leaf": 25,
+    "feature_fraction": 0.8,
+    "bagging_fraction": 0.8,
+    "bagging_freq": 1,
+    "lambda_l2": 5.0,
+    "seed": seed,
+    "n_jobs": -1,
+    "verbosity": -1,
+}
+
+if mode == "binary":
+    ds = lgb.Dataset(x_probe, label=y_probe, free_raw_data=True)
+    booster = lgb.train({**base_params, "objective": "binary"}, ds, num_boost_round=150)
+    probs = np.asarray(booster.predict(x_test), dtype=np.float64)
+    np.savez(out_path, probs=probs)
+elif mode == "tail":
+    u90 = float(data["u90"][0])
+    u95 = float(data["u95"][0])
+    y_prb_90 = (y_probe > u90).astype(np.int64)
+    y_prb_95 = (y_probe > u95).astype(np.int64)
+
+    if np.unique(y_prb_90).size >= 2:
+        ds90 = lgb.Dataset(x_probe, label=y_prb_90, free_raw_data=True)
+        b90 = lgb.train({**base_params, "objective": "binary"}, ds90, num_boost_round=150)
+        p90 = np.asarray(b90.predict(x_test), dtype=np.float64)
+    else:
+        p90 = np.zeros(len(x_test), dtype=np.float64)
+
+    if np.unique(y_prb_95).size >= 2:
+        ds95 = lgb.Dataset(x_probe, label=y_prb_95, free_raw_data=True)
+        b95 = lgb.train({**base_params, "objective": "binary"}, ds95, num_boost_round=150)
+        p95 = np.asarray(b95.predict(x_test), dtype=np.float64)
+    else:
+        p95 = np.zeros(len(x_test), dtype=np.float64)
+
+    ds_q = lgb.Dataset(x_probe, label=y_probe, free_raw_data=False)
+    qs = {}
+    for alpha in (0.50, 0.90, 0.99):
+        bq = lgb.train({**base_params, "objective": "quantile", "alpha": alpha}, ds_q, num_boost_round=150)
+        qs[alpha] = np.asarray(bq.predict(x_test), dtype=np.float64)
+    np.savez(out_path, p90=p90, p95=p95, q50=qs[0.50], q90=qs[0.90], q99=qs[0.99])
+else:
+    raise ValueError(f"Unsupported mode: {mode}")
+"""
+
+
+def _run_lgbm_worker(arrays: dict[str, NDArray[Any]], mode: str, seed: int) -> dict[str, NDArray[np.float64]] | None:
+    """Run LightGBM training/inference in a torch-free child process to avoid OpenMP runtime clashes."""
+    if importlib.util.find_spec("lightgbm") is None:
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        in_path = Path(tmp) / "in.npz"
+        out_path = Path(tmp) / "out.npz"
+        np.savez(in_path, **arrays)
+        subprocess.run(
+            [sys.executable, "-c", _LGBM_WORKER_SCRIPT, mode, str(seed), str(in_path), str(out_path)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        with np.load(out_path) as out:
+            return {k: np.asarray(out[k], dtype=np.float64) for k in out.files}
+
+
+def _score_lgbm_binary_auc(
+    x_probe: FloatArray,
+    y_probe: NDArray[np.int64],
+    x_test: FloatArray,
+    y_test: NDArray[np.int64],
+    seed: int = SEED,
+) -> float | None:
+    """Fit a regularized LightGBM binary booster in a subprocess and return held-out ROC-AUC."""
+    if np.unique(y_probe).size < 2 or np.unique(y_test).size < 2:
+        return 0.5
+    out = _run_lgbm_worker({"x_probe": x_probe, "y_probe": y_probe, "x_test": x_test}, mode="binary", seed=seed)
+    if out is None:
+        return None
+    return roc_auc(y_test, out["probs"])
+
+
+def _score_lgbm_tail_baseline(
+    x_probe: FloatArray,
+    y_probe: FloatArray,
+    x_test: FloatArray,
+    y_test: FloatArray,
+    seed: int = SEED,
+) -> dict[str, float | None] | None:
+    """Evaluate regularized LightGBM exceedance classifiers and quantile regressors in a subprocess."""
+    u90 = float(np.quantile(y_probe, 0.90))
+    u95 = float(np.quantile(y_probe, 0.95))
+    out = _run_lgbm_worker(
+        {
+            "x_probe": x_probe,
+            "y_probe": y_probe,
+            "x_test": x_test,
+            "u90": np.array([u90], dtype=np.float64),
+            "u95": np.array([u95], dtype=np.float64),
+        },
+        mode="tail",
+        seed=seed,
+    )
+    if out is None:
+        return None
+
+    y_tst_90 = (y_test > u90).astype(np.int64)
+    y_tst_95 = (y_test > u95).astype(np.int64)
+    p90 = out["p90"]
+    p95 = out["p95"]
+    auc_90 = roc_auc(y_tst_90, p90) if np.unique(y_tst_90).size >= 2 else 0.5
+    auc_95 = roc_auc(y_tst_95, p95) if np.unique(y_tst_95).size >= 2 else 0.5
+
+    total_mass = float(np.sum(y_test))
+    order = np.argsort(-p95)
+    k5 = max(1, int(0.05 * len(y_test)))
+    k1 = max(1, int(0.01 * len(y_test)))
+    cap5 = float(np.sum(y_test[order[:k5]]) / max(total_mass, 1e-9))
+    cap1 = float(np.sum(y_test[order[:k1]]) / max(total_mass, 1e-9))
+
+    q50 = out["q50"]
+    q90 = np.maximum(out["q90"], q50)
+    q99 = np.maximum(out["q99"], q90)
+
+    return {
+        "u90": u90,
+        "u95": u95,
+        "exceed_p90_auc": auc_90,
+        "exceed_p95_auc": auc_95,
+        "top5pct_mass_capture": cap5,
+        "top5pct_lift": cap5 / 0.05,
+        "top1pct_mass_capture": cap1,
+        "top1pct_lift": cap1 / 0.01,
+        "gpd_nll": None,
+        "pinball_q50": _pinball(y_test, q50, 0.50),
+        "pinball_q90": _pinball(y_test, q90, 0.90),
+        "pinball_q99": _pinball(y_test, q99, 0.99),
+    }
+
+
 def _unconditional_tail_baseline(y_probe: FloatArray, y_test: FloatArray) -> dict[str, float]:
     u90 = float(np.quantile(y_probe, 0.90))
     exc_p = y_probe[y_probe > u90] - u90
@@ -573,12 +729,60 @@ def _unconditional_tail_baseline(y_probe: FloatArray, y_test: FloatArray) -> dic
     }
 
 
-def _run_pot_jepa_and_evt_for_source(
+@dataclass(slots=True)
+class _TrainedDualEncoder:
+    source: str
+    enc_a: HyperPlatonicEncoder
+    enc_b: HyperPlatonicEncoder
+    mu_a: FloatArray
+    zca_a: FloatArray
+    mu_b: FloatArray
+    zca_b: FloatArray
+    rot: FloatArray
+    routed_weights: dict[str, float]
+
+
+def _score_evt_enrichment(
+    detectors: list[tuple[str, Any, FloatArray]],
+    ext_y_eval: NDArray[np.float64],
+    g_eval: FloatArray | None = None,
+) -> list[dict[str, object]]:
+    """Summarize p0.05/p0.01 exceedance enrichment and full ROC-AUC for EVT detectors."""
+    base_ext_rate = float(ext_y_eval.mean())
+    base_glosa = float(g_eval.mean()) if g_eval is not None else None
+    ext_bin = ext_y_eval.astype(np.int64)
+    has_both_classes = np.unique(ext_bin).size >= 2
+
+    rows: list[dict[str, object]] = []
+    for name, res, raw_eval_score in detectors:
+        row: dict[str, object] = {
+            "detector": name,
+            "gpd_xi": res.xi,
+            "gpd_sigma": res.sigma,
+            "base_extreme_rate_p95": base_ext_rate,
+            "extreme_auc_p95": roc_auc(ext_bin, raw_eval_score) if has_both_classes else 0.5,
+        }
+        for p_cut in (0.05, 0.01):
+            mask = res.exceedance_probs <= p_cut
+            n_flagged = int(mask.sum())
+            rate = float(ext_y_eval[mask].mean()) if n_flagged > 0 else 0.0
+            row[f"n_flagged_p{p_cut}"] = n_flagged
+            row[f"extreme_rate_p{p_cut}"] = rate
+            row[f"extreme_lift_p{p_cut}"] = rate / max(base_ext_rate, 1e-9)
+            if g_eval is not None:
+                gr = float(g_eval[mask].mean()) if n_flagged > 0 else 0.0
+                row[f"glosa_rate_p{p_cut}"] = gr
+                row[f"glosa_lift_p{p_cut}"] = gr / max(base_glosa or 1.0, 1e-9)
+        rows.append(row)
+    return rows
+
+
+def _run_pot_jepa_with_state(
     db_path: Path,
     source: str,
     tbl: pa.Table,
     target_col: str = "rem_days",
-) -> dict[str, object]:
+) -> tuple[dict[str, object], _TrainedDualEncoder]:
     """Train HP-JEPA on Arrow tables, encode via encode_arrow, fit POT-JEPA tails, and score EVT anomalies."""
     print(
         f"Running Arrow-first POT-JEPA & EVT audit on {source} (n={tbl.num_rows}, target={target_col})...",
@@ -686,7 +890,6 @@ def _run_pot_jepa_and_evt_for_source(
     u95_probe = float(np.quantile(y_prb, 0.95))
     ext_y_prb = (y_prb > u95_probe).astype(np.float64)
     ext_y_tst = (y_tst > u95_probe).astype(np.float64)
-    base_ext_rate = float(ext_y_tst.mean())
 
     routed_ens = fit_evt_ensemble(
         {
@@ -704,39 +907,27 @@ def _run_pot_jepa_and_evt_for_source(
         y_train_extreme=ext_y_prb,
         threshold_quantile=0.95,
     )
+    routed_tst_score = (
+        routed_ens.weights["cross_view_disagreement"] * evt_disagree.surprise_bits
+        + routed_ens.weights["fast_weight_surprise"] * evt_surprise.surprise_bits
+        + routed_ens.weights["radial_tail_energy"] * evt_radial.surprise_bits
+        + routed_ens.weights["spherical_knn_density"] * evt_knn.surprise_bits
+    )
 
     has_glosa = "has_glosa" in tst_tbl.schema.names
     g_tst = arrow_array_to_numpy(tst_tbl["has_glosa"]) if has_glosa else None
-    base_glosa = float(g_tst.mean()) if g_tst is not None else None
-
-    def _enrichment(name: str, res: Any) -> dict[str, object]:
-        row: dict[str, object] = {
-            "detector": name,
-            "gpd_xi": res.xi,
-            "gpd_sigma": res.sigma,
-            "base_extreme_rate_p95": base_ext_rate,
-        }
-        for p_cut in (0.05, 0.01):
-            mask = res.exceedance_probs <= p_cut
-            n_flagged = int(mask.sum())
-            rate = float(ext_y_tst[mask].mean()) if n_flagged > 0 else 0.0
-            row[f"n_flagged_p{p_cut}"] = n_flagged
-            row[f"extreme_rate_p{p_cut}"] = rate
-            row[f"extreme_lift_p{p_cut}"] = rate / max(base_ext_rate, 1e-9)
-            if g_tst is not None:
-                gr = float(g_tst[mask].mean()) if n_flagged > 0 else 0.0
-                row[f"glosa_rate_p{p_cut}"] = gr
-                row[f"glosa_lift_p{p_cut}"] = gr / max(base_glosa or 1.0, 1e-9)
-        return row
-
-    anomaly_enrichment = [
-        _enrichment("cross_view_disagreement", evt_disagree),
-        _enrichment("fast_weight_surprise", evt_surprise),
-        _enrichment("radial_tail_energy", evt_radial),
-        _enrichment("spherical_knn_density", evt_knn),
-        _enrichment("combined_evt_bits", evt_combined),
-        _enrichment("routed_evt_ensemble", routed_ens.evt),
-    ]
+    anomaly_enrichment = _score_evt_enrichment(
+        [
+            ("cross_view_disagreement", evt_disagree, disagree_tst),
+            ("fast_weight_surprise", evt_surprise, tot_surp_tst),
+            ("radial_tail_energy", evt_radial, tot_rad_tst),
+            ("spherical_knn_density", evt_knn, tot_knn_tst),
+            ("combined_evt_bits", evt_combined, comb_tst_bits),
+            ("routed_evt_ensemble", routed_ens.evt, routed_tst_score),
+        ],
+        ext_y_tst,
+        g_eval=g_tst,
+    )
 
     # Joint latent x outcome upper-tail dependence on held-out test
     if "vl_total" in tst_tbl.schema.names:
@@ -762,7 +953,7 @@ def _run_pot_jepa_and_evt_for_source(
         )
     latent_dep_95 = upper_tail_dependence_matrix(joint_mat, joint_cols, quantile=0.95)
 
-    # Angular-Radial + Surprise representation for POT-JEPA tail prediction vs Raw BoW vs Hybrid
+    # Angular-Radial + Surprise representation for POT-JEPA tail prediction vs Raw BoW vs Hybrid & LightGBM
     bow_va = _build_bow_vocab_arrow(enc_tbl["va_tokens"])
     bow_vb = _build_bow_vocab_arrow(enc_tbl["vb_tokens"])
     bow_prb = np.hstack(
@@ -793,6 +984,14 @@ def _run_pot_jepa_and_evt_for_source(
         "hp_jepa": _score_tail_head(jepa_prb, y_prb, jepa_tst, y_tst),
         "hybrid_jepa_bow": _score_tail_head(hyb_prb, y_prb, hyb_tst, y_tst),
     }
+    for mname, xp, xt in (
+        ("lgbm_raw_bow", bow_prb, bow_tst),
+        ("lgbm_hp_jepa", jepa_prb, jepa_tst),
+        ("lgbm_hybrid_jepa_bow", hyb_prb, hyb_tst),
+    ):
+        lgbm_res = _score_lgbm_tail_baseline(xp, y_prb, xt, y_tst, seed=SEED)
+        if lgbm_res is not None:
+            tail_models[mname] = lgbm_res
 
     glosa_models: dict[str, float] | None = None
     if has_glosa:
@@ -806,8 +1005,11 @@ def _run_pot_jepa_and_evt_for_source(
         ):
             w, b = fit_logistic_head(xp, g_prb)
             glosa_models[f"{mname}_auc"] = roc_auc(g_bin_tst, xt @ w + b)
+            lgbm_auc = _score_lgbm_binary_auc(xp, g_prb, xt, g_bin_tst, seed=SEED)
+            if lgbm_auc is not None:
+                glosa_models[f"lgbm_{mname}_auc"] = lgbm_auc
 
-    return {
+    report: dict[str, object] = {
         "source": source,
         "target_name": target_col,
         "counts": {
@@ -836,6 +1038,180 @@ def _run_pot_jepa_and_evt_for_source(
             "spearman_correlation": latent_dep_95.spearman_correlation.tolist(),
         },
     }
+    state = _TrainedDualEncoder(
+        source=source,
+        enc_a=enc_a,
+        enc_b=enc_b,
+        mu_a=mu_a,
+        zca_a=zca_a,
+        mu_b=mu_b,
+        zca_b=zca_b,
+        rot=rot,
+        routed_weights=dict(routed_ens.weights),
+    )
+    return report, state
+
+
+def _run_pot_jepa_and_evt_for_source(
+    db_path: Path,
+    source: str,
+    tbl: pa.Table,
+    target_col: str = "rem_days",
+) -> dict[str, object]:
+    report, _ = _run_pot_jepa_with_state(db_path, source, tbl, target_col=target_col)
+    return report
+
+
+def _evaluate_zeroshot_evt_transfer(
+    db_path: Path,
+    model: _TrainedDualEncoder,
+    target_source: str,
+    target_tbl: pa.Table,
+    target_col: str = "rem_days",
+) -> dict[str, object]:
+    """Evaluate zero-shot cross-hospital EVT surprise transfer without any target weight updates or label fitting."""
+    print(
+        f"Evaluating zero-shot EVT transfer {model.source} -> {target_source} "
+        f"(n={target_tbl.num_rows}, target={target_col})...",
+        file=sys.stderr,
+        flush=True,
+    )
+    day_col = target_tbl["admit_day"]
+    mid_day = day_col[target_tbl.num_rows // 2].as_py()
+    embargo = timedelta(days=LANDMARK_DAYS)
+    cal_tbl = target_tbl.filter(pc.less(day_col, pa.scalar(mid_day - embargo, type=day_col.type)))
+    eval_tbl = target_tbl.filter(pc.greater_equal(day_col, pa.scalar(mid_day, type=day_col.type)))
+
+    va_flat = target_tbl["va_tokens"].combine_chunks().values
+    vb_flat = target_tbl["vb_tokens"].combine_chunks().values
+    uniq_toks = [str(t) for t in pc.unique(pa.chunked_array([va_flat, vb_flat])).to_pylist() if t is not None]
+    cards, _ = load_code_descriptions(db_path, target_source, uniq_toks)
+    vecs, _ = embed_code_cards(cards)
+
+    vocab_a, embs_a, freqs_a = _build_schema_tensors_arrow(cal_tbl["va_tokens"], target_tbl["va_tokens"], vecs)
+    vocab_b, embs_b, freqs_b = _build_schema_tensors_arrow(cal_tbl["vb_tokens"], target_tbl["vb_tokens"], vecs)
+
+    model.enc_a.eval()
+    model.enc_b.eval()
+    with torch.inference_mode():
+        sch_a = model.enc_a.compile_schema(embs_a, freqs_a)
+        sch_b = model.enc_b.compile_schema(embs_b, freqs_b)
+
+    res_a_cal = model.enc_a.encode_arrow(cal_tbl["va_tokens"], cal_tbl["va_hours"], vocab_a, sch_a, max_len=MAX_LEN)
+    res_b_cal = model.enc_b.encode_arrow(cal_tbl["vb_tokens"], cal_tbl["vb_hours"], vocab_b, sch_b, max_len=MAX_LEN)
+    res_a_eval = model.enc_a.encode_arrow(eval_tbl["va_tokens"], eval_tbl["va_hours"], vocab_a, sch_a, max_len=MAX_LEN)
+    res_b_eval = model.enc_b.encode_arrow(eval_tbl["vb_tokens"], eval_tbl["vb_hours"], vocab_b, sch_b, max_len=MAX_LEN)
+
+    def _cross_disagree(za: FloatArray, zb: FloatArray) -> NDArray[np.float64]:
+        za_w = (za - model.mu_a) @ model.zca_a
+        zb_w = ((zb - model.mu_b) @ model.zca_b) @ model.rot
+        return np.asarray(np.linalg.norm(za_w - zb_w, axis=1), dtype=np.float64)
+
+    disagree_cal = _cross_disagree(
+        res_a_cal.embeddings.numpy().astype(np.float64),
+        res_b_cal.embeddings.numpy().astype(np.float64),
+    )
+    disagree_eval = _cross_disagree(
+        res_a_eval.embeddings.numpy().astype(np.float64),
+        res_b_eval.embeddings.numpy().astype(np.float64),
+    )
+
+    tot_surp_cal = (
+        res_a_cal.max_surprise.numpy().astype(np.float64)
+        + res_b_cal.max_surprise.numpy().astype(np.float64)
+    )
+    tot_surp_eval = (
+        res_a_eval.max_surprise.numpy().astype(np.float64)
+        + res_b_eval.max_surprise.numpy().astype(np.float64)
+    )
+
+    tot_rad_cal = (
+        np.log1p(res_a_cal.radial_energy.numpy().astype(np.float64))
+        + np.log1p(res_b_cal.radial_energy.numpy().astype(np.float64))
+    )
+    tot_rad_eval = (
+        np.log1p(res_a_eval.radial_energy.numpy().astype(np.float64))
+        + np.log1p(res_b_eval.radial_energy.numpy().astype(np.float64))
+    )
+
+    dir_a_cal = res_a_cal.directions.numpy().astype(np.float64)
+    dir_b_cal = res_b_cal.directions.numpy().astype(np.float64)
+    dir_a_eval = res_a_eval.directions.numpy().astype(np.float64)
+    dir_b_eval = res_b_eval.directions.numpy().astype(np.float64)
+
+    # Unsupervised kNN distance (leave-one-out on cal bank -> held-out eval)
+    knn_a_cal, knn_a_eval = spherical_knn_anomaly_scores(dir_a_cal, dir_a_eval, k=15)
+    knn_b_cal, knn_b_eval = spherical_knn_anomaly_scores(dir_b_cal, dir_b_eval, k=15)
+    tot_knn_cal = knn_a_cal + knn_b_cal
+    tot_knn_eval = knn_a_eval + knn_b_eval
+
+    # Strictly unsupervised EVT threshold calibration on cal -> evaluation on held-out eval
+    evt_disagree = evt_calibrate_scores(disagree_cal, disagree_eval, threshold_quantile=0.95)
+    evt_surprise = evt_calibrate_scores(tot_surp_cal, tot_surp_eval, threshold_quantile=0.95)
+    evt_radial = evt_calibrate_scores(tot_rad_cal, tot_rad_eval, threshold_quantile=0.95)
+    evt_knn = evt_calibrate_scores(tot_knn_cal, tot_knn_eval, threshold_quantile=0.95)
+
+    cal_bits = {
+        "cross_view_disagreement": evt_calibrate_scores(
+            disagree_cal, disagree_cal, threshold_quantile=0.95
+        ).surprise_bits,
+        "fast_weight_surprise": evt_calibrate_scores(
+            tot_surp_cal, tot_surp_cal, threshold_quantile=0.95
+        ).surprise_bits,
+        "radial_tail_energy": evt_calibrate_scores(
+            tot_rad_cal, tot_rad_cal, threshold_quantile=0.95
+        ).surprise_bits,
+        "spherical_knn_density": evt_calibrate_scores(
+            tot_knn_cal, tot_knn_cal, threshold_quantile=0.95
+        ).surprise_bits,
+    }
+    eval_bits = {
+        "cross_view_disagreement": evt_disagree.surprise_bits,
+        "fast_weight_surprise": evt_surprise.surprise_bits,
+        "radial_tail_energy": evt_radial.surprise_bits,
+        "spherical_knn_density": evt_knn.surprise_bits,
+    }
+    comb_cal_bits = sum(cal_bits.values())
+    comb_eval_bits = sum(eval_bits.values())
+    evt_combined = evt_calibrate_scores(comb_cal_bits, comb_eval_bits, threshold_quantile=0.95)
+
+    routed_cal_bits = np.zeros(cal_tbl.num_rows, dtype=np.float64)
+    routed_eval_bits = np.zeros(eval_tbl.num_rows, dtype=np.float64)
+    for ch_name, w in model.routed_weights.items():
+        routed_cal_bits += float(w) * cal_bits[ch_name]
+        routed_eval_bits += float(w) * eval_bits[ch_name]
+    evt_cnu_routed = evt_calibrate_scores(routed_cal_bits, routed_eval_bits, threshold_quantile=0.95)
+
+    y_cal = arrow_array_to_numpy(cal_tbl[target_col])
+    y_eval = arrow_array_to_numpy(eval_tbl[target_col])
+    u95_cal = float(np.quantile(y_cal, 0.95))
+    ext_y_eval = (y_eval > u95_cal).astype(np.float64)
+    g_eval = arrow_array_to_numpy(eval_tbl["has_glosa"]) if "has_glosa" in eval_tbl.schema.names else None
+
+    enrichment = _score_evt_enrichment(
+        [
+            ("cross_view_disagreement", evt_disagree, disagree_eval),
+            ("fast_weight_surprise", evt_surprise, tot_surp_eval),
+            ("radial_tail_energy", evt_radial, tot_rad_eval),
+            ("spherical_knn_density", evt_knn, tot_knn_eval),
+            ("combined_evt_bits", evt_combined, comb_eval_bits),
+            ("cnu_routed_evt_ensemble", evt_cnu_routed, routed_eval_bits),
+        ],
+        ext_y_eval,
+        g_eval=g_eval,
+    )
+
+    return {
+        "trained_source": model.source,
+        "target_source": target_source,
+        "target_name": target_col,
+        "counts": {"total": target_tbl.num_rows, "calibration": cal_tbl.num_rows, "eval": eval_tbl.num_rows},
+        "schema_sizes": {"vocab_a": len(vocab_a), "vocab_b": len(vocab_b)},
+        "u95_cal": u95_cal,
+        "base_extreme_rate_p95": float(ext_y_eval.mean()),
+        "cnu_routed_weights_used": dict(model.routed_weights),
+        "evt_anomaly_enrichment": enrichment,
+    }
 
 
 def run_audit(db_path: Path) -> dict[str, object]:
@@ -845,10 +1221,29 @@ def run_audit(db_path: Path) -> dict[str, object]:
     petro_mv = audit_petrobras_multivariate(db_path)
 
     cnu_tbl = load_dual_view_arrow(db_path, source=SOURCE)
-    cnu_pot = _run_pot_jepa_and_evt_for_source(db_path, SOURCE, cnu_tbl, target_col="rem_days")
+    cnu_pot, cnu_state = _run_pot_jepa_with_state(db_path, SOURCE, cnu_tbl, target_col="rem_days")
 
     petro_tbl = _load_petro_dual_view_arrow(db_path)
     petro_pot = _run_pot_jepa_and_evt_for_source(db_path, PETRO_SOURCE, petro_tbl, target_col="vl_total")
+
+    petro_los_tbl = load_dual_view_arrow(db_path, source=PETRO_SOURCE)
+    pasa_los_tbl = load_dual_view_arrow(db_path, source="PASA")
+    bradesco_los_tbl = load_dual_view_arrow(db_path, source="GHO-BRADESCO")
+
+    cross_evt_transfer = {
+        "GHO-PETROBRAS_los": _evaluate_zeroshot_evt_transfer(
+            db_path, cnu_state, PETRO_SOURCE, petro_los_tbl, target_col="rem_days"
+        ),
+        "GHO-PETROBRAS_billing": _evaluate_zeroshot_evt_transfer(
+            db_path, cnu_state, PETRO_SOURCE, petro_tbl, target_col="vl_total"
+        ),
+        "PASA_los": _evaluate_zeroshot_evt_transfer(
+            db_path, cnu_state, "PASA", pasa_los_tbl, target_col="rem_days"
+        ),
+        "GHO-BRADESCO_los": _evaluate_zeroshot_evt_transfer(
+            db_path, cnu_state, "GHO-BRADESCO", bradesco_los_tbl, target_col="rem_days"
+        ),
+    }
 
     return {
         "dataset": db_path.name,
@@ -857,6 +1252,7 @@ def run_audit(db_path: Path) -> dict[str, object]:
         "petrobras_multivariate_extremes": petro_mv,
         "pot_jepa_cnu_los": cnu_pot,
         "pot_jepa_petrobras_billing": petro_pot,
+        "cross_hospital_evt_transfer": cross_evt_transfer,
     }
 
 

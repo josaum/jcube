@@ -858,12 +858,17 @@ class ConditionalGPDHead:
             nn.LayerNorm(hidden_dim),
             nn.GELU(),
             nn.Dropout(dropout),
-            nn.Linear(hidden_dim, 5),
+            nn.Linear(hidden_dim, 3),
         )
         tail_out = self.tail_net[-1]
         if isinstance(tail_out, nn.Linear):
             nn.init.zeros_(tail_out.weight)
             nn.init.zeros_(tail_out.bias)
+
+        self.gpd_net = nn.Linear(in_dim, 2)
+        nn.init.zeros_(self.gpd_net.weight)
+        nn.init.zeros_(self.gpd_net.bias)
+        self.tail_alpha: float = 1.0
 
     def _transform_x(self, x: NDArray[np.float64]) -> Tensor:
         clipped = np.clip((np.asarray(x, dtype=np.float64) - self.center) / self.scale, -10.0, 10.0)
@@ -874,22 +879,24 @@ class ConditionalGPDHead:
         _require_torch()
         self.exceed_net.eval()
         self.tail_net.eval()
+        self.gpd_net.eval()
         xt = self._transform_x(x)
         with torch.inference_mode():
             raw_logit = self.exceed_net(xt).squeeze(-1).double().numpy()
-            raw_tail = self.tail_net(xt).double().numpy()
+            raw_q = self.tail_net(xt).double().numpy()
+            raw_gpd = self.gpd_net(xt).double().numpy()
 
         exceed_prob = 1.0 / (1.0 + np.exp(-np.clip(self.base_logit + raw_logit, -30.0, 30.0)))
-        log_sigma_delta = self.max_log_sigma_delta * np.tanh(raw_tail[:, 0])
+        log_sigma_delta = self.max_log_sigma_delta * np.tanh(self.tail_alpha * raw_gpd[:, 0])
         sigma = self.base_sigma * np.exp(log_sigma_delta)
-        xi = np.clip(self.base_xi + self.max_xi_delta * np.tanh(raw_tail[:, 1]), 0.02, 0.90)
+        xi = np.clip(self.base_xi + self.max_xi_delta * np.tanh(self.tail_alpha * raw_gpd[:, 1]), 0.02, 0.90)
         shadow_mean = self.threshold + sigma / (1.0 - xi)
         expected_tail_excess = exceed_prob * (shadow_mean - self.threshold)
 
         bq50, bq90, bq99 = self.base_quantiles
-        q50 = np.maximum(bq50 + raw_tail[:, 2] * self.y_scale, 0.0)
-        q90 = np.maximum(bq90 + raw_tail[:, 3] * self.y_scale, q50)
-        q99 = np.maximum(bq99 + raw_tail[:, 4] * self.y_scale, q90)
+        q50 = np.maximum(bq50 + raw_q[:, 0] * self.y_scale, 0.0)
+        q90 = np.maximum(bq90 + raw_q[:, 1] * self.y_scale, q50)
+        q99 = np.maximum(bq99 + raw_q[:, 2] * self.y_scale, q90)
         return {
             "exceed_prob": exceed_prob,
             "sigma": sigma,
@@ -990,33 +997,78 @@ def fit_conditional_gpd_head(
         bce = F.binary_cross_entropy_with_logits(head.base_logit + raw_logit, exceed_t)
         exc_l2 = (0.05 / n_obs) * sum(p.pow(2).sum() for p in exceed_params)
 
-        raw_tail = head.tail_net(xt)
-        q_pred = bq_scaled + raw_tail[:, 2:]
-        pinball = raw_tail.new_tensor(0.0)
+        raw_q = head.tail_net(xt)
+        q_pred = bq_scaled + raw_q
+        pinball = raw_q.new_tensor(0.0)
         for q_idx, tau in enumerate(taus):
             err = y_scaled - q_pred[:, q_idx]
             pinball = pinball + torch.maximum(tau * err, (tau - 1.0) * err).mean()
 
-        if exc_y_ratio.numel() >= 2:
-            raw_exc = raw_tail[exc_idx]
-            log_sigma_delta = max_log_sigma_delta * torch.tanh(raw_exc[:, 0])
-            sigma_rel = torch.exp(log_sigma_delta)
-            xi = (base_xi + max_xi_delta * torch.tanh(raw_exc[:, 1])).clamp(0.02, 0.90)
-            gpd_nll = (
-                log_base_sigma
-                + log_sigma_delta
-                + (1.0 + 1.0 / xi) * torch.log1p(xi * exc_y_ratio / sigma_rel)
-            ).mean()
-        else:
-            gpd_nll = raw_tail.new_tensor(0.0)
-
-        tail_pen = tail_shrinkage * (raw_tail[:, 0].pow(2).mean() + raw_tail[:, 1].pow(2).mean())
-        q_pen = quantile_shrinkage * raw_tail[:, 2:].pow(2).mean()
-        loss = 2.0 * bce + exc_l2 + 0.5 * gpd_nll + 0.5 * pinball + tail_pen + q_pen
+        q_pen = quantile_shrinkage * raw_q.pow(2).mean()
+        loss = 2.0 * bce + exc_l2 + 0.5 * pinball + q_pen
         loss.backward()
         torch.nn.utils.clip_grad_norm_(exceed_params + tail_params, 2.0)
         optimizer.step()
 
+    def _fit_gpd_linear(layer: nn.Linear, x_sub: Tensor, y_sub: Tensor, l2_weight: float) -> None:
+        nn.init.zeros_(layer.weight)
+        nn.init.zeros_(layer.bias)
+        gpd_opt = torch.optim.AdamW(layer.parameters(), lr=lr, weight_decay=0.0)
+        layer.train()
+        n_sub = float(max(int(x_sub.shape[0]), 1))
+        for _ in range(epochs):
+            gpd_opt.zero_grad()
+            raw = layer(x_sub)
+            ls_delta = max_log_sigma_delta * torch.tanh(raw[:, 0])
+            sigma_rel = torch.exp(ls_delta)
+            xi_val = (base_xi + max_xi_delta * torch.tanh(raw[:, 1])).clamp(0.02, 0.90)
+            nll = (
+                log_base_sigma
+                + ls_delta
+                + (1.0 + 1.0 / xi_val) * torch.log1p(xi_val * y_sub / sigma_rel)
+            ).mean()
+            reg = (l2_weight / n_sub) * layer.weight.pow(2).sum() + 0.5 * tail_shrinkage * raw.pow(2).mean()
+            (nll + reg).backward()
+            torch.nn.utils.clip_grad_norm_(layer.parameters(), 2.0)
+            gpd_opt.step()
+        layer.eval()
+
+    n_exc = int(exc_y_ratio.numel())
+    dof = float(x_arr.shape[1]) / float(max(n_exc, 1))
+    gpd_l2 = 0.5 + 2.0 * dof
+    if n_exc >= 12:
+        x_exc = xt[exc_idx]
+        rng = np.random.default_rng(seed)
+        perm = rng.permutation(n_exc)
+        cut = min(n_exc - 2, max(8, int(0.8 * n_exc)))
+        tr_idx = torch.from_numpy(perm[:cut].astype(np.int64))
+        va_np = perm[cut:]
+
+        probe_lin = nn.Linear(x_arr.shape[1], 2)
+        _fit_gpd_linear(probe_lin, x_exc[tr_idx], exc_y_ratio[tr_idx], gpd_l2)
+        with torch.inference_mode():
+            raw_va = probe_lin(x_exc[torch.from_numpy(va_np.astype(np.int64))]).double().numpy()
+        y_va = exc_y_ratio[torch.from_numpy(va_np.astype(np.int64))].double().numpy()
+
+        best_alpha = 0.0
+        best_nll = float("inf")
+        for alpha in (0.0, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0):
+            ls_va = max_log_sigma_delta * np.tanh(alpha * raw_va[:, 0])
+            sr_va = np.exp(ls_va)
+            xi_va = np.clip(base_xi + max_xi_delta * np.tanh(alpha * raw_va[:, 1]), 0.02, 0.90)
+            nll_va = float(
+                np.mean(log_base_sigma + ls_va + (1.0 + 1.0 / xi_va) * np.log1p(xi_va * y_va / sr_va))
+            )
+            if nll_va < best_nll - 1e-6:
+                best_nll = nll_va
+                best_alpha = float(alpha)
+
+        _fit_gpd_linear(head.gpd_net, x_exc, exc_y_ratio, gpd_l2)
+        head.tail_alpha = best_alpha
+    else:
+        head.tail_alpha = 0.0
+
     head.exceed_net.eval()
     head.tail_net.eval()
+    head.gpd_net.eval()
     return head

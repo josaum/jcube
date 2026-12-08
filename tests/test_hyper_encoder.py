@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pyarrow as pa
 import pytest
 import torch
@@ -249,3 +251,151 @@ def test_hyper_encoder_encode_arrow_angular_radial_and_surprise() -> None:
     )
     assert empty_res.embeddings.shape == (0, 12)
     assert empty_res.max_surprise.shape == (0,)
+
+
+def test_hyper_platonic_loss_vocab_ce_and_weak_sigreg() -> None:
+    torch.manual_seed(11)
+    enc = HyperPlatonicEncoder(
+        text_dim=16, embed_dim=8, key_dim=6, val_dim=6, num_probes=3, lora_rank=4, hidden_dim=24, latent_dim=10
+    )
+    pred = TemporalJEPAPredictor(latent_dim=10, hidden_dim=16)
+
+    cards = torch.randn(15, 16)
+    freqs = torch.linspace(0.5, 4.0, 15)
+    pad_id = 15
+
+    toks = torch.randint(0, 15, (16, 5))
+    dts = torch.rand(16, 5) * 3.0
+    dts[:, 0] = 0.0
+    lens = torch.full((16,), 5, dtype=torch.long)
+    spans = dts.sum(dim=1) / 72.0
+
+    pref_toks = toks.clone()
+    pref_toks[:, 3:] = pad_id
+    pref_dts = dts.clone()
+    pref_dts[:, 3:] = 0.0
+    pref_lens = torch.full((16,), 3, dtype=torch.long)
+    pref_spans = pref_dts.sum(dim=1) / 72.0
+
+    enc.zero_grad()
+    pred.zero_grad()
+    schema = enc.compile_schema(cards, freqs)
+    z_pref, mem_pref = enc.encode_with_memory(pref_toks, pref_dts, pref_spans, pref_lens, schema, pad_id)
+    z_full = enc(toks, dts, spans, lens, schema, pad_id)
+    z_hat = pred(z_pref, spans - pref_spans)
+    held_idx = toks[:, 4]
+
+    loss, stats = hyper_platonic_loss(
+        z_hat,
+        z_full,
+        torch.cat((z_pref, z_full), dim=0),
+        mem_state=mem_pref,
+        held_keys=schema.codebook.keys[held_idx],
+        codebook_values=schema.codebook.values,
+        held_indices=held_idx,
+        mem_weight=0.5,
+        cov_weight=0.05,
+        sac_weight=0.0,
+        norm_weight=0.02,
+        var_weight=0.0,
+        mean_weight=0.0,
+        reg_mode="weak",
+        jepa_mode="infonce",
+    )
+    assert torch.isfinite(loss)
+    assert stats["sac"] == 0.0
+    assert stats["var_floor"] == 0.0
+    assert stats["mem"] > 0.0
+    loss.backward()
+    assert enc.schema_net.sem_proj.weight.grad is not None
+    assert enc.schema_net.sem_proj.weight.grad.abs().sum().item() > 0.0
+    assert enc.memory.gate_net.weight.grad is not None
+    assert enc.memory.gate_net.weight.grad.abs().sum().item() > 0.0
+
+
+def test_hyper_platonic_hospital_arrow_evt_ipc_and_flight_export(tmp_path: Path) -> None:
+    import numpy as np
+
+    from event_jepa_cube import evt_calibrate_scores, fit_conditional_gpd_head, read_arrow_ipc_mmap
+    from examples.hyper_platonic_hospital import (
+        export_hyper_encodings_arrow_ipc,
+        push_hospital_encodings_to_mycelia,
+    )
+
+    class _StubStore:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+
+        def ensure_collection(self, name: str, *, dimension: int, modality: str = "tabular") -> None:
+            return None
+
+        def store_vectors(self, collection: str, vectors: dict[str, list[float]], **kwargs: object) -> dict[str, int]:
+            self.calls.append({"collection": collection, "vectors": vectors, **kwargs})
+            return {"inserted": len(vectors)}
+
+        def search_similar(self, collection: str, **kwargs: object) -> dict[str, list[object]]:
+            return {"matches": []}
+
+    torch.manual_seed(21)
+    rng = np.random.default_rng(21)
+    n = 48
+    enc_a = HyperPlatonicEncoder(
+        text_dim=12, embed_dim=8, key_dim=4, val_dim=4, num_probes=2, hidden_dim=16, latent_dim=8
+    )
+    enc_b = HyperPlatonicEncoder(
+        text_dim=12, embed_dim=8, key_dim=4, val_dim=4, num_probes=2, hidden_dim=16, latent_dim=8
+    )
+    vocab = {"T0": 0, "T1": 1, "T2": 2, "T3": 3}
+    cards = torch.randn(4, 12)
+    freqs = torch.tensor([4.0, 3.0, 2.0, 1.0])
+    enc_a.eval()
+    enc_b.eval()
+    with torch.inference_mode():
+        sch_a = enc_a.compile_schema(cards, freqs)
+        sch_b = enc_b.compile_schema(cards, freqs)
+
+    tok_rows = [[f"T{i % 4}", f"T{(i + 1) % 4}", f"T{(i + 2) % 4}"] for i in range(n)]
+    hr_rows = [[0.0, 3.0, 8.0] for _ in range(n)]
+    tok_arr = pa.array(tok_rows, type=pa.list_(pa.string()))
+    hr_arr = pa.array(hr_rows, type=pa.list_(pa.float32()))
+    res_a = enc_a.encode_arrow(tok_arr, hr_arr, vocab, sch_a, max_len=6)
+    res_b = enc_b.encode_arrow(tok_arr, hr_arr, vocab, sch_b, max_len=6)
+
+    rem_days = np.exp(rng.normal(1.2, 0.7, size=n)).astype(np.float64)
+    surp = (res_a.max_surprise + res_b.max_surprise).numpy().astype(np.float64)
+    evt = evt_calibrate_scores(surp, surp, threshold_quantile=0.80)
+    feats = np.column_stack([res_a.directions.numpy(), res_b.directions.numpy(), surp]).astype(np.float64)
+    head = fit_conditional_gpd_head(feats, rem_days, threshold_quantile=0.80, epochs=40, seed=21)
+    tail_probs = np.asarray(head.predict(feats)["exceed_prob"], dtype=np.float64)
+
+    ipc_path = tmp_path / "hyper_hospital_test.arrow"
+    export_hyper_encodings_arrow_ipc(
+        ipc_path,
+        res_a,
+        res_b,
+        rem_days=rem_days,
+        evt_surprise_bits=evt.surprise_bits,
+        evt_p_values=evt.exceedance_probs,
+        tail_exceed_probs=tail_probs,
+        source="TEST-HOSP",
+    )
+    loaded = read_arrow_ipc_mmap(ipc_path)
+    assert loaded.num_rows == n
+    assert loaded["entity_id"].to_pylist()[0] == "TEST-HOSP/test_0"
+    assert "view_a_dir" in loaded.schema.names and "evt_p_value" in loaded.schema.names
+
+    store = _StubStore()
+    summary = push_hospital_encodings_to_mycelia(
+        res_b,
+        source="TEST-HOSP",
+        collection="hospital_test_flight",
+        evt_surprise_bits=evt.surprise_bits,
+        evt_p_values=evt.exceedance_probs,
+        tail_exceed_probs=tail_probs,
+        store=store,
+    )
+    assert summary["selected"] == n
+    assert summary["inserted"] == n
+    assert len(store.calls) == 1
+    first_meta = store.calls[0]["metadata_by_id"]  # type: ignore[index]
+    assert "TEST-HOSP/test_0" in first_meta  # type: ignore[operator]

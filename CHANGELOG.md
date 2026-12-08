@@ -34,6 +34,11 @@
 - Leakage-aware `temporal_probe_split`, attachable `SharedGraphStore`,
   `TemporalDifferenceReg`, `CorrelatedSIGReg`, and relation-aware masking.
 - Runnable five-track synthetic experiment: `python -m examples.representation_gap_experiments`.
+- `arrow_bridge.py` for zero-copy DuckDB 2.0 Arrow streams, C++ string list tokenization (`encode_string_list_arrow`), CSR slicing (`list_array_to_csr_torch`), and uncompressed mmap IPC batches (`ArrowBatchLoader`, writable `ArrowIpcSharedTensor.to_numpy()`/`to_torch()`).
+- `hyper_encoder.py` (`HyperPlatonicEncoder`, `SchemaToWeightHypernet`, `PerceiverLoRAHypernet`, `FastWeightTemporalMemory`, and `HyperEncodingResult` via `encode_arrow`) generating per-code weights with orthogonal residual semantic/key projections and schema-normalized rank-8 LoRA adapters from frozen LLM code-card embeddings, plus Angular-Radial & fast-weight surprise telemetry, vocab-level CE / `infonce` / hyperspherical `WeakSIGReg` loss modes.
+- `tail_analytics.py` for Taleb SCFT diagnostics (`tail_profile`, `taleb_kappa`, `equivalent_gaussian_n`, `max_to_sum_ratios`, `hill_estimator`, pure-NumPy Grimshaw `fit_gpd_mle`, `dual_log_transform`), multivariate extremes (`upper_tail_dependence_matrix`, `multivariate_angular_archetypes`), outcome-aware `fit_evt_ensemble`, and decoupled linear James-Stein Empirical-Bayes `ConditionalGPDHead` (`exceed_net` + quantile `tail_net` + internal-CV `gpd_net`).
+- `push_hyper_encodings_to_mycelia` in `jcube_bridge.py` to stream `HyperEncodingResult` vectors, radial energy, surprise, archetype labels, and EVT alert relations to Mycelia over Arrow Flight, wired directly into Arrow-first `examples/hyper_platonic_hospital.py` (`--export-arrow-ipc`, `--push-mycelia`, and `evt_scft_telemetry`).
+- Real warehouse benchmarks and reports (`docs/arrow-first-pipeline.md`, `docs/hyper-platonic-encoder.md`, `docs/fat-tail-multidimensional-audit.md`, `docs/platonic-hospital-jepa.md`, and JSON outputs under `docs/benchmarks/`).
 
 ### Changed
 - Added a complete `.[test]` extra and aligned `.[all]`, CI, and contributor
