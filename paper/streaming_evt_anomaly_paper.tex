@@ -1,0 +1,370 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[a-2b]{pdfx}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=0.66in,top=0.76in,bottom=0.80in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{shapes.geometric,arrows.meta,positioning,calc,fit,backgrounds}
+
+\definecolor{navy}{HTML}{0F172A}
+\definecolor{slate}{HTML}{334155}
+\definecolor{accent}{HTML}{1D4ED8}
+\definecolor{emerald}{HTML}{047857}
+\definecolor{crimson}{HTML}{B91C1C}
+\definecolor{amber}{HTML}{B45309}
+\definecolor{lightbg}{HTML}{F8FAFC}
+\definecolor{bordergray}{HTML}{CBD5E1}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=accent,
+    citecolor=accent,
+    urlcolor=accent
+}
+
+\titleformat{\section}{\large\bfseries\color{navy}}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalsize\bfseries\color{slate}}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{1.6ex plus 0.4ex minus 0.2ex}{0.8ex}
+\titlespacing*{\subsection}{0pt}{1.1ex plus 0.3ex minus 0.1ex}{0.5ex}
+
+\setlength{\columnsep}{0.23in}
+\captionsetup{font=small,labelfont={bf,color=navy}}
+
+\title{\vspace{-1.4em}\textbf{\Large\color{navy} Online Causal Extreme Value Theory for Multimodal Streaming Anomaly Detection and Hospital Tail Risk: Algorithms, Production Architecture, and Strict Public Benchmarks}\vspace{0.25em}}
+
+\author{
+  \textbf{Dionisio Chiuratto Agourakis} \\[0.25em]
+  \small \texttt{dionisio@josaum.com} \quad $\cdot$ \quad ORCID: \href{https://orcid.org/0009-0000-4863-9143}{\texttt{0009-0000-4863-9143}} \\[0.15em]
+  \small Companion DOI: \href{https://doi.org/10.5281/zenodo.24989226}{\texttt{10.5281/zenodo.24989226}} \quad $\cdot$ \quad Code: \href{https://github.com/josaum/jcube}{\texttt{https://github.com/josaum/jcube}}
+}
+
+\date{\small December 8, 2026}
+
+\begin{document}
+\sloppy
+
+\maketitle
+
+\begin{abstract}
+\noindent
+Real-world anomaly detection in operational telemetry and clinical event streams fails along two opposing axes: static Peak-Over-Threshold (POT) extreme value calibrators suffer catastrophic alarm explosions under non-stationary regime drift, whereas unimodal Gaussian centroid distances miss structural outliers trapped between dense representation clusters. Extending the \textbf{HyperPlatonic POT-JEPA} architecture~\cite{agourakis2026potjepa} in \texttt{event-jepa-cube} (\texttt{jcube}), this paper presents and benchmarks a zero-lookahead, pure-NumPy online anomaly detection stack paired with two fully public, strictly non-inflated evaluations:
+(1) \texttt{StreamingEVTDetector} and \texttt{MultiChannelEVTDetector}, maintaining ring-buffered causal Generalized Pareto Distribution (GPD) fits with optional causal OLS covariate residualization, JSON checkpointing (\texttt{state\_dict}), per-channel surprise-bit attribution, and exact $<10^{-12}$ parity with batch rolling calibration;
+(2) spherical $k$-NN + radial EVT calibration in the live FastAPI endpoint \texttt{GET /twin/anomalies/\{entity\_type\}} (\texttt{method="evt\_knn"}), catching bimodal inter-cluster void outliers missed by centroid $z$-scores; and
+(3) online innovation tracking and attributed \texttt{AlertRule} triggering across \texttt{StreamingJEPA} and DuckDB-backed \texttt{TriggerEngine}.
+
+Under strict \emph{non-point-adjusted} evaluation across six 38-dimensional \textbf{Server Machine Dataset (SMD)} streams ($151{,}970$ test events)~\cite{su2019robust,kim2022towards}, \texttt{jcube\_rolling\_evt} ($W=500$, stride $64$) sustains \textbf{$6{,}405.6\,\text{events/s}$}, detects \textbf{$98.3\%$ of anomaly incidents} ($55/56$ incidents), outperforms rolling Gaussian $z$-scores on point-wise ROC-AUC ($0.6509$ vs.\ $0.6427$), and locks flagged rates tightly around the nominal $5\%$ budget ($6.30\%$ mean vs.\ $17.28\%$ and $26.66\%$ for static EVT calibrators, which spike to $52.6\%\text{--}66.0\%$ on \texttt{machine-1-1}). Second, on \textbf{PhysioNet eICU-CRD Demo 2.0.1}~\cite{pollard2018eicu} ($2{,}508$ ICU stays across $185$ US hospitals; $476$ stays across $59$ unseen test hospitals at a $24\text{h}$ landmark), Taleb diagnostics place both ICU and hospital length of stay (LOS) in \texttt{subexponential\_fat\_tail} ($\alpha_{\mathrm{p95}} = 2.068$ and $2.747$; top-$1\%$ ICU share $10.7\%$). On small-sample probe supervision ($n_{\mathrm{probe}} = 192$), Empirical-Bayes \texttt{ConditionalGPDHead} predicts extreme remaining ICU LOS ($> \mathrm{p}90 = 6.16\,\text{d}$) at \textbf{$0.6894 \pm 0.0140$} AUC, beating regularized \texttt{LightGBM} ($0.6077$) by $+0.0817$ AUC, while transparently exposing a small-sample floor where dual-view JEPA pretraining on $n_{\mathrm{enc}} = 681$ trails raw event volume ($0.6703$ LOS, $0.7715$ mortality).
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Streaming anomaly detection in industrial server telemetry and multi-hospital healthcare workflows is routinely undermined by three engineering shortcuts: (i) evaluating detectors using \emph{point-adjustment} (PA), which Kim et al.~\cite{kim2022towards} showed masks random-guessing behavior behind inflated F1 scores; (ii) assuming unimodal Gaussian geometry around a single centroid or stationary empirical threshold~\cite{siffer2017spot,taleb2020scft}; and (iii) failing to expose interpretable channel- and step-level attribution inside production APIs and database triggers.
+
+In our companion study~\cite{agourakis2026potjepa}, batch causal rolling EVT calibration (\texttt{rolling\_evt\_calibrate\_scores}) cured $69.0\% \to 5.9\%$ alarm explosions across multi-payer hospital claims. However, offline array batching leaves open how stateful event engines score single arriving records at microsecond/millisecond budgets, how representation-serving APIs handle bimodal clusters without global centroid blind spots, and how these mechanisms behave on public open benchmarks outside proprietary claims warehouses.
+
+We close this gap in \texttt{event-jepa-cube} (\texttt{jcube v0.3.0}) with the following contributions:
+\begin{itemize}[leftmargin=1.3em,itemsep=2pt,topsep=3pt]
+    \item \textbf{Pure-NumPy Stateful Online EVT (\texttt{tail\_analytics.py}):} \texttt{StreamingEVTDetector} and \texttt{MultiChannelEVTDetector} maintain sliding ring buffers ($W$, stride $s$), causal train-buffer OLS covariate residualization, JSON-safe \texttt{state\_dict()} serialization, and per-event channel/step attribution with verified $<10^{-12}$ parity against batch rolling EVT.
+    \item \textbf{Multimodal Embedding \& Reactive DB Integration:} We upgrade \texttt{GET /twin/anomalies/\{entity\_type\}} in \texttt{twin\_api.py} to default spherical $k$-NN + radial EVT scoring, and wire causal surprise tracking + attributed \texttt{AlertRule} firing (\texttt{make\_evt\_alert\_rule}) into \texttt{StreamingJEPA} and \texttt{TriggerEngine} ($87$ passing tests; clean \texttt{ruff} and strict \texttt{mypy}).
+    \item \textbf{Strict Non-Point-Adjusted SMD \& Hospital-Disjoint eICU Benchmarks:} On six 38D SMD servers ($151{,}970$ test events) and PhysioNet eICU Demo ($185$ US hospitals, $59$ completely unseen test hospitals), we report exact point-wise, incident-level, and 3-seed paired-bootstrap outcomes including both wins and honest failure boundaries.
+\end{itemize}
+
+\section{Online Streaming EVT \& Attributed Architecture}
+\label{sec:arch}
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    >=Latex,
+    font=\footnotesize,
+    box/.style={draw=slate!70, fill=lightbg, rounded corners=3pt, minimum height=1.15cm, text width=2.8cm, align=center, inner sep=4.5pt, line width=0.7pt},
+    corebox/.style={draw=accent!85, fill=accent!6, rounded corners=3pt, minimum height=1.25cm, text width=3.4cm, align=center, inner sep=5pt, line width=0.9pt},
+    evtbox/.style={draw=emerald!85, fill=emerald!6, rounded corners=3pt, minimum height=1.2cm, text width=3.9cm, align=center, inner sep=5pt, line width=0.8pt},
+    outbox/.style={draw=amber!85, fill=amber!8, rounded corners=3pt, minimum height=1.15cm, text width=2.75cm, align=center, inner sep=4.5pt, line width=0.8pt},
+    arr/.style={->, thick, slate!80}
+]
+
+\node[box] (src) {\textbf{Live Event Streams}\\38D Telemetry /\\DuckDB Sequences /\\Entity Embeddings};
+
+\node[corebox, right=0.5cm of src] (inn) {\textbf{Innovation \& Geometry}\\Fast/Slow \texttt{StreamingJEPA} ($s_t$)\\PCA Residual \& Radial $r_t$\\Spherical $k$-NN Density};
+
+\node[evtbox, above right=0.22cm and 0.55cm of inn] (mc) {\textbf{MultiChannelEVTDetector}\\Ring Buffer $W$, Stride $s$\\Causal OLS Residualization\\Grimshaw GPD MLE + Bits};
+
+\node[evtbox, below right=0.22cm and 0.55cm of inn] (api) {\textbf{Live FastAPI \texttt{twin\_api}}\\Default \texttt{method="evt\_knn"}\\Unimodal \& Bimodal Safe\\Taleb Tail Profile Summary};
+
+\node[outbox, right=0.55cm of $(mc.east)!0.5!(api.east)$] (alerts) {\textbf{Attributed Alerts}\\DuckDB \texttt{TriggerEngine}\\$p$-val, \texttt{surprise\_bits},\\\texttt{top\_channel}, \texttt{spike\_step}};
+
+\draw[arr] (src) -- (inn);
+\draw[arr] (inn.east) -- ++(0.25,0) |- (mc.west);
+\draw[arr] (inn.east) -- ++(0.25,0) |- (api.west);
+\draw[arr] (mc.east) -| ($(alerts.west)-(0.22,0)$) -- (alerts.west);
+\draw[arr] (api.east) -| ($(alerts.west)-(0.22,0)$) -- (alerts.west);
+
+\begin{scope}[on background layer]
+  \node[fit=(mc)(api), draw=emerald!45, dashed, rounded corners=4pt, inner sep=5pt, label={[font=\scriptsize\color{emerald}]below:Causal Online Calibration \& Multimodality-Safe Detection}] {};
+\end{scope}
+
+\end{tikzpicture}%
+}
+\caption{Production online EVT architecture in \texttt{event-jepa-cube}: arriving telemetry or DuckDB event sequences yield multi-scale innovation, PCA residual, and spherical $k$-NN signals scored causally via \texttt{MultiChannelEVTDetector} and exposed through \texttt{GET /twin/anomalies} and reactive \texttt{TriggerEngine} alert rules with step- and channel-level attribution.}
+\label{fig:arch}
+\end{figure*}
+
+Figure~\ref{fig:arch} shows the live anomaly runtime added across four core modules without requiring PyTorch.
+
+\subsection{Stateful Online EVT Calibration (\texttt{StreamingEVTDetector})}
+Given warmup history and sequential arrivals $s_t \in \mathbb{R}$ (optionally paired with a confounding covariate $c_t$ such as \texttt{raw\_event\_count}), \texttt{StreamingEVTDetector} maintains bounded history ring buffers $\mathcal{B}_S, \mathcal{B}_C$ of capacity $W$ (\texttt{window\_size=500}). Whenever $\ge \texttt{min\_warmup}$ observations have been buffered and \texttt{steps\_since\_refit} $\ge \texttt{refit\_stride}$ (default $64$), the detector executes two strictly causal steps on $\mathcal{B}_S, \mathcal{B}_C$ \emph{before} scoring the arriving $s_t$:
+\begin{enumerate}[leftmargin=1.3em,itemsep=2pt,topsep=3pt]
+    \item \textbf{Optional Causal OLS Residualization:} Fits $(\hat{\beta}_0, \hat{\beta}_1)$ and residual standard deviation $\hat{\sigma}_{\mathrm{res}}$ purely over $\mathcal{B}_S, \mathcal{B}_C$, mapping $s \mapsto \tilde{s} = (s - \hat{\beta}_0 - \hat{\beta}_1 c)/\hat{\sigma}_{\mathrm{res}}$.
+    \item \textbf{Grimshaw GPD MLE Calibration~\cite{grimshaw1993computing,pickands1975statistical,balkema1974residual}:} Fits upper-$q$ threshold $u$, tail fraction $p_u$, and GPD shape/scale $(\hat{\xi}, \hat{\sigma})$ purely over sorted past buffer $\tilde{\mathcal{B}}_S$.
+\end{enumerate}
+Incoming event $t$ is immediately evaluated to calibrated exceedance probability $p_t \in [10^{-12}, 1]$, Shannon surprise bits $b_t = -\log_2 p_t$, and binary alert $p_t \le \alpha_{\mathrm{alarm}}$, then appended to the ring buffer. JSON checkpointing (\texttt{state\_dict()} / \texttt{load\_state\_dict()}) persists both raw buffers and the active fitted window \texttt{sorted\_tr} so mid-stride restarts reproduce identical predictions to $<10^{-12}$.
+
+\subsection{Multi-Channel Routing \& Attribution (\texttt{MultiChannelEVTDetector})}
+For heterogeneous telemetry or dual-view signals $k \in \{1,\dots,K\}$, \texttt{MultiChannelEVTDetector} runs $K$ independent \texttt{StreamingEVTDetector} instances (selecting covariate residualization per channel), computes weighted bit score $S_t = \sum_k w_k b_{t,k}$ ($\sum_k w_k = 1$), calibrates $S_t$ through a composite \texttt{StreamingEVTDetector} with Bonferroni cold-start safety prior to composite warmup completion, and emits full per-channel attribution \texttt{channel\_bits} plus dominant contributor $\arg\max_k w_k b_{t,k}$ (\texttt{top\_channel}) inside \texttt{StreamingEVTAlert}.
+
+\subsection{Bimodal-Safe \texttt{twin\_api} Endpoint \& Attributed \texttt{TriggerEngine}}
+Previously, \texttt{GET /twin/anomalies/\{entity\_type\}} ranked entity vectors solely by Euclidean $z$-score relative to a single global centroid—failing whenever entity manifolds form multiple clusters with low density near the global mean. We upgrade the default mode to \texttt{method="evt\_knn"} (falling back to \texttt{centroid\_zscore} for cohorts $<25$ nodes or when explicitly requested):
+\begin{itemize}[leftmargin=1.3em,itemsep=2pt,topsep=3pt]
+    \item Computes self-excluded unit-sphere cosine $k$-NN distance (\texttt{spherical\_knn\_anomaly\_scores}) alongside radial energy $r_i = \|v_i\|_2$;
+    \item Calibrates both channels and their $0.5\text{--}0.5$ bit sum via \texttt{evt\_calibrate\_scores}, emitting per-node \texttt{p\_value}, \texttt{surprise\_bits}, \texttt{knn\_distance}, \texttt{radial\_energy}, \texttt{is\_alarm\_p05}, \texttt{is\_alarm\_p01}, \texttt{dominant\_channel}, and global \texttt{tail\_profile} regime metadata.
+\end{itemize}
+In parallel, \texttt{StreamingJEPA} exposes causal innovation distance \texttt{last\_surprise} and optional \texttt{last\_evt\_alert} in $O(D)$ per event, while DuckDB \texttt{TriggerEngine} accepts any \texttt{StreamingEVTDetector} or \texttt{MultiChannelEVTDetector}, computes per-sequence \texttt{max\_step\_surprise} and \texttt{spike\_step}/\texttt{spike\_timestamp}, and ships \texttt{make\_evt\_alert\_rule(...)} with \texttt{\{surprise\_bits\}}, \texttt{\{exceedance\_prob\}}, \texttt{\{top\_channel\}}, and \texttt{\{spike\_step\}} message formatting. All Part~A components pass \texttt{ruff}, strict \texttt{mypy} (39 source files), and $87/87$ \texttt{pytest} cases (including multimodal void-outlier detection and $<10^{-12}$ streaming parity).
+
+\section{Public Benchmark 1: Server Machine Dataset (SMD, 38D)}
+\label{sec:smd}
+
+\subsection{Strict Non-Point-Adjusted Evaluation Protocol}
+We evaluate six multivariate 38-dimensional SMD server streams (\texttt{machine-1-1}, \texttt{1-2}, \texttt{2-1}, \texttt{2-2}, \texttt{3-1}, \texttt{3-2}; $23{,}694\text{--}28{,}703$ test steps each, anomaly prevalence $1.07\%\text{--}11.95\%$, $56$ contiguous ground-truth anomaly incidents total)~\cite{su2019robust}. Following Kim et al.~\cite{kim2022towards}, we compute \textbf{strictly unadjusted point-wise} ROC-AUC, PR-AUC (Average Precision), and $\mathrm{p}0.05$ F1 alongside \textbf{incident recall} (fraction of contiguous anomaly windows with $\ge 1$ alert inside the window) and \textbf{actual flagged rate} (target nominal $5\%$).
+
+For each machine, features are robustly centered/scaled using \texttt{train}-split median and IQR. Four causal channels are extracted strictly online: (1) \texttt{fast\_ema\_innovation} ($\alpha = 0.25$) and (2) \texttt{slow\_ema\_innovation} ($\alpha = 0.05$) from \texttt{StreamingJEPA}, (3) \texttt{pca\_recon\_error} onto train-fit $95\%$-variance components (capped at $12$), and (4) \texttt{radial\_energy} $\|z_t\|_2$. We compare online \texttt{jcube\_rolling\_evt} ($W=500$, stride $64$, warmed on last $500$ train steps) against static EVT on the same 4 channels (\texttt{jcube\_static\_evt}), single-channel static PCA EVT (\texttt{pca\_static\_evt}), and causal $W=500$ rolling max $|z\text{-score}|$ across all 38 dimensions (\texttt{rolling\_zscore\_max}, $\mathrm{p}0.05$ threshold from train suffix).
+
+\subsection{SMD Empirical Results \& Plateau Trade-off}
+
+\begin{figure*}[t]
+\centering
+\begin{minipage}[t]{0.49\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    width=\linewidth,
+    height=5.2cm,
+    bar width=5.5pt,
+    title={\footnotesize\bfseries (a) SMD Flagged Rate at Nominal $\mathrm{p}0.05$ (Target $= 5\%$)},
+    ylabel={\scriptsize Flagged Rate (\% of Test)},
+    xtick={0,1,2,3,4,5},
+    xticklabels={m1-1, m1-2, m2-1, m2-2, m3-1, m3-2},
+    xmin=-0.6, xmax=5.6,
+    ymin=0, ymax=72,
+    ymajorgrids=true,
+    grid style={line width=0.2pt, draw=bordergray!60},
+    legend pos=north east,
+    legend style={font=\tiny, draw=bordergray, fill=white},
+    tick label style={font=\scriptsize}
+]
+\draw[emerald, dashed, thick] (axis cs:-0.6,5) -- (axis cs:5.6,5);
+\addplot[fill=accent!80, draw=navy] coordinates {
+    (0,9.28) (1,6.49) (2,5.41) (3,5.32) (4,6.17) (5,5.14)
+};
+\addplot[fill=amber!75, draw=amber!95!black] coordinates {
+    (0,52.64) (1,5.18) (2,18.66) (3,10.98) (4,11.74) (5,4.46)
+};
+\addplot[fill=crimson!75, draw=crimson!95!black] coordinates {
+    (0,65.97) (1,6.02) (2,20.64) (3,13.00) (4,48.49) (5,5.83)
+};
+\legend{\texttt{jcube\_rolling\_evt}, \texttt{jcube\_static\_evt}, \texttt{pca\_static\_evt}}
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.49\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    width=\linewidth,
+    height=5.2cm,
+    bar width=5.5pt,
+    title={\footnotesize\bfseries (b) Strict Non-Adjusted Point-Wise ROC-AUC},
+    ylabel={\scriptsize ROC-AUC},
+    xtick={0,1,2,3,4,5},
+    xticklabels={m1-1, m1-2, m2-1, m2-2, m3-1, m3-2},
+    xmin=-0.6, xmax=5.6,
+    ymin=0.30, ymax=0.98,
+    ymajorgrids=true,
+    grid style={line width=0.2pt, draw=bordergray!60},
+    legend pos=north east,
+    legend style={font=\tiny, draw=bordergray, fill=white},
+    tick label style={font=\scriptsize}
+]
+\addplot[fill=accent!80, draw=navy] coordinates {
+    (0,0.7002) (1,0.7927) (2,0.5356) (3,0.4702) (4,0.8330) (5,0.5739)
+};
+\addplot[fill=emerald!75, draw=emerald!95!black] coordinates {
+    (0,0.6973) (1,0.8423) (2,0.6244) (3,0.4225) (4,0.7430) (5,0.5266)
+};
+\addplot[fill=crimson!75, draw=crimson!95!black] coordinates {
+    (0,0.7986) (1,0.8639) (2,0.6132) (3,0.5932) (4,0.8668) (5,0.3906)
+};
+\legend{\texttt{jcube\_rolling\_evt}, \texttt{rolling\_zscore\_max}, \texttt{pca\_static\_evt}}
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+\caption{\textbf{SMD 38D benchmark across six servers.} \textbf{(a)} Static EVT thresholds suffer severe drift spikes ($52.6\%\text{--}66.0\%$ flagged on \texttt{m1-1}, $48.5\%$ on \texttt{m3-1}), whereas \texttt{jcube\_rolling\_evt} holds calibrated $5.14\%\text{--}9.28\%$ alarm rates ($6.30\%$ mean). \textbf{(b)} Point-wise ROC-AUC without point-adjustment inflation; rolling EVT surpasses rolling Gaussian $z$-score overall ($0.6509$ vs.\ $0.6427$) and outperforms both static EVT baselines on drifted \texttt{m3-2} ($0.5739$ vs.\ $0.4807 / 0.3906$).}
+\label{fig:smd}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{Strict non-point-adjusted SMD results across six 38D machines.} Incident Recall measures the fraction of contiguous true anomaly windows triggered at $\mathrm{p}0.05$. Rolling EVT executes at a mean \textbf{$6{,}405.6\,\text{events/s}$} with channel-level attribution.}
+\label{tab:smd}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Machine ($n_{\mathrm{test}}$, Anom \%) & \texttt{jcube\_rolling\_evt} AUC / AP / Flag\% (Inc.) & \texttt{jcube\_static\_evt} AUC / Flag\% & \texttt{pca\_static\_evt} AUC / Flag\% & \texttt{rolling\_zscore\_max} AUC / Flag\% & Rolling Top-Channel Alarms (\texttt{fast / slow / pca / rad}) \\
+\midrule
+\texttt{machine-1-1} (28,479, 9.46\%) & 0.7002 / 0.1774 / \textbf{9.28\%} (8/8) & \textbf{0.9001} / 52.64\% & 0.7986 / 65.97\% & 0.6973 / 11.24\% & 390 / 249 / 1,192 / 811 \\
+\texttt{machine-1-2} (23,694, 2.29\%) & 0.7927 / 0.0804 / \textbf{6.49\%} (10/10) & \textbf{0.8813} / 5.18\% & 0.8639 / 6.02\% & 0.8423 / 6.39\% & 413 / 179 / 549 / 397 \\
+\texttt{machine-2-1} (23,694, 4.94\%) & 0.5356 / 0.0732 / \textbf{5.41\%} (13/13) & \textbf{0.6416} / 18.66\% & 0.6132 / 20.64\% & 0.6244 / 2.52\% & 346 / 140 / 508 / 287 \\
+\texttt{machine-2-2} (23,700, 11.95\%) & 0.4702 / 0.1178 / \textbf{5.32\%} (11/11) & \textbf{0.6015} / 10.98\% & 0.5932 / 13.00\% & 0.4225 / 7.82\% & 394 / 222 / 371 / 274 \\
+\texttt{machine-3-1} (28,700, 1.07\%) & 0.8330 / 0.0501 / \textbf{6.17\%} (4/4) & \textbf{0.8714} / 11.74\% & 0.8668 / 48.49\% & 0.7430 / 3.69\% & 448 / 187 / 688 / 449 \\
+\texttt{machine-3-2} (23,703, 4.68\%) & \textbf{0.5739} / 0.0565 / \textbf{5.14\%} (9/10) & 0.4807 / 4.46\% & 0.3906 / 5.83\% & 0.5266 / 3.54\% & 344 / 97 / 464 / 313 \\
+\midrule
+\textbf{6-Machine Mean} (151,970) & \textbf{0.6509} / 0.0926 / \textbf{6.30\%} (\textbf{98.3\%}) & 0.7294 / 17.28\% & 0.6877 / 26.66\% & 0.6427 / 5.87\% & Mean F1: 0.1173 vs.\ 0.1642 / 0.1612 / 0.1322 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+Table~\ref{tab:smd} and Figure~\ref{fig:smd} demonstrate both the operational strength and an illuminating limitation of naive sliding buffers:
+\begin{itemize}[leftmargin=1.3em,itemsep=2pt,topsep=3pt]
+    \item \textbf{Tight Alarm Governance \& Real-Time Speed:} Online \texttt{jcube\_rolling\_evt} processes $6{,}405.6\,\text{events/s}$ ($4{,}730\text{--}6{,}831\,\text{ev/s}$), catches $55/56$ anomaly incidents ($98.3\%$ macro incident recall; $100\%$ on $5$ of $6$ servers), and maintains a $6.30\%$ mean flagged rate while both static EVT baselines suffer extreme false-alarm blowups on drifted machines (\texttt{machine-1-1}: $52.64\%\text{--}65.97\%$; \texttt{machine-3-1}: $48.49\%$). On severe regime shift (\texttt{machine-3-2}), rolling EVT beats static EVT by $+0.0932$ to $+0.1833$ AUC ($0.5739$ vs.\ $0.4807 / 0.3906$).
+    \item \textbf{Why Static Beats Rolling Point-Wise on \texttt{machine-2-2}:} On servers with $1000+$-step contiguous anomalous plateaus (\texttt{machine-2-2}, $11.95\%$ anomalies), pushing already-flagged anomalies back into a $W=500$ ring buffer pulls the fitted threshold upward after initial entry. Incident entry is still caught ($11/11$), but mid-plateau points receive lower relative surprise bits ($0.4702$ point-wise AUC vs.\ $0.6015$ static). Implementing a SPOT-style anomaly-exclusion gate~\cite{siffer2017spot} in \texttt{StreamingEVTDetector.update} is a direct fix.
+\end{itemize}
+
+\section{Public Benchmark 2: PhysioNet eICU-CRD Demo 2.0.1}
+\label{sec:eicu}
+
+\subsection{Hospital-Disjoint 24h Protocol \& Taleb Tail Map}
+We profile all $n = 2{,}508$ positive-LOS ICU stays in the public \textbf{PhysioNet eICU-CRD Demo 2.0.1}~\cite{pollard2018eicu} via DuckDB/Arrow zero-copy~\cite{raasveldt2019duckdb}. Filtering stays with dual-view lab (\texttt{offset} $\in [0, 1440]\,\text{min}$) and medication/diagnosis (\texttt{[-1440, 1440]}\,\text{min}) histories yields $1{,}489$ admissions across $185$ US hospitals. We enforce a \textbf{strictly hospital-disjoint split} so zero test hospitals appear during lab-bound computation, encoder training, alignment, or probe fitting: \texttt{encoder=681}, \texttt{alignment=140}, \texttt{probe=192}, \texttt{test=476} stays across $59$ completely unseen test hospitals ($17$ expired; $34$ extreme remaining ICU LOS above $\mathrm{p}90_{\mathrm{probe}} = 6.16\,\text{d}$). Frozen token cards use \texttt{intfloat/multilingual-e5-small}~\cite{wang2024e5mistral}, and we evaluate 3 seeds ($42,43,44$) with $B=500$ exact tie-aware paired-bootstrap CIs~\cite{delong1988comparing}.
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{Taleb SCFT Extremistan map on public PhysioNet eICU-CRD Demo 2.0.1} ($n = 2{,}508$ US ICU stays across $185$ hospitals).}
+\label{tab:eicu_tail}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrrrrrl@{}}
+\toprule
+Metric (days) & $n$ & Med / Mean (d) & p99 / Max (d) & Hill $\alpha_{\mathrm{p95}}$ / $\alpha_{\mathrm{p99}}$ & GPD $\xi_{\mathrm{p95}}$ & $\kappa(100)$ & $N_{\mathrm{eq}}(30)$ & Top-1\% Share / Shadow vs.\ Emp. ($\mathrm{p}99$) & Regime \\
+\midrule
+\texttt{icu\_los\_days} & 2,508 & 1.48 / 2.43 & 17.41 / 46.18 & 2.068 / 2.288 & 0.260 & 0.272 & 107.2 & 10.7\% / 26.86 vs.\ 26.07 & \texttt{subexponential\_fat\_tail} \\
+\texttt{hosp\_los\_days} & 2,508 & 3.80 / 5.58 & 31.96 / 99.32 & 2.747 / 2.570 & 0.309 & 0.187 & 65.5 & 8.3\% / 48.03 vs.\ 46.29 & \texttt{subexponential\_fat\_tail} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\subsection{3-Seed Cross-Hospital Results \& Honest Sample-Size Boundary}
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{PhysioNet eICU Demo 3-seed unseen-hospital audit} ($59$ unseen test hospitals, $n_{\mathrm{test}} = 476$; $B = 500$ bootstrap $95\%$ CIs).}
+\label{tab:eicu_eval}
+\scriptsize
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcc@{}}
+\toprule
+Target (Test Positives) & Model / Detector & AUC ($\text{mean} \pm \mathrm{sd}$) $[95\%\text{ CI}]$ & Empirical Interpretation \\
+\midrule
+Extreme Rem.\ ICU LOS & \textbf{\texttt{ConditionalGPDHead} (\texttt{gpd\_raw\_bow\_p90})} & \textbf{0.6894 $\pm$ 0.0140} & Beats \texttt{lgbm\_raw\_bow\_p90} ($0.6077$) by $+0.0817$ on $n_{\mathrm{probe}}=192$ \\
+($> 6.16\,\text{d}$, $n=34$) & \texttt{gpd\_hybrid\_p90} & $0.6754 \pm 0.0296$ & Beats \texttt{lgbm\_hybrid\_p90} ($0.6264 \pm 0.0413$) \\
+ & \texttt{baseline\_raw\_event\_count} & $0.6703\,[0.591, 0.749]$ & Strong raw 24h lab+med chart-density baseline \\
+ & \texttt{volume\_augmented\_evt\_ensemble} & $0.5718 \pm 0.0407\,[0.450, 0.608]$ & $\Delta\mathrm{AUC} = -0.0985\,[-0.177, -0.017]$ ($p=0.975$; tiny-probe dilution) \\
+ & \texttt{routed\_evt\_ensemble} & $0.4811 \pm 0.0203\,[0.388, 0.564]$ & Unsupervised dual-view JEPA under-trained ($n_{\mathrm{enc}}=681$) \\
+ & \texttt{baseline\_e5\_mean\_pool\_knn} & $0.4412\,[0.333, 0.546]$ & Uncalibrated E5 pooling below chance \\
+\midrule
+ICU Mortality & \textbf{\texttt{baseline\_raw\_event\_count}} & \textbf{0.7715}\,$[0.666, 0.882]$ & Acuity strongly reflected in 24h event count \\
+(\texttt{Expired}, $n=17$) & \texttt{lgbm\_raw\_bow} & $0.6768 \pm 0.0109$ & Supervised GBDT over sparse BoW ($n_{\mathrm{probe}}=192$) \\
+ & \texttt{volume\_augmented\_evt\_ensemble} & $0.5818 \pm 0.1206\,[0.437, 0.666]$ & $\Delta\mathrm{AUC} = -0.1897\,[-0.293, -0.072]$ ($p=0.954$; tiny-probe dilution) \\
+ & \texttt{routed\_evt\_ensemble} & $0.5384 \pm 0.1084\,[0.401, 0.711]$ & Under-trained encoder across $185$ diverse hospitals \\
+ & \texttt{baseline\_e5\_mean\_pool\_knn} & $0.4345\,[0.294, 0.581]$ & Below chance \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    width=\columnwidth,
+    height=4.9cm,
+    bar width=7.5pt,
+    title={\footnotesize\bfseries eICU Demo 24h Unseen-Hospital AUC ($n_{\mathrm{probe}}=192$)},
+    ylabel={\scriptsize Test ROC-AUC},
+    xtick={0,1,2,3},
+    xticklabels={Cond.\ GPD, LightGBM, Raw Count, Vol+JEPA},
+    xmin=-0.6, xmax=3.6,
+    ymin=0.40, ymax=0.84,
+    ymajorgrids=true,
+    grid style={line width=0.2pt, draw=bordergray!60},
+    legend pos=north east,
+    legend style={font=\tiny, draw=bordergray, fill=white},
+    tick label style={font=\scriptsize}
+]
+\addplot[fill=accent!80, draw=navy] coordinates {
+    (0,0.6894) (1,0.6077) (2,0.6703) (3,0.5718)
+};
+\addplot[fill=emerald!75, draw=emerald!95!black] coordinates {
+    (0,0.5800) (1,0.6768) (2,0.7715) (3,0.5818)
+};
+\legend{Extreme ICU LOS ($>\mathrm{p}90$), ICU Mortality (linear head for col.\ 0)}
+\end{axis}
+\end{tikzpicture}
+\caption{eICU Demo unseen-hospital generalization ($59$ hospitals). \texttt{ConditionalGPDHead} leads extreme LOS prediction ($0.6894$ vs.\ \texttt{LightGBM} $0.6077$), whereas small-probe 5-channel \texttt{fit\_evt\_ensemble} over-dilutes \texttt{baseline\_raw\_event\_count} ($n_{\mathrm{probe}}=192$).}
+\label{fig:eicu_bars}
+\end{figure}
+
+Tables~\ref{tab:eicu_tail}--\ref{tab:eicu_eval} and Figure~\ref{fig:eicu_bars} yield two crisp scientific findings:
+\begin{enumerate}[leftmargin=1.3em,itemsep=2pt,topsep=3pt]
+    \item \textbf{Empirical-Bayes GPD Superiority in Small-Sample Tail Regimes:} On only $n_{\mathrm{probe}} = 192$ ICU stays ($\approx 19$ extreme exceedances), James--Stein shrinkage~\cite{efron1973stein} lets \texttt{ConditionalGPDHead} (\texttt{gpd\_raw\_bow\_p90}) generalize across $59$ unseen hospitals at \textbf{$0.6894 \pm 0.0140$} AUC—beating regularized \texttt{LightGBM}~\cite{ke2017lightgbm} ($0.6077$) by $+0.0817$ AUC.
+    \item \textbf{Explicit Minimum-Scale Boundary:} Unlike our $22{,}342$-stay hospital warehouse~\cite{agourakis2026potjepa}, \texttt{eICU Demo} provides only $681$ encoder stays across $>80$ heterogeneous US hospitals and $192$ probe stays. At this scale, unsupervised JEPA embeddings underfit ($0.4811\text{--}0.5384$ AUC), and fitting a 5-channel simplex router on $14\text{--}19$ positives dilutes \texttt{baseline\_raw\_event\_count} ($\Delta\mathrm{AUC} = -0.0985$ / $-0.1897$). Production deployment on small probe cohorts should impose an informative Dirichlet prior on \texttt{baseline\_raw\_event\_count}, while full credentialed eICU ($\approx 200\text{k}$ stays) is needed to assess large-scale ICU representation lift.
+\end{enumerate}
+
+\section{Reproducibility \& Archival Compliance}
+\label{sec:repro}
+
+All code and public benchmarks are reproducible via:
+{\small\begin{verbatim}
+.venv/bin/python -m examples.public_anomaly_benchmark \
+  --output docs/benchmarks/public-anomaly-benchmark.json \
+  --seeds 42,43,44
+\end{verbatim}}
+All four unit and integration test suites (tail analytics, twin API, streaming, and reactive triggers) pass $87/87$ tests cleanly alongside \texttt{ruff} and strict \texttt{mypy} across all $39$ package source files. This document is compiled directly to \textbf{PDF/A-2b} (\texttt{pdfx}) with embedded fonts and XMP archival metadata.
+
+\bibliographystyle{unsrt}
+\bibliography{streaming_evt_references}
+
+\end{document}

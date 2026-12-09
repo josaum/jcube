@@ -1,0 +1,6 @@
+\Title{Online Causal Extreme Value Theory for Multimodal Streaming Anomaly Detection and Hospital Tail Risk: Algorithms, Production Architecture, and Strict Public Benchmarks}
+\Author{Dionisio Chiuratto Agourakis}
+\Language{en-US}
+\Subject{Causal online Extreme Value Theory (StreamingEVTDetector), spherical k-NN + GPD embedding anomalies, strictly non-point-adjusted SMD (38D) evaluation, and hospital-disjoint PhysioNet eICU-CRD Demo 2.0.1 validation. ORCID: 0009-0000-4863-9143. Companion DOI: 10.5281/zenodo.24989226.}
+\Keywords{Extreme Value Theory\sep Generalized Pareto Distribution\sep Streaming Anomaly Detection\sep Causal Rolling Calibration\sep Covariate Residualization\sep Empirical Bayes\sep Server Machine Dataset\sep eICU-CRD\sep Apache Arrow}
+\Copyright{CC-BY-4.0 (2026) Dionisio Chiuratto Agourakis (ORCID: 0009-0000-4863-9143)}
