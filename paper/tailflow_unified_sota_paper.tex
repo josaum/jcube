@@ -661,7 +661,95 @@ Suite & Dataset ($D$) & Configuration & NLL / Step NLL ($\downarrow$) & ROC-AUC 
 }
 \end{table*}
 
-Table~\ref{tab:hypertailflow} highlights three transfer findings:
+\begin{figure*}[t]
+\centering
+\begin{minipage}[t]{0.48\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar=5pt,
+    bar width=9pt,
+    width=\linewidth,
+    height=4.7cm,
+    ymin=0, ymax=0.92,
+    ylabel={$\Delta\text{NLL}/D$ vs.\ Full Gauss (nats/dim $\uparrow$)},
+    ylabel style={font=\scriptsize},
+    title={(a) UCI Cross-Schema Density Gain per Dimension},
+    title style={font=\footnotesize\bfseries\color{navy},yshift=15pt},
+    symbolic x coords={Magic,Wine,Wdbc,Banknote},
+    xtick=data,
+    xticklabels={\textsc{Magic} ($10$),\textsc{Wine} ($11$),\textsc{Wdbc} ($30$),\textsc{Bank} ($4$)},
+    xticklabel style={font=\scriptsize},
+    yticklabel style={font=\scriptsize},
+    nodes near coords,
+    nodes near coords style={font=\tiny,/pgf/number format/fixed,/pgf/number format/precision=2},
+    every node near coord/.append style={yshift=1pt},
+    legend style={at={(0.5,1.03)},anchor=south,legend columns=2,font=\tiny,draw=none,fill=none},
+    enlarge x limits=0.18,
+    ymajorgrids=true,
+    grid style={dotted,bordergray}
+]
+\addplot[fill=indigo,draw=navy] coordinates {(Magic,0.3435)(Wine,0.3454)(Wdbc,0.7478)(Banknote,0.1886)};
+\addplot[fill=accent,draw=navy] coordinates {(Magic,0.5393)(Wine,0.3588)(Wdbc,0.6597)(Banknote,0.5882)};
+\legend{Hyper-ZS (26--255\,ms),Per-Table TailFlow}
+\end{axis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{semilogxaxis}[
+    width=\linewidth,
+    height=4.7cm,
+    xmin=32, xmax=4200,
+    ymin=0.862, ymax=1.020,
+    xtick={50,100,250,500,1000,2500},
+    xticklabels={50,100,250,500,1k,2.5k},
+    xlabel={Table Compilation / Adaptation Time (ms, log scale)},
+    ylabel={ADBench ROC-AUC ($\uparrow$)},
+    xlabel style={font=\scriptsize},
+    ylabel style={font=\scriptsize},
+    title={(b) ADBench Latency vs.\ Unseen-Schema ROC-AUC},
+    title style={font=\footnotesize\bfseries\color{navy},yshift=15pt},
+    xticklabel style={font=\scriptsize},
+    yticklabel style={font=\scriptsize},
+    legend style={at={(0.5,1.03)},anchor=south,legend columns=4,font=\tiny,draw=none,fill=none,column sep=3pt},
+    grid=both,
+    grid style={dotted,bordergray}
+]
+% Reference horizontal means
+\addplot[domain=32:4200,samples=2,accent,dashed,line width=0.8pt] {0.9669};
+\addplot[domain=32:4200,samples=2,emerald,densely dotted,line width=0.9pt] {0.9607};
+% Zero-shot and Few-shot scatter points
+\addplot[only marks,mark=*,mark size=2.3pt,indigo] coordinates {
+    (56.0,0.9829) (99.6,0.9282) (265.2,0.9995) (474.6,0.9977) (117.8,0.8809)
+};
+\addplot[only marks,mark=diamond*,mark size=2.7pt,emerald] coordinates {
+    (501.7,0.9831) (929.2,0.9325) (1097.4,0.9990) (2152.8,0.9977) (762.3,0.8914)
+};
+\legend{TF Mean .967,FS-20 .961,ZS,FS-20}
+
+% ZS -> FS arrows
+\draw[-{Latex[length=1.4mm]},slate!75,line width=0.65pt] (axis cs:56.0,0.9829) -- (axis cs:501.7,0.9831);
+\draw[-{Latex[length=1.4mm]},slate!75,line width=0.65pt] (axis cs:99.6,0.9282) -- (axis cs:929.2,0.9325);
+\draw[-{Latex[length=1.4mm]},slate!75,line width=0.65pt] (axis cs:265.2,0.9995) -- (axis cs:1097.4,0.9990);
+\draw[-{Latex[length=1.4mm]},slate!75,line width=0.65pt] (axis cs:474.6,0.9977) -- (axis cs:2152.8,0.9977);
+\draw[-{Latex[length=1.4mm]},slate!75,line width=0.65pt] (axis cs:117.8,0.8809) -- (axis cs:762.3,0.8914);
+
+% Clean non-overlapping dataset labels
+\node[font=\tiny\bfseries\color{navy},anchor=south] at (axis cs:220,1.003) {\textsc{Shuttle}};
+\node[font=\tiny\bfseries\color{navy},anchor=south] at (axis cs:1500,1.003) {\textsc{Satimage-2}};
+\node[font=\tiny\bfseries\color{navy},anchor=west] at (axis cs:580,0.982) {\textsc{Thyroid}};
+\node[font=\tiny\bfseries\color{navy},anchor=south] at (axis cs:300,0.934) {\textsc{Cardio}};
+\node[font=\tiny\bfseries\color{navy},anchor=south] at (axis cs:280,0.890) {\textsc{Mammography}};
+\end{semilogxaxis}
+\end{tikzpicture}
+\end{minipage}
+\caption{\textbf{HyperTailFlow Zero-Shot \& Few-Shot Transfer Profile:} \emph{(a)} Normalized density gain per dimension over Full Gaussian on unseen UCI tables; zero-shot \textbf{HyperTailFlow} outperforms per-table \textbf{TailFlow} on high-$D$/small-$N$ \textsc{Wdbc} ($0.75$ vs.\ $0.66$ nats/dim) in $229\,\text{ms}$. \emph{(b)} ADBench compile time vs.\ ROC-AUC; single-forward \texttt{Hyper-ZS} ($56$--$475\,\text{ms}$, mean $0.9578$) and validation-guarded \texttt{Hyper-FS-20} ($502$--$2{,}153\,\text{ms}$, mean $0.9607$, surpassing COPOD $0.9209$, GMM $0.9454$, and $k$-NN $0.9598$) approach per-table \textbf{TailFlow} ($0.9669$) at sub-second latency.}
+\label{fig:hypertailflow}
+\end{figure*}
+
+Table~\ref{tab:hypertailflow} and Figure~\ref{fig:hypertailflow} highlight three transfer findings:
 (i) \textbf{Zero-shot density beats Full Gaussian on 4/4 UCI tables} in $26$--$255\,\text{ms}$, and even beats per-table \textbf{TailFlow} on small-$N$ high-$D$ \textsc{Wdbc} ($-41.18$ vs.\ $-38.54$ NLL) thanks to cross-task precision-shrinkage inductive bias;
 (ii) \textbf{Validation-guarded few-shot adaptation gains safely:} $20$ gradient steps improve \textsc{Mammography} PR-AUC by $+0.0873$ ($0.3757\!\to\!0.4630$), \textsc{Magic} ECE by $65\%$ ($0.0456\!\to\!0.0159$), \textsc{Thyroid} ($0.9831$ ROC / $0.7225$ PR, exceeding per-table \textbf{TailFlow}), and \textsc{Wdbc} AUC ($0.9886\!\to\!0.9907$), while cleanly retaining zero-shot weights on \textsc{Satimage-2} ($0.9977$ ROC, exceeding ECOD $0.9789$); and
 (iii) \textbf{Irregular fast-weight conditioning} on strictly hospital-disjoint PhysioNet \textsc{eICU-CRD Demo 2.0.1} \cite{pollard2018eicu} ($130$ training hospitals, $1{,}186$ stays $\to$ $56$ unseen hospitals, $510$ stays) lowers predictive step NLL by \textbf{$1.015$ nats} ($24.0980\!\to\!23.0830$) while lifting unsupervised mortality ROC-AUC ($0.5698\!\to\!0.5762$).
