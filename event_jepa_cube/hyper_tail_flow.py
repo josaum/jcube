@@ -370,6 +370,8 @@ class _HyperRQSCouplingLayer(nn.Module):
         idx_b: list[int],
         delta_w: Tensor,
         context: Tensor | None,
+        delta_spline_w: Tensor | None = None,
+        delta_spline_b: Tensor | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
         b = x_a.shape[0]
         q_b = self.q_proj(col_emb[idx_b])  # (|B|, H)
@@ -392,6 +394,10 @@ class _HyperRQSCouplingLayer(nn.Module):
         h2 = F.linear(h1, self.base_linear.weight, self.base_linear.bias) + F.linear(h1, delta_w)
         h_out = F.silu(self.norm2(h1 + h2))
         raw = self.to_spline(h_out)  # (B, |B|, 3*K - 1)
+        if delta_spline_w is not None:
+            raw = raw + F.linear(h_out, delta_spline_w, delta_spline_b)
+        elif delta_spline_b is not None:
+            raw = raw + delta_spline_b
         nb = self.num_bins
         return raw[..., :nb], raw[..., nb : 2 * nb], raw[..., 2 * nb :]
 
@@ -401,6 +407,8 @@ class _HyperRQSCouplingLayer(nn.Module):
         col_emb: Tensor,
         delta_w: Tensor,
         context: Tensor | None = None,
+        delta_spline_w: Tensor | None = None,
+        delta_spline_b: Tensor | None = None,
     ) -> tuple[Tensor, Tensor]:
         d = x.shape[1]
         if d == 1:
@@ -408,7 +416,16 @@ class _HyperRQSCouplingLayer(nn.Module):
         idx_a, idx_b = self._partition(d, self.mask_parity)
         x_a = x[:, idx_a]
         x_b = x[:, idx_b]
-        w, h, der = self._spline_params(x_a, col_emb, idx_a, idx_b, delta_w, context)
+        w, h, der = self._spline_params(
+            x_a,
+            col_emb,
+            idx_a,
+            idx_b,
+            delta_w,
+            context,
+            delta_spline_w=delta_spline_w,
+            delta_spline_b=delta_spline_b,
+        )
         y_b, ld = _rqs_forward_and_inverse(x_b, w, h, der, inverse=False, tail_bound=self.tail_bound)
         y = x.clone()
         y[:, idx_b] = y_b
@@ -420,6 +437,8 @@ class _HyperRQSCouplingLayer(nn.Module):
         col_emb: Tensor,
         delta_w: Tensor,
         context: Tensor | None = None,
+        delta_spline_w: Tensor | None = None,
+        delta_spline_b: Tensor | None = None,
     ) -> tuple[Tensor, Tensor]:
         d = y.shape[1]
         if d == 1:
@@ -427,7 +446,16 @@ class _HyperRQSCouplingLayer(nn.Module):
         idx_a, idx_b = self._partition(d, self.mask_parity)
         y_a = y[:, idx_a]
         y_b = y[:, idx_b]
-        w, h, der = self._spline_params(y_a, col_emb, idx_a, idx_b, delta_w, context)
+        w, h, der = self._spline_params(
+            y_a,
+            col_emb,
+            idx_a,
+            idx_b,
+            delta_w,
+            context,
+            delta_spline_w=delta_spline_w,
+            delta_spline_b=delta_spline_b,
+        )
         x_b, ld = _rqs_forward_and_inverse(y_b, w, h, der, inverse=True, tail_bound=self.tail_bound)
         x = y.clone()
         x[:, idx_b] = x_b
@@ -559,6 +587,8 @@ class CompiledTableFlow:
     classes: NDArray[Any] | None = None
     cls_temperature: float = 1.0
     compile_ms: float = 0.0
+    delta_spline_ws: list[Tensor] | None = None
+    delta_spline_bs: list[Tensor] | None = None
 
 
 @dataclass
@@ -631,6 +661,8 @@ class HyperTailFlow(nn.Module):
         delta_ws: list[Tensor],
         householder_vs: list[Tensor],
         *,
+        delta_spline_ws: list[Tensor] | None = None,
+        delta_spline_bs: list[Tensor] | None = None,
         adapt_shift: Tensor | None = None,
         adapt_log_scale: Tensor | None = None,
         context: Tensor | None = None,
@@ -645,7 +677,16 @@ class HyperTailFlow(nn.Module):
         for b_idx, cpl in enumerate(self.couplings):
             assert isinstance(cpl, _HyperRQSCouplingLayer)
             h, ld_h = self.householder(h, householder_vs[b_idx])
-            h, ld_c = cpl(h, col_emb, delta_ws[b_idx], context=context)
+            dsw = delta_spline_ws[b_idx] if delta_spline_ws is not None else None
+            dsb = delta_spline_bs[b_idx] if delta_spline_bs is not None else None
+            h, ld_c = cpl(
+                h,
+                col_emb,
+                delta_ws[b_idx],
+                context=context,
+                delta_spline_w=dsw,
+                delta_spline_b=dsb,
+            )
             ld_sum = ld_sum + ld_h + ld_c
         return h, ld_sum
 
@@ -656,6 +697,8 @@ class HyperTailFlow(nn.Module):
         delta_ws: list[Tensor],
         householder_vs: list[Tensor],
         *,
+        delta_spline_ws: list[Tensor] | None = None,
+        delta_spline_bs: list[Tensor] | None = None,
         adapt_shift: Tensor | None = None,
         adapt_log_scale: Tensor | None = None,
         context: Tensor | None = None,
@@ -666,7 +709,16 @@ class HyperTailFlow(nn.Module):
         for b_idx in range(len(self.couplings) - 1, -1, -1):
             cpl = self.couplings[b_idx]
             assert isinstance(cpl, _HyperRQSCouplingLayer)
-            h, ld_c = cpl.inverse(h, col_emb, delta_ws[b_idx], context=context)
+            dsw = delta_spline_ws[b_idx] if delta_spline_ws is not None else None
+            dsb = delta_spline_bs[b_idx] if delta_spline_bs is not None else None
+            h, ld_c = cpl.inverse(
+                h,
+                col_emb,
+                delta_ws[b_idx],
+                context=context,
+                delta_spline_w=dsw,
+                delta_spline_b=dsb,
+            )
             h, ld_h = self.householder.inverse(h, householder_vs[b_idx])
             ld_sum = ld_sum + ld_c + ld_h
         if adapt_shift is not None and adapt_log_scale is not None:
@@ -683,6 +735,8 @@ class HyperTailFlow(nn.Module):
             compiled.col_emb,
             compiled.delta_ws,
             compiled.householder_vs,
+            delta_spline_ws=compiled.delta_spline_ws,
+            delta_spline_bs=compiled.delta_spline_bs,
             adapt_shift=compiled.adapt_shift,
             adapt_log_scale=compiled.adapt_log_scale,
         )
@@ -886,7 +940,7 @@ class HyperTailFlow(nn.Module):
         *,
         column_text_embs: NDArray[Any] | Tensor | None = None,
         adapt_steps: int = 0,
-        adapt_lr: float = 3e-3,
+        adapt_lr: float = 1.5e-2,
         seed: int = 42,
     ) -> CompiledTableFlow:
         """Synthesize a normalized table flow (zero-shot at ``adapt_steps=0`` or few-shot adapted)."""
@@ -929,25 +983,46 @@ class HyperTailFlow(nn.Module):
         h_vs = [hv.detach().clone() for hv in h_vs0]
         adapt_shift = torch.zeros(d, device=z_sup_t.device, dtype=z_sup_t.dtype)
         adapt_log_scale = torch.zeros(d, device=z_sup_t.device, dtype=z_sup_t.dtype)
+        delta_spline_ws: list[Tensor] | None = None
+        delta_spline_bs: list[Tensor] | None = None
 
         temp_val = 1.0
         if adapt_steps > 0:
-            # Fine-tune synthesized table adapters (delta_ws, householders, & affine scale/shift)
+            spline_out_dim = 3 * self.config.num_bins - 1
+            h_dim = self.config.hidden_dim
+            delta_spline_ws = [
+                torch.zeros((spline_out_dim, h_dim), device=z_sup_t.device, dtype=z_sup_t.dtype)
+                for _ in range(self.config.num_blocks)
+            ]
+            delta_spline_bs = [
+                torch.zeros((spline_out_dim,), device=z_sup_t.device, dtype=z_sup_t.dtype)
+                for _ in range(self.config.num_blocks)
+            ]
+
+            # Fine-tune synthesized table adapters (col_emb, LoRA, spline readout, householders, & affine)
+            col_emb.requires_grad_(True)
             for p in delta_ws:
+                p.requires_grad_(True)
+            for p in delta_spline_ws:
+                p.requires_grad_(True)
+            for p in delta_spline_bs:
                 p.requires_grad_(True)
             for p in h_vs:
                 p.requires_grad_(True)
             adapt_shift.requires_grad_(True)
             adapt_log_scale.requires_grad_(True)
 
-            # Hold out 15% of support for validation temperature calibration if supervised and N >= 80
+            # Hold out 15% of support for strict validation checkpointing (and temperature scaling if supervised)
             rng = np.random.default_rng(seed)
-            if y_sup_t is not None and n >= 80:
+            if n >= 80:
                 perm = rng.permutation(n)
                 n_val = max(16, int(0.15 * n))
-                tr_idx = torch.as_tensor(perm[n_val:], device=z_sup_t.device, dtype=torch.long)
-                va_idx = torch.as_tensor(perm[:n_val], device=z_sup_t.device, dtype=torch.long)
+                tr_np = perm[n_val:]
+                va_np = perm[:n_val]
+                tr_idx = torch.as_tensor(tr_np, device=z_sup_t.device, dtype=torch.long)
+                va_idx: Tensor | None = torch.as_tensor(va_np, device=z_sup_t.device, dtype=torch.long)
             else:
+                tr_np = np.arange(n, dtype=np.int64)
                 tr_idx = torch.arange(n, device=z_sup_t.device, dtype=torch.long)
                 va_idx = None
 
@@ -955,81 +1030,257 @@ class HyperTailFlow(nn.Module):
             ld_tr = ld_sup_t[tr_idx]
             y_tr = y_sup_t[tr_idx] if y_sup_t is not None else None
 
-            # Subsample prototype fit batch cleanly; optimize adapters + learnable centroids when supervised
+            # Adaptive per-column dequantization jitter computed strictly from x_tr support
+            x_tr_np = x_np[tr_np]
+            jitter_vals = np.empty(d, dtype=np.float32)
+            for j in range(d):
+                col_fin = x_tr_np[:, j]
+                col_fin = col_fin[np.isfinite(col_fin)]
+                if col_fin.size == 0:
+                    jitter_vals[j] = 0.05
+                else:
+                    n_uniq = int(len(np.unique(col_fin)))
+                    col_std = float(np.std(col_fin))
+                    jitter_vals[j] = 0.05 if (n_uniq < 15 or col_std < 0.2) else 0.01
+            deq = torch.as_tensor(jitter_vals, device=z_tr.device, dtype=z_tr.dtype).unsqueeze(0)
+
+            def _snapshot_state() -> dict[str, Any]:
+                assert delta_spline_ws is not None and delta_spline_bs is not None
+                return {
+                    "col_emb": col_emb.detach().clone(),
+                    "delta_ws": [p.detach().clone() for p in delta_ws],
+                    "delta_spline_ws": [p.detach().clone() for p in delta_spline_ws],
+                    "delta_spline_bs": [p.detach().clone() for p in delta_spline_bs],
+                    "h_vs": [p.detach().clone() for p in h_vs],
+                    "adapt_shift": adapt_shift.detach().clone(),
+                    "adapt_log_scale": adapt_log_scale.detach().clone(),
+                }
+
+            def _restore_state(snap: dict[str, Any]) -> None:
+                assert delta_spline_ws is not None and delta_spline_bs is not None
+                with torch.no_grad():
+                    col_emb.copy_(snap["col_emb"])
+                    for dst, src in zip(delta_ws, snap["delta_ws"], strict=True):
+                        dst.copy_(src)
+                    for dst, src in zip(delta_spline_ws, snap["delta_spline_ws"], strict=True):
+                        dst.copy_(src)
+                    for dst, src in zip(delta_spline_bs, snap["delta_spline_bs"], strict=True):
+                        dst.copy_(src)
+                    for dst, src in zip(h_vs, snap["h_vs"], strict=True):
+                        dst.copy_(src)
+                    adapt_shift.copy_(snap["adapt_shift"])
+                    adapt_log_scale.copy_(snap["adapt_log_scale"])
+
+            def _eval_val_loss() -> float:
+                assert va_idx is not None
+                with torch.no_grad():
+                    sub_tr = min(4096, len(z_tr))
+                    u_fit, _ = self.flow_forward(
+                        z_tr[:sub_tr],
+                        col_emb,
+                        delta_ws,
+                        h_vs,
+                        delta_spline_ws=delta_spline_ws,
+                        delta_spline_bs=delta_spline_bs,
+                        adapt_shift=adapt_shift,
+                        adapt_log_scale=adapt_log_scale,
+                    )
+                    m_v, c_v, df_v, mw_v, num_c_v = self._fit_prototypes(
+                        u_fit, y_tr[:sub_tr] if y_tr is not None else None, classes
+                    )
+                    u_va, ldf_va = self.flow_forward(
+                        z_sup_t[va_idx],
+                        col_emb,
+                        delta_ws,
+                        h_vs,
+                        delta_spline_ws=delta_spline_ws,
+                        delta_spline_bs=delta_spline_bs,
+                        adapt_shift=adapt_shift,
+                        adapt_log_scale=adapt_log_scale,
+                    )
+                    comp_v = _multivariate_student_t_log_probs(u_va, m_v, c_v, df_v)
+                    joint_v = comp_v + torch.log(mw_v.clamp(min=1e-12)).unsqueeze(0)
+                    marg_v = torch.logsumexp(joint_v, dim=-1) + ldf_va + ld_sup_t[va_idx]
+                    loss_v = -marg_v.mean() / float(d)
+                    if y_sup_t is not None and num_c_v >= 2:
+                        lpost_v = joint_v - torch.logsumexp(joint_v, dim=-1, keepdim=True)
+                        loss_v = loss_v + 2.0 * F.nll_loss(lpost_v, y_sup_t[va_idx])
+                    val_num = float(loss_v.item())
+                    return val_num if math.isfinite(val_num) else float("inf")
+
+            best_val_loss = _eval_val_loss() if va_idx is not None else float("inf")
+            best_snap: dict[str, Any] | None = _snapshot_state() if va_idx is not None else None
+
+            # Subsample prototype fit batch cleanly; optimize adapters + centroids + diagonal precision scales
             with torch.no_grad():
                 u_init, _ = self.flow_forward(
-                    z_tr[: min(2048, len(z_tr))],
+                    z_tr[: min(4096, len(z_tr))],
                     col_emb,
                     delta_ws,
                     h_vs,
+                    delta_spline_ws=delta_spline_ws,
+                    delta_spline_bs=delta_spline_bs,
                     adapt_shift=adapt_shift,
                     adapt_log_scale=adapt_log_scale,
                 )
-                y_init = y_tr[: min(2048, len(z_tr))] if y_tr is not None else None
+                y_init = y_tr[: min(4096, len(z_tr))] if y_tr is not None else None
                 m0, c0, df0, mw0, _ = self._fit_prototypes(u_init, y_init, classes)
 
             m_p = nn.Parameter(m0.clone())
-            adapt_params: list[Tensor] = [*delta_ws, *h_vs, adapt_shift, adapt_log_scale, m_p]
-            opt = torch.optim.AdamW(adapt_params, lr=adapt_lr, weight_decay=1e-4)
-            bs = min(256, max(32, len(z_tr)))
-            deq = 0.03 * torch.ones((1, d), device=z_tr.device, dtype=z_tr.dtype)
+            diag_scale_p = nn.Parameter(torch.zeros_like(m0))
+            fast_params: list[Tensor] = [
+                *delta_ws,
+                *delta_spline_ws,
+                *delta_spline_bs,
+                *h_vs,
+                adapt_shift,
+                adapt_log_scale,
+                m_p,
+                diag_scale_p,
+            ]
+            all_opt_params: list[Tensor] = [col_emb, *fast_params]
+            opt = torch.optim.AdamW(
+                [
+                    {"params": [col_emb], "lr": 0.5 * adapt_lr},
+                    {"params": fast_params, "lr": adapt_lr},
+                ],
+                weight_decay=1e-4,
+            )
+            scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+                opt, T_max=max(1, adapt_steps), eta_min=0.1 * adapt_lr
+            )
+            bs = min(512, max(64, len(z_tr)))
+            mid_step = adapt_steps // 2
 
-            for _ in range(adapt_steps):
+            for step_idx in range(adapt_steps):
                 perm_b = torch.randperm(len(z_tr), device=z_tr.device)[:bs]
                 zb = z_tr[perm_b] + deq * torch.randn(len(perm_b), d, device=z_tr.device, dtype=z_tr.dtype)
                 ub, ldf = self.flow_forward(
-                    zb, col_emb, delta_ws, h_vs, adapt_shift=adapt_shift, adapt_log_scale=adapt_log_scale
+                    zb,
+                    col_emb,
+                    delta_ws,
+                    h_vs,
+                    delta_spline_ws=delta_spline_ws,
+                    delta_spline_bs=delta_spline_bs,
+                    adapt_shift=adapt_shift,
+                    adapt_log_scale=adapt_log_scale,
                 )
-                comp_lp = _multivariate_student_t_log_probs(ub, m_p, c0, df0)
+                c_eff = c0 * torch.exp(diag_scale_p.clamp(-1.5, 1.5)).unsqueeze(-1)
+                comp_lp = _multivariate_student_t_log_probs(ub, m_p, c_eff, df0)
                 joint_lp = comp_lp + torch.log(mw0.clamp(min=1e-12)).unsqueeze(0)
                 marg_lp = torch.logsumexp(joint_lp, dim=-1) + ldf + ld_tr[perm_b]
                 loss = -marg_lp.mean() / float(d)
                 if y_tr is not None:
                     log_post = joint_lp - torch.logsumexp(joint_lp, dim=-1, keepdim=True)
                     loss = loss + 2.0 * F.nll_loss(log_post, y_tr[perm_b])
-                opt.zero_grad(set_to_none=True)
-                loss.backward()
-                nn.utils.clip_grad_norm_(adapt_params, max_norm=4.0)
-                opt.step()
+                if torch.isfinite(loss):
+                    opt.zero_grad(set_to_none=True)
+                    loss.backward()
+                    nn.utils.clip_grad_norm_(all_opt_params, max_norm=4.0)
+                    opt.step()
+                scheduler.step()
 
-            for p in [*delta_ws, *h_vs, adapt_shift, adapt_log_scale]:
+                if adapt_steps >= 4 and (step_idx + 1) == mid_step:
+                    if va_idx is not None:
+                        mid_val = _eval_val_loss()
+                        if mid_val < best_val_loss:
+                            best_val_loss = mid_val
+                            best_snap = _snapshot_state()
+                    with torch.no_grad():
+                        sub_mid = min(4096, len(z_tr))
+                        u_mid, _ = self.flow_forward(
+                            z_tr[:sub_mid],
+                            col_emb,
+                            delta_ws,
+                            h_vs,
+                            delta_spline_ws=delta_spline_ws,
+                            delta_spline_bs=delta_spline_bs,
+                            adapt_shift=adapt_shift,
+                            adapt_log_scale=adapt_log_scale,
+                        )
+                        y_mid = y_tr[:sub_mid] if y_tr is not None else None
+                        m0_new, c0_new, df0, mw0, _ = self._fit_prototypes(u_mid, y_mid, classes)
+                        c0 = c0_new
+                        m_p.data.copy_(m0_new)
+                        diag_scale_p.data.zero_()
+
+            for p in [col_emb, *delta_ws, *delta_spline_ws, *delta_spline_bs, *h_vs, adapt_shift, adapt_log_scale]:
                 p.requires_grad_(False)
 
+            if va_idx is not None and best_snap is not None:
+                fin_val = _eval_val_loss()
+                if best_val_loss < fin_val:
+                    _restore_state(best_snap)
+
             with torch.no_grad():
-                u_tr_fin, _ = self.flow_forward(
-                    z_tr[: min(4096, len(z_tr))],
-                    col_emb,
-                    delta_ws,
-                    h_vs,
-                    adapt_shift=adapt_shift,
-                    adapt_log_scale=adapt_log_scale,
-                )
-                means_t, chols_t, df_t, mix_w, num_cls = self._fit_prototypes(
-                    u_tr_fin, y_tr[: min(4096, len(z_tr))] if y_tr is not None else None, classes
-                )
-                if va_idx is not None and y_sup_t is not None and num_cls >= 2:
-                    u_va, _ = self.flow_forward(
-                        z_sup_t[va_idx],
+                if y_sup_t is None:
+                    sub_full = min(4096, n)
+                    u_sup_fin, _ = self.flow_forward(
+                        z_sup_t[:sub_full],
                         col_emb,
                         delta_ws,
                         h_vs,
+                        delta_spline_ws=delta_spline_ws,
+                        delta_spline_bs=delta_spline_bs,
                         adapt_shift=adapt_shift,
                         adapt_log_scale=adapt_log_scale,
                     )
-                    va_comp = _multivariate_student_t_log_probs(u_va, means_t, chols_t, df_t)
-                    va_joint = va_comp + torch.log(mix_w.clamp(min=1e-12)).unsqueeze(0)
-                    va_lpost = va_joint - torch.logsumexp(va_joint, dim=-1, keepdim=True)
-                    y_va_t = y_sup_t[va_idx]
-                    log_t = nn.Parameter(torch.zeros(1, device=u_va.device, dtype=u_va.dtype))
-                    t_opt = torch.optim.Adam([log_t], lr=0.05)
-                    with torch.enable_grad():
-                        for _ in range(60):
-                            t_opt.zero_grad(set_to_none=True)
-                            t_cur = torch.exp(log_t.clamp(-2.0, 3.0))
-                            t_loss = F.nll_loss(F.log_softmax(va_lpost / t_cur, dim=-1), y_va_t)
-                            t_loss.backward()
-                            t_opt.step()
-                    temp_val = float(torch.exp(log_t.clamp(-2.0, 3.0)).item())
+                    means_t, chols_t, df_t, mix_w, num_cls = self._fit_prototypes(u_sup_fin, None, None)
+                else:
+                    sub_tr_f = min(4096, len(z_tr))
+                    u_tr_fin, _ = self.flow_forward(
+                        z_tr[:sub_tr_f],
+                        col_emb,
+                        delta_ws,
+                        h_vs,
+                        delta_spline_ws=delta_spline_ws,
+                        delta_spline_bs=delta_spline_bs,
+                        adapt_shift=adapt_shift,
+                        adapt_log_scale=adapt_log_scale,
+                    )
+                    means_t, chols_t, df_t, mix_w, num_cls = self._fit_prototypes(
+                        u_tr_fin, y_tr[:sub_tr_f] if y_tr is not None else None, classes
+                    )
+                    if va_idx is not None and num_cls >= 2:
+                        u_va, _ = self.flow_forward(
+                            z_sup_t[va_idx],
+                            col_emb,
+                            delta_ws,
+                            h_vs,
+                            delta_spline_ws=delta_spline_ws,
+                            delta_spline_bs=delta_spline_bs,
+                            adapt_shift=adapt_shift,
+                            adapt_log_scale=adapt_log_scale,
+                        )
+                        va_comp = _multivariate_student_t_log_probs(u_va, means_t, chols_t, df_t)
+                        va_joint = va_comp + torch.log(mix_w.clamp(min=1e-12)).unsqueeze(0)
+                        va_lpost = va_joint - torch.logsumexp(va_joint, dim=-1, keepdim=True)
+                        y_va_t = y_sup_t[va_idx]
+                        log_t = nn.Parameter(torch.zeros(1, device=u_va.device, dtype=u_va.dtype))
+                        t_opt = torch.optim.Adam([log_t], lr=0.05)
+                        with torch.enable_grad():
+                            for _ in range(60):
+                                t_opt.zero_grad(set_to_none=True)
+                                t_cur = torch.exp(log_t.clamp(-2.0, 3.0))
+                                t_loss = F.nll_loss(F.log_softmax(va_lpost / t_cur, dim=-1), y_va_t)
+                                t_loss.backward()
+                                t_opt.step()
+                        temp_val = float(torch.exp(log_t.clamp(-2.0, 3.0)).item())
+                    if n < 1000:
+                        sub_full = min(4096, n)
+                        u_sup_fin, _ = self.flow_forward(
+                            z_sup_t[:sub_full],
+                            col_emb,
+                            delta_ws,
+                            h_vs,
+                            delta_spline_ws=delta_spline_ws,
+                            delta_spline_bs=delta_spline_bs,
+                            adapt_shift=adapt_shift,
+                            adapt_log_scale=adapt_log_scale,
+                        )
+                        means_t, chols_t, df_t, mix_w, num_cls = self._fit_prototypes(
+                            u_sup_fin, y_sup_t[:sub_full], classes
+                        )
         else:
             with torch.no_grad():
                 sub_n = min(4096, n)
@@ -1055,6 +1306,8 @@ class HyperTailFlow(nn.Module):
             classes=classes,
             cls_temperature=temp_val,
             compile_ms=compile_ms,
+            delta_spline_ws=delta_spline_ws,
+            delta_spline_bs=delta_spline_bs,
         )
 
     @torch.no_grad()
@@ -1087,6 +1340,8 @@ class HyperTailFlow(nn.Module):
                 compiled.col_emb,
                 compiled.delta_ws,
                 compiled.householder_vs,
+                delta_spline_ws=compiled.delta_spline_ws,
+                delta_spline_bs=compiled.delta_spline_bs,
                 adapt_shift=compiled.adapt_shift,
                 adapt_log_scale=compiled.adapt_log_scale,
             )

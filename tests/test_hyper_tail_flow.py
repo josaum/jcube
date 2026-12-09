@@ -148,6 +148,61 @@ def test_meta_fit_zero_shot_and_few_shot_transfer_and_save_load(tmp_path: Path) 
     auc_fs = roc_auc(y_te.astype(np.float64), out_fs.class_probs[:, 1].numpy())
     assert auc_fs > 0.82, f"Few-shot AUC unexpectedly low: {auc_fs:.4f}"
 
+    # Verify exact invertibility & autograd Jacobian parity on adapted flow (with delta_spline_ws/bs)
+    comp_inv = model.compile_table(x_sup, y_sup, adapt_steps=5, seed=77)
+    assert comp_inv.delta_spline_ws is not None and comp_inv.delta_spline_bs is not None
+    z_chk = torch.randn(6, 6, dtype=torch.float32)
+    with torch.no_grad():
+        u_chk, ld_f = model.flow_forward(
+            z_chk,
+            comp_inv.col_emb,
+            comp_inv.delta_ws,
+            comp_inv.householder_vs,
+            delta_spline_ws=comp_inv.delta_spline_ws,
+            delta_spline_bs=comp_inv.delta_spline_bs,
+            adapt_shift=comp_inv.adapt_shift,
+            adapt_log_scale=comp_inv.adapt_log_scale,
+        )
+        z_rec, ld_i = model.flow_inverse(
+            u_chk,
+            comp_inv.col_emb,
+            comp_inv.delta_ws,
+            comp_inv.householder_vs,
+            delta_spline_ws=comp_inv.delta_spline_ws,
+            delta_spline_bs=comp_inv.delta_spline_bs,
+            adapt_shift=comp_inv.adapt_shift,
+            adapt_log_scale=comp_inv.adapt_log_scale,
+        )
+    assert torch.max(torch.abs(z_chk - z_rec)).item() < 1e-4
+    assert torch.max(torch.abs(ld_f + ld_i)).item() < 1e-4
+    for row in range(2):
+        z_r = z_chk[row].clone().requires_grad_(True)
+        jac = torch.autograd.functional.jacobian(
+            lambda v, _c=comp_inv: model.flow_forward(
+                v.unsqueeze(0),
+                _c.col_emb,
+                _c.delta_ws,
+                _c.householder_vs,
+                delta_spline_ws=_c.delta_spline_ws,
+                delta_spline_bs=_c.delta_spline_bs,
+                adapt_shift=_c.adapt_shift,
+                adapt_log_scale=_c.adapt_log_scale,
+            )[0].squeeze(0),
+            z_r,
+        )
+        _, abs_ld = torch.linalg.slogdet(jac)
+        _, ld_r = model.flow_forward(
+            z_r.unsqueeze(0),
+            comp_inv.col_emb,
+            comp_inv.delta_ws,
+            comp_inv.householder_vs,
+            delta_spline_ws=comp_inv.delta_spline_ws,
+            delta_spline_bs=comp_inv.delta_spline_bs,
+            adapt_shift=comp_inv.adapt_shift,
+            adapt_log_scale=comp_inv.adapt_log_scale,
+        )
+        assert abs(float(abs_ld.item() - ld_r.squeeze(0).item())) < 1e-3
+
     ckpt = tmp_path / "hyper_tail_flow.pt"
     model.save(ckpt)
     loaded = HyperTailFlow.load(ckpt)

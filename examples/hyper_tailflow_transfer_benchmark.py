@@ -75,7 +75,7 @@ def run_uci_transfer(
         for seed in seeds:
             x_tr, y_tr, x_te, y_te = stratified_split(x_all, y_all, train_frac=0.70, seed=seed)
             for label, steps in [("hyper_zeroshot", 0), ("hyper_fewshot_20", 20)]:
-                comp = model.compile_table(x_tr, y_tr, adapt_steps=steps, adapt_lr=3e-3, seed=seed)
+                comp = model.compile_table(x_tr, y_tr, adapt_steps=steps, seed=seed)
                 res = model.predict_all(comp, x_te)
                 assert res.class_probs is not None
                 p = res.class_probs[:, 1].numpy().astype(np.float64)
@@ -120,7 +120,7 @@ def run_adbench_transfer(
             y_te = np.concatenate((np.zeros(len(perm) - half), np.ones(len(anom_idx))))
 
             for label, steps in [("hyper_zeroshot", 0), ("hyper_fewshot_20", 20)]:
-                comp = model.compile_table(x_tr, adapt_steps=steps, adapt_lr=2e-3, seed=seed)
+                comp = model.compile_table(x_tr, adapt_steps=steps, seed=seed)
                 res = model.predict_all(comp, x_te)
                 s = res.anomaly_score.numpy().astype(np.float64)
                 rec(label, "roc_auc", roc_auc(y_te, s))

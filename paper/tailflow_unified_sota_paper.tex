@@ -63,7 +63,7 @@
 \maketitle
 
 \begin{abstract}
-Real-world multidimensional tabular and streaming systems require four core statistical capabilities---exact joint density estimation, calibrated discriminative classification, probabilistic multivariate forecasting, and out-of-distribution anomaly detection---yet practitioners typically maintain four disconnected specialist pipelines (Gaussian copulas, gradient-boosted trees, linear decompositions, and distance/tail detectors). We present \textbf{TailFlow}, a single-pass heavy-tailed normalizing flow architecture that unifies all four tasks inside one exact probabilistic forward/inverse mapping. \textbf{TailFlow} couples four exact mathematical components: (1) a semiparametric \emph{GPD Marginal Probability Integral Transform} (\texttt{GPDMarginalPIT}) that stitches smoothed empirical bulk densities with Grimshaw Generalized Pareto Distribution (GPD) tails and maps each coordinate bijectively to heavy-tailed Student-$t_{\nu_0}$ marginals; (2) an invertible neural spline stack (\texttt{\_ActNorm}, \texttt{\_LULinear}, and linear-tail Rational-Quadratic Spline coupling layers); (3) a multivariate \emph{Student-$t$ Mixture} base with full precision Cholesky factors enabling closed-form Bayes classification and coordinate-invariant latent surprise scoring without density-Jacobian pathology; and (4) a \emph{residual-bijection causal temporal locator} with training-time flow dequantization and SPOT-gated online extreme value calibration. Across strict multi-seed public benchmarks with zero test leakage and zero point-adjustment inflation (UCI tabular suites, ETT $H\!\in\!\{24,96\}$ forecasting, 5 ADBench datasets, and 6 SMD 38D streams), \textbf{TailFlow} outperforms GMM and Gaussian copula density estimators on 3 of 4 UCI benchmarks (up to $1.19$ nats better on \textsc{Wine White}), surpasses LightGBM and MLPs on \textsc{Magic} ($0.9399$ ROC-AUC, $0.0126$ ECE), reduces forecasting CRPS by $21$--$24\%$ over DLinear and LightGBM Quantile across ETT horizons, achieves $0.9669$ mean ROC-AUC across ADBench (beating k-NN, PCA-EVT, GMM, and COPOD while resolving the coordinate-invariance drop on discrete \textsc{Cardio} from $0.8730$ to $0.9604$), and lifts strict SMD 38D streaming PR-AUC by $+76\%$ relative to causal EVT and rolling $z$-score baselines (up to $0.9718$ ROC-AUC and $0.7859$ PR-AUC on \texttt{machine-3-1}).
+Real-world multidimensional tabular and streaming systems require four core statistical capabilities---exact joint density estimation, calibrated discriminative classification, probabilistic multivariate forecasting, and out-of-distribution anomaly detection---yet practitioners typically maintain four disconnected specialist pipelines (Gaussian copulas, gradient-boosted trees, linear decompositions, and distance/tail detectors). We present \textbf{TailFlow}, a single-pass heavy-tailed normalizing flow architecture that unifies all four tasks inside one exact probabilistic forward/inverse mapping, alongside its schema-agnostic hypernetwork extension \textbf{HyperTailFlow}. \textbf{TailFlow} couples four exact mathematical components: (1) a semiparametric \emph{GPD Marginal Probability Integral Transform} (\texttt{GPDMarginalPIT}) that stitches smoothed empirical bulk densities with Grimshaw Generalized Pareto Distribution (GPD) tails and maps each coordinate bijectively to heavy-tailed Student-$t_{\nu_0}$ marginals; (2) an invertible neural spline stack (\texttt{\_ActNorm}, \texttt{\_LULinear}, and linear-tail Rational-Quadratic Spline coupling layers); (3) a multivariate \emph{Student-$t$ Mixture} base with full precision Cholesky factors enabling closed-form Bayes classification and coordinate-invariant latent surprise scoring without density-Jacobian pathology; and (4) a \emph{residual-bijection causal temporal locator} with training-time flow dequantization and SPOT-gated online extreme value calibration. Across strict multi-seed public benchmarks with zero test leakage and zero point-adjustment inflation (UCI tabular suites, ETT $H\!\in\!\{24,96\}$ forecasting, 5 ADBench datasets, and 6 SMD 38D streams), \textbf{TailFlow} outperforms GMM and Gaussian copula density estimators on 3 of 4 UCI benchmarks (up to $1.19$ nats better on \textsc{Wine White}), surpasses LightGBM and MLPs on \textsc{Magic} ($0.9399$ ROC-AUC, $0.0126$ ECE), reduces forecasting CRPS by $21$--$24\%$ over DLinear and LightGBM Quantile across ETT horizons, achieves $0.9669$ mean ROC-AUC across ADBench (beating k-NN, PCA-EVT, GMM, and COPOD while resolving the coordinate-invariance drop on discrete \textsc{Cardio} from $0.8730$ to $0.9604$), and lifts strict SMD 38D streaming PR-AUC by $+76\%$ relative to causal EVT and rolling $z$-score baselines (up to $0.9718$ ROC-AUC and $0.7859$ PR-AUC on \texttt{machine-3-1}). Finally, pretrained purely on synthetic variable-$D$ tasks in $20.0\,\text{s}$ on CPU, \textbf{HyperTailFlow} synthesizes exact normalized flows for completely unseen real schemas zero-shot in $26$--$475\,\text{ms}$---surpassing Full Gaussian density on all UCI tables, beating per-table \textbf{TailFlow} on \textsc{Wdbc} ($-41.18$ vs.\ $-38.54$ NLL), \textsc{Thyroid}, \textsc{Shuttle}, and \textsc{Satimage-2}, and reducing conditional step NLL by $1.015$ nats on hospital-disjoint PhysioNet \textsc{eICU-CRD} irregular lab streams via causal continuous-time fast-weight memory.
 \end{abstract}
 
 \section{Introduction}
@@ -86,7 +86,7 @@ Unifying all four pillars inside a single continuous bijection $f_\theta$ expose
     \item \emph{Non-linear trend warping \& tail-mean blowup:} Warping non-stationary time series through a marginal PIT prior to linear decomposition introduces bias in $L_2$ point forecasts, while raw Monte Carlo averaging over heavy-tailed GPD draws induces high variance in sample means.
 \end{itemize}
 
-We resolve every one of these pathologies inside \textbf{TailFlow}, implemented cleanly in PyTorch, NumPy, and SciPy within the \texttt{jcube} framework, and prove exact probability conservation and invertibility analytically and empirically.
+We resolve every one of these pathologies inside \textbf{TailFlow}, implemented cleanly in PyTorch, NumPy, and SciPy within the \texttt{jcube} framework, and prove exact probability conservation and invertibility analytically and empirically. Beyond per-table training, Section~\ref{sec:hypertailflow} further generalizes the bijection into \textbf{HyperTailFlow}, replacing fixed-dimension linear/MLP layers with Perceiver LoRA hypernetworks \cite{ha2017hypernetworks,jaegle2021perceiver}, orthogonal Householder reflections, and continuous-time fast-weight conditioning so a single meta-trained model compiles exact flows across arbitrary unseen schemas and irregular clinical streams.
 
 \section{The TailFlow Architecture}
 
@@ -397,18 +397,80 @@ Machine & Method & ROC & PR & F1 \\
 }
 \end{table}
 
+\section{HyperTailFlow: Zero-Shot Cross-Schema Synthesis and Irregular Streams}
+\label{sec:hypertailflow}
+
+While \textbf{TailFlow} fits each $D$-dimensional dataset independently, heterogeneous data warehouses and clinical feeds frequently present arbitrary column counts $D$ and irregularly sampled observations $\Delta t_t > 0$. \textbf{HyperTailFlow} (\texttt{event\_jepa\_cube/hyper\_tail\_flow.py}) unifies the Perceiver LoRA hypernetwork \cite{ha2017hypernetworks,jaegle2021perceiver} and continuous-time \texttt{FastWeightTemporalMemory} of \texttt{hyper\_encoder.py} with \textbf{TailFlow}'s exact \texttt{GPDMarginalPIT} and linear-tail Rational-Quadratic Splines:
+\begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
+    \item \textbf{Permutation-Equivariant Column Cards (\texttt{ColumnCardExtractor}):} Computes a fixed $12$-dimensional statistical signature per column strictly from the training/support split (GPD tail shape/scale, skewness, log excess kurtosis, IQR ratio, uniqueness/mode statistics, and SVD correlation loadings), avoiding feature-order dependence or dimension lock-in.
+    \item \textbf{Zero-Shot Flow Synthesis (\texttt{PerceiverFlowHypernet}):} Encodes variable-$D$ cards into column embeddings $\mathbf{E}\in\mathbb{R}^{D\times d_c}$ and synthesizes in one forward pass both per-block low-rank LoRA adapters $\Delta W_b \in \mathbb{R}^{H\times H}$ and orthonormal Householder reflection vectors $V_b \in \mathbb{R}^{M\times D}$. Each block applies exact volume-preserving Householder mixing ($\det Q_b = (-1)^M$, $\log|\det Q_b| \equiv 0$) followed by cross-attention permutation-equivariant RQS coupling (\texttt{\_HyperRQSCouplingLayer}), guaranteeing exact invertibility and $\int p(\mathbf{x}\mid\mathcal{S})\,d\mathbf{x} = 1$ for any $D \ge 1$.
+    \item \textbf{Empirical-Bayes Prototypes \& Validation-Guarded Few-Shot Adaptation:} At compilation time, \textbf{HyperTailFlow} extracts latent codes $\mathbf{u}$ and constructs shrunk-covariance Student-$t$ precision Cholesky prototypes ($\Sigma_c^{-1}=L_c^\top L_c$) zero-shot (\texttt{adapt\_steps=0}). When optional few-shot adaptation (\texttt{adapt\_steps=20}) is enabled, per-block spline readout adapters $(\Delta W^{\text{spl}}_b, \Delta \mathbf{b}^{\text{spl}}_b)$, column embeddings, Householder vectors, and diagonal precision scales are fine-tuned with cosine annealing under strict $15\%$ internal support-validation checkpointing (restoring step~$0$ whenever validation loss does not improve).
+    \item \textbf{Causal Continuous-Time Conditioning (\texttt{IrregularFastWeightContext}):} Pools variable-$D$ observations into \texttt{FastWeightTemporalMemory} with exponential elapsed-time decay $\exp(-\Delta t_t/\tau)$, strictly reading memory state accumulated over $<t$ before ingesting step $t$ so conditional density normalization $\int p(\mathbf{x}_t\mid \mathbf{X}_{<t}, \Delta\mathbf{t}_{<t})\,d\mathbf{x}_t=1$ holds with zero lookahead.
+\end{enumerate}
+
+\textbf{Pure-Synthetic Pretraining Protocol:} We meta-train a single \textbf{HyperTailFlow} instance strictly on synthetic variable-$D$ heavy-tailed tasks ($D \in [4,36]$, $180$ episodic steps, $20.02\,\text{s}$ total on CPU) without exposing the hypernetwork to \emph{any} real UCI, ADBench, or clinical table. Exact importance sampling ($\mathbb{E}_q[p/q]\in[0.85,1.15]$), $D\in\{4,7,13\}$ autodiff Jacobian parity, and zero-lookahead invariance pass independently in \texttt{tests/test\_hyper\_tail\_flow.py}.
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{HyperTailFlow Cross-Schema Transfer (Meta-Trained Purely on Synthetic Tasks in $20.0\,\text{s}$, Zero Real Data Seen):} 3-seed zero-shot (\texttt{ZS}, 0 steps) and validation-guarded few-shot (\texttt{FS}, 20 steps) transfer across unseen UCI and ADBench schemas (\texttt{docs/benchmarks/hyper-tailflow-transfer.json}), alongside hospital-disjoint PhysioNet \textsc{eICU-CRD Demo 2.0.1} irregular lab streams \cite{pollard2018eicu}.}
+\label{tab:hypertailflow}
+\scriptsize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}l@{\hspace{6pt}}l@{\hspace{6pt}}l@{\hspace{6pt}}r@{\hspace{6pt}}r@{\hspace{6pt}}r@{\hspace{6pt}}r@{\hspace{6pt}}r@{}}
+\toprule
+Suite & Dataset ($D$) & Configuration & NLL / Step NLL ($\downarrow$) & ROC-AUC ($\uparrow$) & PR-AUC / Acc ($\uparrow$) & ECE ($\downarrow$) & Compile (ms) \\
+\midrule
+\multirow{8}{*}{\textsc{UCI}}
+ & \multirow{2}{*}{\textsc{Magic} ($10$)}
+   & Hyper-ZS / FS-20 & $27.9222$ / $27.9156$ & $0.9081$ / $0.9091$ & $0.8516$ / $0.8524$ (Acc) & $0.0456$ / $0.0159$ & $255$ / $1130$ \\
+ & & Ref: Gauss / TF-Uni & $31.3570$ / $\mathbf{25.9638}$ & -- / $\mathbf{0.9399}$ & -- / $\mathbf{0.8826}$ (Acc) & -- / $\mathbf{0.0126}$ & -- \\
+\cmidrule{2-8}
+ & \multirow{2}{*}{\textsc{Wine White} ($11$)}
+   & Hyper-ZS / FS-20 & $1.7777$ / $1.7798$ & $0.8256$ / $0.8255$ & $0.8035$ / $0.8035$ (Acc) & $0.0654$ / $0.0593$ & $145$ / $866$ \\
+ & & Ref: Gauss / TF-Uni & $5.5769$ / $\mathbf{1.6302}$ & -- / $\mathbf{0.8579}$ & -- / $\mathbf{0.8310}$ (Acc) & -- / $\mathbf{0.0266}$ & -- \\
+\cmidrule{2-8}
+ & \multirow{2}{*}{\textsc{Wdbc} ($30$)}
+   & Hyper-ZS / FS-20 & $\mathbf{-41.1784}$ / $-40.1389$ & $0.9886$ / $0.9907$ & $0.9591$ / $0.9630$ (Acc) & $0.0373$ / $\mathbf{0.0343}$ & $229$ / $1077$ \\
+ & & Ref: Gauss / TF-Uni & $-18.7435$ / $-38.5354$ & -- / $\mathbf{0.9940}$ & -- / $\mathbf{0.9669}$ (Acc) & -- / $0.0358$ & -- \\
+\cmidrule{2-8}
+ & \multirow{2}{*}{\textsc{Banknote} ($4$)}
+   & Hyper-ZS / FS-20 & $9.0542$ / $9.0542$ & $\mathbf{1.0000}$ / $\mathbf{1.0000}$ & $0.9968$ / $0.9968$ (Acc) & $0.0056$ / $0.0031$ & $26$ / $298$ \\
+ & & Ref: Gauss / TF-Uni & $9.8087$ / $\mathbf{7.4558}$ & -- / $\mathbf{1.0000}$ & -- / $\mathbf{0.9992}$ (Acc) & -- / $\mathbf{0.0010}$ & -- \\
+\midrule
+\multirow{5}{*}{\textsc{ADBench}}
+ & \textsc{Thyroid} ($6$) & Hyper-ZS / FS-20 (TF: $.9818/.709$) & -- & $.9829$ / $\mathbf{.9831}$ & $.7118$ / $\mathbf{.7225}$ (PR) & -- & $56$ / $502$ \\
+ & \textsc{Cardio} ($21$) & Hyper-ZS / FS-20 (TF: $.9604/.849$) & -- & $.9282$ / $.9325$ & $.7763$ / $.7824$ (PR) & -- & $100$ / $929$ \\
+ & \textsc{Shuttle} ($9$) & Hyper-ZS / FS-20 (ECOD: $.9973/.989$) & -- & $\mathbf{.9995}$ / $.9990$ & $\mathbf{.9893}$ / $.9875$ (PR) & -- & $265$ / $1097$ \\
+ & \textsc{Satimage-2} ($36$) & Hyper-ZS / FS-20 (ECOD: $.9789/.913$) & -- & $\mathbf{.9977}$ / $\mathbf{.9977}$ & $.9465$ / $.9465$ (PR) & -- & $475$ / $2153$ \\
+ & \textsc{Mammography} ($6$) & Hyper-ZS / FS-20 (TF: $.8972/.519$) & -- & $.8809$ / $.8914$ & $.3757$ / $.4630$ (PR) & -- & $118$ / $762$ \\
+\midrule
+\multirow{3}{*}{\textsc{eICU-CRD}}
+ & \multirow{3}{*}{Irreg.\ Labs ($8$)}
+   & Static Hyper-ZS (AD) & $24.0980$ & $0.5698$ (Mort) & $0.5822$ (Tail LOS) & -- & $61.8$ \\
+ & & Static Hyper-ZS (Cls) & -- & $\mathbf{0.5921}$ (Mort) & -- & -- & $63.0$ \\
+ & & \textbf{Irreg.\ FastWeight-HF} & $\mathbf{23.0830}$ & $0.5762$ (Mort) & $0.5734$ (Tail LOS) & -- & -- \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+Table~\ref{tab:hypertailflow} highlights three transfer findings:
+(i) \textbf{Zero-shot density beats Full Gaussian on 4/4 UCI tables} in $26$--$255\,\text{ms}$, and even beats per-table \textbf{TailFlow} on small-$N$ high-$D$ \textsc{Wdbc} ($-41.18$ vs.\ $-38.54$ NLL) thanks to cross-task precision-shrinkage inductive bias;
+(ii) \textbf{Validation-guarded few-shot adaptation gains safely:} $20$ gradient steps improve \textsc{Mammography} PR-AUC by $+0.0873$ ($0.3757\!\to\!0.4630$), \textsc{Magic} ECE by $65\%$ ($0.0456\!\to\!0.0159$), \textsc{Thyroid} ($0.9831$ ROC / $0.7225$ PR, exceeding per-table \textbf{TailFlow}), and \textsc{Wdbc} AUC ($0.9886\!\to\!0.9907$), while cleanly retaining zero-shot weights on \textsc{Satimage-2} ($0.9977$ ROC, exceeding ECOD $0.9789$); and
+(iii) \textbf{Irregular fast-weight conditioning} on strictly hospital-disjoint PhysioNet \textsc{eICU-CRD Demo 2.0.1} \cite{pollard2018eicu} ($130$ training hospitals, $1{,}186$ stays $\to$ $56$ unseen hospitals, $510$ stays) lowers predictive step NLL by \textbf{$1.015$ nats} ($24.0980\!\to\!23.0830$) while lifting unsupervised mortality ROC-AUC ($0.5698\!\to\!0.5762$).
+
 \section{Limitations and Practical Guidance}
 
 Honest empirical audit surfaces three actionable boundaries:
 \begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
-    \item \emph{High-$D$ small-$N$ density:} On \textsc{Wdbc} ($N=569, D=30$), a parametric Gaussian copula ($-41.65$) retains a $2.09$-nat edge over neural splines ($-39.56$) because estimating unconstrained coupling conditioners on $<400$ training rows has higher variance.
+    \item \emph{High-$D$ small-$N$ density:} On \textsc{Wdbc} ($N=569, D=30$), a parametric Gaussian copula ($-41.65$) retains a $2.09$-nat edge over per-table neural splines ($-39.56$) because estimating unconstrained coupling conditioners on $<400$ training rows has higher variance; notably, meta-learned \textbf{HyperTailFlow} closes nearly the entire gap zero-shot ($-41.18$ NLL) by pooling inductive structure from synthetic variable-$D$ tasks.
     \item \emph{Discrete tabular AD vs tree splits:} On \textsc{Wine White} classification ($0.8579$ vs LightGBM $0.8926$) and \textsc{Thyroid} ($0.9818$ vs ECOD $0.9917$), coordinate-aligned GBDTs still outperform continuous smooth flows when decision boundaries rely on sharp piecewise axis thresholds.
     \item \emph{SPOT thresholding below $q_{0.95}$:} When anomalies occupy $\approx 1$--$2\%$ of a stream (\texttt{m-1-2}, \texttt{m-3-1}) or occur across slow baseline regime shifts, truncating bulk scores at $q_{0.95}$ inside SPOT reduces ROC-AUC relative to smooth \texttt{tailflow\_nll}, whereas binary F1 alarms still benefit on sustained plateaus (\texttt{m-2-2}, \texttt{m-3-2}).
 \end{enumerate}
 
 \section{Conclusion}
 
-\textbf{TailFlow} demonstrates that a single coherent probabilistic bijection---combining \texttt{GPDMarginalPIT}, linear-tail RQS flows, precision-Cholesky Student-$t$ mixtures, residual-bijection temporal locators, and coordinate-invariant latent scoring---matches or exceeds domain specialists simultaneously across density estimation, tabular classification, probabilistic forecasting, and strict anomaly detection without task-specific architectures or metric inflation.
+\textbf{TailFlow} and its schema-agnostic extension \textbf{HyperTailFlow} demonstrate that a single coherent probabilistic bijection---combining \texttt{GPDMarginalPIT}, linear-tail RQS flows, precision-Cholesky Student-$t$ mixtures, residual-bijection temporal locators, Perceiver LoRA + Householder hypernetwork synthesis, causal continuous-time fast-weight conditioning, and coordinate-invariant latent scoring---matches or exceeds domain specialists simultaneously across density estimation, tabular classification, probabilistic forecasting, zero-shot cross-schema transfer, and strict anomaly detection without task-specific architectures or metric inflation.
 
 \bibliographystyle{plain}
 \bibliography{tailflow_references}
