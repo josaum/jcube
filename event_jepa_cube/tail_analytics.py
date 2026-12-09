@@ -19,8 +19,9 @@ Implements Arrow-first statistical diagnostics grounded in Nassim Nicholas Taleb
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -590,18 +591,14 @@ def multivariate_angular_archetypes(
     )
 
 
-def evt_calibrate_scores(
+def _fit_evt_window(
     train_scores: NDArray[np.float64],
-    test_scores: NDArray[np.float64],
-    *,
-    threshold_quantile: float = 0.95,
-) -> EVTAnomalyResult:
-    """Fit a GPD tail to training anomaly scores and map test scores to calibrated p-values."""
+    threshold_quantile: float,
+) -> tuple[NDArray[np.float64], float, float, float, float]:
+    """Fit sorted window GPD parameters cleanly for batch and streaming EVT."""
     tr = np.sort(_to_1d_float64(train_scores))
-    te = np.asarray(test_scores, dtype=np.float64)
     if tr.size < 20:
         raise ValueError("Need at least 20 training scores for EVT calibration")
-
     u = float(np.quantile(tr, threshold_quantile))
     exc = tr[tr > u] - u
     if exc.size < 5:
@@ -609,32 +606,57 @@ def evt_calibrate_scores(
         exc = tr[tr > u] - u
     tail_frac = float(exc.size / float(tr.size))
     gpd = fit_gpd_mle(exc, threshold=u, tail_fraction=tail_frac)
+    return tr, u, float(gpd.xi), float(gpd.sigma), tail_frac
 
+
+def _score_evt_array(
+    sorted_tr: NDArray[np.float64],
+    threshold: float,
+    xi: float,
+    sigma: float,
+    tail_frac: float,
+    test_scores: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Map an array of scores to calibrated tail exceedance p-values and surprise bits."""
+    te = np.asarray(test_scores, dtype=np.float64)
     probs = np.empty(te.shape[0], dtype=np.float64)
-    bulk_mask = te <= u
+    bulk_mask = te <= threshold
     if np.any(bulk_mask):
-        ranks = np.searchsorted(tr, te[bulk_mask], side="right")
-        probs[bulk_mask] = np.clip(1.0 - ranks / float(tr.size + 1), tail_frac, 1.0)
+        ranks = np.searchsorted(sorted_tr, te[bulk_mask], side="right")
+        probs[bulk_mask] = np.clip(1.0 - ranks / float(sorted_tr.size + 1), tail_frac, 1.0)
 
     tail_mask = ~bulk_mask
     if np.any(tail_mask):
-        y_te = te[tail_mask] - u
-        if abs(gpd.xi) < 1e-6:
-            surv = np.exp(-y_te / gpd.sigma)
+        y_te = te[tail_mask] - threshold
+        if abs(xi) < 1e-6:
+            surv = np.exp(-y_te / sigma)
         else:
-            inner = np.maximum(1.0 + gpd.xi * y_te / gpd.sigma, 1e-12)
-            surv = np.power(inner, -1.0 / gpd.xi)
+            inner = np.maximum(1.0 + xi * y_te / sigma, 1e-12)
+            surv = np.power(inner, -1.0 / xi)
         probs[tail_mask] = np.clip(tail_frac * surv, 1e-12, 1.0)
 
     bits = -np.log2(np.maximum(probs, 1e-12))
+    return probs, bits
+
+
+def evt_calibrate_scores(
+    train_scores: NDArray[np.float64],
+    test_scores: NDArray[np.float64],
+    *,
+    threshold_quantile: float = 0.95,
+) -> EVTAnomalyResult:
+    """Fit a GPD tail to training anomaly scores and map test scores to calibrated p-values."""
+    tr, u, xi, sigma, tail_frac = _fit_evt_window(train_scores, threshold_quantile)
+    te = np.asarray(test_scores, dtype=np.float64)
+    probs, bits = _score_evt_array(tr, u, xi, sigma, tail_frac, te)
 
     def inv_p(p_target: float) -> float:
         if p_target >= tail_frac:
             return float(np.quantile(tr, 1.0 - p_target))
         ratio = max(p_target / max(tail_frac, 1e-12), 1e-12)
-        if abs(gpd.xi) < 1e-6:
-            return float(u - gpd.sigma * math.log(ratio))
-        return float(u + (gpd.sigma / gpd.xi) * (ratio ** (-gpd.xi) - 1.0))
+        if abs(xi) < 1e-6:
+            return float(u - sigma * math.log(ratio))
+        return float(u + (sigma / xi) * (ratio ** (-xi) - 1.0))
 
     thresholds = {
         "p_0.05": inv_p(0.05),
@@ -643,8 +665,8 @@ def evt_calibrate_scores(
     }
     return EVTAnomalyResult(
         threshold=u,
-        xi=gpd.xi,
-        sigma=gpd.sigma,
+        xi=xi,
+        sigma=sigma,
         exceedance_probs=probs,
         surprise_bits=bits,
         alarm_thresholds=thresholds,
@@ -730,6 +752,484 @@ def residualize_against_covariate(
     r_te = s_te - (intercept + slope * c_te)
     scale = max(float(np.std(r_tr)), 1e-9)
     return r_tr / scale, r_te / scale
+
+
+@dataclass(frozen=True)
+class StreamingEVTAlert:
+    """Per-event online causal EVT anomaly verdict with channel and step attribution."""
+
+    score: float
+    exceedance_prob: float
+    surprise_bits: float
+    is_anomaly: bool
+    threshold: float
+    xi: float
+    sigma: float
+    in_warmup: bool
+    n_seen: int
+    channel_bits: dict[str, float] = field(default_factory=dict)
+    top_channel: str | None = None
+    trigger_step: int | None = None
+    trigger_context: dict[str, Any] = field(default_factory=dict)
+
+
+class StreamingEVTDetector:
+    """Stateful online causal rolling-window EVT anomaly detector (zero lookahead)."""
+
+    def __init__(
+        self,
+        *,
+        window_size: int = 500,
+        refit_stride: int = 64,
+        threshold_quantile: float = 0.95,
+        alarm_alpha: float = 0.05,
+        min_warmup: int = 50,
+        residualize_covariate: bool = False,
+    ) -> None:
+        if window_size < 20:
+            raise ValueError("window_size must be at least 20")
+        if refit_stride < 1:
+            raise ValueError("refit_stride must be at least 1")
+        if min_warmup < 20:
+            raise ValueError("min_warmup must be at least 20")
+        if not (0.5 <= threshold_quantile < 1.0):
+            raise ValueError("threshold_quantile must lie in [0.5, 1.0)")
+        if not (0.0 < alarm_alpha <= 1.0):
+            raise ValueError("alarm_alpha must lie in (0.0, 1.0]")
+
+        self.window_size = int(window_size)
+        self.refit_stride = int(refit_stride)
+        self.threshold_quantile = float(threshold_quantile)
+        self.alarm_alpha = float(alarm_alpha)
+        self.min_warmup = int(min_warmup)
+        self.residualize_covariate = bool(residualize_covariate)
+
+        self._scores: deque[float] = deque(maxlen=self.window_size)
+        self._covariates: deque[float] | None = deque(maxlen=self.window_size) if self.residualize_covariate else None
+        self._n_seen: int = 0
+        self._steps_since_refit: int = self.refit_stride
+
+        self._sorted_tr: NDArray[np.float64] | None = None
+        self._threshold: float = 0.0
+        self._xi: float = 0.0
+        self._sigma: float = 1.0
+        self._tail_frac: float = 1.0 - self.threshold_quantile
+        self._cov_intercept: float = 0.0
+        self._cov_slope: float = 0.0
+        self._cov_scale: float = 1.0
+
+    def _fit_from_buffer(self) -> None:
+        raw = np.fromiter(self._scores, dtype=np.float64)
+        if self.residualize_covariate and self._covariates is not None:
+            cov = np.fromiter(self._covariates, dtype=np.float64)
+            c_mean = float(np.mean(cov))
+            s_mean = float(np.mean(raw))
+            c_centered = cov - c_mean
+            c_var = float(np.mean(c_centered * c_centered))
+            slope = 0.0 if c_var < 1e-12 else float(np.mean(c_centered * (raw - s_mean)) / c_var)
+            intercept = s_mean - slope * c_mean
+            res = raw - (intercept + slope * cov)
+            scale = max(float(np.std(res)), 1e-9)
+            self._cov_intercept = intercept
+            self._cov_slope = slope
+            self._cov_scale = scale
+            fit_arr = res / scale
+        else:
+            fit_arr = raw
+
+        tr, u, xi, sigma, tail_frac = _fit_evt_window(fit_arr, self.threshold_quantile)
+        self._sorted_tr = tr
+        self._threshold = u
+        self._xi = xi
+        self._sigma = sigma
+        self._tail_frac = tail_frac
+        self._steps_since_refit = 0
+
+    def warmup(
+        self,
+        scores: Sequence[float] | NDArray[Any],
+        covariates: Sequence[float] | NDArray[Any] | None = None,
+    ) -> None:
+        """Load initial warmup history cleanly into the rolling ring buffer."""
+        arr = np.asarray(scores, dtype=np.float64).reshape(-1)
+        if self.residualize_covariate:
+            if covariates is None:
+                raise ValueError("covariates required during warmup when residualize_covariate=True")
+            cov_arr = np.asarray(covariates, dtype=np.float64).reshape(-1)
+            if cov_arr.shape[0] != arr.shape[0]:
+                raise ValueError("scores and covariates must have equal length")
+            for s_val, c_val in zip(arr.tolist(), cov_arr.tolist(), strict=True):
+                if math.isfinite(s_val) and math.isfinite(c_val):
+                    self._scores.append(float(s_val))
+                    assert self._covariates is not None
+                    self._covariates.append(float(c_val))
+                    self._n_seen += 1
+        else:
+            for s_val in arr.tolist():
+                if math.isfinite(s_val):
+                    self._scores.append(float(s_val))
+                    self._n_seen += 1
+
+        self._steps_since_refit = self.refit_stride
+        self._sorted_tr = None
+
+    def update(
+        self,
+        score: float,
+        *,
+        covariate: float | None = None,
+        trigger_step: int | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> StreamingEVTAlert:
+        """Score a single event causally before pushing it into the rolling history buffer."""
+        s_val = float(score)
+        if self.residualize_covariate:
+            if covariate is None:
+                raise ValueError("covariate is required when residualize_covariate=True")
+            c_val = float(covariate)
+        else:
+            c_val = 0.0
+
+        ctx = dict(context) if context is not None else {}
+        if not math.isfinite(s_val) or (self.residualize_covariate and not math.isfinite(c_val)):
+            return StreamingEVTAlert(
+                score=s_val,
+                exceedance_prob=1.0,
+                surprise_bits=0.0,
+                is_anomaly=False,
+                threshold=self._threshold,
+                xi=self._xi,
+                sigma=self._sigma,
+                in_warmup=len(self._scores) < self.min_warmup,
+                n_seen=self._n_seen,
+                trigger_step=trigger_step,
+                trigger_context=ctx,
+            )
+
+        if len(self._scores) < self.min_warmup:
+            self._scores.append(s_val)
+            if self._covariates is not None:
+                self._covariates.append(c_val)
+            self._n_seen += 1
+            return StreamingEVTAlert(
+                score=s_val,
+                exceedance_prob=1.0,
+                surprise_bits=0.0,
+                is_anomaly=False,
+                threshold=0.0,
+                xi=0.0,
+                sigma=1.0,
+                in_warmup=True,
+                n_seen=self._n_seen,
+                trigger_step=trigger_step,
+                trigger_context=ctx,
+            )
+
+        if self._sorted_tr is None or self._steps_since_refit >= self.refit_stride:
+            self._fit_from_buffer()
+
+        assert self._sorted_tr is not None
+        eval_val = (
+            (s_val - (self._cov_intercept + self._cov_slope * c_val)) / self._cov_scale
+            if self.residualize_covariate
+            else s_val
+        )
+        probs, bits = _score_evt_array(
+            self._sorted_tr,
+            self._threshold,
+            self._xi,
+            self._sigma,
+            self._tail_frac,
+            np.array([eval_val], dtype=np.float64),
+        )
+        p_val = float(probs[0])
+        b_val = float(bits[0])
+        is_anom = bool(p_val <= self.alarm_alpha)
+
+        self._scores.append(s_val)
+        if self._covariates is not None:
+            self._covariates.append(c_val)
+        self._n_seen += 1
+        self._steps_since_refit += 1
+
+        return StreamingEVTAlert(
+            score=eval_val,
+            exceedance_prob=p_val,
+            surprise_bits=b_val,
+            is_anomaly=is_anom,
+            threshold=self._threshold,
+            xi=self._xi,
+            sigma=self._sigma,
+            in_warmup=False,
+            n_seen=self._n_seen,
+            trigger_step=trigger_step,
+            trigger_context=ctx,
+        )
+
+    def score_batch(
+        self,
+        scores: Sequence[float] | NDArray[Any],
+        covariates: Sequence[float] | NDArray[Any] | None = None,
+    ) -> list[StreamingEVTAlert]:
+        """Sequentially score a stream chunk while maintaining causal order."""
+        arr = np.asarray(scores, dtype=np.float64).reshape(-1)
+        if self.residualize_covariate:
+            if covariates is None:
+                raise ValueError("covariates required when residualize_covariate=True")
+            cov_arr = np.asarray(covariates, dtype=np.float64).reshape(-1)
+            if cov_arr.shape[0] != arr.shape[0]:
+                raise ValueError("scores and covariates must have equal length")
+            return [
+                self.update(s_val, covariate=c_val, trigger_step=idx)
+                for idx, (s_val, c_val) in enumerate(zip(arr.tolist(), cov_arr.tolist(), strict=True))
+            ]
+        return [self.update(s_val, trigger_step=idx) for idx, s_val in enumerate(arr.tolist())]
+
+    def state_dict(self) -> dict[str, Any]:
+        """Serialize detector ring buffers and active fit parameters to JSON-safe state."""
+        return {
+            "window_size": self.window_size,
+            "refit_stride": self.refit_stride,
+            "threshold_quantile": self.threshold_quantile,
+            "alarm_alpha": self.alarm_alpha,
+            "min_warmup": self.min_warmup,
+            "residualize_covariate": self.residualize_covariate,
+            "scores": list(self._scores),
+            "covariates": list(self._covariates) if self._covariates is not None else None,
+            "sorted_tr": self._sorted_tr.tolist() if self._sorted_tr is not None else None,
+            "n_seen": self._n_seen,
+            "steps_since_refit": self._steps_since_refit,
+            "threshold": self._threshold,
+            "xi": self._xi,
+            "sigma": self._sigma,
+            "tail_frac": self._tail_frac,
+            "cov_intercept": self._cov_intercept,
+            "cov_slope": self._cov_slope,
+            "cov_scale": self._cov_scale,
+        }
+
+    def load_state_dict(self, state: dict[str, Any]) -> None:
+        """Restore detector ring buffers and exact fitted window cache."""
+        self.window_size = int(state["window_size"])
+        self.refit_stride = int(state["refit_stride"])
+        self.threshold_quantile = float(state["threshold_quantile"])
+        self.alarm_alpha = float(state["alarm_alpha"])
+        self.min_warmup = int(state["min_warmup"])
+        self.residualize_covariate = bool(state["residualize_covariate"])
+
+        self._scores = deque((float(v) for v in state["scores"]), maxlen=self.window_size)
+        covs = state.get("covariates")
+        self._covariates = (
+            deque((float(v) for v in covs), maxlen=self.window_size)
+            if self.residualize_covariate and covs is not None
+            else (deque(maxlen=self.window_size) if self.residualize_covariate else None)
+        )
+        saved_sorted_tr = state.get("sorted_tr")
+        self._sorted_tr = (
+            np.asarray(saved_sorted_tr, dtype=np.float64) if saved_sorted_tr is not None else None
+        )
+        self._n_seen = int(state["n_seen"])
+        self._steps_since_refit = int(state["steps_since_refit"])
+        self._threshold = float(state["threshold"])
+        self._xi = float(state["xi"])
+        self._sigma = float(state["sigma"])
+        self._tail_frac = float(state["tail_frac"])
+        self._cov_intercept = float(state["cov_intercept"])
+        self._cov_slope = float(state["cov_slope"])
+        self._cov_scale = float(state["cov_scale"])
+
+
+class MultiChannelEVTDetector:
+    """Multi-channel causal rolling EVT detector with weighted routing and attribution."""
+
+    def __init__(
+        self,
+        channels: Sequence[str],
+        *,
+        weights: dict[str, float] | None = None,
+        residualize_channels: Sequence[str] = (),
+        window_size: int = 500,
+        refit_stride: int = 64,
+        threshold_quantile: float = 0.95,
+        alarm_alpha: float = 0.05,
+        min_warmup: int = 50,
+    ) -> None:
+        if not channels:
+            raise ValueError("MultiChannelEVTDetector requires at least one channel")
+        self.channels = [str(ch) for ch in channels]
+        raw_w = {ch: float(weights.get(ch, 1.0)) if weights is not None else 1.0 for ch in self.channels}
+        w_sum = sum(max(v, 0.0) for v in raw_w.values())
+        if w_sum <= 0.0:
+            self.weights = {ch: 1.0 / float(len(self.channels)) for ch in self.channels}
+        else:
+            self.weights = {ch: max(raw_w[ch], 0.0) / w_sum for ch in self.channels}
+
+        resid_set = set(residualize_channels)
+        self._detectors: dict[str, StreamingEVTDetector] = {
+            ch: StreamingEVTDetector(
+                window_size=window_size,
+                refit_stride=refit_stride,
+                threshold_quantile=threshold_quantile,
+                alarm_alpha=alarm_alpha,
+                min_warmup=min_warmup,
+                residualize_covariate=(ch in resid_set),
+            )
+            for ch in self.channels
+        }
+        self._composite = StreamingEVTDetector(
+            window_size=window_size,
+            refit_stride=refit_stride,
+            threshold_quantile=threshold_quantile,
+            alarm_alpha=alarm_alpha,
+            min_warmup=min_warmup,
+            residualize_covariate=False,
+        )
+
+    def warmup(
+        self,
+        channel_scores: dict[str, Sequence[float] | NDArray[Any]],
+        covariates: Sequence[float] | NDArray[Any] | None = None,
+    ) -> None:
+        """Warm up per-channel and composite causal EVT ring buffers cleanly."""
+        missing = [ch for ch in self.channels if ch not in channel_scores]
+        if missing:
+            raise ValueError(f"Missing warmup channels: {missing}")
+        n = len(channel_scores[self.channels[0]])
+        for ch in self.channels[1:]:
+            if len(channel_scores[ch]) != n:
+                raise ValueError("All channels must have identical warmup length")
+        for ch in self.channels:
+            det = self._detectors[ch]
+            det.warmup(channel_scores[ch], covariates=covariates if det.residualize_covariate else None)
+
+        # Replay within warmup window to populate composite surprise buffer strictly causally once past min_warmup
+        comp_warmup: list[float] = []
+        min_w = self._composite.min_warmup
+        if n >= min_w:
+            # Fit initial channel stats on first min_w points to seed composite buffer
+            tmp_dets = {
+                ch: StreamingEVTDetector(
+                    window_size=self._detectors[ch].window_size,
+                    refit_stride=self._detectors[ch].refit_stride,
+                    threshold_quantile=self._detectors[ch].threshold_quantile,
+                    alarm_alpha=self._detectors[ch].alarm_alpha,
+                    min_warmup=min_w,
+                    residualize_covariate=self._detectors[ch].residualize_covariate,
+                )
+                for ch in self.channels
+            }
+            for ch in self.channels:
+                d_tmp = tmp_dets[ch]
+                d_tmp.warmup(
+                    np.asarray(channel_scores[ch], dtype=np.float64)[:min_w],
+                    covariates=np.asarray(covariates, dtype=np.float64)[:min_w]
+                    if (d_tmp.residualize_covariate and covariates is not None)
+                    else None,
+                )
+            for idx in range(min_w, n):
+                c_val = float(covariates[idx]) if covariates is not None else None
+                w_sum = 0.0
+                for ch in self.channels:
+                    al = tmp_dets[ch].update(float(channel_scores[ch][idx]), covariate=c_val)
+                    w_sum += self.weights[ch] * al.surprise_bits
+                comp_warmup.append(w_sum)
+        if len(comp_warmup) >= min_w:
+            self._composite.warmup(comp_warmup)
+
+    def update(
+        self,
+        channel_scores: dict[str, float],
+        *,
+        covariate: float | None = None,
+        trigger_step: int | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> StreamingEVTAlert:
+        """Score a multi-channel observation causally and identify the dominant channel."""
+        channel_bits: dict[str, float] = {}
+        weighted_sum = 0.0
+        any_warmup = False
+        top_ch: str | None = None
+        top_contrib = -1.0
+        for ch in self.channels:
+            val = float(channel_scores[ch])
+            det = self._detectors[ch]
+            al = det.update(
+                val,
+                covariate=covariate if det.residualize_covariate else None,
+                trigger_step=trigger_step,
+                context=context,
+            )
+            channel_bits[ch] = al.surprise_bits
+            contrib = self.weights[ch] * al.surprise_bits
+            weighted_sum += contrib
+            if al.in_warmup:
+                any_warmup = True
+            if contrib > top_contrib:
+                top_contrib = contrib
+                top_ch = ch
+
+        ctx = dict(context) if context is not None else {}
+        if any_warmup:
+            return StreamingEVTAlert(
+                score=weighted_sum,
+                exceedance_prob=1.0,
+                surprise_bits=0.0,
+                is_anomaly=False,
+                threshold=0.0,
+                xi=0.0,
+                sigma=1.0,
+                in_warmup=True,
+                n_seen=self._detectors[self.channels[0]]._n_seen,
+                channel_bits=channel_bits,
+                top_channel=top_ch,
+                trigger_step=trigger_step,
+                trigger_context=ctx,
+            )
+
+        comp_alert = self._composite.update(weighted_sum, trigger_step=trigger_step, context=ctx)
+        if comp_alert.in_warmup:
+            # Cold-start composite: use max weighted channel bits and Bonferroni-bounded prob until composite matures
+            n_ch = float(len(self.channels))
+            probs_est = []
+            for ch in self.channels:
+                det = self._detectors[ch]
+                if det._sorted_tr is not None:
+                    # recover approx p from bits
+                    probs_est.append(min(1.0, 2.0 ** (-channel_bits[ch])))
+            min_p = min(probs_est) if probs_est else 1.0
+            p_fallback = float(min(1.0, max(1e-12, min_p * n_ch)))
+            b_fallback = float(-math.log2(max(p_fallback, 1e-12)))
+            return StreamingEVTAlert(
+                score=weighted_sum,
+                exceedance_prob=p_fallback,
+                surprise_bits=b_fallback,
+                is_anomaly=bool(p_fallback <= self._composite.alarm_alpha),
+                threshold=comp_alert.threshold,
+                xi=comp_alert.xi,
+                sigma=comp_alert.sigma,
+                in_warmup=False,
+                n_seen=self._detectors[self.channels[0]]._n_seen,
+                channel_bits=channel_bits,
+                top_channel=top_ch,
+                trigger_step=trigger_step,
+                trigger_context=ctx,
+            )
+
+        return StreamingEVTAlert(
+            score=weighted_sum,
+            exceedance_prob=comp_alert.exceedance_prob,
+            surprise_bits=comp_alert.surprise_bits,
+            is_anomaly=comp_alert.is_anomaly,
+            threshold=comp_alert.threshold,
+            xi=comp_alert.xi,
+            sigma=comp_alert.sigma,
+            in_warmup=False,
+            n_seen=self._detectors[self.channels[0]]._n_seen,
+            channel_bits=channel_bits,
+            top_channel=top_ch,
+            trigger_step=trigger_step,
+            trigger_context=ctx,
+        )
 
 
 def fit_evt_ensemble(

@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from . import numpy_ops as npo
 from .sequence import EventSequence
+
+if TYPE_CHECKING:
+    from .tail_analytics import StreamingEVTAlert, StreamingEVTDetector
 
 
 class StreamingJEPA:
@@ -30,14 +33,18 @@ class StreamingJEPA:
         embedding_dim: int = 768,
         alpha: float = 1.0,
         window_size: int | None = None,
+        evt_detector: StreamingEVTDetector | None = None,
     ) -> None:
         self.embedding_dim = embedding_dim
         self.alpha = alpha
         self.window_size = window_size
+        self._evt_detector = evt_detector
 
         self._representation: list[float] = [0.0] * embedding_dim
         self._count: int = 0
         self._last_timestamp: float | None = None
+        self._last_surprise: float = 0.0
+        self._last_evt_alert: StreamingEVTAlert | None = None
         # Welford's online algorithm state (per dimension)
         self._running_mean: list[float] = [0.0] * embedding_dim
         self._running_m2: list[float] = [0.0] * embedding_dim
@@ -45,6 +52,16 @@ class StreamingJEPA:
         maxlen = window_size if window_size is not None else None
         self._recent_embeddings: deque[list[float]] = deque(maxlen=maxlen)
         self._recent_timestamps: deque[float] = deque(maxlen=maxlen)
+
+    @property
+    def last_surprise(self) -> float:
+        """L2 innovation distance between the latest event and prior state."""
+        return self._last_surprise
+
+    @property
+    def last_evt_alert(self) -> StreamingEVTAlert | None:
+        """Latest causal EVT alert produced by the attached detector, if any."""
+        return self._last_evt_alert
 
     def _validate_event(self, embedding: list[float], timestamp: float) -> None:
         if len(embedding) != self.embedding_dim:
@@ -56,14 +73,23 @@ class StreamingJEPA:
         """Process a single new event and return updated representation."""
         self._validate_event(embedding, timestamp)
         if self._count == 0:
+            surprise = math.sqrt(sum(e * e for e in embedding))
             self._representation = list(embedding)
         else:
+            surprise = math.sqrt(sum((e - r) * (e - r) for e, r in zip(embedding, self._representation)))
             dt = timestamp - self._last_timestamp if self._last_timestamp is not None else 0.0
             decay = math.exp(-self.alpha * dt)
             self._representation = [decay * r + (1.0 - decay) * e for r, e in zip(self._representation, embedding)]
 
+        self._last_surprise = float(surprise)
         self._count += 1
         self._last_timestamp = timestamp
+        if self._evt_detector is not None:
+            self._last_evt_alert = self._evt_detector.update(
+                surprise,
+                trigger_step=self._count - 1,
+                context={"timestamp": float(timestamp)},
+            )
 
         # Welford's online update for each dimension
         for d in range(len(embedding)):
@@ -95,6 +121,34 @@ class StreamingJEPA:
             if previous_timestamp is not None and timestamp < previous_timestamp:
                 raise ValueError("Streaming timestamps must be non-decreasing")
             previous_timestamp = timestamp
+
+        if self._evt_detector is not None:
+            rep_state = list(self._representation)
+            cnt_state = self._count
+            last_ts_state = self._last_timestamp
+            for idx, (emb, ts) in enumerate(zip(embeddings, timestamps)):
+                if cnt_state == 0:
+                    surp = math.sqrt(sum(e * e for e in emb))
+                    rep_state = list(emb)
+                else:
+                    surp = math.sqrt(sum((e - r) * (e - r) for e, r in zip(emb, rep_state)))
+                    dt = ts - last_ts_state if last_ts_state is not None else 0.0
+                    decay = math.exp(-self.alpha * dt)
+                    rep_state = [decay * r + (1.0 - decay) * e for r, e in zip(rep_state, emb)]
+                self._last_surprise = float(surp)
+                self._last_evt_alert = self._evt_detector.update(
+                    surp,
+                    trigger_step=cnt_state,
+                    context={"timestamp": float(ts), "batch_index": idx},
+                )
+                cnt_state += 1
+                last_ts_state = ts
+        elif self._count > 0 or len(embeddings) > 1:
+            last_emb = embeddings[-1]
+            ref = embeddings[-2] if len(embeddings) > 1 else self._representation
+            self._last_surprise = math.sqrt(sum((e - r) * (e - r) for e, r in zip(last_emb, ref)))
+        else:
+            self._last_surprise = math.sqrt(sum(e * e for e in embeddings[-1]))
 
         repr_out, last_ts, new_count, new_mean, new_m2 = npo.streaming_ema_batch(
             self._representation,
@@ -167,6 +221,8 @@ class StreamingJEPA:
         self._representation = [0.0] * self.embedding_dim
         self._count = 0
         self._last_timestamp = None
+        self._last_surprise = 0.0
+        self._last_evt_alert = None
         self._running_mean = [0.0] * self.embedding_dim
         self._running_m2 = [0.0] * self.embedding_dim
         maxlen = self.window_size if self.window_size is not None else None

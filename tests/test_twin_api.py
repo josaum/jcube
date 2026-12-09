@@ -211,3 +211,48 @@ def test_load_embeddings_and_vector_endpoints_edge_cases(tmp_path: Path) -> None
         assert vec_one.status_code == 200
         assert len(vec_one.json()["matches"]) == 1
         assert vec_one.json()["matches"][0]["node_id"] == "GHO/ID_CD_FATURA_99"
+
+
+def test_twin_anomalies_evt_knn_catches_intercluster_outlier(tmp_path: Path) -> None:
+    """Spherical k-NN + EVT must flag a centroid-adjacent void outlier between two clusters."""
+    import numpy as np
+
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    torch = pytest.importorskip("torch")
+    from event_jepa_cube.twin_api import _load_embeddings
+
+    rng = np.random.default_rng(7)
+    n_per_cluster = 30
+    c1 = np.tile(np.array([1.0, 0.0, 0.0, 0.0]), (n_per_cluster, 1)) + rng.normal(0.0, 0.03, (n_per_cluster, 4))
+    c2 = np.tile(np.array([-1.0, 0.0, 0.0, 0.0]), (n_per_cluster, 1)) + rng.normal(0.0, 0.03, (n_per_cluster, 4))
+    # Outlier sits at [0, 0.8, 0, 0]: distance to origin is ~0.8 < cluster norms (~1.0),
+    # so Euclidean centroid z-score completely misses it, whereas spherical k-NN isolates it orthogonally.
+    outlier = np.array([[0.0, 0.8, 0.0, 0.0]], dtype=np.float64)
+    vecs = np.vstack([c1, c2, outlier]).astype(np.float32)
+
+    node_ids = [f"GHO/ID_CD_PACIENTE_{i}" for i in range(len(vecs) - 1)] + ["GHO/ID_CD_PACIENTE_VOID"]
+    table = pa.table({"subject_id": node_ids, "object_id": node_ids})
+    graph_path = tmp_path / "bimodal_graph.parquet"
+    weights_path = tmp_path / "bimodal_weights.pt"
+    pq.write_table(table, graph_path)
+    torch.save(torch.from_numpy(vecs), weights_path)
+
+    _load_embeddings(graph_path=str(graph_path), weights_path=str(weights_path))
+
+    with TestClient(app) as client:
+        evt_resp = client.get("/twin/anomalies/PACIENTE", params={"top": 3, "method": "evt_knn", "k": 8})
+        assert evt_resp.status_code == 200
+        evt_data = evt_resp.json()
+        assert evt_data["method"] == "evt_knn"
+        assert evt_data["anomalies"][0]["node_id"] == "GHO/ID_CD_PACIENTE_VOID"
+        assert evt_data["anomalies"][0]["p_value"] < 0.05
+        assert evt_data["anomalies"][0]["dominant_channel"] == "spherical_knn"
+        assert evt_data["evt_summary"]["flagged_p05"] >= 1
+
+        # Legacy centroid mode stays intact and fails to rank the void point #1
+        legacy_resp = client.get("/twin/anomalies/PACIENTE", params={"top": 3, "method": "centroid_zscore"})
+        assert legacy_resp.status_code == 200
+        legacy_data = legacy_resp.json()
+        assert legacy_data["method"] == "centroid_zscore"
+        assert legacy_data["anomalies"][0]["node_id"] != "GHO/ID_CD_PACIENTE_VOID"

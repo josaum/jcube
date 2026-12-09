@@ -82,9 +82,9 @@ except ImportError:
 
 # Trigger engine is optional (requires duckdb)
 try:
-    from .triggers import AlertRule, StopHandle, TriggerEngine, register_action
+    from .triggers import AlertRule, StopHandle, TriggerEngine, make_evt_alert_rule, register_action
 
-    __all__ += ["TriggerEngine", "AlertRule", "StopHandle", "register_action"]
+    __all__ += ["TriggerEngine", "AlertRule", "StopHandle", "make_evt_alert_rule", "register_action"]
 except ImportError:
     pass
 
@@ -222,6 +222,9 @@ from .tail_analytics import (
     EVTEnsembleResult,
     GPDFit,
     HillEstimate,
+    MultiChannelEVTDetector,
+    StreamingEVTAlert,
+    StreamingEVTDetector,
     TailDependenceResult,
     TailProfile,
     compute_surprise_trajectory,
@@ -251,6 +254,9 @@ __all__ += [
     "EVTEnsembleResult",
     "GPDFit",
     "HillEstimate",
+    "MultiChannelEVTDetector",
+    "StreamingEVTAlert",
+    "StreamingEVTDetector",
     "TailDependenceResult",
     "TailProfile",
     "compute_surprise_trajectory",

@@ -406,3 +406,47 @@ class TestProcessSequence:
         assert len(result["representation"]) == 3
         assert isinstance(result["patterns"], list)
         assert len(result["predictions"]) == 2
+
+
+class TestTriggerEngineEVT:
+    def test_evt_rule_fires_with_spike_attribution(self, connector):
+        from event_jepa_cube.tail_analytics import MultiChannelEVTDetector
+        from event_jepa_cube.triggers import TriggerEngine, make_evt_alert_rule
+
+        det = MultiChannelEVTDetector(
+            channels=["max_step_surprise", "radial_energy"],
+            weights={"max_step_surprise": 0.7, "radial_energy": 0.3},
+            window_size=50,
+            refit_stride=5,
+            min_warmup=20,
+            alarm_alpha=0.05,
+        )
+        # Warm up on calm background trajectories
+        warm_surp = [0.1 + 0.02 * (i % 5) for i in range(25)]
+        warm_rad = [1.0 + 0.05 * (i % 4) for i in range(25)]
+        det.warmup({"max_step_surprise": warm_surp, "radial_energy": warm_rad})
+
+        # Pre-seed sequence table so poll_once detects high-water mark = 1.0 cleanly
+        _insert_event(connector, "base", [1.0, 0.0, 0.0], 1.0)
+        fired = []
+        engine = TriggerEngine(connector, evt_detector=det)
+        engine.add_action("collect", lambda a: fired.append(a))
+        engine.add_rule(make_evt_alert_rule(max_p_value=0.05, actions=["collect"]))
+        assert engine.poll_once() == []
+
+        # Push normal sequence (no alert)
+        _insert_event(connector, "calm", [1.0, 0.0, 0.0], 2.0)
+        _insert_event(connector, "calm", [1.05, 0.02, 0.0], 3.0)
+        assert engine.poll_once() == []
+
+        # Push sequence with sharp step-2 jump -> fires EVT alert with attribution
+        _insert_event(connector, "anom", [1.0, 0.0, 0.0], 4.0)
+        _insert_event(connector, "anom", [1.05, 0.0, 0.0], 5.0)
+        _insert_event(connector, "anom", [12.0, 8.0, 0.0], 6.0)
+        alerts = engine.poll_once()
+
+        assert len(alerts) == 1
+        assert alerts[0]["sequence_id"] == "anom"
+        assert "step=2" in alerts[0]["message"]
+        assert "channel=" in alerts[0]["message"]
+        assert len(fired) == 1

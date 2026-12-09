@@ -435,3 +435,24 @@ class TestStreamBuffer:
         assert buf.pending == 5
         buf.flush()
         assert buf.pending == 0
+
+    def test_streaming_jepa_with_online_evt_detector(self):
+        from event_jepa_cube.tail_analytics import StreamingEVTDetector
+
+        det = StreamingEVTDetector(window_size=60, refit_stride=10, min_warmup=25, alarm_alpha=0.05)
+        sj = StreamingJEPA(embedding_dim=3, alpha=0.5, evt_detector=det)
+
+        for t in range(35):
+            sj.update([1.0, 0.0, 0.05 * ((t % 3) - 1)], float(t + 1))
+
+        assert sj.last_evt_alert is not None
+        assert not sj.last_evt_alert.in_warmup
+        assert not sj.last_evt_alert.is_anomaly
+
+        # Inject extreme directional jump
+        sj.update([0.0, 12.0, 0.0], 36.0)
+        assert sj.last_surprise > 10.0
+        assert sj.last_evt_alert is not None
+        assert sj.last_evt_alert.is_anomaly
+        assert sj.last_evt_alert.trigger_step == 35
+        assert sj.last_evt_alert.trigger_context["timestamp"] == 36.0

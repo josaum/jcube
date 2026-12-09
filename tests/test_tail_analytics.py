@@ -13,6 +13,9 @@ import torch
 from event_jepa_cube import (
     EVTEnsembleResult,
     HyperPlatonicEncoder,
+    MultiChannelEVTDetector,
+    StreamingEVTAlert,
+    StreamingEVTDetector,
     compute_surprise_trajectory,
     dual_log_transform,
     evt_calibrate_scores,
@@ -360,4 +363,80 @@ def test_residualize_against_covariate_orthogonality_and_no_leak() -> None:
     # Zero leakage: mutating test inputs does not alter train residuals
     r_tr2, _ = residualize_against_covariate(s_tr, cov_tr, s_te + 100.0, cov_te - 50.0)
     assert np.allclose(r_tr, r_tr2, atol=0.0, rtol=0.0)
+
+
+def test_streaming_evt_detector_exact_rolling_parity_and_state_roundtrip() -> None:
+    rng = np.random.default_rng(123)
+    warmup = rng.exponential(scale=1.0, size=120)
+    stream = np.concatenate(
+        [
+            rng.exponential(scale=1.0, size=100),
+            rng.exponential(scale=1.0, size=100) + 6.0,
+        ]
+    )
+    ref = rolling_evt_calibrate_scores(
+        warmup,
+        stream,
+        threshold_quantile=0.95,
+        window_size=80,
+        refit_stride=16,
+    )
+
+    det = StreamingEVTDetector(
+        window_size=80,
+        refit_stride=16,
+        threshold_quantile=0.95,
+        alarm_alpha=0.05,
+        min_warmup=50,
+    )
+    det.warmup(warmup)
+    alerts = det.score_batch(stream)
+    assert len(alerts) == len(stream)
+    assert all(isinstance(a, StreamingEVTAlert) and not a.in_warmup for a in alerts)
+
+    p_online = np.array([a.exceedance_prob for a in alerts], dtype=np.float64)
+    b_online = np.array([a.surprise_bits for a in alerts], dtype=np.float64)
+    assert np.allclose(p_online, ref.exceedance_probs, atol=1e-12, rtol=0.0)
+    assert np.allclose(b_online, ref.surprise_bits, atol=1e-12, rtol=0.0)
+
+    # JSON state_dict round-trip matches live detector identically on subsequent updates
+    saved = det.state_dict()
+    det2 = StreamingEVTDetector()
+    det2.load_state_dict(saved)
+    for val in [0.5, 2.5, 18.0, 1.2]:
+        a1 = det.update(val)
+        a2 = det2.update(val)
+        assert math.isclose(a1.exceedance_prob, a2.exceedance_prob, abs_tol=1e-12)
+        assert math.isclose(a1.surprise_bits, a2.surprise_bits, abs_tol=1e-12)
+
+
+def test_streaming_evt_covariate_residualization_and_multichannel_attribution() -> None:
+    rng = np.random.default_rng(2026)
+    n_warm = 80
+    cov_w = rng.uniform(1.0, 20.0, size=n_warm)
+    ch_a_w = 0.8 * cov_w + rng.normal(0.0, 0.4, size=n_warm)
+    ch_b_w = rng.normal(0.0, 0.5, size=n_warm)
+
+    det = MultiChannelEVTDetector(
+        channels=["ch_a", "ch_b"],
+        weights={"ch_a": 0.5, "ch_b": 0.5},
+        residualize_channels=["ch_a"],
+        window_size=80,
+        refit_stride=16,
+        alarm_alpha=0.05,
+        min_warmup=50,
+    )
+    det.warmup({"ch_a": ch_a_w, "ch_b": ch_b_w}, covariates=cov_w)
+
+    # Pure high covariate explained by OLS slope should NOT alarm strongly on ch_a
+    benign = det.update({"ch_a": 0.8 * 50.0, "ch_b": 0.1}, covariate=50.0, trigger_step=3)
+    assert benign.exceedance_prob > 0.10
+
+    # Spike in ch_b should attribute top_channel="ch_b" and preserve trigger_step
+    spike = det.update({"ch_a": 0.8 * 5.0, "ch_b": 12.0}, covariate=5.0, trigger_step=7, context={"tok": "LAB:K"})
+    assert spike.is_anomaly
+    assert spike.top_channel == "ch_b"
+    assert spike.trigger_step == 7
+    assert spike.trigger_context["tok"] == "LAB:K"
+    assert spike.channel_bits["ch_b"] > spike.channel_bits["ch_a"]
 

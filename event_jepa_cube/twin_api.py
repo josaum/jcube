@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 
 from .digital_twin import DigitalTwin, snapshot_to_dict
 from .materializer import Materializer, result_to_dict
+from .tail_analytics import evt_calibrate_scores, spherical_knn_anomaly_scores, tail_profile
 
 # ---------------------------------------------------------------------------
 # State
@@ -909,6 +910,13 @@ class AnomalyResult(BaseModel):
     node_id: str
     z_score: float
     distance: float
+    p_value: float | None = None
+    surprise_bits: float | None = None
+    knn_distance: float | None = None
+    radial_energy: float | None = None
+    is_alarm_p05: bool | None = None
+    is_alarm_p01: bool | None = None
+    dominant_channel: str | None = None
 
 
 @app.get("/twin/embedding/info")
@@ -988,8 +996,15 @@ async def find_anomalies(
     entity_type: str,
     top: int = Query(default=10, ge=1, le=500),
     source_db: str = Query(default="", description="Filter by hospital/source prefix"),
+    method: str = Query(
+        default="evt_knn",
+        pattern="^(evt_knn|centroid_zscore)$",
+        description="EVT k-NN + radial energy ('evt_knn') or legacy centroid distance ('centroid_zscore')",
+    ),
+    k: int = Query(default=15, ge=2, le=100, description="Neighborhood size for spherical k-NN"),
+    threshold_quantile: float = Query(default=0.95, ge=0.5, le=0.995, description="POT tail quantile for GPD fit"),
 ) -> dict[str, Any]:
-    """Find top anomalous nodes of an entity type by z-score distance from centroid."""
+    """Find top anomalous nodes using causal spherical k-NN + radial EVT calibration or centroid z-score."""
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, _ensure_embeddings)
 
@@ -1010,36 +1025,89 @@ async def find_anomalies(
         raise HTTPException(404, f"No nodes found for entity type '{entity_type}'")
 
     idx = np.array(matches)
-    vecs = embeddings[idx]
+    vecs = np.asarray(embeddings[idx], dtype=np.float64)
     centroid = vecs.mean(axis=0, keepdims=True)
     dists = np.linalg.norm(vecs - centroid, axis=1)
     mean_d = float(dists.mean())
     std_d = float(max(dists.std(), 1e-8))
-
     top_n = min(top, len(dists))
-    if top_n < len(dists):
-        top_indices = np.argpartition(-dists, top_n - 1)[:top_n]
-        top_indices = top_indices[np.argsort(-dists[top_indices])]
-    else:
-        top_indices = np.argsort(-dists)[:top_n]
 
-    results = [
-        {
-            "node_id": str(node_names[idx[i]]),
-            "z_score": round(float((dists[i] - mean_d) / std_d), 2),
-            "distance": round(float(dists[i]), 4),
+    effective_method = method if (method == "evt_knn" and len(matches) >= 25) else "centroid_zscore"
+    evt_summary: dict[str, Any] | None = None
+
+    if effective_method == "evt_knn":
+        k_eff = min(int(k), len(matches) - 1)
+        knn_dists, _ = spherical_knn_anomaly_scores(vecs, vecs, k=k_eff)
+        radial = np.linalg.norm(vecs, axis=1).astype(np.float64)
+
+        knn_evt = evt_calibrate_scores(knn_dists, knn_dists, threshold_quantile=threshold_quantile)
+        rad_evt = evt_calibrate_scores(radial, radial, threshold_quantile=threshold_quantile)
+        combined_bits = 0.5 * (knn_evt.surprise_bits + rad_evt.surprise_bits)
+        comb_evt = evt_calibrate_scores(combined_bits, combined_bits, threshold_quantile=threshold_quantile)
+
+        order = np.lexsort((-knn_dists, -comb_evt.surprise_bits))
+        top_indices = order[:top_n]
+        results = []
+        for i in top_indices:
+            k_bits = float(knn_evt.surprise_bits[i])
+            r_bits = float(rad_evt.surprise_bits[i])
+            p_val = float(comb_evt.exceedance_probs[i])
+            results.append(
+                {
+                    "node_id": str(node_names[idx[i]]),
+                    "z_score": round(float((dists[i] - mean_d) / std_d), 2),
+                    "distance": round(float(dists[i]), 4),
+                    "p_value": round(p_val, 6),
+                    "surprise_bits": round(float(comb_evt.surprise_bits[i]), 3),
+                    "knn_distance": round(float(knn_dists[i]), 5),
+                    "radial_energy": round(float(radial[i]), 4),
+                    "is_alarm_p05": bool(p_val <= 0.05),
+                    "is_alarm_p01": bool(p_val <= 0.01),
+                    "dominant_channel": "spherical_knn" if k_bits >= r_bits else "radial_energy",
+                }
+            )
+
+        prof = tail_profile(dists)
+        h95 = next((h for h in prof.hill_estimates if abs(h.quantile - 0.95) < 1e-6), prof.hill_estimates[-1])
+        evt_summary = {
+            "k": k_eff,
+            "threshold_quantile": float(threshold_quantile),
+            "gpd_xi": round(float(comb_evt.xi), 4),
+            "gpd_sigma": round(float(comb_evt.sigma), 4),
+            "threshold_bits": round(float(comb_evt.threshold), 4),
+            "flagged_p05": int(np.sum(comb_evt.exceedance_probs <= 0.05)),
+            "flagged_p01": int(np.sum(comb_evt.exceedance_probs <= 0.01)),
+            "distance_regime": prof.regime,
+            "distance_hill_alpha_p95": round(float(h95.alpha), 3),
         }
-        for i in top_indices
-    ]
+    else:
+        if top_n < len(dists):
+            top_indices = np.argpartition(-dists, top_n - 1)[:top_n]
+            top_indices = top_indices[np.argsort(-dists[top_indices])]
+        else:
+            top_indices = np.argsort(-dists)[:top_n]
 
-    return {
+        results = [
+            {
+                "node_id": str(node_names[idx[i]]),
+                "z_score": round(float((dists[i] - mean_d) / std_d), 2),
+                "distance": round(float(dists[i]), 4),
+            }
+            for i in top_indices
+        ]
+
+    response: dict[str, Any] = {
         "entity_type": entity_type,
         "source_db": source_db or "all",
+        "method": effective_method,
         "total_nodes": len(matches),
         "mean_dist": round(mean_d, 4),
         "std_dist": round(std_d, 4),
         "anomalies": results,
     }
+    if evt_summary is not None:
+        response["evt_summary"] = evt_summary
+    return response
 
 
 @app.post("/twin/search-vector")
@@ -1126,9 +1194,19 @@ async def _find_anomalies_alias(
     entity_type: str,
     top: int = Query(default=20, ge=1, le=500),
     source_db: str = Query(default=""),
+    method: str = Query(default="evt_knn", pattern="^(evt_knn|centroid_zscore)$"),
+    k: int = Query(default=15, ge=2, le=100),
+    threshold_quantile: float = Query(default=0.95, ge=0.5, le=0.995),
 ) -> dict[str, Any]:
     """Legacy alias for GET /twin/anomalies/{entity_type}."""
-    return await find_anomalies(entity_type, top=top, source_db=source_db)
+    return await find_anomalies(
+        entity_type,
+        top=top,
+        source_db=source_db,
+        method=method,
+        k=k,
+        threshold_quantile=threshold_quantile,
+    )
 
 
 @app.get("/twin/embedding/vector/{node_id:path}")

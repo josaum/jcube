@@ -16,9 +16,12 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .duckdb_connector import DuckDBConnector, _require_duckdb, _validate_identifier
+
+if TYPE_CHECKING:
+    from .tail_analytics import MultiChannelEVTDetector, StreamingEVTDetector
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +94,37 @@ class AlertRule:
     actions: list[str] = field(default_factory=lambda: ["log"])
 
 
+def make_evt_alert_rule(
+    name: str = "evt_anomaly",
+    *,
+    max_p_value: float = 0.01,
+    min_surprise_bits: float | None = None,
+    severity: str = "critical",
+    message: str = (
+        "EVT anomaly on {sequence_id}: p={exceedance_prob} "
+        "bits={surprise_bits} channel={top_channel} step={spike_step}"
+    ),
+    actions: list[str] | None = None,
+) -> AlertRule:
+    """Build an AlertRule driven by online causal EVT exceedance p-values or surprise bits."""
+
+    def _cond(res: dict[str, Any]) -> bool:
+        evt = res.get("evt_alert")
+        if not isinstance(evt, dict) or evt.get("in_warmup", True):
+            return False
+        if min_surprise_bits is not None:
+            return float(evt.get("surprise_bits", 0.0)) >= float(min_surprise_bits)
+        return float(evt.get("exceedance_prob", 1.0)) <= float(max_p_value)
+
+    return AlertRule(
+        name=name,
+        condition=_cond,
+        severity=severity,
+        message=message,
+        actions=list(actions) if actions is not None else ["log"],
+    )
+
+
 # ---------------------------------------------------------------------------
 # Stop handle for background watch
 # ---------------------------------------------------------------------------
@@ -148,6 +182,7 @@ class TriggerEngine:
         column_map: dict[str, str] | None = None,
         num_prediction_steps: int = 3,
         table_prefix: str = "",
+        evt_detector: StreamingEVTDetector | MultiChannelEVTDetector | None = None,
     ) -> None:
         _require_duckdb()
         self._connector = connector
@@ -155,6 +190,7 @@ class TriggerEngine:
         self._column_map = column_map
         self._num_prediction_steps = num_prediction_steps
         self._table_prefix = table_prefix
+        self._evt_detector = evt_detector
         self._alerts_table = f"{table_prefix}_alerts" if table_prefix else "_alerts"
         self._predictions_table = f"{table_prefix}_predictions_live" if table_prefix else "_predictions_live"
         self._rules: dict[str, AlertRule] = {}
@@ -246,12 +282,88 @@ class TriggerEngine:
         return self._actions.get(name) or get_action(name)
 
     def _format_message(self, rule: AlertRule, result: dict[str, Any]) -> str:
-        """Format an alert message with pipeline result placeholders."""
+        """Format an alert message with pipeline result and EVT attribution placeholders."""
+        evt = result.get("evt_alert") or {}
+        p_val = evt.get("exceedance_prob")
+        bits = evt.get("surprise_bits")
         return rule.message.format(
             sequence_id=result.get("sequence_id", ""),
             patterns=result.get("patterns", []),
             num_predictions=len(result.get("predictions", [])),
+            surprise_bits=f"{bits:.2f}" if isinstance(bits, (int, float)) else "n/a",
+            exceedance_prob=f"{p_val:.4g}" if isinstance(p_val, (int, float)) else "n/a",
+            top_channel=evt.get("top_channel") or "scalar",
+            spike_step=evt.get("trigger_step") if evt.get("trigger_step") is not None else "n/a",
         )
+
+    def _score_sequence_evt(self, full_seq: Any, result: dict[str, Any]) -> dict[str, Any] | None:
+        """Score a sequence using the attached online causal EVT detector and attribute spike step."""
+        if self._evt_detector is None:
+            return None
+        import math as _math
+
+        embs = getattr(full_seq, "embeddings", []) or []
+        ts_list = getattr(full_seq, "timestamps", []) or []
+        max_step_surprise = 0.0
+        spike_step = 0
+        if len(embs) >= 2:
+            for idx in range(1, len(embs)):
+                prev_e = embs[idx - 1]
+                cur_e = embs[idx]
+                dist = _math.sqrt(sum((float(a) - float(b)) ** 2 for a, b in zip(cur_e, prev_e)))
+                if dist >= max_step_surprise:
+                    max_step_surprise = dist
+                    spike_step = idx
+        elif len(embs) == 1:
+            max_step_surprise = _math.sqrt(sum(float(a) ** 2 for a in embs[0]))
+            spike_step = 0
+
+        spike_ts = float(ts_list[spike_step]) if spike_step < len(ts_list) else None
+        rep = result.get("representation") or []
+        radial_energy = _math.sqrt(sum(float(x) ** 2 for x in rep)) if rep else 0.0
+        event_count = float(len(embs))
+        ctx = {
+            "sequence_id": result.get("sequence_id"),
+            "spike_timestamp": spike_ts,
+            "event_count": len(embs),
+        }
+
+        from .tail_analytics import MultiChannelEVTDetector
+
+        if isinstance(self._evt_detector, MultiChannelEVTDetector):
+            ch_map = {
+                "max_step_surprise": max_step_surprise,
+                "radial_energy": radial_energy,
+            }
+            payload = {ch: ch_map.get(ch, max_step_surprise) for ch in self._evt_detector.channels}
+            alert = self._evt_detector.update(
+                payload,
+                covariate=event_count,
+                trigger_step=spike_step,
+                context=ctx,
+            )
+        else:
+            alert = self._evt_detector.update(
+                max_step_surprise,
+                covariate=event_count if self._evt_detector.residualize_covariate else None,
+                trigger_step=spike_step,
+                context=ctx,
+            )
+
+        return {
+            "score": alert.score,
+            "exceedance_prob": alert.exceedance_prob,
+            "surprise_bits": alert.surprise_bits,
+            "is_anomaly": alert.is_anomaly,
+            "in_warmup": alert.in_warmup,
+            "threshold": alert.threshold,
+            "top_channel": alert.top_channel,
+            "channel_bits": dict(alert.channel_bits),
+            "trigger_step": alert.trigger_step,
+            "spike_timestamp": spike_ts,
+            "max_step_surprise": max_step_surprise,
+            "radial_energy": radial_energy,
+        }
 
     def _fire_alert(self, rule: AlertRule, result: dict[str, Any]) -> dict[str, Any]:
         """Write alert to DB and fire action callbacks."""
@@ -351,6 +463,9 @@ class TriggerEngine:
 
             full_seq = full_sequences[sid]
             result = self._connector.process_sequence(sid, full_seq, self._num_prediction_steps)
+            evt_alert = self._score_sequence_evt(full_seq, result)
+            if evt_alert is not None:
+                result["evt_alert"] = evt_alert
 
             # Pre-fill live predictions
             self._upsert_predictions(sid, result["predictions"])
