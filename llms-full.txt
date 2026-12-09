@@ -3,7 +3,7 @@
 > Single-pass heavy-tailed normalizing flows (`TailFlow`), zero-shot schema-agnostic Perceiver hypernetworks (`HyperTailFlow`), Arrow-native-first database connectors with automatic ODBC fallback (`jc.connect`), and Arrow-first Joint-Embedding Predictive Architectures (`Event-JEPA-Cube`) — machine-verified from first principles in Lean 4 (`v4.36.0`, `0 sorry`, standard axioms only).
 
 - **Canonical Repository:** https://github.com/josaum/jcube
-- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.3.0
+- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.4.0
 - **Flagship Paper DOI:** https://doi.org/10.5281/zenodo.24993685
 - **Companion Paper DOI:** https://doi.org/10.5281/zenodo.24989226
 - **Author:** Dionisio Chiuratto Agourakis (`dionisio.ca@gmail.com`, ORCID: `0009-0000-4863-9143`)
@@ -18,6 +18,8 @@ pip install -e ".[torch,numpy]"   # TailFlow, HyperTailFlow, DuckDB-Arrow, PyArr
 pip install -e ".[db-arrow]"      # Optional ADBC drivers (PostgreSQL, SQLite, FlightSQL)
 pip install -e ".[db-odbc]"       # Optional plain ODBC fallback (pyodbc)
 pip install -e ".[db]"            # Both Arrow ADBC and plain ODBC fallback
+pip install -e ".[databricks]"    # Databricks SDK + SQL Connector (Cloud Fetch Arrow)
+pip install -e ".[databricks-mlflow]"  # Databricks + MLflow Unity Catalog pyfunc registry
 pip install -e ".[all]"           # Full dev/test/train suite
 ```
 
@@ -49,6 +51,22 @@ Operations:
 - `db.tables() -> list[str]`, `db.schema(table_or_sql) -> pa.Schema`
 
 Lazy `TableRef` supports `.select(*cols)`, `.where(expr)`, `.order_by(expr)`, `.limit(n)`, `.to_arrow()`, `.stream()`, `.head(n)`, `.to_numpy()`, and `__arrow_c_stream__`.
+
+### Databricks Integration (`event_jepa_cube.databricks`)
+
+`jc.connect_databricks(...)` and `jc.connect("databricks://...")` resolve Databricks Unified Auth (active Notebook/Job SparkSession, URI, env vars, OAuth M2M, or `~/.databrickscfg`) across a 7-tier Arrow-first chain (`databricks-spark-arrow` -> `databricks-sql-arrow` -> `databricks-sdk-arrow` -> zero-dep `databricks-rest-arrow` -> `arrow-odbc` -> `pyodbc` Simba Spark ODBC):
+
+```python
+import event_jepa_cube as jc
+
+with jc.connect_databricks(catalog="my-catalog", schema="telemetry") as db:
+    model = jc.TailFlow().fit(db.table("train_sensors"), target="fault")
+    scored = model.predict_arrow(db.table("live_sensors"))
+    db.write("scored_sensors", scored, mode="replace")
+    db.save_model(model, "/Volumes/my-catalog/ml/artifacts/tailflow_v1.pt")
+```
+
+Also provides distributed Spark Arrow scoring (`jc.score_spark_dataframe(model, spark_df)` via `mapInArrow`), MLflow Unity Catalog `pyfunc` packaging (`jc.log_tailflow_to_mlflow(model, registered_model_name="cat.sch.model")`), and Databricks Lakebase Postgres (`jc.connect_lakebase(...)`).
 
 ---
 

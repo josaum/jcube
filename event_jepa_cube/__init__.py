@@ -1,5 +1,7 @@
 """Core classes for Event-JEPA-Cube framework."""
 
+__version__ = "0.4.0"
+
 from .embedding_cube import EmbeddingCube
 from .event_jepa import EventJEPA
 from .identity import IDENTITY_VERSION, entity_scope, stable_node_key
@@ -8,6 +10,7 @@ from .sequence import Entity, EventSequence
 from .training import CooldownSchedule
 
 __all__ = [
+    "__version__",
     "EventSequence",
     "Entity",
     "EventJEPA",

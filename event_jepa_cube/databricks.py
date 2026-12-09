@@ -417,7 +417,7 @@ class _DatabricksRestArrowClient:
         headers = {
             "Authorization": f"Bearer {self.cfg.token}",
             "Content-Type": "application/json",
-            "User-Agent": "event-jepa-cube/0.3.0",
+            "User-Agent": "event-jepa-cube/0.4.0",
         }
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
