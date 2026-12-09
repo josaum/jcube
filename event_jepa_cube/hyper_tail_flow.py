@@ -26,11 +26,13 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
+import pyarrow as pa
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -38,6 +40,7 @@ from numpy.typing import NDArray
 from scipy import stats as sp_stats
 from torch import Tensor
 
+from .db_connectors import TabularArrowAdapter, coerce_to_arrow, is_tabular_arrow_like
 from .hyper_encoder import FastWeightTemporalMemory, PerceiverLoRAHypernet
 from .tail_flow import GPDMarginalPIT, _rqs_forward_and_inverse, _student_t_log_const
 
@@ -589,6 +592,65 @@ class CompiledTableFlow:
     compile_ms: float = 0.0
     delta_spline_ws: list[Tensor] | None = None
     delta_spline_bs: list[Tensor] | None = None
+    tabular_adapter: TabularArrowAdapter | None = None
+    _hyper: HyperTailFlow | None = field(default=None, repr=False)
+
+    def _require_hyper(self) -> HyperTailFlow:
+        if self._hyper is None:
+            raise RuntimeError("CompiledTableFlow is not bound to a HyperTailFlow instance")
+        return self._hyper
+
+    def predict_all(self, x: Any, *, batch_size: int = 512) -> HyperTailFlowOutput:
+        """Single-pass evaluation over Arrow tables, TableRefs, DataFrames, NumPy, or Tensors."""
+        return self._require_hyper().predict_all(self, x, batch_size=batch_size)
+
+    def predict(self, x: Any, *, batch_size: int = 512) -> NDArray[Any]:
+        """Scikit-learn style ``.predict()`` returning class labels (if supervised) or anomaly scores."""
+        out = self.predict_all(x, batch_size=batch_size)
+        if out.class_probs is not None:
+            idx = np.argmax(out.class_probs.numpy(), axis=-1)
+            return np.asarray(self.classes[idx]) if self.classes is not None else idx
+        return cast(NDArray[Any], out.anomaly_score.numpy().astype(np.float64))
+
+    def predict_proba(self, x: Any, *, batch_size: int = 512) -> FloatArray:
+        """Return ``(B, C)`` calibrated Bayes class posteriors."""
+        out = self.predict_all(x, batch_size=batch_size)
+        if out.class_probs is None:
+            raise ValueError("CompiledTableFlow was not compiled with class labels (num_classes < 2)")
+        return cast(FloatArray, out.class_probs.numpy().astype(np.float64))
+
+    def log_prob(self, x: Any, *, batch_size: int = 512) -> FloatArray:
+        """Return ``(B,)`` exact normalized log-likelihoods."""
+        return cast(FloatArray, self.predict_all(x, batch_size=batch_size).log_prob.numpy().astype(np.float64))
+
+    def score_anomalies(self, x: Any, *, batch_size: int = 512) -> FloatArray:
+        """Return ``(B,)`` coordinate-invariant anomaly scores."""
+        return cast(FloatArray, self.predict_all(x, batch_size=batch_size).anomaly_score.numpy().astype(np.float64))
+
+    def transform(self, x: Any, *, batch_size: int = 512) -> FloatArray:
+        """Exact forward bijective mapping ``x -> u`` into latent Student-t space."""
+        return self._require_hyper().transform(self, x, batch_size=batch_size)
+
+    def inverse_transform(self, u: NDArray[Any] | Tensor, *, batch_size: int = 512) -> FloatArray:
+        """Exact inverse bijective mapping ``u -> x`` back to input feature space."""
+        return self._require_hyper().inverse_transform(self, u, batch_size=batch_size)
+
+    def score(self, x: Any, y: Any = None, *, batch_size: int = 512) -> float:
+        """Scikit-learn compatible score: accuracy when labeled, mean exact log-likelihood otherwise."""
+        if y is None and self.num_classes >= 2 and self.tabular_adapter is not None:
+            tgt = self.tabular_adapter.target_name
+            if tgt is not None and is_tabular_arrow_like(x):
+                tbl = coerce_to_arrow(x)
+                if tgt in tbl.schema.names:
+                    y = tbl.column(tgt).to_numpy(zero_copy_only=False)
+        if y is not None and self.num_classes >= 2:
+            y_np = y.detach().cpu().numpy() if isinstance(y, Tensor) else np.asarray(y)
+            return float(np.mean(self.predict(x, batch_size=batch_size) == y_np))
+        return float(np.mean(self.log_prob(x, batch_size=batch_size)))
+
+    def predict_arrow(self, x: Any, *, keep_columns: bool = True, batch_size: int = 512) -> pa.Table:
+        """Run a single unified pass and return a typed ``pyarrow.Table`` ready for ``db.write()``."""
+        return self._require_hyper().predict_arrow(self, x, keep_columns=keep_columns, batch_size=batch_size)
 
 
 @dataclass
@@ -606,8 +668,12 @@ class HyperTailFlowOutput:
 class HyperTailFlow(nn.Module):
     """Variable-D heavy-tailed normalizing flow synthesized zero-shot by a Perceiver hypernetwork."""
 
-    def __init__(self, config: HyperTailFlowConfig) -> None:
+    def __init__(self, config: HyperTailFlowConfig | None = None, **config_kwargs: Any) -> None:
         super().__init__()
+        if config is None:
+            config = HyperTailFlowConfig(**config_kwargs)
+        elif config_kwargs:
+            raise TypeError("Pass either a HyperTailFlowConfig instance or keyword arguments, not both")
         self.config = config
         torch.manual_seed(config.seed)
         self.card_extractor = ColumnCardExtractor(
@@ -933,22 +999,41 @@ class HyperTailFlow(nn.Module):
 
     def compile_table(
         self,
-        x_support: NDArray[Any] | Tensor,
+        x_support: Any,
         y_support: NDArray[Any] | Tensor | None = None,
         *,
+        target: str | None = None,
+        features: Sequence[str] | None = None,
+        exclude: Sequence[str] | None = None,
         column_text_embs: NDArray[Any] | Tensor | None = None,
         adapt_steps: int = 0,
         adapt_lr: float = 1.5e-2,
         seed: int = 42,
     ) -> CompiledTableFlow:
-        """Synthesize a normalized table flow (zero-shot at ``adapt_steps=0`` or few-shot adapted)."""
+        """Synthesize a normalized table flow (zero-shot at ``adapt_steps=0`` or few-shot adapted).
+
+        Accepts NumPy arrays, PyTorch tensors, database ``TableRef`` handles, ``pyarrow.Table``,
+        or Polars/Pandas DataFrames.
+        """
         t0 = time.perf_counter()
         self.eval()
-        x_np = (
-            x_support.detach().cpu().numpy()
-            if isinstance(x_support, Tensor)
-            else np.asarray(x_support, dtype=np.float64)
-        )
+        tabular_adapter: TabularArrowAdapter | None = None
+        if is_tabular_arrow_like(x_support):
+            tabular_adapter = TabularArrowAdapter()
+            x_np, y_from_tbl, _ = tabular_adapter.fit_extract(
+                x_support,
+                target=target,
+                features=features,
+                exclude=exclude,
+            )
+            if y_support is None and y_from_tbl is not None:
+                y_support = y_from_tbl
+        else:
+            x_np = (
+                x_support.detach().cpu().numpy()
+                if isinstance(x_support, Tensor)
+                else np.asarray(x_support, dtype=np.float64)
+            )
         if x_np.ndim == 1:
             x_np = x_np[:, None]
         n, d = x_np.shape
@@ -1304,21 +1389,33 @@ class HyperTailFlow(nn.Module):
             compile_ms=compile_ms,
             delta_spline_ws=delta_spline_ws,
             delta_spline_bs=delta_spline_bs,
+            tabular_adapter=tabular_adapter,
+            _hyper=self,
         )
+
+    def _coerce_compiled_x(self, compiled: CompiledTableFlow, x: Any) -> tuple[FloatArray, pa.Table | None]:
+        if is_tabular_arrow_like(x):
+            if compiled.tabular_adapter is not None and compiled.tabular_adapter.is_fitted:
+                return compiled.tabular_adapter.transform_extract(x)
+            tmp = TabularArrowAdapter()
+            x_np, _, tbl = tmp.fit_extract(x)
+            return x_np, tbl
+        x_np = x.detach().cpu().numpy() if isinstance(x, Tensor) else np.asarray(x, dtype=np.float64)
+        if x_np.ndim == 1:
+            x_np = x_np[:, None]
+        return x_np.astype(np.float64, copy=False), None
 
     @torch.no_grad()
     def predict_all(
         self,
         compiled: CompiledTableFlow,
-        x: NDArray[Any] | Tensor,
+        x: Any,
         *,
         batch_size: int = 512,
     ) -> HyperTailFlowOutput:
         """Single-pass evaluation returning exact NLL, Bayes class posteriors, & latent AD scores."""
         self.eval()
-        x_np = x.detach().cpu().numpy() if isinstance(x, Tensor) else np.asarray(x, dtype=np.float64)
-        if x_np.ndim == 1:
-            x_np = x_np[:, None]
+        x_np, _ = self._coerce_compiled_x(compiled, x)
         marg_lp_np = compiled.pit.marginal_log_prob_np(x_np)
         z_np, ld_np = compiled.pit.forward_np(x_np)
         z_all = self._to_device(z_np)
@@ -1360,6 +1457,93 @@ class HyperTailFlow(nn.Module):
             anomaly_score=lat_ad,
             class_probs=class_probs,
             metadata={"compile_ms": compiled.compile_ms, "dim": compiled.dim},
+        )
+
+    @torch.no_grad()
+    def transform(
+        self,
+        compiled: CompiledTableFlow,
+        x: Any,
+        *,
+        batch_size: int = 512,
+    ) -> FloatArray:
+        """Exact forward bijective mapping ``x -> u`` for a compiled table flow."""
+        self.eval()
+        x_np, _ = self._coerce_compiled_x(compiled, x)
+        z_np, _ = compiled.pit.forward_np(x_np)
+        z_all = self._to_device(z_np)
+        chunks: list[NDArray[Any]] = []
+        for st in range(0, z_all.shape[0], batch_size):
+            ub, _ = self.flow_forward(
+                z_all[st : st + batch_size],
+                compiled.col_emb,
+                compiled.delta_ws,
+                compiled.householder_vs,
+                delta_spline_ws=compiled.delta_spline_ws,
+                delta_spline_bs=compiled.delta_spline_bs,
+                adapt_shift=compiled.adapt_shift,
+                adapt_log_scale=compiled.adapt_log_scale,
+            )
+            chunks.append(ub.cpu().numpy().astype(np.float64))
+        return cast(FloatArray, np.concatenate(chunks, axis=0))
+
+    @torch.no_grad()
+    def inverse_transform(
+        self,
+        compiled: CompiledTableFlow,
+        u: NDArray[Any] | Tensor,
+        *,
+        batch_size: int = 512,
+    ) -> FloatArray:
+        """Exact inverse bijective mapping ``u -> x`` for a compiled table flow."""
+        self.eval()
+        u_np = u.detach().cpu().numpy() if isinstance(u, Tensor) else np.asarray(u, dtype=np.float64)
+        if u_np.ndim == 1:
+            u_np = u_np[:, None]
+        u_all = self._to_device(u_np)
+        z_chunks: list[NDArray[Any]] = []
+        for st in range(0, u_all.shape[0], batch_size):
+            zb, _ = self.flow_inverse(
+                u_all[st : st + batch_size],
+                compiled.col_emb,
+                compiled.delta_ws,
+                compiled.householder_vs,
+                delta_spline_ws=compiled.delta_spline_ws,
+                delta_spline_bs=compiled.delta_spline_bs,
+                adapt_shift=compiled.adapt_shift,
+                adapt_log_scale=compiled.adapt_log_scale,
+            )
+            z_chunks.append(zb.cpu().numpy().astype(np.float64))
+        z_rec = np.concatenate(z_chunks, axis=0)
+        x_rec, _ = compiled.pit.inverse_np(z_rec)
+        return cast(FloatArray, x_rec.astype(np.float64, copy=False))
+
+    def predict_arrow(
+        self,
+        compiled: CompiledTableFlow,
+        x: Any,
+        *,
+        keep_columns: bool = True,
+        batch_size: int = 512,
+    ) -> pa.Table:
+        """Run single-pass evaluation and return a typed ``pyarrow.Table`` ready for ``db.write()``."""
+        x_np, src_tbl = self._coerce_compiled_x(compiled, x)
+        out = self.predict_all(compiled, x_np, batch_size=batch_size)
+        preds: NDArray[Any] | None = None
+        probs_np: NDArray[Any] | None = None
+        if out.class_probs is not None:
+            probs_np = out.class_probs.numpy().astype(np.float64)
+            idx = np.argmax(probs_np, axis=-1)
+            preds = np.asarray(compiled.classes[idx]) if compiled.classes is not None else idx
+        adapter = compiled.tabular_adapter or TabularArrowAdapter()
+        return adapter.attach_predictions(
+            src_tbl,
+            prediction=preds,
+            log_prob=out.log_prob.numpy().astype(np.float64),
+            anomaly_score=out.anomaly_score.numpy().astype(np.float64),
+            class_probs=probs_np,
+            classes=compiled.classes,
+            keep_columns=keep_columns,
         )
 
     def fit_and_eval_irregular_sequences(

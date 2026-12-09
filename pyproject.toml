@@ -52,6 +52,14 @@ torch = ["torch>=2.0", "scipy>=1.10"]
 # removed; DuckDB is still pulled transitively by `twin` and `train`, which
 # genuinely open `duckdb.connect` against local `.duckdb` warehouse files.
 mycelia-arrow = ["pyarrow>=23.0.1"]
+db-arrow = [
+    "adbc-driver-manager>=1.0",
+    "adbc-driver-postgresql>=1.0",
+    "adbc-driver-sqlite>=1.0",
+    "adbc-driver-flightsql>=1.0",
+]
+db-odbc = ["pyodbc>=5.0"]
+db = ["event-jepa-cube[db-arrow,db-odbc]"]
 twin = ["duckdb>=2.0", "pyarrow>=23.0.1", "fastapi>=0.100", "uvicorn>=0.20"]
 # torch-geometric is required for NeighborLoader. pyg_lib is CUDA-specific
 # and is installed in the cluster image from the PyG wheel index, not here.

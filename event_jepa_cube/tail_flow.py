@@ -19,11 +19,13 @@ Combines four exact probabilistic building blocks in a single forward/inverse pa
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
 
 import numpy as np
+import pyarrow as pa
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -33,6 +35,13 @@ from scipy import special as sp_special
 from scipy.stats import gaussian_kde
 from torch import Tensor
 
+from .db_connectors import (
+    DatabaseConnector,
+    TabularArrowAdapter,
+    coerce_to_arrow,
+    connect,
+    is_tabular_arrow_like,
+)
 from .tail_analytics import StreamingEVTDetector, fit_gpd_mle
 
 FloatArray = NDArray[np.float64]
@@ -1054,9 +1063,13 @@ class _CausalTemporalContext(nn.Module):
 
 @dataclass
 class TailFlowConfig:
-    """Hyperparameters for the unified single-pass TailFlow model."""
+    """Hyperparameters for the unified single-pass TailFlow model.
 
-    in_dim: int
+    Set ``in_dim=0`` (default) to infer feature dimensionality automatically on
+    the first call to :meth:`TailFlow.fit`.
+    """
+
+    in_dim: int = 0
     num_classes: int = 0
     num_components: int = 4
     components_per_class: int = 2
@@ -1106,14 +1119,30 @@ class TailFlowOutput:
 
 
 class TailFlow(nn.Module):
-    """Unified single-pass generative, discriminative, forecasting, and anomaly flow."""
+    """Unified single-pass generative, discriminative, forecasting, and anomaly flow.
+
+    Supports zero-boilerplate initialization and scikit-learn verbs directly over
+    Arrow tables, database ``TableRef`` handles, Pandas/Polars DataFrames, NumPy
+    arrays, or PyTorch tensors::
+
+        with jc.connect("prod.duckdb") as db:
+            model = jc.TailFlow().fit(db.table("telemetry"), target="fault")
+            preds = model.predict(db.table("telemetry_live"))
+            z = model.transform(db.table("telemetry_live"))
+            out = model.predict_arrow(db.table("telemetry_live"))
+            db.write("telemetry_scored", out)
+    """
 
     hist_mean: Tensor
     hist_std: Tensor
     cls_temperature: Tensor
 
-    def __init__(self, config: TailFlowConfig) -> None:
+    def __init__(self, config: TailFlowConfig | None = None, **config_kwargs: Any) -> None:
         super().__init__()
+        if config is None:
+            config = TailFlowConfig(**config_kwargs)
+        elif config_kwargs:
+            raise TypeError("Pass either a TailFlowConfig instance or keyword arguments, not both")
         self.config = config
         torch.manual_seed(config.seed)
         self.pit = GPDMarginalPIT(
@@ -1121,62 +1150,143 @@ class TailFlow(nn.Module):
             pit_df=config.pit_df,
             tail_quantile=config.tail_quantile,
         )
+        self.locator: _LinearTrendSeasonalLocator | None = None
+        self.temporal_ctx: _CausalTemporalContext | None = None
+        self.actnorms = nn.ModuleList()
+        self.linears = nn.ModuleList()
+        self.couplings = nn.ModuleList()
+        self.base: _StudentTMixtureBase = None  # type: ignore[assignment]
+        self.register_buffer("hist_mean", torch.zeros(1, 1, max(1, config.in_dim)))
+        self.register_buffer("hist_std", torch.ones(1, 1, max(1, config.in_dim)))
+        self.register_buffer("cls_temperature", torch.tensor(1.0, dtype=torch.float32))
+        self.evt_detector: StreamingEVTDetector | None = None
+        self._classes: NDArray[Any] | None = None
+        self._tabular_adapter: TabularArrowAdapter | None = None
+        self._modules_built = False
+        if config.in_dim > 0:
+            self._build_modules(config.in_dim, config.num_classes)
 
-        ctx_dim = config.temporal_context_dim if config.lookback > 0 else 0
-        self.locator: _LinearTrendSeasonalLocator | None = (
+    def _build_modules(self, in_dim: int, num_classes: int) -> None:
+        """Instantiate flow layers and Student-t base for ``(in_dim, num_classes)``."""
+        cfg = self.config
+        cfg.in_dim = int(in_dim)
+        cfg.num_classes = int(num_classes)
+        torch.manual_seed(cfg.seed)
+
+        ctx_dim = cfg.temporal_context_dim if cfg.lookback > 0 else 0
+        self.locator = (
             _LinearTrendSeasonalLocator(
-                dim=config.in_dim,
-                lookback=config.lookback,
-                horizon=config.horizon,
-                ma_kernel=config.ma_kernel,
+                dim=cfg.in_dim,
+                lookback=cfg.lookback,
+                horizon=cfg.horizon,
+                ma_kernel=cfg.ma_kernel,
             )
-            if config.lookback > 0
+            if cfg.lookback > 0
             else None
         )
         self.temporal_ctx = (
             _CausalTemporalContext(
-                dim=config.in_dim,
-                lookback=config.lookback,
-                horizon=config.horizon,
-                context_dim=config.temporal_context_dim,
-                ma_kernel=config.ma_kernel,
+                dim=cfg.in_dim,
+                lookback=cfg.lookback,
+                horizon=cfg.horizon,
+                context_dim=cfg.temporal_context_dim,
+                ma_kernel=cfg.ma_kernel,
             )
-            if config.lookback > 0
+            if cfg.lookback > 0
             else None
         )
-        self.register_buffer("hist_mean", torch.zeros(1, 1, config.in_dim))
-        self.register_buffer("hist_std", torch.ones(1, 1, config.in_dim))
+        self.register_buffer("hist_mean", torch.zeros(1, 1, cfg.in_dim))
+        self.register_buffer("hist_std", torch.ones(1, 1, cfg.in_dim))
         self.register_buffer("cls_temperature", torch.tensor(1.0, dtype=torch.float32))
 
-        self.actnorms = nn.ModuleList([_ActNorm(config.in_dim) for _ in range(config.num_blocks)])
-        self.linears = nn.ModuleList(
-            [_LULinear(config.in_dim, seed=config.seed + 101 * b) for b in range(config.num_blocks)]
-        )
+        self.actnorms = nn.ModuleList([_ActNorm(cfg.in_dim) for _ in range(cfg.num_blocks)])
+        self.linears = nn.ModuleList([_LULinear(cfg.in_dim, seed=cfg.seed + 101 * b) for b in range(cfg.num_blocks)])
         self.couplings = nn.ModuleList(
             [
                 _RQSCouplingLayer(
-                    config.in_dim,
-                    hidden_dim=config.hidden_dim,
-                    num_bins=config.num_bins,
-                    tail_bound=config.tail_bound,
+                    cfg.in_dim,
+                    hidden_dim=cfg.hidden_dim,
+                    num_bins=cfg.num_bins,
+                    tail_bound=cfg.tail_bound,
                     context_dim=ctx_dim,
                     mask_parity=b % 2,
-                    dropout=config.dropout,
+                    dropout=cfg.dropout,
                 )
-                for b in range(config.num_blocks)
+                for b in range(cfg.num_blocks)
             ]
         )
         self.base = _StudentTMixtureBase(
-            dim=config.in_dim,
-            num_classes=config.num_classes,
-            num_components=config.num_components,
-            components_per_class=config.components_per_class,
-            base_mode=config.base_mode,
-            init_df=config.pit_df,
+            dim=cfg.in_dim,
+            num_classes=cfg.num_classes,
+            num_components=cfg.num_components,
+            components_per_class=cfg.components_per_class,
+            base_mode=cfg.base_mode,
+            init_df=cfg.pit_df,
         )
-        self.evt_detector: StreamingEVTDetector | None = None
-        self._classes: NDArray[Any] | None = None
-        self.to(torch.device(config.device))
+        self._modules_built = True
+        self.to(torch.device(cfg.device))
+
+    def _ensure_built(self) -> _StudentTMixtureBase:
+        if not self._modules_built or self.base is None:
+            raise RuntimeError("TailFlow has not been fitted yet. Call .fit(X, ...) first.")
+        return self.base
+
+    def _coerce_x(
+        self,
+        x: Any,
+        *,
+        fit: bool = False,
+        target: str | None = None,
+        features: Sequence[str] | None = None,
+        exclude: Sequence[str] | None = None,
+        time_col: str | None = None,
+        table: str | None = None,
+        query: str | None = None,
+    ) -> tuple[FloatArray, NDArray[Any] | None, pa.Table | None]:
+        """Resolve DB connectors, TableRefs, Arrow tables, DataFrames, NumPy, or Tensors."""
+        if isinstance(x, DatabaseConnector):
+            if query is not None:
+                x = x.sql(query)
+            elif table is not None:
+                x = x.table(table)
+            else:
+                raise ValueError("When passing a DatabaseConnector directly, specify table='...' or query='...'.")
+
+        if is_tabular_arrow_like(x):
+            if fit:
+                adapter = TabularArrowAdapter()
+                x_np, y_np, tbl = adapter.fit_extract(
+                    x,
+                    target=target,
+                    features=features,
+                    exclude=exclude,
+                    time_col=time_col,
+                )
+                self._tabular_adapter = adapter
+                return x_np, y_np, tbl
+            if self._tabular_adapter is not None and self._tabular_adapter.is_fitted:
+                x_np, tbl = self._tabular_adapter.transform_extract(x)
+                return x_np, None, tbl
+            tmp_adapter = TabularArrowAdapter()
+            x_np, _, tbl = tmp_adapter.fit_extract(x, target=target, features=features, exclude=exclude)
+            return x_np, None, tbl
+
+        arr = x.detach().cpu().numpy() if isinstance(x, Tensor) else np.asarray(x, dtype=np.float64)
+        if arr.ndim == 1:
+            arr = arr[:, None]
+        return arr.astype(np.float64, copy=False), None, None
+
+    @property
+    def feature_names_(self) -> tuple[str, ...] | None:
+        """Feature column names when fitted on a database table, Arrow table, or DataFrame."""
+        if self._tabular_adapter is not None and self._tabular_adapter.is_fitted:
+            return self._tabular_adapter.feature_names
+        return None
+
+    @property
+    def classes_(self) -> NDArray[Any] | None:
+        """Unique class labels learned during supervised fitting."""
+        return self._classes
 
     def _flow_forward(self, eps: Tensor, context: Tensor | None = None) -> tuple[Tensor, Tensor]:
         h = eps
@@ -1286,20 +1396,54 @@ class TailFlow(nn.Module):
 
     def fit(
         self,
-        x: NDArray[Any] | Tensor,
+        x: Any,
         y: NDArray[Any] | Tensor | None = None,
         *,
-        x_hist: NDArray[Any] | Tensor | None = None,
-        x_val: NDArray[Any] | Tensor | None = None,
+        target: str | None = None,
+        features: Sequence[str] | None = None,
+        exclude: Sequence[str] | None = None,
+        time_col: str | None = None,
+        table: str | None = None,
+        query: str | None = None,
+        x_hist: Any = None,
+        x_val: Any = None,
         y_val: NDArray[Any] | Tensor | None = None,
-        x_hist_val: NDArray[Any] | Tensor | None = None,
+        x_hist_val: Any = None,
     ) -> TailFlow:
-        """Fit GPDMarginals + Normalizing Flow + Student-t Base + optional Temporal Context."""
+        """Fit GPDMarginals + Normalizing Flow + Student-t Base + optional Temporal Context.
+
+        Accepts NumPy arrays, PyTorch tensors, ``pyarrow.Table`` / ``RecordBatchReader``,
+        Polars/Pandas DataFrames, database ``TableRef`` (``db.table("...")`` / ``db.sql("...")``),
+        or a ``DatabaseConnector`` with ``table=...`` / ``query=...``.
+        """
         cfg = self.config
         rng = np.random.default_rng(cfg.seed)
         torch.manual_seed(cfg.seed)
 
-        x_np = x.detach().cpu().numpy() if isinstance(x, Tensor) else np.asarray(x, dtype=np.float64)
+        x_np, y_from_table, _ = self._coerce_x(
+            x,
+            fit=True,
+            target=target,
+            features=features,
+            exclude=exclude,
+            time_col=time_col,
+            table=table,
+            query=query,
+        )
+        if y is None and y_from_table is not None:
+            y = y_from_table
+
+        inferred_dim = int(x_np.shape[-1])
+        inferred_classes = cfg.num_classes
+        if y is not None and inferred_classes == 0:
+            y_check = y.detach().cpu().numpy() if isinstance(y, Tensor) else np.asarray(y)
+            n_uniq = int(len(np.unique(y_check)))
+            if n_uniq >= 2:
+                inferred_classes = n_uniq
+
+        if not self._modules_built or cfg.in_dim != inferred_dim or cfg.num_classes != inferred_classes:
+            self._build_modules(inferred_dim, inferred_classes)
+
         x_hist_np: FloatArray | None = None
         x_fut_np: FloatArray
         x_hv_np: FloatArray | None = None
@@ -1334,9 +1478,18 @@ class TailFlow(nn.Module):
                 y_np = y_idx.astype(np.int64)
             n = x_np.shape[0]
             if x_val is not None:
-                x_val_np = (
-                    x_val.detach().cpu().numpy() if isinstance(x_val, Tensor) else np.asarray(x_val, dtype=np.float64)
-                )
+                x_val_np, y_val_from_tbl, _ = self._coerce_x(x_val, fit=False)
+                if y_val is None and y_val_from_tbl is not None:
+                    y_val = y_val_from_tbl
+                elif (
+                    y_val is None
+                    and self._tabular_adapter is not None
+                    and self._tabular_adapter.target_name is not None
+                    and is_tabular_arrow_like(x_val)
+                ):
+                    val_tbl = coerce_to_arrow(x_val)
+                    if self._tabular_adapter.target_name in val_tbl.schema.names:
+                        y_val = val_tbl.column(self._tabular_adapter.target_name).to_numpy(zero_copy_only=False)
                 x_hv_np = (
                     x_hist_val.detach().cpu().numpy()
                     if isinstance(x_hist_val, Tensor)
@@ -1606,13 +1759,14 @@ class TailFlow(nn.Module):
     @torch.no_grad()
     def predict_all(
         self,
-        x: NDArray[Any] | Tensor | None = None,
+        x: Any = None,
         *,
-        x_hist: NDArray[Any] | Tensor | None = None,
+        x_hist: Any = None,
         num_samples: int = 48,
         batch_size: int = 512,
     ) -> TailFlowOutput:
         """Single unified inference pass returning density, class_probs, forecast quantiles, & AD scores."""
+        self._ensure_built()
         self.eval()
         if x is None and x_hist is None:
             raise ValueError("Provide at least one of x or x_hist")
@@ -1671,7 +1825,7 @@ class TailFlow(nn.Module):
                 f_q90_list.append(torch.quantile(x_s, 0.90, dim=0).cpu())
 
         if x is not None:
-            x_np = x.detach().cpu().numpy() if isinstance(x, Tensor) else np.asarray(x, dtype=np.float64)
+            x_np, _, _ = self._coerce_x(x, fit=False)
             if mu0_all_t is not None:
                 mu0_np = mu0_all_t.cpu().numpy().astype(np.float64)
                 mu0_eval = mu0_np[:, 0, :] if x_np.ndim == 2 else mu0_np[:, : x_np.shape[1], :]
@@ -1766,20 +1920,226 @@ class TailFlow(nn.Module):
         self.evt_detector = det
         return self
 
-    def log_prob(self, x: NDArray[Any] | Tensor, *, x_hist: NDArray[Any] | Tensor | None = None) -> FloatArray:
+    def log_prob(self, x: Any, *, x_hist: Any = None) -> FloatArray:
         """Convenience density query returning NumPy (B,) exact log p(x)."""
         return cast(FloatArray, self.predict_all(x, x_hist=x_hist, num_samples=0).log_prob.numpy().astype(np.float64))
 
-    def predict_proba(self, x: NDArray[Any] | Tensor) -> FloatArray:
+    def predict_proba(self, x: Any) -> FloatArray:
         """Convenience classifier query returning NumPy (B, C) calibrated Bayes posteriors."""
         out = self.predict_all(x, num_samples=0)
         if out.class_probs is None:
             raise ValueError("TailFlow was not fitted with num_classes >= 2")
         return cast(FloatArray, out.class_probs.numpy().astype(np.float64))
 
+    def predict(
+        self,
+        x: Any = None,
+        *,
+        x_hist: Any = None,
+        num_samples: int = 64,
+    ) -> NDArray[Any]:
+        """Scikit-learn style unified ``.predict()`` across classification, forecasting, and AD.
+
+        - If fitted with class labels (``num_classes >= 2``): returns predicted class labels
+          in their original label dtype/values.
+        - Else if temporal forecasting (``lookback > 0`` and ``x_hist`` given without ``x``):
+          returns ``(B, H, D)`` trimmed forecast means.
+        - Else if EVT calibration is attached: returns boolean anomaly flags (``p < alpha``).
+        - Else (unsupervised tabular/density): returns ``(B,)`` anomaly scores.
+        """
+        self._ensure_built()
+        if self.config.num_classes >= 2 and x is not None:
+            probs = self.predict_proba(x)
+            idx = np.argmax(probs, axis=-1)
+            if self._classes is not None:
+                return np.asarray(self._classes[idx])
+            return np.asarray(idx)
+        if self.locator is not None and x_hist is not None and x is None:
+            return self.forecast(x_hist, num_samples=num_samples)["mean"]
+        out = self.predict_all(x, x_hist=x_hist, num_samples=0)
+        if out.evt_p_value is not None and self.evt_detector is not None:
+            return np.asarray(out.evt_p_value < self.evt_detector.alarm_alpha, dtype=bool)
+        return cast(NDArray[Any], out.anomaly_score.numpy().astype(np.float64))
+
+    @torch.no_grad()
+    def transform(
+        self,
+        x: Any,
+        *,
+        x_hist: Any = None,
+        batch_size: int = 512,
+    ) -> FloatArray:
+        """Exact forward bijective mapping ``x -> u = f_theta(PIT(x))`` into latent Student-t space."""
+        self._ensure_built()
+        self.eval()
+        x_np, _, _ = self._coerce_x(x, fit=False)
+
+        if self.locator is not None and self.temporal_ctx is not None and x_hist is not None:
+            xh_np = (
+                x_hist.detach().cpu().numpy() if isinstance(x_hist, Tensor) else np.asarray(x_hist, dtype=np.float64)
+            )
+            xh_t = self._to_device(xh_np)
+            xh_norm = (xh_t - self.hist_mean) / self.hist_std
+            mu0 = self.locator(xh_t)
+            mu0_np = mu0.cpu().numpy().astype(np.float64)
+            mu0_e = mu0_np[:, 0, :] if x_np.ndim == 2 else mu0_np[:, : x_np.shape[1], :]
+            r_np = x_np - mu0_e
+            z_np, _ = self.pit.forward_np(r_np)
+            z_all = self._to_device(z_np)
+            if z_all.ndim == 2:
+                z_all = z_all.unsqueeze(1)
+            b, h_eval, d = z_all.shape
+            delta_mu, log_scale, ctx = self.temporal_ctx(xh_norm)
+            eps = (z_all - delta_mu[:, :h_eval, :]) * torch.exp(-log_scale[:, :h_eval, :])
+            u_flat, _ = self._flow_forward(
+                eps.reshape(b * h_eval, d),
+                context=ctx[:, :h_eval, :].reshape(b * h_eval, -1),
+            )
+            u_out = u_flat.view(b, h_eval, d).cpu().numpy().astype(np.float64)
+            return cast(FloatArray, u_out[:, 0, :] if x_np.ndim == 2 else u_out)
+
+        z_np, _ = self.pit.forward_np(x_np)
+        z_all = self._to_device(z_np)
+        chunks: list[NDArray[Any]] = []
+        for start in range(0, z_all.shape[0], batch_size):
+            u_b, _ = self._flow_forward(z_all[start : start + batch_size], context=None)
+            chunks.append(u_b.cpu().numpy().astype(np.float64))
+        return cast(FloatArray, np.concatenate(chunks, axis=0))
+
+    @torch.no_grad()
+    def inverse_transform(
+        self,
+        u: NDArray[Any] | Tensor,
+        *,
+        x_hist: Any = None,
+        batch_size: int = 512,
+    ) -> FloatArray:
+        """Exact inverse bijective mapping ``u -> x = PIT^-1(f_theta^-1(u))`` back to input space."""
+        self._ensure_built()
+        self.eval()
+        u_np = u.detach().cpu().numpy() if isinstance(u, Tensor) else np.asarray(u, dtype=np.float64)
+        if u_np.ndim == 1:
+            u_np = u_np[:, None]
+        u_all = self._to_device(u_np)
+
+        if self.locator is not None and self.temporal_ctx is not None and x_hist is not None:
+            xh_np = (
+                x_hist.detach().cpu().numpy() if isinstance(x_hist, Tensor) else np.asarray(x_hist, dtype=np.float64)
+            )
+            xh_t = self._to_device(xh_np)
+            xh_norm = (xh_t - self.hist_mean) / self.hist_std
+            mu0 = self.locator(xh_t)
+            was_2d = u_all.ndim == 2
+            u_3d = u_all.unsqueeze(1) if was_2d else u_all
+            b, h_eval, d = u_3d.shape
+            delta_mu, log_scale, ctx = self.temporal_ctx(xh_norm)
+            eps_flat, _ = self._flow_inverse(
+                u_3d.reshape(b * h_eval, d),
+                context=ctx[:, :h_eval, :].reshape(b * h_eval, -1),
+            )
+            z_r = delta_mu[:, :h_eval, :] + torch.exp(log_scale[:, :h_eval, :]) * eps_flat.view(b, h_eval, d)
+            r_rec, _ = self.pit.inverse_np(z_r.cpu().numpy().astype(np.float64))
+            mu0_np = mu0[:, :h_eval, :].cpu().numpy().astype(np.float64)
+            x_rec = mu0_np + r_rec
+            return cast(FloatArray, x_rec[:, 0, :] if was_2d else x_rec)
+
+        z_chunks: list[NDArray[Any]] = []
+        for start in range(0, u_all.shape[0], batch_size):
+            z_b, _ = self._flow_inverse(u_all[start : start + batch_size], context=None)
+            z_chunks.append(z_b.cpu().numpy().astype(np.float64))
+        z_rec = np.concatenate(z_chunks, axis=0)
+        x_rec, _ = self.pit.inverse_np(z_rec)
+        return cast(FloatArray, x_rec.astype(np.float64, copy=False))
+
+    def fit_transform(self, x: Any, y: Any = None, **fit_kwargs: Any) -> FloatArray:
+        """Fit on *x* (and optional *y* / *target*) and return exact latent coordinates ``u``."""
+        self.fit(x, y, **fit_kwargs)
+        return self.transform(x, x_hist=fit_kwargs.get("x_hist"))
+
+    def score(self, x: Any, y: Any = None, *, x_hist: Any = None) -> float:
+        """Scikit-learn compatible scalar score: accuracy when labeled, mean exact log-likelihood otherwise."""
+        self._ensure_built()
+        if y is None and self.config.num_classes >= 2 and self._tabular_adapter is not None:
+            tgt = self._tabular_adapter.target_name
+            if tgt is not None and is_tabular_arrow_like(x):
+                tbl = coerce_to_arrow(x)
+                if tgt in tbl.schema.names:
+                    y = tbl.column(tgt).to_numpy(zero_copy_only=False)
+        if y is not None and self.config.num_classes >= 2:
+            y_np = y.detach().cpu().numpy() if isinstance(y, Tensor) else np.asarray(y)
+            preds = self.predict(x)
+            return float(np.mean(preds == y_np))
+        return float(np.mean(self.log_prob(x, x_hist=x_hist)))
+
+    def predict_arrow(
+        self,
+        x: Any,
+        *,
+        x_hist: Any = None,
+        keep_columns: bool = True,
+        num_samples: int = 0,
+    ) -> pa.Table:
+        """Run a single unified pass and return a typed ``pyarrow.Table`` ready for ``db.write()``."""
+        self._ensure_built()
+        x_np, _, src_tbl = self._coerce_x(x, fit=False)
+        out = self.predict_all(x_np, x_hist=x_hist, num_samples=num_samples)
+        preds: NDArray[Any] | None = None
+        probs_np: NDArray[Any] | None = None
+        if out.class_probs is not None:
+            probs_np = out.class_probs.numpy().astype(np.float64)
+            idx = np.argmax(probs_np, axis=-1)
+            preds = np.asarray(self._classes[idx]) if self._classes is not None else idx
+        elif out.evt_p_value is not None and self.evt_detector is not None:
+            preds = np.asarray(out.evt_p_value < self.evt_detector.alarm_alpha, dtype=bool)
+        adapter = self._tabular_adapter or TabularArrowAdapter()
+        return adapter.attach_predictions(
+            src_tbl,
+            prediction=preds,
+            log_prob=out.log_prob.numpy().astype(np.float64),
+            anomaly_score=out.anomaly_score.numpy().astype(np.float64),
+            class_probs=probs_np,
+            classes=self._classes,
+            evt_p_value=out.evt_p_value,
+            evt_surprise_bits=out.evt_surprise_bits,
+            keep_columns=keep_columns,
+        )
+
+    @classmethod
+    def from_db(
+        cls,
+        db_or_uri: DatabaseConnector | str | Path,
+        table_or_query: str,
+        *,
+        target: str | None = None,
+        features: Sequence[str] | None = None,
+        exclude: Sequence[str] | None = None,
+        time_col: str | None = None,
+        connect_kwargs: dict[str, Any] | None = None,
+        **config_kwargs: Any,
+    ) -> TailFlow:
+        """One-liner: connect via Arrow-native (or ODBC fallback), load table/SQL, and fit ``TailFlow``."""
+        if isinstance(db_or_uri, DatabaseConnector):
+            owns = False
+            db = db_or_uri
+        else:
+            owns = True
+            db = connect(db_or_uri, **(connect_kwargs or {}))
+        try:
+            stripped = table_or_query.strip()
+            ref = (
+                db.sql(stripped)
+                if (" " in stripped or stripped.lower().startswith(("select ", "with ")))
+                else db.table(stripped)
+            )
+            model = cls(**config_kwargs)
+            return model.fit(ref, target=target, features=features, exclude=exclude, time_col=time_col)
+        finally:
+            if owns:
+                db.close()
+
     def forecast(
         self,
-        x_hist: NDArray[Any] | Tensor,
+        x_hist: Any,
         *,
         num_samples: int = 64,
     ) -> dict[str, FloatArray]:
@@ -1796,9 +2156,9 @@ class TailFlow(nn.Module):
 
     def score_anomalies(
         self,
-        x: NDArray[Any] | Tensor,
+        x: Any,
         *,
-        x_hist: NDArray[Any] | Tensor | None = None,
+        x_hist: Any = None,
         mode: Literal["auto", "latent", "nll"] = "auto",
     ) -> FloatArray:
         """Return (B,) anomaly scores ('auto': latent for tabular, nll for temporal)."""
@@ -1868,13 +2228,15 @@ class TailFlow(nn.Module):
         }
 
     def save(self, path: str | Path) -> None:
-        """Persist model configuration, PIT state, PyTorch weights, and EVT state."""
+        """Persist model configuration, PIT state, PyTorch weights, EVT state, and Arrow schema adapter."""
+        self._ensure_built()
         payload = {
             "config": self.config,
             "pit": self.pit.state_dict(),
             "model_state": self.state_dict(),
             "evt": self.evt_detector.state_dict() if self.evt_detector is not None else None,
             "classes": self._classes,
+            "tabular_adapter": self._tabular_adapter.state_dict() if self._tabular_adapter is not None else None,
         }
         torch.save(payload, path)
 
@@ -1889,6 +2251,9 @@ class TailFlow(nn.Module):
         model.pit.load_state_dict(payload["pit"])
         model.load_state_dict(payload["model_state"])
         model._classes = payload.get("classes")
+        adapter_state = payload.get("tabular_adapter")
+        if adapter_state is not None:
+            model._tabular_adapter = TabularArrowAdapter.from_state_dict(adapter_state)
         evt_state = payload.get("evt")
         if evt_state is not None:
             det = StreamingEVTDetector()

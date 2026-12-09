@@ -72,6 +72,25 @@ try:
 except ImportError:
     pass
 
+# Arrow-native universal database connectors with automatic ODBC fallback
+from .db_connectors import (
+    DatabaseConnector,
+    TableRef,
+    TabularArrowAdapter,
+    available_db_drivers,
+    coerce_to_arrow,
+    connect,
+)
+
+__all__ += [
+    "DatabaseConnector",
+    "TableRef",
+    "TabularArrowAdapter",
+    "available_db_drivers",
+    "coerce_to_arrow",
+    "connect",
+]
+
 # Generic DuckDB 2.0 graph materializer (requires duckdb + pyarrow; quad_fast at call time)
 try:
     from .generic_materialize import MaterializeResult, materialize_generic, require_duckdb_2

@@ -66,30 +66,41 @@ cd lean && lake build
 
 ---
 
-## Quick Start: TailFlow (Single-Pass Unified Inference)
+## Quick Start: Arrow-First Databases → `.fit()` / `.predict()` / `.transform()`
+
+`jc.connect(...)` connects to DuckDB, PostgreSQL, SQLite, MySQL, Arrow Flight SQL, Snowflake, BigQuery, Parquet/CSV/IPC files, or any ODBC DSN — **always preferring Apache Arrow native transports first** (`ADBC` → `DuckDB-Arrow` → `ConnectorX` → `arrow-odbc`) with **automatic plain `pyodbc` / DB-API fallback**. Both `TailFlow` and `HyperTailFlow` infer dimensions and classes automatically and expose standard scikit-learn verbs directly over database tables, SQL queries, Arrow tables, DataFrames, or NumPy arrays:
 
 ```bash
-pip install -e ".[torch,numpy]"
+pip install -e ".[torch,numpy]"          # Core + TailFlow / HyperTailFlow + DuckDB-Arrow
+pip install -e ".[db-arrow]"             # Optional ADBC drivers (Postgres, SQLite, FlightSQL)
+pip install -e ".[db-odbc]"              # Optional plain ODBC fallback (pyodbc)
 ```
 
 ```python
-import numpy as np
-from event_jepa_cube import TailFlow, TailFlowConfig
+import event_jepa_cube as jc
 
-rng = np.random.default_rng(42)
-x_train = rng.standard_t(df=3.0, size=(512, 8))
-y_train = (x_train[:, 0] + 0.5 * x_train[:, 1] > 0).astype(np.int64)
-x_test = rng.standard_t(df=3.0, size=(64, 8))
+# Arrow-native first (ADBC -> DuckDB-Arrow -> ConnectorX -> arrow-odbc -> plain pyodbc fallback)
+with jc.connect("prod.duckdb") as db:  # or "postgresql://...", "sqlite:///app.db", "odbc://DSN=ERP"
+    # 1. Zero-config fit directly on a database table or SQL query
+    model = jc.TailFlow().fit(db.table("telemetry"), target="fault", exclude=["row_id"])
 
-cfg = TailFlowConfig(in_dim=8, num_classes=2, num_blocks=4, max_epochs=60)
-model = TailFlow(cfg).fit(x_train, y_train)
+    # 2. Standard scikit-learn verbs (all accept TableRef, Arrow, DataFrame, or NumPy)
+    live = db.table("telemetry_live").where("sensor_ok = true")
+    preds = model.predict(live)  # class labels (or forecast / anomaly flags)
+    probs = model.predict_proba(live)  # calibrated Bayes posteriors
+    latent = model.transform(live)  # exact bijective latent Student-t coordinates
+    rebuilt = model.inverse_transform(latent)  # exact inverse back to raw input units
+    score = model.score(live)  # accuracy (labeled) or mean exact log-likelihood
 
-# Single forward pass -> exact log-density, calibrated class posteriors, and EVT anomaly scores
-out = model.predict_all(x_test)
-print("Exact log_prob:", out.log_prob.shape)  # (64,)
-print("Calibrated class_probs:", out.class_probs.shape)  # (64, 2)
-print("Anomaly scores (-log p):", out.anomaly_score.shape)  # (64,)
+    # 3. Single-pass Arrow output -> write predictions straight back to the DB
+    scored = model.predict_arrow(live)
+    db.write("telemetry_scored", scored, mode="replace")
+
+# Or as a one-liner directly from a database URI:
+model = jc.TailFlow.from_db("postgresql://user:pass@host/prod", "SELECT * FROM telemetry", target="fault")
 ```
+
+Inspect active transports and installed drivers anytime with `db.info()` and `jc.available_db_drivers()`. For raw NumPy arrays, `jc.TailFlow().fit(x_train, y_train)` and `model.predict_all(x_test)` work identically with zero config boilerplate.
 
 ---
 
