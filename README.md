@@ -1,19 +1,95 @@
-# Event-JEPA-Cube
+# JCube: TailFlow, HyperTailFlow & Event-JEPA-Cube
 
-**A Python framework for processing long, irregular event sequences and multi-semantic entity relationships using Joint Embedding Predictive Architecture (JEPA) principles.**
-
-Event-JEPA-Cube addresses fundamental limitations of standard Transformer architectures — fixed context windows, quadratic memory scaling, and single-modality bias — by providing hierarchical temporal processing, multi-modal embedding support, and mathematically grounded regularization within a unified entity representation system.
+**Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, and Arrow-first Joint-Embedding Predictive Architectures (JEPA) for multidimensional tabular density estimation, classification, probabilistic forecasting, and Extreme Value Theory (EVT) anomaly detection — machine-verified from first principles in Lean 4 (`0 sorry`).**
 
 [![CI](https://github.com/josaum/jcube/actions/workflows/ci.yml/badge.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24993685.svg)](https://doi.org/10.5281/zenodo.24993685)
+[![Companion DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24989226.svg)](https://doi.org/10.5281/zenodo.24989226)
+[![Lean 4](https://img.shields.io/badge/Lean%204-v4.36.0%20%7C%200%20sorry-6f42c1.svg)](lean/TailFlow.lean)
+[![ORCID](https://img.shields.io/badge/ORCID-0009--0000--4863--9143-A6CE39.svg?logo=orcid&logoColor=white)](https://orcid.org/0009-0000-4863-9143)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-434%20passed-brightgreen.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Tests](https://img.shields.io/badge/tests-571%20passed-brightgreen.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
 
-All code lives under the sovereign namespace: `https://github.com/josaum/jcube`.
+**Preprints & Artifacts:**
+- **Flagship Paper:** [*TailFlow: A Single-Pass Heavy-Tailed Normalizing Flow for Unified Multidimensional Density Estimation, Classification, Forecasting, and Anomaly Detection*](https://doi.org/10.5281/zenodo.24993685) ([PDF/A-2b](paper/Agourakis_2026_TailFlow_Unified_Single_Pass_SOTA_PDFA.pdf) · [arXiv Source](paper/Agourakis_2026_TailFlow_arXiv_source.tar.gz) · [Lean 4 Proofs](lean/TailFlow.lean))
+- **Companion Paper:** [*HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams*](https://doi.org/10.5281/zenodo.24989226)
+- **Author:** Dionisio Chiuratto Agourakis ([ORCID: 0009-0000-4863-9143](https://orcid.org/0009-0000-4863-9143)) · Sovereign namespace: `https://github.com/josaum/jcube`
 
 ---
 
-## Project Goals
+## TailFlow & HyperTailFlow — Unified Single-Pass Heavy-Tailed Normalizing Flows
+
+Most tabular and time-series ML stacks stitch together separate models for **density estimation**, **classification**, **probabilistic forecasting**, and **anomaly detection**, while Gaussian-base normalizing flows provably suffer **tail-rate collapse** under heavy-tailed data ($\xi > 0$). **TailFlow** ([`tail_flow.py`](event_jepa_cube/tail_flow.py)) unifies all four tasks in a **single exact invertible forward pass**, and **HyperTailFlow** ([`hyper_tail_flow.py`](event_jepa_cube/hyper_tail_flow.py)) generalizes it zero-shot across unseen tabular schemas of arbitrary dimensionality $D$:
+
+1. **Exact Heavy-Tailed Marginal PIT (`GPDMarginalPIT`)** — Combines smoothed empirical CDF bulks with Peaks-Over-Thresholds **Generalized Pareto Distribution (GPD)** tails mapped via $F_{t_{\nu_0}}^{-1}$, preserving exact polynomial power-law decay without Gaussian tail collapse.
+2. **Volume-Preserving Rational-Quadratic Spline (RQS) Flows** — Bi-Lipschitz Durkan RQS coupling layers paired with ActNorm, LU-factored mixing (or variable-$D$ orthogonal **Householder reflections** in HyperTailFlow), and a class-conditional **Student-$t$ Mixture** base density with Bayes posterior inference and log-density + SPOT EVT anomaly scoring.
+3. **Causal Residual-Bijection & Irregular Continuous-Time Forecasting** — Decomposes multivariate horizons via a causal trend-seasonal locator (`_LinearTrendSeasonalLocator`) and continuous-time exponential-decay `FastWeightTemporalMemory` with zero future lookahead.
+4. **Zero-Shot Schema-Agnostic Transfer (`HyperTailFlow`)** — A Perceiver LoRA hypernetwork pretrained purely on synthetic variable-$D$ heavy-tailed tasks (20 s on CPU) compiles weights for unseen real-world schemas in **26–475 ms** with **zero gradient steps** on real data.
+
+### Key Benchmark Highlights
+
+| Benchmark Suite | Task | Metric | TailFlow / HyperTailFlow | Strongest Baselines |
+| :--- | :--- | :--- | :--- | :--- |
+| **ADBench-16** (3 seeds) | Tabular Anomaly Detection | ROC-AUC / PR-AUC | **0.9056 / 0.7685 (#1)** · HyperTailFlow zero-shot **0.8937 (#2)** | Isolation Forest, ECOD, COPOD, DeepSVDD, NSF |
+| **SMD-28** (all 28 machines, 38D, non-PA) | Multivariate Time-Series AD | PR-AUC / ROC-AUC | **0.3935 / 0.8519** | EVT SPOT (`0.2011` PR-AUC) |
+| **UCI `Wdbc`** ($D=30$, 3 seeds) | Density & Classification | NLL / ROC-AUC | **-39.56 nats** (+7.15 over NSF) / **0.9940** | NSF (`-32.41`), LightGBM (`0.9927`), CatBoost (`0.9926`) |
+| **UCI `Magic`** (3 seeds) | Classification & Calibration | ROC-AUC / Acc / ECE | **0.9399 / 0.8826 / 0.0126** | CatBoost (`0.9361 / 0.8816 / 0.0156`), LightGBM (`0.9354 / 0.8778`) |
+| **UCI `Banknote`** (3 seeds) | Classification & Calibration | ROC-AUC / Acc / ECE | **1.0000 / 0.9992 / 0.0010** | CatBoost, LightGBM, NSF |
+| **ETT (`ETTh1`, `ETTh2`)** ($L=96, H\in\{24,96\}$) | Probabilistic Forecasting | CRPS / Joint NLL | **Lowest CRPS on `ETTh1`**; **lowest joint NLL on all 4 settings** | PatchTST-Quantile, DeepAR ($t$), DLinear, LightGBM-Q, SeasonalNaive |
+| **PhysioNet `eICU-CRD`** (hospital-disjoint) | Irregular Clinical Labs | Conditional Step NLL | **-1.015 nats** reduction (HyperTailFlow) | Static / regular-grid flow baselines |
+
+---
+
+## First-Principles Formal Verification in Lean 4 (`0 sorry`)
+
+All core mathematical guarantees of **TailFlow** and **HyperTailFlow** are machine-checked from first principles in **Lean `v4.36.0` + Mathlib `v4.36.0`** (`lake build` exits `0`, **zero `sorry`**, **zero `admit`**, standard Lean axioms `[propext, Classical.choice, Quot.sound]` only — and `causal_fold_zero_lookahead` uses **no axioms at all**):
+
+| Module | Theorem / Guarantee | Key Machine-Verified Results |
+| :--- | :--- | :--- |
+| [`lean/TailFlow/Calculus.lean`](lean/TailFlow/Calculus.lean) | First-Principles Derivative Engine | `HasDeriv1`, Carathéodory chain rule, `exp` / `log` / `rpow` derivatives |
+| [`lean/TailFlow/MarginalPIT.lean`](lean/TailFlow/MarginalPIT.lean) | **Proposition 1** — `GPDMarginalPIT` | GPD PDF/CDF & limit `1`, exponential fallback, 3-piece continuity, global `StrictMono`, global bijection |
+| [`lean/TailFlow/Bijections.lean`](lean/TailFlow/Bijections.lean) | **Theorem 1** — Exact Invertibility & Jacobian | Durkan RQS $C^1$ matching & quadratic inverse, `_ActNorm`, `_LULinear`, Householder $\log\|\det\| = 0$, Bayes temperature calibration invariance |
+| [`lean/TailFlow/RegularVariation.lean`](lean/TailFlow/RegularVariation.lean) | **Theorem 2** — Tail Preservation vs. Gaussian Collapse | Exact power-law ray exponents (`-(1 + (ν_min + D - 1)/(ν_0 ξ))`, `-(D + 1/ξ)`), bi-Lipschitz Gaussian collapse, $D_{\mathrm{KL}} = +\infty$ ($\xi \ge 1/2$), super-exponential $\chi^2$ explosion ($\forall \xi > 0$) |
+| [`lean/TailFlow/TemporalMemory.lean`](lean/TailFlow/TemporalMemory.lean) | **Theorem 3** — Continuous-Time Stability & Causality | Decay semigroup, exact closed-form `FastWeightTemporalMemory` kernel, BIBO stability, zero-axiom `causal_fold_zero_lookahead` |
+| [`lean/TailFlow.lean`](lean/TailFlow.lean) | Umbrella Audit Target | Imports all modules and [`lean/TailFlow/Theorems.lean`](lean/TailFlow/Theorems.lean) with `#print axioms` checks |
+
+```bash
+cd lean && lake build
+```
+
+---
+
+## Quick Start: TailFlow (Single-Pass Unified Inference)
+
+```bash
+pip install -e ".[torch,numpy]"
+```
+
+```python
+import numpy as np
+from event_jepa_cube import TailFlow, TailFlowConfig
+
+rng = np.random.default_rng(42)
+x_train = rng.standard_t(df=3.0, size=(512, 8))
+y_train = (x_train[:, 0] + 0.5 * x_train[:, 1] > 0).astype(np.int64)
+x_test = rng.standard_t(df=3.0, size=(64, 8))
+
+cfg = TailFlowConfig(in_dim=8, num_classes=2, num_blocks=4, max_epochs=60)
+model = TailFlow(cfg).fit(x_train, y_train)
+
+# Single forward pass -> exact log-density, calibrated class posteriors, and EVT anomaly scores
+out = model.predict_all(x_test)
+print("Exact log_prob:", out.log_prob.shape)          # (64,)
+print("Calibrated class_probs:", out.class_probs.shape)  # (64, 2)
+print("Anomaly scores (-log p):", out.anomaly_score.shape)  # (64,)
+```
+
+---
+
+## Event-JEPA-Cube Architecture & Project Goals
+
+Event-JEPA-Cube complements TailFlow/HyperTailFlow with a Python/Arrow/DuckDB framework for processing long, irregular event sequences and multi-semantic entity relationships using Joint-Embedding Predictive Architecture (JEPA) principles — addressing fixed context windows, quadratic memory scaling, and single-modality bias via hierarchical temporal processing, multi-modal embedding cubes, and mathematically grounded regularizers.
 
 JCube tests whether independently trained JEPA encoders can learn compatible representations of the
 same evolving entity state. The [Platonic representation experiment](docs/platonic-representation.md)
@@ -558,13 +634,33 @@ The regularizer implementations are based on the following papers:
 
 ## Citation
 
+If you use **TailFlow**, **HyperTailFlow**, **Event-JEPA-Cube**, or the **Lean 4 formal proofs**, please cite:
+
 ```bibtex
+@misc{agourakis2026tailflow,
+  author       = {Agourakis, Dionisio Chiuratto},
+  title        = {TailFlow: A Single-Pass Heavy-Tailed Normalizing Flow for Unified Multidimensional Density Estimation, Classification, Forecasting, and Anomaly Detection},
+  year         = {2026},
+  publisher    = {Zenodo},
+  doi          = {10.5281/zenodo.24993685},
+  url          = {https://doi.org/10.5281/zenodo.24993685}
+}
+
+@misc{agourakis2026potjepa,
+  author       = {Agourakis, Dionisio Chiuratto},
+  title        = {HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams},
+  year         = {2026},
+  publisher    = {Zenodo},
+  doi          = {10.5281/zenodo.24989226},
+  url          = {https://doi.org/10.5281/zenodo.24989226}
+}
+
 @software{event_jepa_cube2026,
-  author = {Agourakis, Dionisio Chiuratto},
-  title = {Event-JEPA-Cube: Event Sequence Processing and Entity Relationships},
-  year = {2026},
-  publisher = {GitHub},
-  url = {https://github.com/josaum/jcube}
+  author       = {Agourakis, Dionisio Chiuratto},
+  title        = {JCube (event-jepa-cube): TailFlow, HyperTailFlow, Event-JEPA-Cube, and Lean 4 Formal Proofs},
+  year         = {2026},
+  publisher    = {GitHub},
+  url          = {https://github.com/josaum/jcube}
 }
 ```
 

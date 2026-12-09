@@ -5,20 +5,43 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "event-jepa-cube"
 version = "0.3.0"
-description = "Event sequence processing and multi-semantic entity relationships using JEPA architecture"
+description = "TailFlow & HyperTailFlow (JCube): Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, EVT anomaly detection, and Arrow-first Event-JEPA-Cube — machine-verified in Lean 4"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 authors = [
-    {name = "Dionisio Chiuratto Agourakis"}
+    {name = "Dionisio Chiuratto Agourakis", email = "dionisio.ca@gmail.com"}
+]
+keywords = [
+    "normalizing-flows",
+    "heavy-tails",
+    "extreme-value-theory",
+    "anomaly-detection",
+    "tabular-data",
+    "density-estimation",
+    "probabilistic-forecasting",
+    "time-series-forecasting",
+    "hypernetworks",
+    "zero-shot-learning",
+    "lean4",
+    "formal-verification",
+    "student-t",
+    "generalized-pareto",
+    "jepa",
+    "pytorch",
+    "duckdb",
+    "apache-arrow",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = ["pyarrow>=23.0.1", "duckdb>=2.0"]
 
@@ -43,6 +66,10 @@ digital-twin = "event_jepa_cube.twin_api:main"
 [project.urls]
 Homepage = "https://github.com/josaum/jcube"
 Repository = "https://github.com/josaum/jcube"
+Paper = "https://doi.org/10.5281/zenodo.24993685"
+"Companion Paper" = "https://doi.org/10.5281/zenodo.24989226"
+"Formal Proofs" = "https://github.com/josaum/jcube/tree/main/lean/TailFlow"
+Issues = "https://github.com/josaum/jcube/issues"
 
 [tool.setuptools.packages.find]
 include = ["event_jepa_cube*"]

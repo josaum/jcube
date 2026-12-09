@@ -1,50 +1,81 @@
 cff-version: 1.2.0
-title: "HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams"
+title: "JCube (event-jepa-cube): TailFlow, HyperTailFlow, and Event-JEPA-Cube — Single-Pass Heavy-Tailed Normalizing Flows, Zero-Shot Perceiver Hypernetworks, and Lean 4 Formal Proofs"
 message: >-
-  If you use this software or preprint, please cite it using the
-  metadata from this file.
+  If you use TailFlow, HyperTailFlow, Event-JEPA-Cube, or the Lean 4 formal proofs
+  in this repository, please cite the preferred preprint and software metadata below.
 type: software
 authors:
   - given-names: Dionisio
     family-names: Chiuratto Agourakis
     alias: josaum
-    email: dionisio@josaum.com
+    email: dionisio.ca@gmail.com
     orcid: 'https://orcid.org/0009-0000-4863-9143'
 identifiers:
   - type: doi
+    value: 10.5281/zenodo.24993685
+    description: Flagship TailFlow & HyperTailFlow Zenodo preprint DOI
+  - type: doi
     value: 10.5281/zenodo.24989226
-    description: Zenodo preprint DOI
+    description: Companion HyperPlatonic POT-JEPA Zenodo preprint DOI
   - type: url
     value: 'https://github.com/josaum/jcube'
     description: GitHub repository
 repository-code: 'https://github.com/josaum/jcube'
+url: 'https://doi.org/10.5281/zenodo.24993685'
 abstract: >-
-  event-jepa-cube (jcube) implements Arrow-first HyperPlatonic encoders,
-  Taleb SCFT fat-tail diagnostics, Grimshaw GPD MLE, Empirical-Bayes
-  ConditionalGPDHead, strictly causal rolling EVT calibration, and
-  causal OLS covariate residualization for heavy-tailed multidimensional
-  event streams.
+  event-jepa-cube (JCube) implements TailFlow and HyperTailFlow — a single-pass
+  heavy-tailed normalizing flow and zero-shot Perceiver hypernetwork unifying
+  multidimensional tabular density estimation, classification, probabilistic
+  forecasting, and Extreme Value Theory (EVT) anomaly detection via GPD Marginal
+  Probability Integral Transforms, Rational-Quadratic Spline coupling layers,
+  orthogonal Householder mixing, Student-t Mixture Bayes classifiers, and
+  continuous-time FastWeightTemporalMemory — backed by first-principles Lean 4
+  formal proofs (v4.36.0, zero sorry) and Arrow-first Event-JEPA-Cube streaming.
 keywords:
+  - Normalizing Flows
+  - TailFlow
+  - HyperTailFlow
+  - Heavy Tails
   - Extreme Value Theory
-  - Fat Tails
   - Generalized Pareto Distribution
+  - Rational-Quadratic Splines
+  - Student-t Mixture
+  - Anomaly Detection
+  - Out-of-Distribution Detection
+  - Tabular Density Estimation
+  - Probabilistic Forecasting
+  - Zero-Shot Tabular Transfer
+  - Hypernetworks
+  - Perceiver LoRA
+  - Lean 4
+  - Formal Verification
   - Joint-Embedding Predictive Architecture
   - POT-JEPA
-  - Causal Rolling Calibration
-  - Covariate Residualization
   - Apache Arrow
-  - Empirical Bayes
 license: MIT
 version: 0.3.0
-date-released: '2026-12-08'
+date-released: '2026-12-09'
 preferred-citation:
   type: article
   authors:
     - given-names: Dionisio
       family-names: Chiuratto Agourakis
+      email: dionisio.ca@gmail.com
       orcid: 'https://orcid.org/0009-0000-4863-9143'
-  doi: 10.5281/zenodo.24989226
-  title: "HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams"
+  doi: 10.5281/zenodo.24993685
+  title: "TailFlow: A Single-Pass Heavy-Tailed Normalizing Flow for Unified Multidimensional Density Estimation, Classification, Forecasting, and Anomaly Detection"
   year: 2026
   publisher:
     name: Zenodo
+references:
+  - type: article
+    authors:
+      - given-names: Dionisio
+        family-names: Chiuratto Agourakis
+        email: dionisio.ca@gmail.com
+        orcid: 'https://orcid.org/0009-0000-4863-9143'
+    doi: 10.5281/zenodo.24989226
+    title: "HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams"
+    year: 2026
+    publisher:
+      name: Zenodo
