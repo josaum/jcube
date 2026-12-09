@@ -171,11 +171,11 @@ Completed fused full-run artifacts:
 Follow-up artifacts:
 `/orangefs/beagle-memory-lab/jcube-runs/jcube-full-profile-20261115-034851`.
 Full logs, immutable job manifests, original/reproduction driver sources,
-operator tables and timing receipts are retained locally under
-`/Users/josaum/Documents/Codex/2026-11-13/assess-the-project-and-make-sure/full-training-optimization/`.
+operator tables and timing receipts are retained in the local lab audit archive
+(`2026-11-13/full-training-optimization/`).
 Full fused receipts, 13 trajectory/resume checks, source/input hashes, Job
-manifests and logs are retained under
-`/Users/josaum/Documents/Codex/2026-11-13/assess-the-project-and-make-sure/gap-closure/`.
+manifests and logs are retained under the local lab audit archive
+(`2026-11-13/gap-closure/`).
 The L4 run used a bounded direct Job while the replacement Kueue controller was
 Pending. One Kubernetes log read failed at completion. The monitor recovered
 the persisted training log through the isolated lab connection and verified the

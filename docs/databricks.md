@@ -1,5 +1,7 @@
 # Ultracompatible Databricks Integration
 
+> **Navigation:** [Docs Hub](README.md) · [Database Connectors](database-connectors.md) · [TailFlow Guide](tailflow-guide.md) · [Formal Verification](formal-verification.md)
+
 JCube's Databricks integration ([`event_jepa_cube/databricks.py`](../event_jepa_cube/databricks.py)) runs seamlessly across **every** Databricks compute and client surface — Databricks Notebooks, Serverless Compute, Lakeflow Jobs, Spark Declarative Pipelines, Databricks Connect, local laptops, CI runners, and enterprise ODBC environments — while **always selecting Apache Arrow native transports first** and falling back automatically down to zero-dependency REST Arrow IPC and plain Simba Spark ODBC.
 
 ---

@@ -3,13 +3,14 @@
 **Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, and Arrow-first Joint-Embedding Predictive Architectures (JEPA) for multidimensional tabular density estimation, classification, probabilistic forecasting, and Extreme Value Theory (EVT) anomaly detection — machine-verified from first principles in Lean 4 (`0 sorry`).**
 
 [![CI](https://github.com/josaum/jcube/actions/workflows/ci.yml/badge.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/badge/release-v0.4.0-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.4.0)
 [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24993685.svg)](https://doi.org/10.5281/zenodo.24993685)
 [![Companion DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24989226.svg)](https://doi.org/10.5281/zenodo.24989226)
-[![Lean 4](https://img.shields.io/badge/Lean%204-v4.36.0%20%7C%200%20sorry-6f42c1.svg)](lean/TailFlow.lean)
+[![Lean 4](https://img.shields.io/badge/Lean%204-v4.36.0%20%7C%200%20sorry-6f42c1.svg)](docs/formal-verification.md)
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0000--4863--9143-A6CE39.svg?logo=orcid&logoColor=white)](https://orcid.org/0009-0000-4863-9143)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Tests](https://img.shields.io/badge/tests-571%20passed-brightgreen.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-591%20passed-brightgreen.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
 
 - **Preprints & Docs:**
   - **Flagship Paper:** [*TailFlow: A Single-Pass Heavy-Tailed Normalizing Flow for Unified Multidimensional Density Estimation, Classification, Forecasting, and Anomaly Detection*](https://doi.org/10.5281/zenodo.24993685) ([PDF/A-2b](paper/Agourakis_2026_TailFlow_Unified_Single_Pass_SOTA_PDFA.pdf) · [arXiv Source](paper/Agourakis_2026_TailFlow_arXiv_source.tar.gz) · [Lean 4 Proofs](docs/formal-verification.md))
@@ -103,6 +104,22 @@ model = jc.TailFlow.from_db("postgresql://user:pass@host/prod", "SELECT * FROM t
 
 Inspect active transports and installed drivers anytime with `db.info()` and `jc.available_db_drivers()`. For raw NumPy arrays, `jc.TailFlow().fit(x_train, y_train)` and `model.predict_all(x_test)` work identically with zero config boilerplate.
 
+### Ultracompatible Databricks Integration
+
+`jc.connect_databricks(...)` and `jc.connect("databricks://...")` run across Databricks Notebooks, Serverless Jobs, Databricks Connect, local machines, and CI — resolving Databricks Unified Auth automatically across a 7-tier Arrow-first → Simba ODBC fallback chain (including zero-dependency REST Arrow IPC), plus Unity Catalog 3-level quoting & Volumes, managed Delta write-back, distributed Spark `mapInArrow` scoring (`jc.score_spark_dataframe`), MLflow Unity Catalog `pyfunc` registration (`jc.log_tailflow_to_mlflow`), and Lakebase Postgres (`jc.connect_lakebase`):
+
+```python
+import event_jepa_cube as jc
+
+with jc.connect_databricks(catalog="my-catalog", schema="telemetry") as db:
+    model = jc.TailFlow().fit(db.table("train_sensors"), target="fault")
+    scored = model.predict_arrow(db.table("live_sensors"))
+    db.write("scored_sensors", scored, mode="replace")
+    db.save_model(model, "/Volumes/my-catalog/ml/artifacts/tailflow_v1.pt")
+```
+
+See the full **[Databricks Guide](docs/databricks.md)**, **[Database Connectors Guide](docs/database-connectors.md)**, **[TailFlow & HyperTailFlow Guide](docs/tailflow-guide.md)**, and **[Documentation Hub](docs/README.md)**.
+
 ---
 
 ## Event-JEPA-Cube Architecture & Project Goals
@@ -129,16 +146,25 @@ zero-copy [Arrow-first pipelines](docs/arrow-first-pipeline.md), the
 ## Installation
 
 ```bash
-# Core library (PyArrow and DuckDB required)
+# Core library (PyArrow >= 23.0.1 and DuckDB >= 2.0 required; includes Arrow-first DB connectors & zero-dep Databricks REST Arrow IPC)
 pip install -e .
 
-# With PyTorch for JEPA regularizers
-pip install -e ".[torch]"
+# With PyTorch + SciPy for TailFlow, HyperTailFlow, HyperPlatonicEncoder & JEPA regularizers
+pip install -e ".[torch,numpy]"
+
+# Optional database driver extras (Arrow-native ADBC drivers and/or plain ODBC fallback)
+pip install -e ".[db-arrow]"             # ADBC native drivers (PostgreSQL, SQLite, Flight SQL)
+pip install -e ".[db-odbc]"              # Plain ODBC fallback (pyodbc)
+pip install -e ".[db]"                   # Both Arrow ADBC and plain ODBC fallback
+
+# Optional Databricks extras
+pip install -e ".[databricks]"           # databricks-sdk + databricks-sql-connector (Cloud Fetch Arrow)
+pip install -e ".[databricks-mlflow]"    # Adds MLflow Unity Catalog pyfunc registry support
 
 # Complete test and development dependencies
 pip install -e ".[test]"
 
-# Everything
+# Full suite (PyTorch, training, tests, Arrow)
 pip install -e ".[all]"
 ```
 
@@ -527,32 +553,43 @@ cube.load_registered_model("graph_attention", input_dim=768, heads=4)
 ## Architecture Overview
 
 ```
-event_jepa_cube/
-├── __init__.py          # Public API exports
-├── sequence.py          # EventSequence & Entity dataclasses
-├── event_jepa.py        # Hierarchical temporal processing and losses
-├── embedding_cube.py    # Multi-semantic entity relationships
-├── registry.py          # Decorator-based plugin registries
-├── streaming.py         # Incremental processing and snapshots
-├── training.py          # V-JEPA cooldown schedule
-├── numpy_ops.py         # NumPy acceleration with stdlib fallbacks
-├── regularizers.py      # Eight regularizers + effective-rank diagnostics
-├── predictors.py        # MLP and Transformer predictors
-├── bijepa.py            # Bidirectional cycle-consistent training
-├── materializer.py      # DuckDB → temporal event sequences
-├── digital_twin.py      # Warehouse profiling and metadata graphs
-├── arrow_bridge.py      # Zero-copy DuckDB/Arrow IPC, C++ tokenization & CSR bridge
-├── tail_analytics.py    # Taleb SCFT diagnostics, EVT calibration, fit_evt_ensemble & ConditionalGPDHead
-├── hyper_encoder.py     # HyperPlatonicEncoder (LLM-to-weight + Perceiver LoRA + fast-weight memory)
-├── jcube_bridge.py      # Flight-first vector & HyperEncodingResult ingestion to Mycelia/Milvus
-└── mycelia_store.py     # Vector storage, search, and Flight ingestion
+jcube/
+├── event_jepa_cube/
+│   ├── __init__.py          # Public API exports + __version__ ("0.4.0")
+│   ├── tail_flow.py         # TailFlow: GPDMarginalPIT, RQS stack, Student-t base, .fit/.predict/.transform
+│   ├── hyper_tail_flow.py   # HyperTailFlow: Perceiver LoRA + Householder zero-shot schema compiler
+│   ├── db_connectors.py     # Arrow-first DB connectors (ADBC/DuckDB/FlightSQL/ConnectorX) + ODBC fallback
+│   ├── databricks.py        # Ultracompatible Databricks connector (7-tier), Spark mapInArrow, UC, MLflow, Lakebase
+│   ├── tail_analytics.py    # Taleb SCFT diagnostics, Grimshaw GPD MLE, StreamingEVTDetector, ConditionalGPDHead
+│   ├── arrow_bridge.py      # Zero-copy DuckDB/Arrow IPC, C++ tokenization & CSR bridge
+│   ├── arrow_ipc.py         # Native Rust + PyArrow shared-memory IPC tensors
+│   ├── hyper_encoder.py     # HyperPlatonicEncoder (LLM-to-weight + Perceiver LoRA + fast-weight memory)
+│   ├── sequence.py          # EventSequence & Entity dataclasses
+│   ├── event_jepa.py        # Hierarchical temporal processing and losses
+│   ├── embedding_cube.py    # Multi-semantic entity relationships
+│   ├── registry.py          # Decorator-based plugin registries
+│   ├── streaming.py         # Incremental O(1) processing and snapshots
+│   ├── training.py          # V-JEPA cooldown schedule
+│   ├── numpy_ops.py         # NumPy acceleration with stdlib fallbacks
+│   ├── regularizers.py      # Eight regularizers + effective-rank diagnostics
+│   ├── predictors.py        # MLP and Transformer predictors
+│   ├── bijepa.py            # Bidirectional cycle-consistent training
+│   ├── materializer.py      # DuckDB → temporal event sequences
+│   ├── digital_twin.py      # Warehouse profiling and metadata graphs
+│   ├── jcube_bridge.py      # Flight-first vector & HyperEncodingResult ingestion to Mycelia/Milvus
+│   └── mycelia_store.py     # Vector storage, search, and Flight ingestion
+├── lean/TailFlow/           # First-principles Lean 4 (v4.36.0) formal proofs (0 sorry, standard axioms)
+├── docs/                    # Developer Docs Hub, DB & Databricks guides, benchmarks, research logs
+├── paper/                   # Flagship PDF/A-2b preprint (Zenodo 10.5281/zenodo.24993685) & arXiv source
+├── llms.txt & llms-full.txt # AI/LLM documentation index (llmstxt.org)
+└── .well-known/             # Machine-readable agent-card.json & llms.txt discovery manifests
 ```
 
 ### Design Principles
 
-- **Minimal runtime dependencies** — The core library requires PyArrow and DuckDB. NumPy and PyTorch remain optional, keeping the API lightweight and portable.
-- **Optional PyTorch** — Regularizers live in a separate module with a graceful `ImportError` fallback. Install with `pip install -e ".[torch]"` when needed.
-- **Dataclass-first** — `EventSequence` and `Entity` are plain dataclasses with validation. No framework lock-in.
+- **Arrow-first, minimal core dependencies** — Core requires only PyArrow and DuckDB; NumPy, PyTorch, ADBC, `pyodbc`, and Databricks SDK/MLflow remain cleanly optional with graceful `ImportError` fallbacks.
+- **Zero-boilerplate DX** — `jc.connect(uri)` + `jc.TailFlow().fit(db.table(...))` / `.predict()` / `.transform()` / `.inverse_transform()` / `.predict_arrow()` work identically across local files, cloud warehouses, Databricks, and raw NumPy arrays.
+- **Formally verified mathematics** — Core invertibility, Jacobian, regular-variation tail preservation, and continuous-time causality theorems are machine-checked from first principles in Lean 4 (`0 sorry`).
 - **Plugin registries** — `@register_embedding_type` and `@register_model` decorators allow extending the framework without modifying source code.
 
 ### Theoretical Performance Characteristics
@@ -595,9 +632,12 @@ ruff format .
 
 # Type check
 mypy event_jepa_cube/ --ignore-missing-imports
+
+# Verify Lean 4 formal proofs (requires elan / Lean v4.36.0)
+cd lean && lake build
 ```
 
-CI runs these checks plus the test suite on Python 3.11 and 3.12. A separate job installs `.[all]` and runs the complete PyTorch suite.
+CI runs `lint` (`ruff check`, `ruff format --check`, `mypy`), Rust native tests + Python 3.11 & 3.12 (`.[test]`), and the complete PyTorch suite (`.[all]`).
 
 For a reproducible containerized test environment:
 
@@ -620,7 +660,7 @@ python -m examples.hyper_platonic_hospital --db data/aggregated_fixed_union.db
 python -m examples.hospital_fat_tail_audit --db data/aggregated_fixed_union.db
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development guide and [CHANGELOG.md](CHANGELOG.md) for recent fixes.
+See [docs/README.md](docs/README.md) for all guides, [CONTRIBUTING.md](CONTRIBUTING.md) for contributor guidelines, and [CHANGELOG.md](CHANGELOG.md) for the full release history (`v0.4.0`).
 
 ---
 

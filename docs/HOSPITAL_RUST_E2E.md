@@ -134,5 +134,5 @@ Lab run root:
 The jobs were `jcube-hospital-rust-e2e-20261114-064920` and its `-optimized`
 counterpart. Inputs, source snapshots, checkpoints, feature cache and logs are
 retained there. Full manifests, profiles, source/input hashes, per-run reports,
-GPU telemetry and job receipts are also retained under
-`/Users/josaum/Documents/Codex/2026-11-13/assess-the-project-and-make-sure/hospital-rust-e2e/`.
+GPU telemetry and job receipts are also retained in the local lab audit archive
+(`2026-11-13/hospital-rust-e2e/`).

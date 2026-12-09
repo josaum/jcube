@@ -1,5 +1,7 @@
 # First-Principles Formal Verification in Lean 4 (`0 sorry`)
 
+> **Navigation:** [Docs Hub](README.md) · [TailFlow Guide](tailflow-guide.md) · [Database Connectors](database-connectors.md) · [Databricks Integration](databricks.md)
+
 All core mathematical guarantees of **TailFlow** and **HyperTailFlow** are machine-verified from first principles in **Lean `v4.36.0` + Mathlib `v4.36.0`** under [`lean/`](../lean/).
 
 - **Zero `sorry`**, **zero `admit`**, **zero custom axioms**

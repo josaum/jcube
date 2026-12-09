@@ -172,4 +172,4 @@ check in the existing environment, not a clean installation test.
 Portable raw samples, binary identities, CUDA parity and source hashes are in
 [benchmarks/rust-setup-2026-11-14.json](benchmarks/rust-setup-2026-11-14.json).
 Full job manifests, logs, the Linux binary and baseline profile are retained
-under `/Users/josaum/Documents/Codex/2026-11-13/assess-the-project-and-make-sure/rust-efficiency/`.
+in the local lab audit archive (`2026-11-13/rust-efficiency/`).

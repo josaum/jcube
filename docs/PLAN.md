@@ -1,10 +1,11 @@
 # Implementation Plan — Event-JEPA-Cube
 
-> **Historical planning record.** The initial phases below are complete. Python
-> 3.9 references, early package sketches, and planned APIs are preserved for
-> context, not as current setup instructions. For the current implementation,
-> use [README.md](../README.md), [CONTRIBUTING.md](../CONTRIBUTING.md), and
-> [CHANGELOG.md](../CHANGELOG.md).
+> **Historical planning record.** The initial phases below are complete (`v0.4.0`
+> now ships `TailFlow`, `HyperTailFlow`, Lean 4 formal proofs, Arrow-first database
+> & Databricks connectors, and 591+ passing tests). Python 3.9 references and early
+> package sketches are preserved for historical context only. For the current
+> implementation, use [README.md](../README.md), [docs/README.md](README.md),
+> [CONTRIBUTING.md](../CONTRIBUTING.md), and [CHANGELOG.md](../CHANGELOG.md).
 
 ## Overview
 

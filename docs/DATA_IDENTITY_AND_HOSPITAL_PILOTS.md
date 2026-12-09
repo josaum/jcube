@@ -188,7 +188,7 @@ The L4 returned to 0 MiB / 0% utilization after completion.
 Local evidence (manifest, original queue submission, fallback patch, Kueue
 status, job/pod status, full/per-seed logs, configuration, input/source hashes,
 reports and remote checkpoint inventory):
-`/Users/josaum/Documents/Codex/2026-11-13/assess-the-project-and-make-sure/hospital-pilots/`.
+retained in the local lab audit archive (`2026-11-13/hospital-pilots/`).
 
 Model checkpoints and the feature cache remain in the isolated OrangeFS
 workspace named above. They were not copied into shared production paths.
