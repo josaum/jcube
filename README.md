@@ -80,7 +80,7 @@ model = TailFlow(cfg).fit(x_train, y_train)
 
 # Single forward pass -> exact log-density, calibrated class posteriors, and EVT anomaly scores
 out = model.predict_all(x_test)
-print("Exact log_prob:", out.log_prob.shape)          # (64,)
+print("Exact log_prob:", out.log_prob.shape)  # (64,)
 print("Calibrated class_probs:", out.class_probs.shape)  # (64, 2)
 print("Anomaly scores (-log p):", out.anomaly_score.shape)  # (64,)
 ```
