@@ -85,7 +85,7 @@ def identity_keys(node_ids: Sequence[str] | pa.Array | pa.ChunkedArray) -> pa.Ar
     table = pa.Table.from_arrays([ids], names=["node_id"])
     sink = pa.BufferOutputStream()
     with ipc.new_stream(sink, table.schema) as writer:
-        writer.write_table(table)
+        writer.write_table(table, max_chunksize=4_000_000)
     packed = sink.getvalue()
     try:
         # packed is private to this call; no concurrent writer can access it.

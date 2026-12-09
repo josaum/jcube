@@ -49,10 +49,13 @@ import pickle
 import struct
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
+from functools import cached_property
 from pathlib import Path
+from typing import NamedTuple, cast, overload
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -110,6 +113,7 @@ class V7Config:
     artifact_dir: str = "artifacts/tkg-v7"
     device: str = "cpu"
     require_native_graph: bool = False
+    compact_graph_tensors: bool = False
     # None selects the fused native reduction on CUDA and the reference on CPU.
     fused_hash_embedding: bool | None = None
     # Wall-clock hospital run. 0 uses the epoch count.
@@ -139,6 +143,34 @@ def _mix64(value: torch.Tensor) -> torch.Tensor:
     return value ^ ((value >> 31) & 0x1FFFFFFFF)
 
 
+class _ArrowNodeIds(Sequence[str]):
+    """Keep the sorted vocabulary in Arrow and decode individual IDs on demand."""
+
+    def __init__(self, values: pa.Array) -> None:
+        self.values = values
+
+    def __len__(self) -> int:
+        return len(self.values)
+
+    @overload
+    def __getitem__(self, index: int) -> str: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> list[str]: ...
+
+    def __getitem__(self, index: int | slice) -> str | list[str]:
+        if isinstance(index, slice):
+            return [self[pos] for pos in range(*index.indices(len(self)))]
+        return cast(str, self.values[index].as_py())
+
+
+class _Adjacency(NamedTuple):
+    indptr: torch.Tensor
+    indices: torch.Tensor
+    relations: torch.Tensor
+    times: torch.Tensor
+
+
 class GraphTensors:
     """Edge list plus an incidence CSR. There is no node embedding table.
 
@@ -150,7 +182,7 @@ class GraphTensors:
 
     def __init__(
         self,
-        node_ids: list[str],
+        node_ids: Sequence[str],
         edge_src: torch.Tensor,
         edge_dst: torch.Tensor,
         onto_positions: torch.Tensor,
@@ -159,22 +191,29 @@ class GraphTensors:
         edge_time: torch.Tensor | None = None,
         relation_buckets: int = 4096,
         identity_keys: torch.Tensor | None = None,
+        *,
+        build_csr: bool = True,
+        compact: bool = False,
     ) -> None:
         self.node_ids = node_ids
         self.num_nodes = len(node_ids)
         if identity_keys is None:
-            native_keys = native_graph.identity_keys(node_ids)
+            native_input = node_ids.values if isinstance(node_ids, _ArrowNodeIds) else node_ids
+            native_keys = native_graph.identity_keys(native_input)
             if native_keys is not None:
                 # Writable owned NumPy copy: Torch may safely retain this array.
                 self.identity_keys = torch.from_numpy(native_keys.to_numpy().copy())
             else:
-                self.identity_keys = torch.tensor([stable_node_key(node) for node in node_ids], dtype=torch.int64)
+                keys = np.fromiter((stable_node_key(node) for node in node_ids), dtype=np.int64, count=self.num_nodes)
+                self.identity_keys = torch.from_numpy(keys)
                 if torch.unique(self.identity_keys).numel() != self.num_nodes:
                     raise ValueError("duplicate external IDs or stable identity hash collision")
         else:
             self.identity_keys = identity_keys
-        self.edge_src = edge_src.to(torch.int64)
-        self.edge_dst = edge_dst.to(torch.int64)
+        self.compact = compact and self.num_nodes < (1 << 31)
+        index_dtype = torch.int32 if self.compact else torch.int64
+        self.edge_src = edge_src.to(index_dtype)
+        self.edge_dst = edge_dst.to(index_dtype)
         self.onto_positions = onto_positions
         self.onto_bge = onto_bge
         self.relation_buckets = int(relation_buckets)
@@ -183,6 +222,11 @@ class GraphTensors:
         self.edge_time = edge_time if edge_time is not None else torch.zeros(n_edges, dtype=torch.float32)
         if int(self.edge_rel.numel()) != n_edges or int(self.edge_time.numel()) != n_edges:
             raise ValueError("edge_rel and edge_time must have one row per edge")
+        if build_csr:
+            _ = self._adjacency, self.pair_keys
+
+    @cached_property
+    def _adjacency(self) -> _Adjacency:
         owner = torch.cat([self.edge_src, self.edge_dst], dim=0)
         other = torch.cat([self.edge_dst, self.edge_src], dim=0)
         rel = torch.cat([self.edge_rel, self.edge_rel + self.relation_buckets], dim=0)
@@ -190,13 +234,33 @@ class GraphTensors:
         order = torch.argsort(when, stable=True)
         order = order[torch.argsort(owner[order], stable=True)]
         counts = torch.bincount(owner, minlength=self.num_nodes)
-        self.indptr = torch.zeros(self.num_nodes + 1, dtype=torch.int64)
-        self.indptr[1:] = counts.cumsum(0)
-        self.indices = other[order]
-        self.nbr_rel = rel[order]
-        self.nbr_time = when[order]
-        # Sorted (anchor, neighbor) keys for the true-neighbor filter on sampled nodes.
-        self.pair_keys = torch.unique(owner * max(self.num_nodes, 1) + other)
+        indptr = torch.zeros(self.num_nodes + 1, dtype=torch.int64, device=owner.device)
+        indptr[1:] = counts.cumsum(0)
+        return _Adjacency(indptr, other[order], rel[order], when[order])
+
+    @property
+    def indptr(self) -> torch.Tensor:
+        return self._adjacency.indptr
+
+    @property
+    def indices(self) -> torch.Tensor:
+        return self._adjacency.indices
+
+    @property
+    def nbr_rel(self) -> torch.Tensor:
+        return self._adjacency.relations
+
+    @property
+    def nbr_time(self) -> torch.Tensor:
+        return self._adjacency.times
+
+    @cached_property
+    def pair_keys(self) -> torch.Tensor:
+        """Sorted int64 keys for true-neighbor filtering, independent of the CSR."""
+        src, dst = self.edge_src.to(torch.int64), self.edge_dst.to(torch.int64)
+        width = max(self.num_nodes, 1)
+        keys: torch.Tensor = torch.unique(torch.cat((src * width + dst, dst * width + src)))
+        return keys
 
     @property
     def n_edges(self) -> int:
@@ -209,21 +273,20 @@ class GraphTensors:
             "edge_dst",
             "edge_rel",
             "edge_time",
-            "indptr",
-            "indices",
-            "nbr_rel",
-            "nbr_time",
             "identity_keys",
         ):
             setattr(self, name, getattr(self, name).to(device))
-        self.pair_keys = self.pair_keys.to(device)
+        if "_adjacency" in self.__dict__:
+            self._adjacency = _Adjacency(*(part.to(device) for part in self._adjacency))
+        if "pair_keys" in self.__dict__:
+            self.pair_keys = self.pair_keys.to(device)
         return self
 
     def are_neighbors(self, anchors: torch.Tensor, candidates: torch.Tensor) -> torch.Tensor:
         """True where ``candidates`` share any edge with ``anchors``, at any time."""
         if int(self.pair_keys.numel()) == 0:
             return torch.zeros_like(candidates, dtype=torch.bool)
-        keys = anchors * max(self.num_nodes, 1) + candidates
+        keys = anchors.to(torch.int64) * max(self.num_nodes, 1) + candidates.to(torch.int64)
         slot = torch.searchsorted(self.pair_keys, keys).clamp(max=int(self.pair_keys.numel()) - 1)
         found: torch.Tensor = self.pair_keys[slot] == keys
         return found
@@ -262,29 +325,21 @@ def holdout_edge_index(n_edges: int, seed: int) -> tuple[torch.Tensor, torch.Ten
     return train, hold
 
 
-def subset_graph(graph: GraphTensors, index: torch.Tensor) -> GraphTensors:
-    """Edge subset. Node ids are shared. Edge tensors are copies, so the CSR is not the parent's."""
-    index = index.detach().to(dtype=torch.int64, device="cpu")
-    if int(index.numel()) == 0:
-        src = torch.zeros(0, dtype=torch.int64)
-        rel = torch.zeros(0, dtype=torch.int64)
-        when = torch.zeros(0, dtype=torch.float32)
-        dst = src
-    else:
-        src = graph.edge_src.detach().cpu().index_select(0, index)
-        dst = graph.edge_dst.detach().cpu().index_select(0, index)
-        rel = graph.edge_rel.detach().cpu().index_select(0, index)
-        when = graph.edge_time.detach().cpu().index_select(0, index)
+def subset_graph(graph: GraphTensors, index: torch.Tensor, *, build_csr: bool = True) -> GraphTensors:
+    """Copy the selected edges to CPU, retaining the shared node vocabulary."""
+    index = index.detach().to(dtype=torch.int64, device=graph.edge_src.device)
     return GraphTensors(
         graph.node_ids,
-        src,
-        dst,
+        graph.edge_src.detach().index_select(0, index).cpu(),
+        graph.edge_dst.detach().index_select(0, index).cpu(),
         graph.onto_positions,
         graph.onto_bge,
-        rel,
-        when,
+        graph.edge_rel.detach().index_select(0, index).cpu(),
+        graph.edge_time.detach().index_select(0, index).cpu(),
         graph.relation_buckets,
         graph.identity_keys,
+        build_csr=build_csr,
+        compact=graph.compact,
     )
 
 
@@ -502,27 +557,28 @@ class V7Trainer:
         # Full edge set, then a seeded holdout. ``graph`` is the training CSR:
         # the loss and ``sample_typed_neighbors`` never read a held-out edge.
         # ``observed`` keeps every edge so a held-out pair is not trained as a negative.
-        self.observed = load_graph(cfg, parquet_path, ontology_path)
+        full = load_graph(cfg, parquet_path, ontology_path, build_csr=completion_split is None)
         self.completion_partitions: tuple[GraphTensors, GraphTensors, GraphTensors] | None = None
         if completion_split is None:
-            train_index, hold_index = holdout_edge_index(self.observed.n_edges, cfg.seed)
+            train_index, hold_index = holdout_edge_index(full.n_edges, cfg.seed)
         else:
-            # The benchmark's pair split is known before any CSR is built for
-            # an edge subset. Avoid constructing and transferring a legacy
-            # row holdout that configure_benchmark would immediately discard.
-            train_index, hold_index, test_index = completion_split(self.observed, cfg.seed)
-        self.graph = subset_graph(self.observed, train_index)
-        self.holdout = subset_graph(self.observed, hold_index)
-        if completion_split is not None:
-            self.completion_partitions = (self.observed, self.holdout, subset_graph(self.observed, test_index))
+            train_index, hold_index, test_index = completion_split(full, cfg.seed)
+        self.graph = subset_graph(full, train_index)
+        self.holdout = subset_graph(full, hold_index, build_csr=completion_split is None)
+        if completion_split is None:
+            self.observed = full
+        else:
+            self.observed = self.graph
+            self.completion_partitions = (full, self.holdout, subset_graph(full, test_index, build_csr=False))
         onto_emb = self._frozen_ontology_rows()
         self.device = torch.device(cfg.device)
         self.model = TemporalLinkEncoder(cfg, onto_emb, self.graph.onto_positions, self.graph.identity_keys).to(
             self.device
         )
-        self.observed.to(self.device)
         self.graph.to(self.device)
-        self.holdout.to(self.device)
+        if completion_split is None:
+            self.observed.to(self.device)
+            self.holdout.to(self.device)
         self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=cfg.lr, weight_decay=0.0)
         self.final_loss: float | None = None
         self.final_sigreg: float | None = None
@@ -778,53 +834,87 @@ class V7Trainer:
         return result
 
 
-def load_graph(cfg: V7Config, parquet_path: str, ontology_path: str) -> GraphTensors:
+def load_graph(cfg: V7Config, parquet_path: str, ontology_path: str, *, build_csr: bool = True) -> GraphTensors:
     """Load edges with predicate and time, and match ontology ids. Does not allocate a node table."""
-    table = pq.read_table(parquet_path)
+    schema_names = set(pq.read_schema(parquet_path).names)
+    read_cols = [col for col in ("subject_id", "object_id", "predicate", "t_epoch") if col in schema_names]
+    table = pq.read_table(parquet_path, columns=read_cols or None)
     hospital = cfg.hospital_filter
     if hospital:
         mask_s = pc.match_substring(table.column("subject_id"), hospital)
         mask_o = pc.match_substring(table.column("object_id"), hospital)
         table = table.filter(pc.or_(mask_s, mask_o))
+    edge_rel, edge_time = _edge_attributes(table, cfg.relation_buckets)
     subj = table.column("subject_id")
     obj = table.column("object_id")
+    del table
+
     unique_nodes = pc.unique(pa.chunked_array(subj.chunks + obj.chunks))
-    raw_ids = unique_nodes.to_pylist()
-    # Arrow unique order is not a contract across versions. Sort so node
-    # indices are the same on every machine.
-    order = pc.sort_indices(pa.array(raw_ids)).to_numpy(zero_copy_only=False)
-    order_t = torch.from_numpy(order.astype("int64", copy=False))
-    node_ids = [raw_ids[int(i)] for i in order_t.tolist()]
-    vocab = {node: i for i, node in enumerate(node_ids)}
-    src_np = pc.index_in(subj, value_set=unique_nodes).to_numpy(zero_copy_only=False)
-    dst_np = pc.index_in(obj, value_set=unique_nodes).to_numpy(zero_copy_only=False)
-    src = torch.from_numpy(src_np.astype("int64", copy=False))
-    dst = torch.from_numpy(dst_np.astype("int64", copy=False))
-    old_to_new = torch.empty(len(node_ids), dtype=torch.int64)
-    old_to_new[order_t] = torch.arange(len(node_ids), dtype=torch.int64)
-    src = old_to_new[src]
-    dst = old_to_new[dst]
+    if unique_nodes.null_count:
+        raise ValueError("external node IDs must not be null")
+    # Arrow unique order is not a contract across versions. Sort in Arrow C++ so
+    # node indices are identical across machines without building O(N) Python dicts.
+    order_arr = pc.sort_indices(unique_nodes)
+    sorted_nodes = pc.take(unique_nodes, order_arr)
+    if pa.types.is_string(sorted_nodes.type):
+        sorted_nodes = pc.cast(sorted_nodes, pa.large_string())
+
+    src_raw = pc.index_in(subj, value_set=unique_nodes).to_numpy(zero_copy_only=False)
+    dst_raw = pc.index_in(obj, value_set=unique_nodes).to_numpy(zero_copy_only=False)
+    del subj, obj, unique_nodes
+
+    n_nodes = len(sorted_nodes)
+    order_np = order_arr.to_numpy(zero_copy_only=False).astype(np.int64, copy=False)
+    del order_arr
+    inv_order = np.empty(n_nodes, dtype=np.int64)
+    inv_order[order_np] = np.arange(n_nodes, dtype=np.int64)
+    del order_np
+
+    idx_dtype = np.int32 if (cfg.compact_graph_tensors and n_nodes < (1 << 31)) else np.int64
+    src = torch.from_numpy(inv_order[src_raw].astype(idx_dtype, copy=False))
+    del src_raw
+    dst = torch.from_numpy(inv_order[dst_raw].astype(idx_dtype, copy=False))
+    del dst_raw, inv_order
 
     onto_positions: list[int] = []
     onto_texts: list[str] = []
     if ontology_path and os.path.exists(ontology_path):
         onto = pq.read_table(ontology_path)
-        ids = onto.column("node_id").to_pylist()
+        onto_id_col = onto.column("node_id")
+        ids = onto_id_col.to_pylist()
         texts = onto.column("text_payload").to_pylist() if "text_payload" in onto.schema.names else [""] * len(ids)
+        # Filter sorted_nodes against the small ontology table instead of building an O(N) Python vocab dict.
+        onto_lookup: dict[str, int] = {}
+        if ids and n_nodes > 0:
+            onto_set = pc.cast(onto_id_col.combine_chunks(), sorted_nodes.type)
+            hit_indices = pc.indices_nonzero(pc.is_in(sorted_nodes, value_set=onto_set)).to_pylist()
+            if hit_indices:
+                hit_ids = pc.take(sorted_nodes, pa.array(hit_indices, type=pa.int64())).to_pylist()
+                onto_lookup = {str(nid): int(pos) for nid, pos in zip(hit_ids, hit_indices, strict=True)}
         matched: dict[str, str] = {}
         for nid, text in zip(ids, texts):
-            if nid in vocab:
+            if nid in onto_lookup:
                 payload = "" if text is None else str(text)
                 if nid in matched and matched[nid] != payload:
                     raise ValueError("conflicting ontology payloads for the same external node ID")
                 matched[nid] = payload
         for nid in sorted(matched):
-            onto_positions.append(vocab[nid])
+            onto_positions.append(onto_lookup[nid])
             onto_texts.append(matched[nid])
     positions = torch.tensor(onto_positions, dtype=torch.int64)
     bge = _load_bge_rows(cfg, onto_texts)
-    edge_rel, edge_time = _edge_attributes(table, cfg.relation_buckets)
-    return GraphTensors(node_ids, src, dst, positions, bge, edge_rel, edge_time, cfg.relation_buckets)
+    return GraphTensors(
+        _ArrowNodeIds(sorted_nodes),
+        src,
+        dst,
+        positions,
+        bge,
+        edge_rel,
+        edge_time,
+        cfg.relation_buckets,
+        build_csr=build_csr,
+        compact=cfg.compact_graph_tensors,
+    )
 
 
 def format_sigreg(value: float) -> str:

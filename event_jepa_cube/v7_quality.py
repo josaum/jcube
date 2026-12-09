@@ -30,7 +30,7 @@ The checks are:
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import torch
@@ -115,7 +115,7 @@ def _draw_negative(
     return _scan_negative(anchor, obj, blocked, n_nodes, state, type_of, match_type=False)
 
 
-def _type_lookup(node_ids: list[str] | None, n_nodes: int) -> Callable[[int], str | None]:
+def _type_lookup(node_ids: Sequence[str] | None, n_nodes: int) -> Callable[[int], str | None]:
     """Resolve types lazily. ``None`` ids means the graph cannot be typed."""
     if node_ids is None:
         return lambda _index: None
@@ -192,7 +192,7 @@ def _scored_edges(
     dst: torch.Tensor,
     seed: int,
     n_nodes: int,
-    node_ids: list[str] | None,
+    node_ids: Sequence[str] | None,
     observed_src: torch.Tensor | None,
     observed_dst: torch.Tensor | None,
 ) -> tuple[list[tuple[int, int]], list[int], int, int]:
@@ -229,7 +229,7 @@ def link_discrimination(
     src: torch.Tensor,
     dst: torch.Tensor,
     seed: int,
-    node_ids: list[str] | None = None,
+    node_ids: Sequence[str] | None = None,
     observed_src: torch.Tensor | None = None,
     observed_dst: torch.Tensor | None = None,
 ) -> dict[str, float | int]:
@@ -287,7 +287,7 @@ def score_links(
     src: torch.Tensor,
     dst: torch.Tensor,
     seed: int,
-    node_ids: list[str] | None = None,
+    node_ids: Sequence[str] | None = None,
     observed_src: torch.Tensor | None = None,
     observed_dst: torch.Tensor | None = None,
 ) -> dict[str, float | int]:

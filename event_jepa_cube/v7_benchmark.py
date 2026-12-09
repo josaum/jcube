@@ -36,7 +36,8 @@ def completion_split(graph: GraphTensors, seed: int) -> tuple[torch.Tensor, ...]
     keys before seeded shuffling makes the partition invariant to edge order.
     This uses O(E) CPU space and rejects fewer than three distinct pairs.
     """
-    src, dst = graph.edge_src.cpu(), graph.edge_dst.cpu()
+    src = graph.edge_src.cpu().to(torch.int64)
+    dst = graph.edge_dst.cpu().to(torch.int64)
     keys = torch.minimum(src, dst) * graph.num_nodes + torch.maximum(src, dst)
     pairs, inverse = torch.unique(keys, sorted=True, return_inverse=True)
     count = pairs.numel()
@@ -53,18 +54,20 @@ def completion_split(graph: GraphTensors, seed: int) -> tuple[torch.Tensor, ...]
 def configure_benchmark(trainer: V7Trainer) -> tuple[GraphTensors, GraphTensors, GraphTensors]:
     """Use the pair partition, leaving the frozen ontology/model intact.
 
-    A benchmark-aware constructor prepares each required CSR once. The
-    fallback retains compatibility with existing callers that initialized a
+    A benchmark-aware constructor prepares only the training CSR and keeps
+    full/validation/test lightweight on CPU so large graphs fit in 24 GiB VRAM.
+    The fallback retains compatibility with existing callers that initialized a
     legacy trainer before requesting the completion benchmark.
     """
     if trainer.completion_partitions is None:
         full = trainer.observed
-        indices = completion_split(full, trainer.cfg.seed)
-        train, validation, test = (subset_graph(full, index).to(trainer.device) for index in indices)
+        train_idx, val_idx, test_idx = completion_split(full, trainer.cfg.seed)
+        train = subset_graph(full, train_idx, build_csr=True).to(trainer.device)
+        validation = subset_graph(full, val_idx, build_csr=False)
+        test = subset_graph(full, test_idx, build_csr=False)
     else:
         full, validation, test = trainer.completion_partitions
         train = trainer.graph
-        test.to(trainer.device)
     trainer.graph = train
     trainer.holdout = validation
     # V7 link_loss uses observed to reject negatives. Never expose held-out labels.
@@ -88,7 +91,13 @@ def ranking_metrics(positive: torch.Tensor, negative: torch.Tensor) -> dict[str,
 
 
 def evaluate_ranking(
-    trainer: V7Trainer, edges: GraphTensors, full: GraphTensors, *, negatives: int = 100, max_edges: int = 512
+    trainer: V7Trainer,
+    edges: GraphTensors,
+    full: GraphTensors,
+    *,
+    negatives: int = 100,
+    max_edges: int = 512,
+    eval_cache: dict[str, dict[tuple[int, bool], torch.Tensor]] | None = None,
 ) -> dict[str, float | int]:
     """Fixed, unique negatives from training relation-role pools, both sides.
 
@@ -99,9 +108,14 @@ def evaluate_ranking(
     """
     if negatives < 1 or max_edges < 1:
         raise ValueError("negatives and max_edges must be positive")
-    pools: dict[tuple[int, bool], torch.Tensor] = {}
-    popularity: dict[tuple[int, bool], torch.Tensor] = {}
-    blocked: dict[tuple[int, bool], torch.Tensor] = {}
+    if eval_cache is None:
+        pools: dict[tuple[int, bool], torch.Tensor] = {}
+        popularity: dict[tuple[int, bool], torch.Tensor] = {}
+        blocked: dict[tuple[int, bool], torch.Tensor] = {}
+    else:
+        pools = eval_cache.setdefault("pools", {})
+        popularity = eval_cache.setdefault("popularity", {})
+        blocked = eval_cache.setdefault("blocked", {})
     train = trainer.graph
     was_training = trainer.model.training
     trainer.model.eval()
@@ -122,12 +136,16 @@ def evaluate_ranking(
                     key = (relation, reverse)
                     if key not in pools:
                         role = train.edge_src if reverse else train.edge_dst
-                        pool, counts = torch.unique(role[train.edge_rel == relation], return_counts=True)
+                        pool, counts = torch.unique(
+                            role[train.edge_rel == relation].to(torch.int64), return_counts=True
+                        )
                         pools[key], popularity[key] = pool.cpu(), counts.cpu()
                         full_src = full.edge_dst if reverse else full.edge_src
                         full_dst = full.edge_src if reverse else full.edge_dst
                         mask = full.edge_rel == relation
-                        blocked[key] = torch.unique(full_src[mask] * full.num_nodes + full_dst[mask]).cpu()
+                        blocked[key] = torch.unique(
+                            full_src[mask].to(torch.int64) * full.num_nodes + full_dst[mask].to(torch.int64)
+                        ).cpu()
                     candidates = pools[key]
                     # Bound draws by the requested evaluation budget, not graph N.
                     # Small pools are exhaustive; large pools use unique proposals.
@@ -308,8 +326,11 @@ def run_benchmark(
         initial_validation = state["initial_validation"]
     elif latest.exists() or best.exists():
         raise FileExistsError("benchmark artifacts already exist; choose a new artifact directory or --resume")
+    eval_cache: dict[str, dict[tuple[int, bool], torch.Tensor]] = {}
     if initial_validation is None:
-        initial_validation = evaluate_ranking(trainer, validation, full, negatives=negatives, max_edges=max_edges)
+        initial_validation = evaluate_ranking(
+            trainer, validation, full, negatives=negatives, max_edges=max_edges, eval_cache=eval_cache
+        )
     print(
         json.dumps({"phase": "ready", "train_edges": trainer.graph.n_edges, "initial_validation": initial_validation}),
         flush=True,
@@ -327,7 +348,9 @@ def run_benchmark(
                 raise FloatingPointError("non-finite training loss")
             losses.append(stats["loss"])
         epoch += 1
-        metrics = evaluate_ranking(trainer, validation, full, negatives=negatives, max_edges=max_edges)
+        metrics = evaluate_ranking(
+            trainer, validation, full, negatives=negatives, max_edges=max_edges, eval_cache=eval_cache
+        )
         row = {
             "epoch": epoch,
             "loss": sum(losses) / len(losses),

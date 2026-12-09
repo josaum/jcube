@@ -116,7 +116,10 @@ def test_direct_pair_partition_avoids_discarded_csrs_and_preserves_training(tmp_
 
         monkeypatch.setattr("event_jepa_cube.scale_pipeline_v7.holdout_edge_index", forbidden_legacy_split)
         direct = V7Trainer(
-            replace(cfg, artifact_dir=str(tmp_path / "direct")), edges, ontology, completion_split=completion_split
+            replace(cfg, artifact_dir=str(tmp_path / "direct"), compact_graph_tensors=True),
+            edges,
+            ontology,
+            completion_split=completion_split,
         )
         full, validation, test = configure_benchmark(direct)
         assert len(builds) == 4
@@ -124,6 +127,12 @@ def test_direct_pair_partition_avoids_discarded_csrs_and_preserves_training(tmp_
         assert direct.observed is direct.graph
         assert configure_benchmark(direct) == (full, validation, test)
         assert len(builds) == 4
+        assert direct.graph.edge_src.dtype == direct.graph.indices.dtype == torch.int32
+        assert direct.graph.pair_keys.dtype == torch.int64
+        for edge_only in (full, validation, test):
+            assert edge_only.edge_src.device.type == "cpu"
+            assert "_adjacency" not in vars(edge_only)
+            assert "pair_keys" not in vars(edge_only)
         for expected, actual in zip(
             (reference_full, reference.graph, reference_val, reference_test),
             (full, direct.graph, validation, test),
@@ -151,6 +160,26 @@ def test_direct_pair_partition_avoids_discarded_csrs_and_preserves_training(tmp_
             assert torch.equal(value, direct.model.state_dict()[name]), name
     finally:
         torch.set_num_threads(previous)
+
+
+def test_compact_edge_storage_keeps_pair_keys_wide_and_lazy():
+    size = 50_000
+    src = torch.tensor([size - 1], dtype=torch.int32)
+    dst = torch.tensor([size - 2], dtype=torch.int32)
+    edge_only = GraphTensors(
+        [""] * size,
+        src,
+        dst,
+        torch.empty(0, dtype=torch.long),
+        None,
+        identity_keys=torch.arange(size),
+        build_csr=False,
+        compact=True,
+    )
+    assert "pair_keys" not in vars(edge_only)
+    assert edge_only.are_neighbors(src, dst).item()
+    assert edge_only.pair_keys[-1].item() == (size - 1) * size + size - 2
+    assert "_adjacency" not in vars(edge_only)
 
 
 def test_resume_matches_uninterrupted_parameters_and_rejects_changed_data(tmp_path):
