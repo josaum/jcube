@@ -1,0 +1,43 @@
+# JCube (`event-jepa-cube`): TailFlow, HyperTailFlow & Event-JEPA-Cube
+
+> Single-pass heavy-tailed normalizing flows (`TailFlow`), zero-shot schema-agnostic Perceiver hypernetworks (`HyperTailFlow`), Arrow-native-first database connectors with automatic ODBC fallback (`jc.connect`), and Arrow-first Joint-Embedding Predictive Architectures (`Event-JEPA-Cube`) — machine-verified from first principles in Lean 4 (`v4.36.0`, `0 sorry`, standard axioms only).
+
+- **Repository:** https://github.com/josaum/jcube
+- **Flagship Preprint (Zenodo DOI):** https://doi.org/10.5281/zenodo.24993685
+- **Companion Preprint (Zenodo DOI):** https://doi.org/10.5281/zenodo.24989226
+- **Author:** Dionisio Chiuratto Agourakis (ORCID: https://orcid.org/0009-0000-4863-9143)
+- **License:** MIT
+- **Python:** >= 3.11 (`pyarrow>=23.0.1`, `duckdb>=2.0`; `torch` & `scipy` optional)
+- **Full Single-File Context:** https://raw.githubusercontent.com/josaum/jcube/main/llms-full.txt
+
+## Developer Documentation
+
+- [Documentation Hub](https://github.com/josaum/jcube/blob/main/docs/README.md): Curated index of guides, architecture docs, benchmarks, and papers.
+- [Database Connectors Guide](https://github.com/josaum/jcube/blob/main/docs/database-connectors.md): Arrow-native-first `jc.connect(uri)` (ADBC, DuckDB-Arrow, Flight SQL, ConnectorX, arrow-odbc) with automatic `pyodbc`/DB-API fallback, lazy `TableRef`, and zero-leakage `TabularArrowAdapter`.
+- [TailFlow & HyperTailFlow Guide](https://github.com/josaum/jcube/blob/main/docs/tailflow-guide.md): Single-pass density estimation, calibrated classification, probabilistic forecasting, EVT/SPOT anomaly detection, and scikit-learn verbs (`.fit`, `.predict`, `.predict_proba`, `.transform`, `.inverse_transform`, `.score`, `.predict_arrow`).
+- [Lean 4 Formal Verification Guide](https://github.com/josaum/jcube/blob/main/docs/formal-verification.md): First-principles Lean `v4.36.0` + Mathlib proofs (`0 sorry`, `0 admit`) for Proposition 1 and Theorems 1–3.
+
+## Core Python Modules
+
+- [`event_jepa_cube/db_connectors.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/db_connectors.py): `connect()`, `DatabaseConnector`, `TableRef`, `TabularArrowAdapter`, `available_db_drivers()`.
+- [`event_jepa_cube/tail_flow.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/tail_flow.py): `TailFlow`, `TailFlowConfig`, `TailFlowOutput`, `GPDMarginalPIT`.
+- [`event_jepa_cube/hyper_tail_flow.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/hyper_tail_flow.py): `HyperTailFlow`, `HyperTailFlowConfig`, `CompiledTableFlow`, `ColumnCardExtractor`, `PerceiverFlowHypernet`, `IrregularFastWeightContext`.
+- [`event_jepa_cube/tail_analytics.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/tail_analytics.py): Taleb SCFT diagnostics, Grimshaw GPD MLE, `ConditionalGPDHead`, causal `StreamingEVTDetector` (SPOT).
+- [`event_jepa_cube/arrow_bridge.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/arrow_bridge.py): Zero-copy DuckDB/Arrow IPC buffers, C++ tokenization, CSR slicing, `ArrowBatchLoader`.
+- [`event_jepa_cube/hyper_encoder.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/hyper_encoder.py): `HyperPlatonicEncoder`, `PerceiverLoRAHypernet`, `FastWeightTemporalMemory`.
+
+## Formal Proofs (Lean 4 v4.36.0, 0 sorry)
+
+- [`lean/TailFlow.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow.lean): Umbrella build target importing all verified modules.
+- [`lean/TailFlow/Calculus.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/Calculus.lean): First-principles `HasDeriv1` derivative engine & Carathéodory chain rule.
+- [`lean/TailFlow/MarginalPIT.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/MarginalPIT.lean): Proposition 1 — `GPDMarginalPIT` normalization, continuity, `StrictMono`, global bijection.
+- [`lean/TailFlow/Bijections.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/Bijections.lean): Theorem 1 — Durkan RQS $C^1$/inverse, ActNorm, LU, Householder $\log|\det|=0$, Bayes temperature calibration invariance.
+- [`lean/TailFlow/RegularVariation.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/RegularVariation.lean): Theorem 2 — Exact power-law ray exponents, Gaussian tail collapse, infinite KL ($\xi \ge 1/2$), super-exponential $\chi^2$ explosion ($\forall \xi > 0$).
+- [`lean/TailFlow/TemporalMemory.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/TemporalMemory.lean): Theorem 3 — Continuous-time decay semigroup, closed-form `FastWeightTemporalMemory`, BIBO stability, zero-axiom `causal_fold_zero_lookahead`.
+
+## Papers & Citation Metadata
+
+- [Flagship PDF/A-2b Preprint](https://github.com/josaum/jcube/blob/main/paper/Agourakis_2026_TailFlow_Unified_Single_Pass_SOTA_PDFA.pdf): 10-page `PDF/A-2b:2010` manuscript (DOI `10.5281/zenodo.24993685`).
+- [arXiv LaTeX Source Bundle](https://github.com/josaum/jcube/blob/main/paper/Agourakis_2026_TailFlow_arXiv_source.tar.gz): Standalone-verified LaTeX + BibTeX + XMP source tarball.
+- [`CITATION.cff`](https://github.com/josaum/jcube/blob/main/CITATION.cff): Machine-readable Citation File Format v1.2.0 metadata.
+- [Agent Discovery Manifest](https://github.com/josaum/jcube/blob/main/.well-known/agent-card.json): Structured JSON capability & artifact card.

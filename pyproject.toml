@@ -74,9 +74,11 @@ digital-twin = "event_jepa_cube.twin_api:main"
 [project.urls]
 Homepage = "https://github.com/josaum/jcube"
 Repository = "https://github.com/josaum/jcube"
+Documentation = "https://github.com/josaum/jcube/blob/main/docs/README.md"
 Paper = "https://doi.org/10.5281/zenodo.24993685"
 "Companion Paper" = "https://doi.org/10.5281/zenodo.24989226"
 "Formal Proofs" = "https://github.com/josaum/jcube/tree/main/lean/TailFlow"
+"LLMs Index" = "https://raw.githubusercontent.com/josaum/jcube/main/llms.txt"
 Issues = "https://github.com/josaum/jcube/issues"
 
 [tool.setuptools.packages.find]

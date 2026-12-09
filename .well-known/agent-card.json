@@ -1,0 +1,78 @@
+{
+  "schema_version": "1.0",
+  "name": "JCube (event-jepa-cube)",
+  "short_name": "jcube",
+  "version": "0.3.0",
+  "description": "TailFlow & HyperTailFlow (JCube): Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, Arrow-first database connectors with automatic ODBC fallback, and Event-JEPA-Cube — machine-verified in Lean 4 (zero sorry).",
+  "homepage": "https://doi.org/10.5281/zenodo.24993685",
+  "repository": "https://github.com/josaum/jcube",
+  "license": "MIT",
+  "author": {
+    "name": "Dionisio Chiuratto Agourakis",
+    "email": "dionisio.ca@gmail.com",
+    "orcid": "https://orcid.org/0009-0000-4863-9143"
+  },
+  "documentation": {
+    "hub": "https://github.com/josaum/jcube/blob/main/docs/README.md",
+    "llms_txt": "https://raw.githubusercontent.com/josaum/jcube/main/llms.txt",
+    "llms_full_txt": "https://raw.githubusercontent.com/josaum/jcube/main/llms-full.txt",
+    "database_connectors": "https://github.com/josaum/jcube/blob/main/docs/database-connectors.md",
+    "tailflow_guide": "https://github.com/josaum/jcube/blob/main/docs/tailflow-guide.md",
+    "formal_verification": "https://github.com/josaum/jcube/blob/main/docs/formal-verification.md"
+  },
+  "publications": [
+    {
+      "role": "flagship",
+      "title": "TailFlow: A Single-Pass Heavy-Tailed Normalizing Flow for Unified Multidimensional Density Estimation, Classification, Forecasting, and Anomaly Detection",
+      "doi": "10.5281/zenodo.24993685",
+      "url": "https://doi.org/10.5281/zenodo.24993685",
+      "pdfa": "https://github.com/josaum/jcube/blob/main/paper/Agourakis_2026_TailFlow_Unified_Single_Pass_SOTA_PDFA.pdf",
+      "arxiv_source": "https://github.com/josaum/jcube/blob/main/paper/Agourakis_2026_TailFlow_arXiv_source.tar.gz"
+    },
+    {
+      "role": "companion",
+      "title": "HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams",
+      "doi": "10.5281/zenodo.24989226",
+      "url": "https://doi.org/10.5281/zenodo.24989226"
+    }
+  ],
+  "formal_verification": {
+    "prover": "Lean 4",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "sorry_count": 0,
+    "admit_count": 0,
+    "axioms": ["propext", "Classical.choice", "Quot.sound"],
+    "entrypoint": "https://github.com/josaum/jcube/blob/main/lean/TailFlow.lean"
+  },
+  "capabilities": [
+    "single-pass-tabular-density-estimation",
+    "calibrated-bayes-classification",
+    "probabilistic-multivariate-forecasting",
+    "evt-spot-anomaly-detection",
+    "zero-shot-cross-schema-hypernetwork-transfer",
+    "arrow-native-database-connectors-with-odbc-fallback",
+    "scikit-learn-fit-predict-transform-api"
+  ],
+  "keywords": [
+    "normalizing-flows",
+    "tailflow",
+    "hypertailflow",
+    "heavy-tails",
+    "extreme-value-theory",
+    "generalized-pareto",
+    "student-t",
+    "anomaly-detection",
+    "tabular-data",
+    "probabilistic-forecasting",
+    "hypernetworks",
+    "zero-shot-learning",
+    "lean4",
+    "formal-verification",
+    "apache-arrow",
+    "adbc",
+    "duckdb",
+    "odbc",
+    "jepa",
+    "pytorch"
+  ]
+}

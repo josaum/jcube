@@ -1,0 +1,13 @@
+# JCube (`event-jepa-cube`): TailFlow, HyperTailFlow & Event-JEPA-Cube
+
+> Single-pass heavy-tailed normalizing flows (`TailFlow`), zero-shot schema-agnostic Perceiver hypernetworks (`HyperTailFlow`), Arrow-native-first database connectors with automatic ODBC fallback (`jc.connect`), and Arrow-first Joint-Embedding Predictive Architectures (`Event-JEPA-Cube`) — machine-verified from first principles in Lean 4 (`v4.36.0`, `0 sorry`, standard axioms only).
+
+- **Canonical `llms.txt`:** https://raw.githubusercontent.com/josaum/jcube/main/llms.txt
+- **Full Context (`llms-full.txt`):** https://raw.githubusercontent.com/josaum/jcube/main/llms-full.txt
+- **Agent Discovery Card:** https://raw.githubusercontent.com/josaum/jcube/main/.well-known/agent-card.json
+- **Repository:** https://github.com/josaum/jcube
+- **Documentation Hub:** https://github.com/josaum/jcube/blob/main/docs/README.md
+- **Flagship Preprint (Zenodo DOI):** https://doi.org/10.5281/zenodo.24993685
+- **Companion Preprint (Zenodo DOI):** https://doi.org/10.5281/zenodo.24989226
+- **Author:** Dionisio Chiuratto Agourakis (ORCID: https://orcid.org/0009-0000-4863-9143)
+- **License:** MIT

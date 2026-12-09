@@ -1,0 +1,139 @@
+# JCube (`event-jepa-cube`): Complete Reference for LLMs & Agents
+
+> Single-pass heavy-tailed normalizing flows (`TailFlow`), zero-shot schema-agnostic Perceiver hypernetworks (`HyperTailFlow`), Arrow-native-first database connectors with automatic ODBC fallback (`jc.connect`), and Arrow-first Joint-Embedding Predictive Architectures (`Event-JEPA-Cube`) — machine-verified from first principles in Lean 4 (`v4.36.0`, `0 sorry`, standard axioms only).
+
+- **Canonical Repository:** https://github.com/josaum/jcube
+- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.3.0
+- **Flagship Paper DOI:** https://doi.org/10.5281/zenodo.24993685
+- **Companion Paper DOI:** https://doi.org/10.5281/zenodo.24989226
+- **Author:** Dionisio Chiuratto Agourakis (`dionisio.ca@gmail.com`, ORCID: `0009-0000-4863-9143`)
+- **License:** MIT
+
+---
+
+## 1. Installation
+
+```bash
+pip install -e ".[torch,numpy]"   # TailFlow, HyperTailFlow, DuckDB-Arrow, PyArrow
+pip install -e ".[db-arrow]"      # Optional ADBC drivers (PostgreSQL, SQLite, FlightSQL)
+pip install -e ".[db-odbc]"       # Optional plain ODBC fallback (pyodbc)
+pip install -e ".[db]"            # Both Arrow ADBC and plain ODBC fallback
+pip install -e ".[all]"           # Full dev/test/train suite
+```
+
+---
+
+## 2. Arrow-First Database Connectors (`event_jepa_cube.db_connectors`)
+
+`jc.connect(uri, *, driver=None, prefer_arrow=True, allow_odbc_fallback=True, read_only=False, odbc_connection_string=None, dbapi_connection=None)` always attempts Apache Arrow native transports before falling back to plain ODBC/DB-API:
+
+1. **Tier 1 (Arrow-Native):**
+   - `duckdb-arrow` for `:memory:`, `*.duckdb`, `*.parquet`, `*.csv`, `*.arrow`/`*.ipc`, `s3://`
+   - `adbc-postgresql` -> `duckdb-postgres` -> `connectorx` for `postgresql://` / `postgres://`
+   - `adbc-sqlite` -> `duckdb-sqlite` for `sqlite://` / `*.sqlite` / `*.db`
+   - `duckdb-mysql` -> `connectorx` for `mysql://` / `mariadb://`
+   - `adbc-flightsql` -> `duckdb-airport` for `flightsql://` / `grpc+tls://`
+   - `adbc-snowflake`, `adbc-bigquery`, `connectorx` for Snowflake, BigQuery, MSSQL, Oracle, ClickHouse
+2. **Tier 2a (Arrow-over-ODBC):** `arrow-odbc` (streams Arrow batches over any ODBC DSN).
+3. **Tier 2b (Plain ODBC / DB-API fallback):** `pyodbc`, `sqlite3`, or caller-supplied `dbapi_connection` (chunked `fetchmany` converted seamlessly to `pyarrow.RecordBatch` / `pyarrow.Table`).
+
+Diagnostics:
+- `db.transport` (active backend), `db.is_arrow_native` (`bool`), `db.attempted_transports` (`tuple[str, ...]`), `db.fallback_reason` (`str | None`), `db.info()`, `jc.available_db_drivers()`.
+
+Operations:
+- `db.query(sql, params=None) -> pa.Table`
+- `db.stream(sql, params=None, batch_size=65_536) -> pa.RecordBatchReader`
+- `db.table(name, *, columns=None, where=None, order_by=None, limit=None) -> TableRef`
+- `db.sql(query, params=None) -> TableRef`
+- `db.write(table_name, data, *, mode="replace" | "append") -> int`
+- `db.tables() -> list[str]`, `db.schema(table_or_sql) -> pa.Schema`
+
+Lazy `TableRef` supports `.select(*cols)`, `.where(expr)`, `.order_by(expr)`, `.limit(n)`, `.to_arrow()`, `.stream()`, `.head(n)`, `.to_numpy()`, and `__arrow_c_stream__`.
+
+---
+
+## 3. Unified Single-Pass API (`TailFlow` & `HyperTailFlow`)
+
+```python
+import event_jepa_cube as jc
+
+with jc.connect("prod.duckdb") as db:
+    model = jc.TailFlow(num_blocks=4, max_epochs=50).fit(
+        db.table("telemetry"),
+        target="fault",
+        exclude=["row_id"],
+    )
+    live = db.table("telemetry_live")
+    preds = model.predict(live)  # original class labels / forecast / EVT flags / AD scores
+    probs = model.predict_proba(live)  # calibrated Bayes posteriors P(y=c | x; T)
+    latent = model.transform(live)  # exact bijection x -> u = f_theta(PIT(x))
+    rebuilt = model.inverse_transform(latent)  # exact inverse u -> x
+    score = model.score(live)  # accuracy (labeled) or mean exact log-likelihood
+    scored = model.predict_arrow(live)  # typed pyarrow.Table with prediction, log_prob, anomaly_score, prob_*
+    db.write("telemetry_scored", scored, mode="replace")
+```
+
+One-liner from URI:
+```python
+model = jc.TailFlow.from_db("postgresql://user:pass@host/prod", "SELECT * FROM telemetry", target="fault")
+```
+
+Zero-shot schema-agnostic compilation (`HyperTailFlow`):
+```python
+hyper = jc.HyperTailFlow(num_blocks=3, hidden_dim=64)
+hyper.meta_fit_synthetic(num_steps=120, dim_range=(2, 24))
+compiled = hyper.compile_table(db.table("new_schema_train"), target="status", adapt_steps=0)
+preds = compiled.predict(db.table("new_schema_live"))
+latent = compiled.transform(db.table("new_schema_live"))
+```
+
+Zero-leakage `TabularArrowAdapter` automatically selects numeric columns, aligns test/live columns by name, imputes missing values strictly from training-set medians, and persists inside `model.save(path)` / `TailFlow.load(path)`.
+
+---
+
+## 4. Verified Benchmark Results (DOI: `10.5281/zenodo.24993685`)
+
+- **ADBench-16 (tabular AD, 3 seeds):** TailFlow ranks **#1 overall** (`0.9056` ROC-AUC / `0.7685` PR-AUC); HyperTailFlow (pretrained purely on synthetic variable-$D$ tasks in 20s, zero real training steps) compiles unseen schemas in `26–475 ms` and ranks **#2** (`0.8937` ROC-AUC).
+- **SMD-28 (all 28/28 server machines, 38D, strict non-point-adjusted):** `0.3935` PR-AUC (vs. `0.2011` EVT SPOT) and `0.8519` ROC-AUC.
+- **UCI Tabular (3 seeds):**
+  - `Wdbc` ($D=30$): `-39.56` NLL (vs. NSF `-32.41`, +7.15 nats) and `0.9940` ROC-AUC (surpassing CatBoost `0.9926` & LightGBM `0.9927`).
+  - `Magic`: `0.9399` ROC-AUC, `0.8826` Acc, `0.0126` ECE (surpassing CatBoost `0.9361`/`0.8816`/`0.0156` & LightGBM `0.9354`/`0.8778`).
+  - `Banknote`: `1.0000` ROC-AUC, `0.9992` Acc, `0.0010` ECE.
+- **ETT Forecasting (`ETTh1`, `ETTh2`, $L=96, H \in \{24, 96\}$):** Lowest CRPS on `ETTh1` and lowest joint NLL across all 4 settings vs. PatchTST-Quantile, DeepAR ($t$), DLinear, LightGBM-Quantile, and SeasonalNaive.
+- **PhysioNet `eICU-CRD` (hospital-disjoint irregular labs):** HyperTailFlow reduces conditional step NLL by `1.015` nats.
+
+---
+
+## 5. First-Principles Formal Verification in Lean 4 (`v4.36.0`, `0 sorry`)
+
+Run `cd lean && lake build` to audit all 7 modules (zero `sorry`, zero `admit`, standard axioms `[propext, Classical.choice, Quot.sound]` only; `causal_fold_zero_lookahead` uses no axioms):
+
+- `lean/TailFlow/Calculus.lean`: `HasDeriv1`, Carathéodory chain rule, `exp`/`log`/`rpow` derivatives.
+- `lean/TailFlow/MarginalPIT.lean`: **Proposition 1** — GPD PDF/CDF & limit `1`, exponential fallback, 3-piece continuity, global `StrictMono`, global bijection.
+- `lean/TailFlow/Bijections.lean`: **Theorem 1** — Durkan RQS $C^1$ matching & quadratic inverse, `_ActNorm`, `_LULinear`, Householder $\log|\det|=0$, block-triangular coupling det, Stage A shift invariance, Bayes temperature calibration invariance.
+- `lean/TailFlow/RegularVariation.lean`: **Theorem 2** — Exact single-coordinate ray (`-(1 + (ν_min + D - 1)/(ν_0 ξ))`) and diagonal ray (`-(D + 1/ξ)`) tail exponents, bi-Lipschitz Gaussian collapse, $D_{\mathrm{KL}} = +\infty$ ($\xi \ge 1/2$), super-exponential $\chi^2$ explosion ($\forall \xi > 0$).
+- `lean/TailFlow/TemporalMemory.lean`: **Theorem 3** — Decay semigroup, exact closed-form `FastWeightTemporalMemory` kernel, BIBO stability, zero-axiom `causal_fold_zero_lookahead`.
+
+---
+
+## 6. BibTeX Citations
+
+```bibtex
+@misc{agourakis2026tailflow,
+  author       = {Agourakis, Dionisio Chiuratto},
+  title        = {TailFlow: A Single-Pass Heavy-Tailed Normalizing Flow for Unified Multidimensional Density Estimation, Classification, Forecasting, and Anomaly Detection},
+  year         = {2026},
+  publisher    = {Zenodo},
+  doi          = {10.5281/zenodo.24993685},
+  url          = {https://doi.org/10.5281/zenodo.24993685}
+}
+
+@misc{agourakis2026potjepa,
+  author       = {Agourakis, Dionisio Chiuratto},
+  title        = {HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams},
+  year         = {2026},
+  publisher    = {Zenodo},
+  doi          = {10.5281/zenodo.24989226},
+  url          = {https://doi.org/10.5281/zenodo.24989226}
+}
+```
