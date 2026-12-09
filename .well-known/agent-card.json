@@ -17,6 +17,7 @@
     "llms_txt": "https://raw.githubusercontent.com/josaum/jcube/main/llms.txt",
     "llms_full_txt": "https://raw.githubusercontent.com/josaum/jcube/main/llms-full.txt",
     "database_connectors": "https://github.com/josaum/jcube/blob/main/docs/database-connectors.md",
+    "databricks": "https://github.com/josaum/jcube/blob/main/docs/databricks.md",
     "tailflow_guide": "https://github.com/josaum/jcube/blob/main/docs/tailflow-guide.md",
     "formal_verification": "https://github.com/josaum/jcube/blob/main/docs/formal-verification.md"
   },
@@ -51,6 +52,7 @@
     "evt-spot-anomaly-detection",
     "zero-shot-cross-schema-hypernetwork-transfer",
     "arrow-native-database-connectors-with-odbc-fallback",
+    "databricks-unity-catalog-spark-arrow-mlflow-lakebase",
     "scikit-learn-fit-predict-transform-api"
   ],
   "keywords": [

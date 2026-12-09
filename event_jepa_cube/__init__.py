@@ -91,6 +91,33 @@ __all__ += [
     "connect",
 ]
 
+# Ultracompatible Databricks integration (Arrow-native first, Spark/SQL/SDK/REST/ODBC/UC/MLflow/Lakebase)
+from .databricks import (
+    DatabricksConfig,
+    DatabricksConnector,
+    DatabricksTableRef,
+    TailFlowMLflowModel,
+    available_databricks_drivers,
+    connect_databricks,
+    connect_lakebase,
+    log_tailflow_to_mlflow,
+    quote_uc_identifier,
+    score_spark_dataframe,
+)
+
+__all__ += [
+    "DatabricksConfig",
+    "DatabricksConnector",
+    "DatabricksTableRef",
+    "TailFlowMLflowModel",
+    "available_databricks_drivers",
+    "connect_databricks",
+    "connect_lakebase",
+    "log_tailflow_to_mlflow",
+    "quote_uc_identifier",
+    "score_spark_dataframe",
+]
+
 # Generic DuckDB 2.0 graph materializer (requires duckdb + pyarrow; quad_fast at call time)
 try:
     from .generic_materialize import MaterializeResult, materialize_generic, require_duckdb_2

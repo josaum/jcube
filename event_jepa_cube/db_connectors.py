@@ -1209,7 +1209,18 @@ def connect(
 
     scheme = _detect_scheme(uri_str)
 
-    # Fast paths for local DuckDB & columnar files
+    # Fast paths for local DuckDB, columnar files, and ultracompatible Databricks integration
+    if scheme == "databricks":
+        from .databricks import connect_databricks
+
+        return connect_databricks(
+            uri_str,
+            driver=driver,
+            prefer_arrow=prefer_arrow,
+            allow_odbc_fallback=allow_odbc_fallback,
+            odbc_connection_string=odbc_connection_string,
+            **kwargs,
+        )
     if driver is None and scheme == "duckdb":
         return _open_duckdb_native(uri_str, read_only=read_only)
     if driver is None and scheme == "duckdb-file":

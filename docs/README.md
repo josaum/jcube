@@ -9,6 +9,7 @@ Welcome to the documentation for **JCube (`event-jepa-cube`)** — uniting **Tai
 | Guide | What You Will Learn |
 | :--- | :--- |
 | **[Database Connectors (Arrow-First + ODBC Fallback)](database-connectors.md)** | Connect to DuckDB, PostgreSQL, SQLite, MySQL, Arrow Flight SQL, Snowflake, BigQuery, Parquet/CSV/IPC, and ODBC DSNs with Arrow-native priority and automatic `pyodbc` fallback. |
+| **[Ultracompatible Databricks Integration](databricks.md)** | 7-tier Arrow-first Databricks connector (Spark, Cloud Fetch SQL, SDK/REST Arrow IPC, Simba ODBC fallback), Unity Catalog Volumes, Delta write-back, distributed Spark `mapInArrow` scoring, MLflow UC Registry, and Lakebase. |
 | **[TailFlow & HyperTailFlow Guide](tailflow-guide.md)** | Single-pass density estimation, calibrated classification, probabilistic forecasting, EVT/SPOT anomaly detection, `.fit()` / `.predict()` / `.transform()` / `.inverse_transform()` verbs, and zero-shot schema compilation. |
 | **[Lean 4 Formal Verification Guide](formal-verification.md)** | Machine-checked first-principles proofs (`Lean v4.36.0`, `0 sorry`) for Proposition 1 and Theorems 1–3, theorem-to-code mapping, and axiom audit instructions. |
 

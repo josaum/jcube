@@ -60,6 +60,8 @@ db-arrow = [
 ]
 db-odbc = ["pyodbc>=5.0"]
 db = ["event-jepa-cube[db-arrow,db-odbc]"]
+databricks = ["databricks-sdk>=0.38", "databricks-sql-connector>=3.0"]
+databricks-mlflow = ["databricks-sdk>=0.38", "databricks-sql-connector>=3.0", "mlflow>=2.14"]
 twin = ["duckdb>=2.0", "pyarrow>=23.0.1", "fastapi>=0.100", "uvicorn>=0.20"]
 # torch-geometric is required for NeighborLoader. pyg_lib is CUDA-specific
 # and is installed in the cluster image from the PyG wheel index, not here.
