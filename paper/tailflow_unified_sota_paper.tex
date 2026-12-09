@@ -22,11 +22,18 @@
 
 \definecolor{navy}{HTML}{0F172A}
 \definecolor{slate}{HTML}{334155}
+\definecolor{midgray}{HTML}{64748B}
 \definecolor{accent}{HTML}{1D4ED8}
+\definecolor{indigo}{HTML}{4338CA}
 \definecolor{emerald}{HTML}{047857}
 \definecolor{crimson}{HTML}{B91C1C}
 \definecolor{amber}{HTML}{B45309}
 \definecolor{lightbg}{HTML}{F8FAFC}
+\definecolor{bluebg}{HTML}{EFF6FF}
+\definecolor{indigobg}{HTML}{EEF2FF}
+\definecolor{emeraldbg}{HTML}{ECFDF5}
+\definecolor{crimsonbg}{HTML}{FEF2F2}
+\definecolor{amberbg}{HTML}{FFFBEB}
 \definecolor{bordergray}{HTML}{CBD5E1}
 
 \hypersetup{
@@ -94,34 +101,234 @@ Figure~\ref{fig:arch} illustrates the single-pass bijective pipeline. Given inpu
 
 \begin{figure*}[t]
 \centering
+\resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[
-    node distance=0.50cm and 0.35cm,
-    box/.style={rectangle,rounded corners=3pt,draw=navy,fill=lightbg,minimum height=0.85cm,text width=2.05cm,align=center,font=\scriptsize},
-    mathbox/.style={rectangle,rounded corners=3pt,draw=accent,fill=white,minimum height=0.85cm,text width=2.25cm,align=center,font=\scriptsize},
-    outbox/.style={rectangle,rounded corners=3pt,draw=emerald,fill=lightbg,minimum height=0.70cm,text width=2.25cm,align=center,font=\scriptsize},
-    arr/.style={-{Latex[length=2mm]},thick,slate}
+    x=1cm, y=1cm,
+    arr/.style={-{Latex[length=2.4mm,width=1.5mm]},line width=1.05pt,slate},
+    tarr/.style={-{Latex[length=2.3mm,width=1.45mm]},line width=1.0pt,amber},
+    harr/.style={-{Latex[length=2.3mm,width=1.45mm]},line width=1.0pt,indigo},
+    inv/.style={-{Latex[length=2.4mm,width=1.5mm]},line width=1.05pt,emerald,densely dashed},
+    denarr/.style={-{Latex[length=2.4mm,width=1.5mm]},line width=1.05pt,accent},
+    clsarr/.style={-{Latex[length=2.4mm,width=1.5mm]},line width=1.05pt,indigo},
+    adarr/.style={-{Latex[length=2.4mm,width=1.5mm]},line width=1.05pt,crimson},
+    pill/.style={rounded corners=3pt,fill=white,draw=bordergray,inner xsep=4.5pt,inner ysep=2pt,font=\scriptsize\color{navy}}
 ]
-\node[box] (in) {\textbf{Input} $\mathbf{x}\in\mathbb{R}^D$\\[-1pt]{\tiny (or $\mathbf{X}_{\le t},\,\mathbf{x}_{t+h}$)}};
-\node[mathbox, right=of in] (loc) {\textbf{Causal Locator}\\{\tiny $\mathbf{r}=\mathbf{x}-\hat{\boldsymbol{\mu}}_0(\mathbf{X}_{\text{hist}})$}\\[-1pt]{\tiny ($\det J=1$, Stage A)}};
-\node[mathbox, right=of loc] (pit) {\textbf{GPDMarginalPIT}\\{\tiny KDE bulk + Grimshaw GPD}\\[-1pt]{\tiny $z_d = F_{t_{\nu_0}}^{-1}(F_d(r_d))$}};
-\node[mathbox, right=of pit] (flow) {\textbf{Spline Stack} $f_\theta$\\{\tiny ActNorm $\to$ LULinear}\\[-1pt]{\tiny $\to$ Linear-Tail RQS ($B$ blks)}};
-\node[mathbox, right=of flow] (base) {\textbf{Student-$t$ Mixture}\\{\tiny $K$ full-Cholesky $L_c$}\\[-1pt]{\tiny learnable $\nu_c>2$}};
 
-\draw[arr] (in) -- (loc);
-\draw[arr] (loc) -- (pit);
-\draw[arr] (pit) -- (flow);
-\draw[arr] (flow) -- (base);
+% =========================================================================
+% TIER 1 (TOP BAND): CAUSAL TEMPORAL CONTEXT & HYPERTAILFLOW SYNTHESIS
+% Canvas: 22.0cm x 10.55cm -> scales cleanly by ~0.83x into \textwidth
+% =========================================================================
+\draw[rounded corners=5pt,fill=amberbg,draw=amber,line width=0.9pt] (0.00,8.45) rectangle (8.00,10.55);
+\fill[rounded corners=5pt,fill=amber] (0.00,9.98) rectangle (8.00,10.55);
+\fill[fill=amber] (0.00,9.98) rectangle (8.00,10.16);
+\node[font=\footnotesize\bfseries\color{white}] at (4.00,10.265) {Causal Temporal Context (Forecast \& Streams)};
 
-\node[outbox, below=0.55cm of pit] (ad) {\textbf{Anomaly Scores}\\{\tiny $-\log p(\mathbf{u})$ (Tab) / NLL+SPOT (TS)}};
-\node[outbox, below=0.55cm of flow] (fc) {\textbf{Forecasts ($f_\theta^{-1}$)}\\{\tiny 10\%-trim mean, $q_{10},q_{50},q_{90}$}};
-\node[outbox, below=0.55cm of base] (dencls) {\textbf{Density \& Class}\\{\tiny $\log p_\theta(\mathbf{x})$ \& $P(y|\mathbf{x};T)$}};
+\draw[rounded corners=3.5pt,fill=white,draw=amber!70,line width=0.7pt] (0.22,8.64) rectangle (3.76,9.80);
+\node[align=center,font=\scriptsize\color{navy}] at (1.99,9.22) {\textbf{Stage A DLinear Locator}\\[2pt]$\hat{\boldsymbol{\mu}}_0(\mathbf{X}_{\le t}),\;\det J \equiv 1$};
 
-\draw[arr] (base.south) -- (dencls.north);
-\draw[arr] (base.south west) -- (ad.north east);
-\draw[arr] (flow.south) -- (fc.north);
-\draw[arr] (loc.south) |- (fc.west);
-\end{tikzpicture}
-\caption{Unified single-pass architecture of \textbf{TailFlow}. Volume-preserving residual localization ($\mathbf{r}=\mathbf{x}-\hat{\boldsymbol{\mu}}_0$), exact semiparametric \texttt{GPDMarginalPIT}, invertible Rational-Quadratic Splines with linear tails, and multivariate Student-$t$ Mixtures produce exact density, calibrated posteriors, probabilistic forecasts, and coordinate-invariant anomaly scores from one coupled parameter set.}
+\draw[rounded corners=3.5pt,fill=white,draw=amber!70,line width=0.7pt] (3.98,8.64) rectangle (7.78,9.80);
+\node[align=center,font=\scriptsize\color{navy}] at (5.88,9.22) {\textbf{IrregularFastWeight}\\[2pt]$\exp(-\Delta t_t/\tau)$, causal $\to \mathbf{c}_t$};
+
+% Routing from Causal Temporal Context (strictly planar)
+\draw[tarr] (1.95,8.45) -- (1.95,7.55);
+\node[pill,draw=amber] at (1.95,8.00) {$-\hat{\boldsymbol{\mu}}_0$};
+\draw[tarr] (8.00,9.22) -- (8.36,9.22) -- (8.36,8.00) -- (11.90,8.00) -- (11.90,7.55);
+\node[pill,draw=amber] at (10.12,8.00) {$\mathbf{c}_t,\;\Delta\boldsymbol{\mu},\;\hat{\mathbf{s}}$};
+
+% HyperTailFlow Right Panel
+\draw[rounded corners=5pt,fill=indigobg,draw=indigo,line width=0.9pt] (8.70,8.45) rectangle (22.00,10.55);
+\fill[rounded corners=5pt,fill=indigo] (8.70,9.98) rectangle (22.00,10.55);
+\fill[fill=indigo] (8.70,9.98) rectangle (22.00,10.16);
+\node[font=\footnotesize\bfseries\color{white}] at (15.35,10.265) {HyperTailFlow: Zero-Shot Cross-Schema Synthesis (26--475\,ms, any $D$)};
+
+\draw[rounded corners=3.5pt,fill=white,draw=indigo!70,line width=0.7pt] (8.94,8.64) rectangle (12.64,9.80);
+\node[align=center,font=\scriptsize\color{navy}] at (10.79,9.22) {\textbf{Support Table}\\[2pt]$\mathbf{X}_{\text{sup}} \in \mathbb{R}^{N\times D}$};
+
+\draw[rounded corners=3.5pt,fill=white,draw=indigo!70,line width=0.7pt] (13.08,8.64) rectangle (17.22,9.80);
+\node[align=center,font=\scriptsize\color{navy}] at (15.15,9.22) {\textbf{ColumnCardExtractor}\\[2pt]12-D GPD / SVD cards $\mathbf{E}$};
+
+\draw[rounded corners=3.5pt,fill=white,draw=indigo!70,line width=0.7pt] (17.66,8.64) rectangle (21.76,9.80);
+\node[align=center,font=\scriptsize\color{navy}] at (19.71,9.22) {\textbf{PerceiverFlowHypernet}\\[2pt]LoRA $\Delta W_b$ + Householder $V_b$};
+
+\draw[harr] (12.64,9.22) -- (13.08,9.22);
+\draw[harr] (17.22,9.22) -- (17.66,9.22);
+
+% Routing from HyperTailFlow into Spline Stack & Base
+\draw[harr] (14.60,8.45) -- (14.60,7.55);
+\node[pill,draw=indigo] at (14.60,8.00) {$\Delta W_b,\; V_b$};
+\draw[harr] (19.40,8.45) -- (19.40,7.55);
+\node[pill,draw=indigo] at (19.40,8.00) {EB $t$-Prototypes};
+
+% =========================================================================
+% TIER 2 (MAIN SPINE): FOUR INVERTIBLE BIJECTIVE STAGE CARDS
+% =========================================================================
+% --- Card 1: Input & Residual (x = 0.00..3.90) ---
+\draw[rounded corners=5pt,fill=lightbg,draw=navy,line width=1.0pt] (0.00,4.05) rectangle (3.90,7.55);
+\fill[rounded corners=5pt,fill=navy] (0.00,6.98) rectangle (3.90,7.55);
+\fill[fill=navy] (0.00,6.98) rectangle (3.90,7.16);
+\node[font=\footnotesize\bfseries\color{white}] at (1.95,7.265) {1. Input \& Residual};
+
+\draw[rounded corners=3.5pt,fill=white,draw=bordergray,line width=0.7pt] (0.28,6.04) rectangle (3.62,6.78);
+\node[align=center,font=\scriptsize\color{navy}] at (1.95,6.41) {\textbf{Input} $\mathbf{x}\in\mathbb{R}^D$\\[1pt]{\color{midgray}(tabular or $\mathbf{x}_{t+h}$)}};
+
+\draw[arr] (1.95,6.04) -- (1.95,5.74);
+
+\draw[rounded corners=3.5pt,fill=white,draw=bordergray,line width=0.7pt] (0.28,4.90) rectangle (3.62,5.74);
+\node[align=center,font=\scriptsize\color{navy}] at (1.95,5.32) {$\mathbf{r} = \mathbf{x} - \hat{\boldsymbol{\mu}}_0$\\[1pt]{\color{midgray}($\hat{\boldsymbol{\mu}}_0=\mathbf{0}$ static)}};
+
+\node[pill,draw=navy] at (1.95,4.46) {$\log|\det J| \equiv 0$};
+
+% --- Card 2: GPDMarginalPIT (x = 4.70..9.90) ---
+\draw[rounded corners=5pt,fill=white,draw=accent,line width=1.0pt] (4.70,4.05) rectangle (9.90,7.55);
+\fill[rounded corners=5pt,fill=accent] (4.70,6.98) rectangle (9.90,7.55);
+\fill[fill=accent] (4.70,6.98) rectangle (9.90,7.16);
+\node[font=\footnotesize\bfseries\color{white}] at (7.30,7.265) {2. GPDMarginalPIT};
+
+% Mini-plot frame: semiparametric density
+\draw[rounded corners=3pt,fill=lightbg,draw=bordergray,line width=0.6pt] (4.94,4.88) rectangle (9.66,6.80);
+\fill[crimsonbg] (5.14,5.20) -- (5.14,5.26) .. controls (5.56,5.32) and (5.86,5.48) .. (6.12,5.74) -- (6.12,5.20) -- cycle;
+\fill[bluebg] (6.12,5.20) -- (6.12,5.74) .. controls (6.44,6.18) and (6.68,6.56) .. (7.02,6.56)
+    .. controls (7.30,6.56) and (7.46,6.12) .. (7.74,6.16)
+    .. controls (8.02,6.20) and (8.22,5.98) .. (8.48,5.76) -- (8.48,5.20) -- cycle;
+\fill[crimsonbg] (8.48,5.20) -- (8.48,5.76) .. controls (8.74,5.46) and (9.06,5.30) .. (9.46,5.25) -- (9.46,5.20) -- cycle;
+
+\draw[crimson,line width=1.1pt] (5.14,5.26) .. controls (5.56,5.32) and (5.86,5.48) .. (6.12,5.74);
+\draw[accent,line width=1.25pt] (6.12,5.74) .. controls (6.44,6.18) and (6.68,6.56) .. (7.02,6.56)
+    .. controls (7.30,6.56) and (7.46,6.12) .. (7.74,6.16)
+    .. controls (8.02,6.20) and (8.22,5.98) .. (8.48,5.76);
+\draw[crimson,line width=1.1pt] (8.48,5.76) .. controls (8.74,5.46) and (9.06,5.30) .. (9.46,5.25);
+
+\draw[slate,line width=0.6pt] (5.08,5.20) -- (9.52,5.20);
+\draw[slate,densely dashed,line width=0.6pt] (6.12,5.20) -- (6.12,6.68);
+\draw[slate,densely dashed,line width=0.6pt] (8.48,5.20) -- (8.48,6.68);
+\node[font=\scriptsize\color{slate}] at (6.12,5.03) {$u_L$};
+\node[font=\scriptsize\color{slate}] at (8.48,5.03) {$u_U$};
+\node[font=\scriptsize\bfseries\color{crimson}] at (5.60,6.08) {GPD};
+\node[font=\scriptsize\bfseries\color{accent}] at (7.36,6.64) {KDE Bulk};
+\node[font=\scriptsize\bfseries\color{crimson}] at (9.00,6.08) {GPD};
+
+\node[align=center,font=\scriptsize\color{navy}] at (7.30,4.46) {$z_d = F_{t_{\nu_0}}^{-1}(F_d(r_d)),\;\nu_0{=}8$\\[1pt]{\color{midgray}Exact quadratic + GPD inverse}};
+
+% --- Card 3: Invertible Spline Stack (x = 10.70..16.00) ---
+\draw[rounded corners=5pt,fill=white,draw=accent,line width=1.0pt] (10.70,4.05) rectangle (16.00,7.55);
+\fill[rounded corners=5pt,fill=accent] (10.70,6.98) rectangle (16.00,7.55);
+\fill[fill=accent] (10.70,6.98) rectangle (16.00,7.16);
+\node[font=\footnotesize\bfseries\color{white}] at (13.35,7.265) {3. Invertible Spline Stack ($f_\theta$)};
+
+% Mini-plot frame: Linear-Tail RQS (slightly trimmer to give right sub-pills generous margin)
+\draw[rounded corners=3pt,fill=lightbg,draw=bordergray,line width=0.6pt] (10.90,4.88) rectangle (13.06,6.80);
+\draw[slate!45,densely dotted,line width=0.6pt] (11.28,5.28) rectangle (12.68,6.44);
+\draw[midgray,densely dashed,line width=0.9pt] (11.00,5.04) -- (11.28,5.28);
+\draw[midgray,densely dashed,line width=0.9pt] (12.68,6.44) -- (12.96,6.68);
+\draw[accent,line width=1.25pt] (11.28,5.28) .. controls (11.74,5.42) and (12.08,6.28) .. (12.68,6.44);
+\foreach \px/\py in {11.28/5.28, 11.66/5.48, 12.00/5.86, 12.34/6.24, 12.68/6.44} {
+    \fill[accent] (\px,\py) circle (1.3pt);
+}
+\node[font=\scriptsize\bfseries\color{accent}] at (11.48,6.62) {RQS};
+\node[font=\tiny\color{midgray}] at (12.36,5.04) {$y{=}x$ tails};
+
+% Stacked block pills (right sub-column, 2.58cm wide)
+\draw[rounded corners=3pt,fill=bluebg,draw=accent!60,line width=0.65pt] (13.22,6.26) rectangle (15.80,6.80);
+\node[align=center,font=\scriptsize\color{navy}] at (14.51,6.53) {\textbf{ActNorm} ($\sigma{\ge}.25$)};
+
+\draw[rounded corners=3pt,fill=bluebg,draw=accent!60,line width=0.65pt] (13.22,5.57) rectangle (15.80,6.11);
+\node[align=center,font=\scriptsize\color{navy}] at (14.51,5.84) {\textbf{PLU / Householder}};
+
+\draw[rounded corners=3pt,fill=bluebg,draw=accent!60,line width=0.65pt] (13.22,4.88) rectangle (15.80,5.42);
+\node[align=center,font=\scriptsize\color{navy}] at (14.51,5.15) {\textbf{RQS Coupling} ($B$)};
+
+\node[align=center,font=\scriptsize\color{navy}] at (13.35,4.46) {$\mathbf{u} = f_\theta(\mathbf{z})$\\[1pt]{\color{midgray}Linear outside $[-B_{\text{tail}},B_{\text{tail}}]$}};
+
+% --- Card 4: Student-t Mixture Base (x = 16.80..22.00) ---
+\draw[rounded corners=5pt,fill=white,draw=indigo,line width=1.0pt] (16.80,4.05) rectangle (22.00,7.55);
+\fill[rounded corners=5pt,fill=indigo] (16.80,6.98) rectangle (22.00,7.55);
+\fill[fill=indigo] (16.80,6.98) rectangle (22.00,7.16);
+\node[font=\footnotesize\bfseries\color{white}] at (19.40,7.265) {4. Student-$t$ Mixture Base};
+
+% Mini-plot frame: Multivariate Student-t contours + OOD star
+\draw[rounded corners=3pt,fill=lightbg,draw=bordergray,line width=0.6pt] (17.04,4.88) rectangle (21.76,6.80);
+\draw[bordergray,line width=0.5pt] (17.18,5.84) -- (21.62,5.84);
+\draw[bordergray,line width=0.5pt] (19.40,4.98) -- (19.40,6.70);
+
+\begin{scope}[shift={(18.36,6.12)},rotate=28]
+    \fill[indigobg,draw=indigo!55,line width=0.7pt] (0,0) ellipse (0.94cm and 0.44cm);
+    \fill[indigo!15,draw=indigo,line width=0.95pt] (0,0) ellipse (0.52cm and 0.24cm);
+    \fill[indigo] (0,0) circle (1.5pt);
+\end{scope}
+\node[font=\scriptsize\bfseries\color{indigo}] at (17.64,6.54) {$\boldsymbol{\mu}_1$};
+
+\begin{scope}[shift={(20.24,5.48)},rotate=-22]
+    \fill[bluebg,draw=accent!55,line width=0.7pt] (0,0) ellipse (0.88cm and 0.40cm);
+    \fill[accent!15,draw=accent,line width=0.95pt] (0,0) ellipse (0.48cm and 0.22cm);
+    \fill[accent] (0,0) circle (1.5pt);
+\end{scope}
+\node[font=\scriptsize\bfseries\color{accent}] at (21.00,5.12) {$\boldsymbol{\mu}_2$};
+
+\node[star,star points=5,star point ratio=2.2,fill=crimson,draw=white,inner sep=1.4pt] (ood) at (21.12,6.40) {};
+\node[font=\scriptsize\bfseries\color{crimson},left=2pt of ood] {OOD};
+
+\node[align=center,font=\scriptsize\color{navy}] at (19.40,4.46) {$\Sigma_c^{-1} = L_c^\top L_c$,\;\;learnable $\nu_c > 2$\\[1pt]{\color{midgray}Precision Cholesky + EB shrinkage}};
+
+% Forward arrows along Tier 2 Spine
+\draw[arr] (3.90,5.80) -- (4.70,5.80);
+\node[font=\small\bfseries\color{navy}] at (4.30,6.08) {$\mathbf{r}$};
+\draw[arr] (9.90,5.80) -- (10.70,5.80);
+\node[font=\small\bfseries\color{navy}] at (10.30,6.08) {$\mathbf{z}$};
+\draw[arr] (16.00,5.80) -- (16.80,5.80);
+\node[font=\small\bfseries\color{navy}] at (16.40,6.08) {$\mathbf{u}$};
+
+% =========================================================================
+% PLANAR ROUTING CHANNELS (ZERO CROSSINGS) -> TIER 3 FOUR UNIFIED PILLARS
+% =========================================================================
+% Exit 1 (leftmost): Inverse Forecast Path (y = 3.52) -> Pillar 3 (x = 2.57)
+\draw[inv] (17.35,4.05) -- (17.35,3.52) -- (2.57,3.52) -- (2.57,1.92);
+\node[pill,draw=emerald] at (13.35,3.52) {$f_\theta^{-1}$};
+\node[pill,draw=emerald] at (7.30,3.52) {$F_{\text{PIT}}^{-1}$};
+\node[pill,draw=emerald] at (4.10,3.52) {$+\hat{\boldsymbol{\mu}}_0$};
+
+% Exit 2 (middle): Exact Normalized Density Path (y = 2.86) -> Pillar 1 (x = 8.19)
+\draw[denarr] (18.35,4.05) -- (18.35,2.86) -- (8.19,2.86) -- (8.19,1.92);
+\node[pill,draw=accent] at (13.27,2.86) {$\log p_\theta(\mathbf{x}) = \log p_{\mathbf{U}}(\mathbf{u}) + \log|\det J_f| + \log|\det J_{\text{PIT}}|,\;\int p_\theta = 1$};
+
+% Exit 3 (right): Classification & AD Split (x = 19.43, y = 2.26) -> Pillars 2 & 4
+\draw[clsarr] (19.43,4.05) -- (19.43,2.26) -- (13.81,2.26) -- (13.81,1.92);
+\node[pill,draw=indigo] at (16.62,2.26) {Bayes $P_\theta(y{=}c\mid\mathbf{x};T)$};
+\draw[adarr] (19.43,2.86) -- (19.43,1.92);
+
+% =========================================================================
+% TIER 3 (BOTTOM BAND): FOUR UNIFIED SINGLE-PASS OUTPUT PILLARS
+% =========================================================================
+% Pillar 3: Forecasting (x = 0.00..5.14, center = 2.57)
+\draw[rounded corners=5pt,fill=emeraldbg,draw=emerald,line width=0.95pt] (0.00,0.00) rectangle (5.14,1.92);
+\fill[rounded corners=5pt,fill=emerald] (0.00,1.38) rectangle (5.14,1.92);
+\fill[fill=emerald] (0.00,1.38) rectangle (5.14,1.56);
+\node[font=\footnotesize\bfseries\color{white}] at (2.57,1.65) {Pillar 3: Forecasting};
+\node[align=center,font=\scriptsize\color{navy}] at (2.57,0.69) {Antithetic sampling via $f_\theta^{-1}\!\circ F_{\text{PIT}}^{-1}$\\[3pt]$10\%$-trimmed mean, $(q_{10},q_{50},q_{90})$, CRPS};
+
+% Pillar 1: Exact Density Estimation (x = 5.62..10.76, center = 8.19)
+\draw[rounded corners=5pt,fill=bluebg,draw=accent,line width=0.95pt] (5.62,0.00) rectangle (10.76,1.92);
+\fill[rounded corners=5pt,fill=accent] (5.62,1.38) rectangle (10.76,1.92);
+\fill[fill=accent] (5.62,1.38) rectangle (10.76,1.56);
+\node[font=\footnotesize\bfseries\color{white}] at (8.19,1.65) {Pillar 1: Density Estimation};
+\node[align=center,font=\scriptsize\color{navy}] at (8.19,0.69) {Exact normalized $\log p_\theta(\mathbf{x})$ in input units\\[3pt]Exact Jacobian $\cdot$ zero variational gap};
+
+% Pillar 2: Calibrated Classification (x = 11.24..16.38, center = 13.81)
+\draw[rounded corners=5pt,fill=indigobg,draw=indigo,line width=0.95pt] (11.24,0.00) rectangle (16.38,1.92);
+\fill[rounded corners=5pt,fill=indigo] (11.24,1.38) rectangle (16.38,1.92);
+\fill[fill=indigo] (11.24,1.38) rectangle (16.38,1.56);
+\node[font=\footnotesize\bfseries\color{white}] at (13.81,1.65) {Pillar 2: Classification};
+\node[align=center,font=\scriptsize\color{navy}] at (13.81,0.69) {$D$-normalized NLL + $\lambda_{\text{ce}}\mathcal{L}_{\text{CE}}$\\[3pt]Val temperature scaling $T$ $\to$ low ECE};
+
+% Pillar 4: Coordinate-Invariant AD (x = 16.86..22.00, center = 19.43)
+\draw[rounded corners=5pt,fill=crimsonbg,draw=crimson,line width=0.95pt] (16.86,0.00) rectangle (22.00,1.92);
+\fill[rounded corners=5pt,fill=crimson] (16.86,1.38) rectangle (22.00,1.92);
+\fill[fill=crimson] (16.86,1.38) rectangle (22.00,1.56);
+\node[font=\footnotesize\bfseries\color{white}] at (19.43,1.65) {Pillar 4: Anomaly Detection};
+\node[align=center,font=\scriptsize\color{navy}] at (19.43,0.69) {Tabular: $-\log p_{\mathbf{U}}(\mathbf{u})$ (Jacobian-free)\\[3pt]Stream: Innovation NLL + SPOT EVT};
+
+\end{tikzpicture}%
+}
+\caption{Three-tier unified architecture of \textbf{TailFlow} and \textbf{HyperTailFlow}. \emph{Top:} Causal temporal conditioning (Stage~A DLinear locator or continuous-time \texttt{IrregularFastWeightContext}) and schema-agnostic \texttt{PerceiverFlowHypernet} zero-shot parameter synthesis ($\Delta W_b, V_b$ for arbitrary $D$). \emph{Middle:} Exact four-stage bijective spine with inline geometric components---semiparametric KDE\,+\,GPD tails, Rational-Quadratic Splines with linear tails outside $[-B_{\text{tail}},B_{\text{tail}}]$, and full-precision Student-$t$ mixture contours. \emph{Bottom:} Planar single-pass forward/inverse outputs unifying forecasting, normalized density, calibrated classification, and coordinate-invariant anomaly detection without crossing paths.}
 \label{fig:arch}
 \end{figure*}
 
