@@ -602,7 +602,7 @@ class CompiledTableFlow:
 
     def predict_all(self, x: Any, *, batch_size: int = 512) -> HyperTailFlowOutput:
         """Single-pass evaluation over Arrow tables, TableRefs, DataFrames, NumPy, or Tensors."""
-        return self._require_hyper().predict_all(self, x, batch_size=batch_size)
+        return cast(HyperTailFlowOutput, self._require_hyper().predict_all(self, x, batch_size=batch_size))
 
     def predict(self, x: Any, *, batch_size: int = 512) -> NDArray[Any]:
         """Scikit-learn style ``.predict()`` returning class labels (if supervised) or anomaly scores."""
@@ -629,11 +629,11 @@ class CompiledTableFlow:
 
     def transform(self, x: Any, *, batch_size: int = 512) -> FloatArray:
         """Exact forward bijective mapping ``x -> u`` into latent Student-t space."""
-        return self._require_hyper().transform(self, x, batch_size=batch_size)
+        return cast(FloatArray, self._require_hyper().transform(self, x, batch_size=batch_size))
 
     def inverse_transform(self, u: NDArray[Any] | Tensor, *, batch_size: int = 512) -> FloatArray:
         """Exact inverse bijective mapping ``u -> x`` back to input feature space."""
-        return self._require_hyper().inverse_transform(self, u, batch_size=batch_size)
+        return cast(FloatArray, self._require_hyper().inverse_transform(self, u, batch_size=batch_size))
 
     def score(self, x: Any, y: Any = None, *, batch_size: int = 512) -> float:
         """Scikit-learn compatible score: accuracy when labeled, mean exact log-likelihood otherwise."""

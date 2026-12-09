@@ -2054,7 +2054,7 @@ class TailFlow(nn.Module):
     def fit_transform(self, x: Any, y: Any = None, **fit_kwargs: Any) -> FloatArray:
         """Fit on *x* (and optional *y* / *target*) and return exact latent coordinates ``u``."""
         self.fit(x, y, **fit_kwargs)
-        return self.transform(x, x_hist=fit_kwargs.get("x_hist"))
+        return cast(FloatArray, self.transform(x, x_hist=fit_kwargs.get("x_hist")))
 
     def score(self, x: Any, y: Any = None, *, x_hist: Any = None) -> float:
         """Scikit-learn compatible scalar score: accuracy when labeled, mean exact log-likelihood otherwise."""
