@@ -301,3 +301,78 @@ def test_tail_flow_unified_four_pillars_and_roundtrip_save(tmp_path: Path) -> No
     z_ts_hat = float(np.mean(w_ts))
     assert 0.85 <= z_ts_hat <= 1.15, f"Temporal conditional IS Z={z_ts_hat:.4f}"
 
+
+def test_theorem2_asymptotic_tail_index_preservation() -> None:
+    """Empirical check of Theorem 2: GPDMarginalPIT + linear-tail RQS + Student-t preserves polynomial tails."""
+    rng = np.random.default_rng(123)
+    d = 4
+    # Student-t(df=2.0) has regularly varying tail index alpha=2.0 (GPD shape xi = 0.5)
+    mix = np.array(
+        [
+            [1.0, 0.35, 0.0, 0.0],
+            [0.35, 1.0, 0.25, 0.0],
+            [0.0, 0.25, 1.0, 0.2],
+            [0.0, 0.0, 0.2, 1.0],
+        ],
+        dtype=np.float64,
+    )
+    x_tr = np.clip(rng.standard_t(df=2.0, size=(1200, d)) @ mix.T, -500.0, 500.0)
+    x_te = np.clip(rng.standard_t(df=2.0, size=(1000, d)) @ mix.T, -500.0, 500.0)
+
+    tf_heavy = TailFlow(
+        TailFlowConfig(
+            in_dim=d,
+            num_classes=0,
+            num_components=1,
+            num_blocks=3,
+            hidden_dim=48,
+            marginal_mode="gpd_pit",
+            base_mode="student_t",
+            tail_bound=5.0,
+            pit_df=8.0,
+            max_epochs=25,
+            batch_size=256,
+            lr=3e-3,
+            seed=42,
+        )
+    ).fit(x_tr)
+    tf_gauss = TailFlow(
+        TailFlowConfig(
+            in_dim=d,
+            num_classes=0,
+            num_components=1,
+            num_blocks=3,
+            hidden_dim=48,
+            marginal_mode="standard",
+            base_mode="gaussian",
+            tail_bound=5.0,
+            max_epochs=25,
+            batch_size=256,
+            lr=3e-3,
+            seed=42,
+        )
+    ).fit(x_tr)
+
+    lp_heavy = tf_heavy.log_prob(x_te)
+    lp_gauss = tf_gauss.log_prob(x_te)
+    norms = np.linalg.norm(x_te, axis=1)
+    ext_mask = norms >= np.quantile(norms, 0.98)
+    assert float(np.mean(lp_heavy[ext_mask]) - np.mean(lp_gauss[ext_mask])) > 1.5
+
+    # Extreme ray x_0 in [100, 10000]: verify exact Theorem 2 polynomial ray slope vs Gaussian quadratic collapse
+    p0 = tf_heavy.pit._params[0]
+    xi_u0 = max(float(p0["xi_u"]), 1e-4)
+    nu_min = float(2.05 + np.log1p(np.exp(tf_heavy.base.raw_df.detach().numpy().min())))
+    pred_slope = -(1.0 + (nu_min + d - 1.0) / (tf_heavy.config.pit_df * xi_u0))
+
+    ray = np.zeros((10, d), dtype=np.float64)
+    ray_x = np.geomspace(100.0, 10000.0, 10)
+    ray[:, 0] = ray_x
+    lp_ray_heavy = tf_heavy.log_prob(ray)
+    lp_ray_gauss = tf_gauss.log_prob(ray)
+    slope_heavy = float(np.polyfit(np.log(ray_x), lp_ray_heavy, 1)[0])
+    assert abs(slope_heavy - pred_slope) < 0.6, (
+        f"Expected Theorem 2 polynomial slope ~ {pred_slope:.3f}, got {slope_heavy:.3f}"
+    )
+    assert float(lp_ray_heavy[-1] - lp_ray_gauss[-1]) > 100.0
+

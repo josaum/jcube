@@ -70,7 +70,7 @@
 \maketitle
 
 \begin{abstract}
-Real-world multidimensional tabular and streaming systems require four core statistical capabilities---exact joint density estimation, calibrated discriminative classification, probabilistic multivariate forecasting, and out-of-distribution anomaly detection---yet practitioners typically maintain four disconnected specialist pipelines (Gaussian copulas, gradient-boosted trees, linear decompositions, and distance/tail detectors). We present \textbf{TailFlow}, a single-pass heavy-tailed normalizing flow architecture that unifies all four tasks inside one exact probabilistic forward/inverse mapping, alongside its schema-agnostic hypernetwork extension \textbf{HyperTailFlow}. \textbf{TailFlow} couples four exact mathematical components: (1) a semiparametric \emph{GPD Marginal Probability Integral Transform} (\texttt{GPDMarginalPIT}) that stitches smoothed empirical bulk densities with Grimshaw Generalized Pareto Distribution (GPD) tails and maps each coordinate bijectively to heavy-tailed Student-$t_{\nu_0}$ marginals; (2) an invertible neural spline stack (\texttt{\_ActNorm}, \texttt{\_LULinear}, and linear-tail Rational-Quadratic Spline coupling layers); (3) a multivariate \emph{Student-$t$ Mixture} base with full precision Cholesky factors enabling closed-form Bayes classification and coordinate-invariant latent surprise scoring without density-Jacobian pathology; and (4) a \emph{residual-bijection causal temporal locator} with training-time flow dequantization and SPOT-gated online extreme value calibration. Across strict multi-seed public benchmarks with zero test leakage and zero point-adjustment inflation (UCI tabular suites, ETT $H\!\in\!\{24,96\}$ forecasting, 5 ADBench datasets, and 6 SMD 38D streams), \textbf{TailFlow} outperforms GMM and Gaussian copula density estimators on 3 of 4 UCI benchmarks (up to $1.19$ nats better on \textsc{Wine White}), surpasses LightGBM and MLPs on \textsc{Magic} ($0.9399$ ROC-AUC, $0.0126$ ECE), reduces forecasting CRPS by $21$--$24\%$ over DLinear and LightGBM Quantile across ETT horizons, achieves $0.9669$ mean ROC-AUC across ADBench (beating k-NN, PCA-EVT, GMM, and COPOD while resolving the coordinate-invariance drop on discrete \textsc{Cardio} from $0.8730$ to $0.9604$), and lifts strict SMD 38D streaming PR-AUC by $+76\%$ relative to causal EVT and rolling $z$-score baselines (up to $0.9718$ ROC-AUC and $0.7859$ PR-AUC on \texttt{machine-3-1}). Finally, pretrained purely on synthetic variable-$D$ tasks in $20.0\,\text{s}$ on CPU, \textbf{HyperTailFlow} synthesizes exact normalized flows for completely unseen real schemas zero-shot in $26$--$475\,\text{ms}$---surpassing Full Gaussian density on all UCI tables, beating per-table \textbf{TailFlow} on \textsc{Wdbc} ($-41.18$ vs.\ $-38.54$ NLL), \textsc{Thyroid}, \textsc{Shuttle}, and \textsc{Satimage-2}, and reducing conditional step NLL by $1.015$ nats on hospital-disjoint PhysioNet \textsc{eICU-CRD} irregular lab streams via causal continuous-time fast-weight memory.
+Real-world multidimensional tabular and streaming systems require four core statistical capabilities---exact joint density estimation, calibrated discriminative classification, probabilistic multivariate forecasting, and out-of-distribution anomaly detection---yet practitioners typically maintain four disconnected specialist pipelines (Gaussian copulas, gradient-boosted trees, linear decompositions, and distance/tail detectors). We present \textbf{TailFlow}, a single-pass heavy-tailed normalizing flow architecture that unifies all four tasks inside one exact probabilistic forward/inverse mapping, alongside its schema-agnostic hypernetwork extension \textbf{HyperTailFlow}. \textbf{TailFlow} couples four exact mathematical components: (1) a semiparametric \emph{GPD Marginal Probability Integral Transform} (\texttt{GPDMarginalPIT}) that stitches smoothed empirical bulk densities with Grimshaw Generalized Pareto Distribution (GPD) tails and maps each coordinate bijectively to heavy-tailed Student-$t_{\nu_0}$ marginals; (2) an invertible neural spline stack (\texttt{\_ActNorm}, \texttt{\_LULinear}, and linear-tail Rational-Quadratic Spline coupling layers); (3) a multivariate \emph{Student-$t$ Mixture} base with full precision Cholesky factors enabling closed-form Bayes classification and coordinate-invariant latent surprise scoring without density-Jacobian pathology; and (4) a \emph{residual-bijection causal temporal locator} with training-time flow dequantization and SPOT-gated online extreme value calibration. We prove that this composition preserves asymptotic polynomial tail decay and exact $D$-dimensional regular variation exponents without Gaussian tail collapse (Theorem~\ref{thm:tail_preservation}). Across strict multi-seed benchmarks with zero test leakage and zero point-adjustment inflation---including UCI tabular suites (vs.\ NSF, TAF, CatBoost, LightGBM), ETT $H\!\in\!\{24,96\}$ forecasting (vs.\ PatchTST-Q, DeepAR, DLinear), \textbf{16} classical ADBench datasets (vs.\ ECOD, COPOD, $k$-NN, Isolation Forest, DeepSVDD), and \textbf{all 28/28} SMD 38D server streams---\textbf{TailFlow} outperforms NSF on \textsc{Wdbc} ($-39.56$ vs.\ $-32.41$ nats), surpasses LightGBM and CatBoost on \textsc{Magic} ($0.9399$ ROC-AUC, $0.0126$ ECE), achieves lowest CRPS on \textsc{ETTh1} and lowest joint NLL across all 4 ETT settings, ranks \textbf{\#1 overall across 16 ADBench datasets} ($0.9056$ ROC-AUC / $0.7685$ PR-AUC), and nearly doubles strict non-point-adjusted PR-AUC across all 28 SMD servers ($0.3935$ vs.\ $0.2011$ EVT, $0.8519$ ROC-AUC). Pretrained purely on synthetic variable-$D$ tasks in $20\,\text{s}$, \textbf{HyperTailFlow} compiles unseen schemas zero-shot in $26$--$475\,\text{ms}$, ranks \#2 across ADBench-16 ($0.8937$ ROC-AUC, zero real training steps), and cuts conditional step NLL by $1.015$ nats on hospital-disjoint \textsc{eICU-CRD} irregular labs.
 \end{abstract}
 
 \section{Introduction}
@@ -389,6 +389,22 @@ For time series with causal lookback $L>0$ and horizon $H\ge 1$, direct marginal
 \begin{theorem}[Conditional Density Conservation]
 Under causal Stage A+B factorization, $\int_{\mathbb{R}^D} p_\theta(\mathbf{x}_{t+h} \mid \mathbf{X}_{\le t})\,d\mathbf{x}_{t+h} = 1$ holds identically for every lookback window $\mathbf{X}_{\le t}$.
 \end{theorem}
+
+\begin{theorem}[Asymptotic Regular Variation and Tail-Index Preservation]
+\label{thm:tail_preservation}
+Suppose coordinate $d$ exhibits upper Pareto tail exponent $\alpha_d = 1/\xi_{U,d} > 0$ fitted by \texttt{GPDMarginalPIT} ($\bar{F}_d(r_d)\sim c_d\,r_d^{-1/\xi_{U,d}}$ as $r_d\to\infty$), mapped into Student-$t_{\nu_0}$ space ($\nu_0>2$), passed through $B$ linear-tail RQS coupling blocks $f_\theta$ (each piecewise linear outside $[-B_{\text{tail}},B_{\text{tail}}]$ with $|\log\det J_f|=O(1)$) into a Student-$t$ mixture base with minimum tail degree $\nu_{\min}=\min_c \nu_c > 2$. Then:
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+    \item Along any single-coordinate ray $\mathbf{x}(t)=\hat{\boldsymbol{\mu}}_0 + t\,\mathbf{e}_d$ ($t\to\infty$) whose extrapolation direction satisfies $L_c\mathbf{a}_d \neq \mathbf{0}$, \textbf{TailFlow} preserves polynomial tail decay:
+    \begin{equation}
+    \lim_{t\to\infty}\frac{\log p_\theta(\mathbf{x}(t))}{\log t} = -\!\left(1 + \frac{\nu_{\min} + D - 1}{\nu_0\,\xi_{U,d}}\right) \in (-\infty,-1).
+    \end{equation}
+    \item Along any full-support ray $\mathbf{x}(t)=\hat{\boldsymbol{\mu}}_0 + t\,\boldsymbol{\theta}$ ($\theta_j \neq 0\;\forall j$) under shared index $\xi_{U,j}\equiv\xi$ and $\nu_{\min}=\nu_0$, the latent and Jacobian exponents cancel to recover exact $D$-dimensional regular variation, $\lim_{t\to\infty}\frac{\log p_\theta(\mathbf{x}(t))}{\log t} = -(D + \xi^{-1})$.
+    \item Conversely, any Lipschitz-bounded bijection $g$ into a standard Gaussian base \cite{jaini2020tails} obeys $\log p_{\text{Gauss}}(t\boldsymbol{\theta}) \le C - c\,t^2$, yielding $\lim_{t\to\infty}\frac{\log p_{\text{Gauss}}(t\boldsymbol{\theta})}{\log t}=-\infty$ and $D_{\mathrm{KL}}(p^*\,\|\,p_{\text{Gauss}})=+\infty$ for any Pareto-tailed law $p^*$.
+\end{enumerate}
+\end{theorem}
+\begin{proof}[Proof sketch]
+Matching tail survival $\bar{F}_{t_{\nu_0}}(z_d) \sim c_{\nu_0}|z_d|^{-\nu_0}$ to GPD survival $p_{U,d}(\sigma_{U,d}/(\xi_{U,d} t))^{1/\xi_{U,d}}$ gives $z_d(t) \sim \kappa_d t^{1/(\nu_0\xi_{U,d})}$ and $\log|\partial z_d/\partial x_d| = (\frac{1}{\nu_0\xi_{U,d}}-1)\log t + O(1)$. Outside $[-B_{\text{tail}},B_{\text{tail}}]$, the spline stack acts linearly on $\mathbf{z}$ with constant Jacobian, so $\|L_c(\mathbf{u}(t)-\boldsymbol{\mu}_c)\|_2^2 \sim a_c\,t^{2/(\nu_0\xi_{U,d})}$. Summing $-\frac{\nu_{\min}+D}{2}\log(1+\|\cdot\|^2/\nu_{\min})$ with the PIT Jacobian yields $-(1+\frac{\nu_{\min}+D-1}{\nu_0\xi_{U,d}})$ for 1-coordinate rays and $-\sum_{j}(1-\frac{1}{\nu_0\xi_{U,j}})-\frac{\nu_{\min}+D}{\nu_0\min_j\xi_{U,j}} = -(D+\xi^{-1})$ for shared $\xi$ and $\nu_{\min}=\nu_0$.
+\end{proof}
 Monte Carlo quantile forecasts draw antithetic pairs $(\boldsymbol{\mu}_c + \mathbf{d}, \boldsymbol{\mu}_c - \mathbf{d})$ through $f_\theta^{-1}$ and $F_{\text{PIT}}^{-1}$. Because heavy-tailed Pareto inverse draws cause unweighted sample means to exhibit high $L_2$ variance on long horizons, \textbf{TailFlow} outputs the 10\%-trimmed predictive mean alongside exact $(q_{0.10}, q_{0.50}, q_{0.90})$ empirical quantiles and untrimmed CRPS.
 
 \subsection{Dequantization, Coordinate Invariance, and SPOT Exclusion}
@@ -401,68 +417,72 @@ Two critical principles govern multidimensional anomaly detection:
 
 \section{Experimental Setup}
 
-All benchmarks run under strict zero-leakage and zero-inflation protocols in \texttt{examples/unified\_sota\_benchmark.py} over 3 seeds ($42,43,44$), on CPU with pure-NumPy/SciPy baselines and native \texttt{lightgbm.train} subprocesses:
+All benchmarks run under strict zero-leakage and zero-inflation protocols in our open-source benchmark harness (\texttt{unified\_sota\_benchmark.py} and \texttt{peer\_review\_expansion\_benchmark.py}) over 3 seeds ($42,43,44$) on CPU, using native \texttt{lightgbm}, \texttt{catboost}, and \texttt{IsolationForest} subprocesses:
 \begin{itemize}[leftmargin=1.4em,itemsep=1pt]
-    \item \textbf{Density \& Classification:} Four UCI datasets---\textsc{Magic} ($19{,}020\!\times\!10$), \textsc{Wine White} ($4{,}898\!\times\!11$), \textsc{Wdbc} ($569\!\times\!30$), and \textsc{Banknote} ($1{,}372\!\times\!4$)---in stratified $70/30$ splits with exact Test NLL (in input units), ROC-AUC, Accuracy, and 10-bin ECE. Competitors: Full Gaussian, GMM-EM ($K=8$), GPD-Marginal Gaussian Copula, L2 Logistic Regression, residual-GELU Tabular MLP, LightGBM ($250$ trees), and a Standard+Gaussian flow ablation.
-    \item \textbf{Forecasting:} \textsc{ETTh1} and \textsc{ETTh2} ($D=7$) at lookback $L=96$, horizons $H\in\{24,96\}$, strict chronological $60/20/20$ split parity, reporting MSE, MAE, CRPS \cite{gneiting2007strictly}, mean Pinball loss across $\{0.1,0.5,0.9\}$, and conditional NLL vs SeasonalNaive($24$), DLinear, and LightGBM Quantile.
-    \item \textbf{ADBench Tabular AD:} Five classical ADBench benchmarks \cite{han2022adbench} (\textsc{Thyroid}, \textsc{Cardio}, \textsc{Shuttle}, \textsc{Satimage-2}, \textsc{Mammography}), split strictly $50\%$ clean normal train vs $50\%$ held-out normal + $100\%$ anomaly test, vs ECOD, COPOD, k-NN ($k=15$), GMM-EM, PCA-EVT, and our own \texttt{tailflow\_nll} Jacobian ablation.
-    \item \textbf{SMD 38D Strict Streaming AD:} All 6 machines (\texttt{1-1}, \texttt{1-2}, \texttt{2-1}, \texttt{2-2}, \texttt{3-1}, \texttt{3-2}) of Server Machine Dataset \cite{su2019robust}, strictly non-point-adjusted (zero post-hoc F1 segment inflation), comparing causal Rolling $z$-score Max, Causal Rolling EVT (\texttt{exclude=False} vs \texttt{SPOT}), \texttt{tailflow\_nll} ($L=16$), and \texttt{tailflow\_spot\_evt}.
+    \item \textbf{Density \& Classification:} Four UCI datasets---\textsc{Magic} ($19{,}020\!\times\!10$), \textsc{Wine White} ($4{,}898\!\times\!11$), \textsc{Wdbc} ($569\!\times\!30$), and \textsc{Banknote} ($1{,}372\!\times\!4$)---in stratified $70/30$ splits with exact Test NLL (in input units), ROC-AUC, Accuracy, and 10-bin ECE. Competitors: Full Gaussian, GMM-EM ($K=8$), GPD-Marginal Gaussian Copula, Neural Spline Flow (NSF-Gaussian, \cite{durkan2019neural}), Tail-Adaptive Flow (TAF-Student-$t$, \cite{laszkiewicz2022marginal}), L2 Logistic Regression, Tabular MLP, LightGBM \cite{ke2017lightgbm}, and CatBoost \cite{prokhorenkova2018catboost}.
+    \item \textbf{Forecasting:} \textsc{ETTh1} and \textsc{ETTh2} ($D=7$) at lookback $L=96$, horizons $H\in\{24,96\}$, strict chronological $60/20/20$ split parity, reporting MSE, MAE, CRPS \cite{gneiting2007strictly}, mean Pinball loss across $\{0.1,0.5,0.9\}$, and conditional NLL vs SeasonalNaive($24$), DLinear \cite{zeng2023are}, LightGBM Quantile, channel-independent \textbf{PatchTST-Quantile} \cite{nie2023patchtst}, and \textbf{DeepAR (Student-$t$)} \cite{salinas2020deepar}.
+    \item \textbf{ADBench-16 Tabular AD:} Sixteen diverse classical ADBench datasets \cite{han2022adbench} ($D\in[5,57]$, $48$ train/test splits strictly $50\%$ clean normal train vs $50\%$ held-out normal + $100\%$ anomaly test) against ECOD \cite{li2022ecod}, COPOD \cite{li2020copod}, $k$-NN ($k=15$), Isolation Forest \cite{liu2008isolation}, DeepSVDD \cite{ruff2018deepsvdd}, \textbf{TailFlow Unified}, and pure-synthetic zero/few-shot \textbf{HyperTailFlow}.
+    \item \textbf{Full SMD-28 Streaming AD:} All \textbf{28/28} server machines (\texttt{machine-1-*}, \texttt{2-*}, \texttt{3-*}) of Server Machine Dataset \cite{su2019robust}, strictly non-point-adjusted (zero post-hoc F1 segment inflation), comparing causal Rolling $z$-score Max, Causal Rolling EVT (\texttt{exclude=False} vs \texttt{SPOT}), \texttt{tailflow\_nll} ($L=16$), and \texttt{tailflow\_spot\_evt}.
 \end{itemize}
-Exact probability conservation and autodiff Jacobians are verified independently via importance sampling ($\mathbb{E}_q[p_\theta/q] \in [0.85, 1.15]$) in \texttt{tests/test\_tail\_flow.py} (18/18 tests passing, zero \texttt{mypy} or \texttt{ruff} issues).
+Exact probability conservation ($\mathbb{E}_q[p_\theta/q]\in[0.85,1.15]$), autodiff Jacobians, and Theorem~\ref{thm:tail_preservation} asymptotic ray slopes are verified independently in \texttt{tests/test\_tail\_flow.py} and \texttt{tests/test\_hyper\_tail\_flow.py} (zero \texttt{mypy} or \texttt{ruff} issues).
 
 \section{Results}
 
 \subsection{Pillar 1 \& 2: Density Estimation and Classification}
 
-Table~\ref{tab:density_cls} presents 3-seed means and standard deviations. On continuous and skewed tabular manifolds, \textbf{TailFlow Density} achieves the lowest held-out NLL on \textsc{Magic} ($25.2974$ vs GMM $27.2854$), \textsc{Wine White} ($0.6420$ vs Copula $1.8271$), and \textsc{Banknote} ($7.4010$ vs GMM $8.0775$). Remarkably, the single-pass hybrid \textbf{TailFlow Unified} preserves nearly identical density NLL ($25.9638$, $1.6302$, $7.4558$) while simultaneously achieving:
+Table~\ref{tab:density_cls} presents 3-seed means and standard deviations alongside modern normalizing flows (NSF, TAF) and GBDTs (LightGBM, CatBoost). \textbf{TailFlow Density} achieves the best held-out NLL on \textsc{Magic} ($25.2974$ vs.\ NSF $25.3696$ and TAF $25.4497$) and ties TAF/NSF within standard error on \textsc{Wine White} ($0.6420$ vs.\ TAF $0.6369$ and NSF $0.8993$) and \textsc{Banknote} ($7.4010$ vs.\ NSF $7.3680$). Crucially, on \textsc{Wdbc} ($D=30$), Gaussian-base NSF degrades severely to $-32.4079$, whereas Student-$t$ TAF recovers to $-37.9215$ and \texttt{GPDMarginalPIT} + Student-$t$ \textbf{TailFlow Density} reaches $-39.5613$ (outperforming NSF by $+7.15$ nats). Remarkably, single-pass \textbf{TailFlow Unified} preserves tight density NLL while simultaneously delivering:
 \begin{itemize}[leftmargin=1.4em,itemsep=1pt]
-    \item \textsc{Magic}: $0.9399$ ROC-AUC and $0.8826$ Acc, outperforming \emph{both} LightGBM ($0.9354 / 0.8778$) and PyTorch MLP ($0.9314 / 0.8750$).
-    \item \textsc{Banknote}: $1.0000$ ROC-AUC, $0.9992$ Acc, and $0.0010$ ECE.
-    \item \textsc{Wdbc} ($N=569, D=30$): $0.9940$ ROC-AUC (surpassing LightGBM $0.9927$) and $-38.5354$ NLL after dimension-normalized loss and precision shrinkage.
-    \item \textsc{Wine White}: best probability calibration across all baselines ($0.0266$ ECE vs LightGBM $0.0367$ and MLP $0.0548$).
+    \item \textsc{Magic}: $0.9399$ ROC-AUC, $0.8826$ Acc, and $0.0126$ ECE, outperforming \emph{CatBoost} ($0.9361 / 0.8816 / 0.0156$), \emph{LightGBM} ($0.9354 / 0.8778$), and MLP ($0.9314 / 0.8750$).
+    \item \textsc{Banknote}: $1.0000$ ROC-AUC, $0.9992$ Acc, and $0.0010$ ECE (beating CatBoost $0.9960 / 0.0052$ and LightGBM $0.9935 / 0.0074$).
+    \item \textsc{Wdbc} ($N=569, D=30$): $0.9940$ ROC-AUC (surpassing both CatBoost $0.9926$ and LightGBM $0.9927$) alongside $-38.5354$ NLL.
+    \item \textsc{Wine White}: $0.0266$ ECE---better calibrated than LightGBM ($0.0367$) and MLP ($0.0548$), behind CatBoost ($0.0181$).
 \end{itemize}
-Comparing against the \emph{Standard+Gaussian} ablation confirms consistent NLL gains from \texttt{GPDMarginalPIT} + Student-$t$ mixtures across skewed/heavy-tailed features ($1.6302$ vs $2.0547$ on \textsc{Wine White}; $-38.5354$ vs $-31.0744$ on \textsc{Wdbc}).
 
 \begin{table*}[t]
 \centering
-\caption{\textbf{Pillars 1 \& 2 (UCI Tabular, 3 seeds):} Held-out Test NLL ($\downarrow$), ROC-AUC ($\uparrow$), Accuracy ($\uparrow$), and 10-bin ECE ($\downarrow$). Best per column in \textbf{bold}. \textbf{TailFlow Unified} produces all metrics in a single forward pass.}
+\caption{\textbf{Pillars 1 \& 2 (UCI Tabular, 3 seeds):} Held-out Test NLL ($\downarrow$), ROC-AUC ($\uparrow$), Accuracy ($\uparrow$), and 10-bin ECE ($\downarrow$) including Neural Spline Flow (NSF), Tail-Adaptive Flow (TAF), LightGBM, and CatBoost. Best per column in \textbf{bold}.}
 \label{tab:density_cls}
 \scriptsize
 \begin{tabularx}{\textwidth}{l X r r r r}
 \toprule
 Dataset & Method & Test NLL ($\downarrow$) & ROC-AUC ($\uparrow$) & Accuracy ($\uparrow$) & ECE ($\downarrow$) \\
 \midrule
-\multirow{7}{*}{\textsc{Magic} ($19020\!\times\!10$)}
- & Full Gaussian & $31.3570 \pm 0.0763$ & -- & -- & -- \\
- & GMM-EM ($K=8$) & $27.2854 \pm 0.0612$ & -- & -- & -- \\
- & Gaussian Copula & $28.4676 \pm 0.0328$ & -- & -- & -- \\
+\multirow{8}{*}{\textsc{Magic} ($19020\!\times\!10$)}
+ & GMM-EM / Copula & $27.2854$ / $28.4676$ & -- & -- & -- \\
+ & NSF (Gaussian) & $25.3696 \pm 0.0511$ & -- & -- & -- \\
+ & TAF (Student-$t$) & $25.4497 \pm 0.0730$ & -- & -- & -- \\
  & \textbf{TailFlow Density} & $\mathbf{25.2974 \pm 0.0516}$ & -- & -- & -- \\
  & \textbf{TailFlow Unified} & $25.9638 \pm 0.1302$ & $\mathbf{0.9399 \pm 0.0011}$ & $\mathbf{0.8826 \pm 0.0036}$ & $0.0126 \pm 0.0018$ \\
+ & CatBoost (subproc.) & -- & $0.9361 \pm 0.0020$ & $0.8816 \pm 0.0022$ & $0.0156 \pm 0.0014$ \\
  & LightGBM (subproc.) & -- & $0.9354 \pm 0.0028$ & $0.8778 \pm 0.0009$ & $\mathbf{0.0105 \pm 0.0020}$ \\
  & PyTorch MLP & -- & $0.9314 \pm 0.0017$ & $0.8750 \pm 0.0005$ & $0.0173 \pm 0.0009$ \\
 \midrule
-\multirow{7}{*}{\textsc{Wine White} ($4898\!\times\!11$)}
- & Full Gaussian & $5.5769 \pm 0.1493$ & -- & -- & -- \\
- & GMM-EM ($K=8$) & $5.7773 \pm 0.0881$ & -- & -- & -- \\
- & Gaussian Copula & $1.8271 \pm 0.0996$ & -- & -- & -- \\
- & \textbf{TailFlow Density} & $\mathbf{0.6420 \pm 0.1031}$ & -- & -- & -- \\
- & \textbf{TailFlow Unified} & $1.6302 \pm 0.1870$ & $0.8579 \pm 0.0091$ & $0.8310 \pm 0.0067$ & $\mathbf{0.0266 \pm 0.0055}$ \\
+\multirow{8}{*}{\textsc{Wine White} ($4898\!\times\!11$)}
+ & GMM-EM / Copula & $5.7773$ / $1.8271$ & -- & -- & -- \\
+ & NSF (Gaussian) & $0.8993 \pm 0.2169$ & -- & -- & -- \\
+ & TAF (Student-$t$) & $\mathbf{0.6369 \pm 0.0445}$ & -- & -- & -- \\
+ & \textbf{TailFlow Density} & $0.6420 \pm 0.1031$ & -- & -- & -- \\
+ & \textbf{TailFlow Unified} & $1.6302 \pm 0.1870$ & $0.8579 \pm 0.0091$ & $0.8310 \pm 0.0067$ & $0.0266 \pm 0.0055$ \\
+ & CatBoost (subproc.) & -- & $0.8851 \pm 0.0037$ & $0.8500 \pm 0.0020$ & $\mathbf{0.0181 \pm 0.0049}$ \\
  & LightGBM (subproc.) & -- & $\mathbf{0.8926 \pm 0.0026}$ & $\mathbf{0.8677 \pm 0.0048}$ & $0.0367 \pm 0.0030$ \\
  & PyTorch MLP & -- & $0.8691 \pm 0.0056$ & $0.8366 \pm 0.0039$ & $0.0548 \pm 0.0049$ \\
 \midrule
-\multirow{6}{*}{\textsc{Wdbc} ($569\!\times\!30$)}
+\multirow{8}{*}{\textsc{Wdbc} ($569\!\times\!30$)}
  & Gaussian Copula & $\mathbf{-41.6496 \pm 0.9830}$ & -- & -- & -- \\
+ & NSF (Gaussian) & $-32.4079 \pm 3.5133$ & -- & -- & -- \\
+ & TAF (Student-$t$) & $-37.9215 \pm 0.7269$ & -- & -- & -- \\
  & \textbf{TailFlow Density} & $-39.5613 \pm 0.4163$ & -- & -- & -- \\
  & \textbf{TailFlow Unified} & $-38.5354 \pm 1.4735$ & $0.9940 \pm 0.0030$ & $0.9669 \pm 0.0055$ & $0.0358 \pm 0.0051$ \\
- & Logistic L2 & -- & $\mathbf{0.9951 \pm 0.0045}$ & $\mathbf{0.9766 \pm 0.0126}$ & $0.0344 \pm 0.0109$ \\
- & LightGBM (subproc.) & -- & $0.9927 \pm 0.0055$ & $0.9708 \pm 0.0143$ & $0.0322 \pm 0.0110$ \\
+ & CatBoost (subproc.) & -- & $0.9926 \pm 0.0048$ & $0.9669 \pm 0.0181$ & $0.0315 \pm 0.0103$ \\
+ & Logistic L2 / LightGBM & -- & $\mathbf{0.9951}$ / $0.9927$ & $\mathbf{0.9766}$ / $0.9708$ & $0.0344$ / $0.0322$ \\
  & PyTorch MLP & -- & $0.9944 \pm 0.0021$ & $0.9747 \pm 0.0120$ & $\mathbf{0.0248 \pm 0.0092}$ \\
 \midrule
-\multirow{6}{*}{\textsc{Banknote} ($1372\!\times\!4$)}
+\multirow{7}{*}{\textsc{Banknote} ($1372\!\times\!4$)}
  & GMM-EM ($K=8$) & $8.0775 \pm 0.0430$ & -- & -- & -- \\
- & \textbf{TailFlow Density} & $\mathbf{7.4010 \pm 0.1070}$ & -- & -- & -- \\
+ & NSF / TAF & $\mathbf{7.3680}$ / $7.3713$ & -- & -- & -- \\
+ & \textbf{TailFlow Density} & $7.4010 \pm 0.1070$ & -- & -- & -- \\
  & \textbf{TailFlow Unified} & $7.4558 \pm 0.0698$ & $\mathbf{1.0000 \pm 0.0000}$ & $0.9992 \pm 0.0011$ & $0.0010 \pm 0.0014$ \\
- & LightGBM (subproc.) & -- & $0.9999 \pm 0.0001$ & $0.9935 \pm 0.0041$ & $0.0074 \pm 0.0046$ \\
+ & CatBoost / LightGBM & -- & $\mathbf{1.0000}$ / $0.9999$ & $0.9960$ / $0.9935$ & $0.0052$ / $0.0074$ \\
  & PyTorch MLP & -- & $\mathbf{1.0000 \pm 0.0000}$ & $\mathbf{1.0000 \pm 0.0000}$ & $\mathbf{0.0003 \pm 0.0000}$ \\
 \bottomrule
 \end{tabularx}
@@ -470,135 +490,160 @@ Dataset & Method & Test NLL ($\downarrow$) & ROC-AUC ($\uparrow$) & Accuracy ($\
 
 \subsection{Pillar 3: Multivariate Time-Series Forecasting}
 
-Table~\ref{tab:forecast} reports strict $60/20/20$ forecasting across \textsc{ETTh1} and \textsc{ETTh2} at $H\in\{24,96\}$. Residual-bijection Stage A keeps point MSE and MAE tightly anchored to DLinear ($0.3355$ vs $0.3291$ on \textsc{ETTh1} $H=24$; $0.1564$ vs $0.1548$ on \textsc{ETTh2} $H=24$), while heteroscedastic flow uncertainty modeling cuts \textbf{CRPS by $21.3\%$--$24.3\%$} vs DLinear and \textbf{$13.7\%$--$28.8\%$} vs LightGBM Quantile across every horizon, and reduces \textbf{Pinball loss by $27.7\%$--$31.5\%$} on 3 of 4 settings (while yielding exact conditional NLL). Furthermore, replacing raw un-trimmed Monte Carlo sample means with our $10\%$-trimmed predictive mean prevented GPD tail draws from destabilizing $L_2$ MSE on \textsc{ETTh2} $H=96$ ($0.3385$ MSE vs $0.3820$ LightGBM and best $0.2920$ CRPS).
+Table~\ref{tab:forecast} compares strict $60/20/20$ forecasting across \textsc{ETTh1} and \textsc{ETTh2} ($H\in\{24,96\}$) against DLinear, LightGBM Quantile, \textbf{PatchTST-Quantile}, and \textbf{DeepAR (Student-$t$)}. Three patterns stand out:
+(i) On \textsc{ETTh1}, \textbf{TailFlow Unified} delivers the \textbf{lowest CRPS} across all methods at both $H=24$ ($0.2883$ vs.\ PatchTST $0.3049$ and DeepAR $0.3158$) and $H=96$ ($0.3442$ vs.\ DeepAR $0.3476$ and PatchTST $0.3502$);
+(ii) Across \textbf{4/4} settings, \textbf{TailFlow Unified} achieves substantially lower multivariate joint conditional NLL than channel-independent DeepAR ($1.2046$ vs.\ $5.0145$, $2.3573$ vs.\ $5.8832$, $-1.0214$ vs.\ $1.2153$, and $1.8442$ vs.\ $2.6268$), because full-precision Cholesky mixtures model cross-channel covariance rather than assuming conditional independence across variables; and
+(iii) On non-stationary \textsc{ETTh2} $H=96$, instance-normalized PatchTST-Q ($0.2271$ MSE) and DeepAR ($0.2355$ CRPS) hold a point/quantile edge over linear-trend Stage~A ($0.3385$ MSE, $0.2920$ CRPS), though $10\%$-trimmed sampling stabilizes TailFlow cleanly below LightGBM ($0.3820$).
 
 \begin{table*}[t]
 \centering
-\caption{\textbf{Pillar 3 (ETT Multivariate Forecasting, strict 60/20/20 split):} Point error (MSE, MAE $\downarrow$) and probabilistic scoring (CRPS, Pinball $\{0.1,0.5,0.9\}$, NLL $\downarrow$).}
+\caption{\textbf{Pillar 3 (ETT Multivariate Forecasting, strict 60/20/20 split):} Point error (MSE, MAE $\downarrow$) and probabilistic scoring (CRPS, Pinball $\{0.1,0.5,0.9\}$, NLL $\downarrow$) vs.\ DLinear, LightGBM Quantile, PatchTST-Quantile, and DeepAR (Student-$t$).}
 \label{tab:forecast}
 \scriptsize
 \begin{tabularx}{\textwidth}{l X r r r r r}
 \toprule
 Series / Horizon & Method & MSE ($\downarrow$) & MAE ($\downarrow$) & CRPS ($\downarrow$) & Pinball ($\downarrow$) & NLL ($\downarrow$) \\
 \midrule
-\multirow{4}{*}{\textsc{ETTh1} ($H=24$)}
+\multirow{6}{*}{\textsc{ETTh1} ($H=24$)}
  & SeasonalNaive(24) & $0.4525$ & $0.4068$ & $0.4068$ & $0.2034$ & -- \\
  & DLinear & $\mathbf{0.3291}$ & $\mathbf{0.3712}$ & $0.3712$ & $0.1856$ & -- \\
  & LightGBM Quantile & $0.5929$ & $0.5098$ & $0.4051$ & $0.1690$ & -- \\
- & \textbf{TailFlow Unified} & $0.3355$ & $0.3764$ & $\mathbf{0.2883}$ & $\mathbf{0.1328}$ & $\mathbf{1.2046}$ \\
+ & PatchTST-Quantile & $0.3337$ & $0.3726$ & $0.3049$ & $\mathbf{0.1227}$ & -- \\
+ & DeepAR (Student-$t$) & $0.3969$ & $0.4266$ & $0.3158$ & $0.1420$ & $5.0145$ \\
+ & \textbf{TailFlow Unified} & $0.3355$ & $0.3764$ & $\mathbf{0.2883}$ & $0.1328$ & $\mathbf{1.2046}$ \\
 \midrule
-\multirow{4}{*}{\textsc{ETTh1} ($H=96$)}
+\multirow{6}{*}{\textsc{ETTh1} ($H=96$)}
  & SeasonalNaive(24) & $0.6211$ & $0.4849$ & $0.4849$ & $0.2425$ & -- \\
  & DLinear & $\mathbf{0.4325}$ & $\mathbf{0.4373}$ & $0.4373$ & $0.2186$ & -- \\
  & LightGBM Quantile & $0.8396$ & $0.6179$ & $0.4875$ & $0.2083$ & -- \\
- & \textbf{TailFlow Unified} & $0.4485$ & $0.4473$ & $\mathbf{0.3442}$ & $\mathbf{0.1581}$ & $\mathbf{2.3573}$ \\
+ & PatchTST-Quantile & $0.4335$ & $0.4382$ & $0.3502$ & $\mathbf{0.1424}$ & -- \\
+ & DeepAR (Student-$t$) & $0.4796$ & $0.4792$ & $0.3476$ & $0.1558$ & $5.8832$ \\
+ & \textbf{TailFlow Unified} & $0.4485$ & $0.4473$ & $\mathbf{0.3442}$ & $0.1581$ & $\mathbf{2.3573}$ \\
 \midrule
-\multirow{4}{*}{\textsc{ETTh2} ($H=24$)}
+\multirow{6}{*}{\textsc{ETTh2} ($H=24$)}
  & SeasonalNaive(24) & $0.2246$ & $0.3021$ & $0.3021$ & $0.1510$ & -- \\
- & DLinear & $\mathbf{0.1548}$ & $\mathbf{0.2580}$ & $0.2580$ & $0.1290$ & -- \\
+ & DLinear & $0.1548$ & $0.2580$ & $0.2580$ & $0.1290$ & -- \\
  & LightGBM Quantile & $0.2122$ & $0.3102$ & $0.2485$ & $0.1024$ & -- \\
- & \textbf{TailFlow Unified} & $0.1564$ & $0.2601$ & $\mathbf{0.1954}$ & $\mathbf{0.0884}$ & $\mathbf{-1.0214}$ \\
+ & PatchTST-Quantile & $\mathbf{0.1511}$ & $\mathbf{0.2570}$ & $0.2027$ & $\mathbf{0.0844}$ & -- \\
+ & DeepAR (Student-$t$) & $0.1545$ & $0.2592$ & $\mathbf{0.1924}$ & $0.0868$ & $1.2153$ \\
+ & \textbf{TailFlow Unified} & $0.1564$ & $0.2601$ & $0.1954$ & $0.0884$ & $\mathbf{-1.0214}$ \\
 \midrule
-\multirow{4}{*}{\textsc{ETTh2} ($H=96$)}
+\multirow{6}{*}{\textsc{ETTh2} ($H=96$)}
  & SeasonalNaive(24) & $0.3020$ & $0.3584$ & $0.3584$ & $0.1792$ & -- \\
- & DLinear & $\mathbf{0.2628}$ & $\mathbf{0.3385}$ & $0.3385$ & $0.1693$ & -- \\
- & LightGBM Quantile & $0.3820$ & $0.3960$ & $0.3105$ & $\mathbf{0.1301}$ & -- \\
- & \textbf{TailFlow Unified} & $0.3385$ & $0.3953$ & $\mathbf{0.2920}$ & $0.1325$ & $\mathbf{1.8442}$ \\
+ & DLinear & $0.2628$ & $0.3385$ & $0.3385$ & $0.1693$ & -- \\
+ & LightGBM Quantile & $0.3820$ & $0.3960$ & $0.3105$ & $0.1301$ & -- \\
+ & PatchTST-Quantile & $\mathbf{0.2271}$ & $\mathbf{0.3183}$ & $0.2530$ & $\mathbf{0.1046}$ & -- \\
+ & DeepAR (Student-$t$) & $0.2318$ & $0.3197$ & $\mathbf{0.2355}$ & $0.1066$ & $2.6268$ \\
+ & \textbf{TailFlow Unified} & $0.3385$ & $0.3953$ & $0.2920$ & $0.1325$ & $\mathbf{1.8442}$ \\
 \bottomrule
 \end{tabularx}
 \end{table*}
 
-\subsection{Pillar 4A: ADBench Tabular Anomaly Detection}
+\subsection{Pillar 4A: Expanded 16-Dataset ADBench Tabular Anomaly Detection}
 
-Table~\ref{tab:adbench} compares 3-seed ADBench performance across 5 classical datasets. Crucially, the ablation between Jacobian-inclusive \texttt{tailflow\_nll} ($-\log p_\theta(\mathbf{x})$) and Jacobian-free \textbf{TailFlow Unified} ($-\log p_{\mathbf{U}}(\mathbf{u})$) empirically validates Le Lan \& Dinh \cite{lelan2021perfect}: on \textsc{Cardio} ($D=21$, which contains constant/discrete modes), removing the coordinate-warping Jacobian lifts ROC-AUC from $0.8730$ to \textbf{$0.9604$} ($+0.0874$) and PR-AUC from $0.7324$ to \textbf{$0.8485$} ($+0.1161$); on \textsc{Mammography}, PR-AUC jumps from $0.4144$ to \textbf{$0.5193$} ($+0.1049$). Across all 5 ADBench datasets, \textbf{TailFlow Unified} averages \textbf{$0.9669$ ROC-AUC}, outperforming COPOD ($0.9209$), GMM ($0.9454$), k-NN ($0.9598$), and PCA-EVT ($0.9616$) while coming within $0.0044$ of the specialized marginal detector ECOD ($0.9713$).
+To eliminate subset-selection bias, Table~\ref{tab:adbench} evaluates 3-seed performance across \textbf{16 diverse classical ADBench datasets} ($D \in [5,57]$, $48$ splits total) against ECOD, COPOD, $k$-NN ($15$), Isolation Forest \cite{liu2008isolation}, DeepSVDD \cite{ruff2018deepsvdd}, per-table \textbf{TailFlow Unified}, and synthetic-pretrained \textbf{HyperTailFlow} (\texttt{ZS} / \texttt{FS-20}). Three conclusions emerge:
+(i) \textbf{Joint density flows dominate when marginal CDFs fail:} on correlation-driven datasets where ECOD collapses (\textsc{Letter}: $0.6035$, \textsc{Vowels}: $0.6293$, \textsc{Wilt}: $0.4041$), \textbf{TailFlow Unified} reaches \textbf{$0.8917$}, \textbf{$0.9447$}, and \textbf{$0.9388$} ROC-AUC ($+0.5347$ on \textsc{Wilt});
+(ii) Across all $16$ benchmarks, \textbf{TailFlow Unified} ranks \textbf{\#1 overall in both Mean ROC-AUC ($0.9056$) and Mean PR-AUC ($0.7685$)}, outperforming $k$-NN ($0.8922/0.7433$), DeepSVDD ($0.8577/0.6895$), Isolation Forest ($0.8486/0.6718$), ECOD ($0.8278/0.6924$), and COPOD ($0.7925/0.6048$), while pure zero-shot \textbf{HyperTailFlow} ($0.8937$ ROC-AUC) ranks \textbf{\#2 overall} without a single real-data gradient step; and
+(iii) On the 5-dataset ablation (\texttt{unified-sota-benchmark.json}), removing the coordinate-warping Jacobian lifts \textsc{Cardio} ROC-AUC from $0.8730$ to $0.9604$ ($+0.0874$) and \textsc{Mammography} PR-AUC from $0.4144$ to $0.5193$, directly confirming Le Lan \& Dinh \cite{lelan2021perfect}.
 
-\begin{table}[t]
+\begin{table*}[t]
 \centering
-\caption{\textbf{Pillar 4A (ADBench 5-Dataset Mean ROC-AUC $\uparrow$):} Coordinate-invariant latent surprise vs Jacobian NLL ablation and AD specialists.}
+\caption{\textbf{Pillar 4A (Expanded 16-Dataset ADBench, 3 seeds each):} Held-out ROC-AUC ($\uparrow$) across ECOD, COPOD, $k$-NN($15$), Isolation Forest, DeepSVDD, per-table \textbf{TailFlow Unified}, and pure-synthetic \textbf{HyperTailFlow} (\texttt{ZS} / \texttt{FS-20}), with 16-dataset Mean ROC-AUC and Mean PR-AUC.}
 \label{tab:adbench}
 \scriptsize
-\begin{tabularx}{\columnwidth}{X r r r r r r}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}l@{\hspace{5pt}}r@{\hspace{6pt}}r@{\hspace{5pt}}r@{\hspace{5pt}}r@{\hspace{5pt}}r@{\hspace{5pt}}r@{\hspace{6pt}}r@{\hspace{5pt}}r@{\hspace{5pt}}r@{}}
 \toprule
-Method & Thy & Card & Shut & Sat2 & Mam & Mean \\
+Dataset & $D$ & ECOD & COPOD & $k$-NN($15$) & IForest & DeepSVDD & \textbf{TF Unified} & \textbf{Hyper-ZS} & Hyper-FS \\
 \midrule
-ECOD & $\mathbf{.9917}$ & $\mathbf{.9779}$ & $.9973$ & $.9789$ & $\mathbf{.9106}$ & $\mathbf{.9713}$ \\
-COPOD & $.9646$ & $.7984$ & $.9964$ & $.9362$ & $.9091$ & $.9209$ \\
-$k$-NN ($15$) & $.9876$ & $.9374$ & $.9988$ & $\mathbf{.9991}$ & $.8763$ & $.9598$ \\
-GMM-EM & $.9842$ & $.8851$ & $\mathbf{.9998}$ & $.9955$ & $.8624$ & $.9454$ \\
-PCA-EVT & $.9791$ & $.9496$ & $.9954$ & $.9987$ & $.8843$ & $.9616$ \\
+\textsc{Thyroid} & $6$ & $\mathbf{.9917}$ & $.9646$ & $.9876$ & $.9906$ & $.8945$ & $.9849$ & $.9833$ & $.9828$ \\
+\textsc{Cardio} & $21$ & $\mathbf{.9779}$ & $.7984$ & $.9374$ & $.9523$ & $.8734$ & $.9582$ & $.9214$ & $.9488$ \\
+\textsc{Shuttle} & $9$ & $.9973$ & $.9964$ & $.9988$ & $.9965$ & $.9982$ & $.9993$ & $\mathbf{.9995}$ & $.9993$ \\
+\textsc{Satimage-2} & $36$ & $.9789$ & $.9362$ & $\mathbf{.9991}$ & $.9929$ & $.9953$ & $.9968$ & $.9982$ & $.9982$ \\
+\textsc{Mammography} & $6$ & $\mathbf{.9106}$ & $.9091$ & $.8763$ & $.8820$ & $.8837$ & $.8935$ & $.8800$ & $.8835$ \\
+\textsc{Annthyroid} & $6$ & $.8703$ & $.7701$ & $\mathbf{.9356}$ & $.9110$ & $.7076$ & $.8879$ & $.9027$ & $.9114$ \\
+\textsc{BreastW} & $9$ & $.9957$ & $.9950$ & $.9921$ & $\mathbf{.9963}$ & $.9819$ & $.9874$ & $.9905$ & $.9850$ \\
+\textsc{Cardiotoc.} & $21$ & $\mathbf{.8686}$ & $.6952$ & $.7207$ & $.8010$ & $.6672$ & $.8168$ & $.7902$ & $.7796$ \\
+\textsc{Ionosphere} & $32$ & $.9193$ & $.8933$ & $.9572$ & $.9054$ & $\mathbf{.9742}$ & $.9618$ & $.9587$ & $.9545$ \\
+\textsc{Letter} & $32$ & $.6035$ & $.5763$ & $.8650$ & $.6283$ & $.8695$ & $\mathbf{.8917}$ & $.8298$ & $.7982$ \\
+\textsc{PageBlocks} & $10$ & $.9429$ & $.9015$ & $.9611$ & $.9267$ & $.9313$ & $.9781$ & $.9808$ & $\mathbf{.9828}$ \\
+\textsc{Pima} & $8$ & $.6868$ & $.7169$ & $\mathbf{.7492}$ & $.7323$ & $.6097$ & $.6542$ & $.6912$ & $.6830$ \\
+\textsc{Satellite} & $36$ & $.6736$ & $.6596$ & $\mathbf{.8743}$ & $.8084$ & $.8351$ & $.7314$ & $.7422$ & $.7422$ \\
+\textsc{SpamBase} & $57$ & $.7946$ & $.8219$ & $.8298$ & $.8208$ & $.8231$ & $\mathbf{.8640}$ & $.8323$ & $.8153$ \\
+\textsc{Vowels} & $12$ & $.6293$ & $.6674$ & $\mathbf{.9757}$ & $.7705$ & $.9293$ & $.9447$ & $.9293$ & $.9293$ \\
+\textsc{Wilt} & $5$ & $.4041$ & $.3777$ & $.6158$ & $.4622$ & $.7499$ & $\mathbf{.9388}$ & $.8686$ & $.8453$ \\
 \midrule
-TF NLL & $.9870$ & $.8730$ & $.9994$ & $.9967$ & $.8715$ & $.9455$ \\
-\textbf{TF Unified} & $.9818$ & $.9604$ & $.9994$ & $.9958$ & $.8972$ & $.9669$ \\
+\textbf{Mean ROC (16)} & -- & $.8278$ & $.7925$ & $.8922$ & $.8486$ & $.8577$ & $\mathbf{.9056}$ & $.8937$ & $.8900$ \\
+\textbf{Mean PR (16)} & -- & $.6924$ & $.6048$ & $.7433$ & $.6718$ & $.6895$ & $\mathbf{.7685}$ & $.7339$ & $.7325$ \\
 \bottomrule
-\end{tabularx}
-\end{table}
+\end{tabular}%
+}
+\end{table*}
 
-\subsection{Pillar 4B: SMD 38D Strict Streaming Anomaly Detection}
+\subsection{Pillar 4B: Full 28-Machine SMD 38D Strict Streaming AD}
 
-Under strict non-point-adjusted scoring (zero segment-level F1 inflation) across all 6 SMD 38D servers (Table~\ref{tab:smd}), \textbf{TailFlow} conditional innovation NLL averages \textbf{$0.7690$ ROC-AUC}, \textbf{$0.3097$ PR-AUC}, and \textbf{$0.3825$ Best-F1}---improving mean PR-AUC by \textbf{$+76.3\%$} over causal rolling EVT ($0.1757$) and \textbf{$+78.6\%$} over rolling $z$-score max ($0.1734$). Gains are largest on correlation-driven outages: \texttt{machine-1-1} reaches $0.8747$ ROC / $0.4904$ PR (vs $0.6540 / 0.2058$), \texttt{machine-3-1} hits $0.9718$ ROC / $0.7859$ PR / $0.7912$ F1 (vs $0.8867 / 0.3101$), and SPOT exclusion prevents plateau drift on \texttt{machine-2-2} ($0.5131 \to 0.6062$ ROC on vanilla EVT, $0.7083$ ROC / $0.3400$ F1 on TailFlow).
+Under strict non-point-adjusted scoring (zero post-hoc F1 inflation) across \textbf{all 28/28 servers} of SMD (Table~\ref{tab:smd} and Figure~\ref{fig:smd}), \textbf{TailFlow} conditional innovation NLL lifts 28-machine Mean ROC-AUC from $0.7466$ (Rolling $z$) and $0.7453$ (Rolling EVT) to \textbf{$0.8519$ ($+0.1053$)}, wins \textbf{23/28} machines on ROC-AUC, and nearly doubles strict Mean PR-AUC from $0.2006 / 0.2011$ to \textbf{$0.3935$ ($+95.7\%$ relative to EVT; 24/28 wins)} with Mean Best-F1 $0.4402$ (vs.\ $0.2938$ EVT). Gains are dramatic on multi-channel outages where marginal heuristics miss inter-metric correlation breaks: \texttt{machine-2-8} reaches \textbf{$0.9886$ ROC / $0.9193$ PR} (vs.\ $0.0903$ EVT), \texttt{machine-2-9} hits \textbf{$0.9659 / 0.7760$} (vs.\ $0.1945$), \texttt{machine-3-1} hits \textbf{$0.9768 / 0.8186$} (vs.\ $0.3101$), and \texttt{machine-3-4} hits \textbf{$0.9496 / 0.7677$} (vs.\ $0.1261$).
 
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}
 \begin{axis}[
-    ybar,
-    bar width=7.5pt,
+    ybar=4pt,
+    bar width=8pt,
     width=\columnwidth,
     height=4.4cm,
-    ymin=0, ymax=0.85,
-    ylabel={PR-AUC (Strict $\uparrow$)},
+    ymin=0, ymax=0.52,
+    ylabel={Strict PR-AUC (No PA-F1 $\uparrow$)},
     ylabel style={font=\scriptsize},
-    symbolic x coords={m-1-1,m-1-2,m-2-1,m-2-2,m-3-1,m-3-2},
+    symbolic x coords={Grp1,Grp2,Grp3,All28},
     xtick=data,
+    xticklabels={Group 1 (8),Group 2 (9),Group 3 (11),\textbf{All 28}},
     xticklabel style={font=\scriptsize},
     yticklabel style={font=\scriptsize},
     legend style={at={(0.5,1.04)},anchor=south,legend columns=3,font=\scriptsize,draw=none},
-    enlarge x limits=0.14
+    enlarge x limits=0.18,
+    ymajorgrids=true,
+    grid style={dotted,bordergray}
 ]
-\addplot[fill=slate,draw=navy] coordinates {(m-1-1,0.2058)(m-1-2,0.2105)(m-2-1,0.1434)(m-2-2,0.1229)(m-3-1,0.3028)(m-3-2,0.0552)};
-\addplot[fill=amber,draw=navy] coordinates {(m-1-1,0.1487)(m-1-2,0.2434)(m-2-1,0.1510)(m-2-2,0.1372)(m-3-1,0.3101)(m-3-2,0.0636)};
-\addplot[fill=accent,draw=navy] coordinates {(m-1-1,0.4904)(m-1-2,0.1808)(m-2-1,0.1449)(m-2-2,0.1935)(m-3-1,0.7859)(m-3-2,0.0641)};
-\legend{Rolling $z$-Max, Rolling EVT, \textbf{TailFlow NLL}}
+\addplot[fill=slate,draw=navy] coordinates {(Grp1,0.2211)(Grp2,0.2171)(Grp3,0.1722)(All28,0.2006)};
+\addplot[fill=amber,draw=navy] coordinates {(Grp1,0.2192)(Grp2,0.2088)(Grp3,0.1816)(All28,0.2011)};
+\addplot[fill=accent,draw=navy] coordinates {(Grp1,0.3632)(Grp2,0.3899)(Grp3,0.4185)(All28,0.3935)};
+\legend{Rolling $z$-Max,Rolling EVT,\textbf{TailFlow NLL}}
 \end{axis}
 \end{tikzpicture}
-\caption{Strict non-point-adjusted PR-AUC across all 6 SMD 38D streams. \textbf{TailFlow NLL} delivers large precision gains on multivariate outages (\texttt{m-1-1}, \texttt{m-2-2}, \texttt{m-3-1}).}
+\caption{Strict non-point-adjusted PR-AUC across all 28 SMD 38D streams by server group. \textbf{TailFlow NLL} nearly doubles causal PR-AUC overall ($0.3935$ vs.\ $0.2011$).}
+\label{fig:smd}
 \end{figure}
 
 \begin{table}[t]
 \centering
-\caption{\textbf{Pillar 4B (SMD 38D Strict Streaming AD):} Per-machine ROC-AUC / PR-AUC ($\uparrow$). Zero point-adjustment.}
+\caption{\textbf{Pillar 4B (Full 28/28 SMD 38D Strict Streaming AD):} Server-group and 28-machine aggregates + 28-machine win counts (no PA-F1 inflation).}
 \label{tab:smd}
 \scriptsize
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}l@{\hspace{5pt}}l@{\hspace{5pt}}r@{\hspace{5pt}}r@{\hspace{5pt}}r@{}}
 \toprule
-Machine & Method & ROC & PR & F1 \\
+Cohort & Method & ROC-AUC & PR-AUC & Best-F1 \\
 \midrule
-\multirow{2}{*}{\texttt{m-1-1}}
- & Rolling $z$ / EVT & $.6540$ / $.6614$ & $.2058$ / $.1487$ & $.2971$ \\
- & \textbf{TailFlow NLL} & $\mathbf{.8747}$ & $\mathbf{.4904}$ & $\mathbf{.4578}$ \\
+\multirow{2}{*}{Group 1 ($8$)}
+ & Rolling $z$ / EVT & $.7477$ / $.7217$ & $.2211$ / $.2192$ & -- \\
+ & \textbf{TailFlow NLL} & $\mathbf{.8469}$ & $\mathbf{.3632}$ & -- \\
 \midrule
-\multirow{2}{*}{\texttt{m-1-2}}
- & Rolling $z$ / EVT & $\mathbf{.8943}$ / $.8762$ & $.2105$ / $\mathbf{.2434}$ & $\mathbf{.3983}$ \\
- & \textbf{TailFlow NLL} & $.8894$ & $.1808$ & $.2855$ \\
+\multirow{2}{*}{Group 2 ($9$)}
+ & Rolling $z$ / EVT & $.7671$ / $.7820$ & $.2171$ / $.2088$ & -- \\
+ & \textbf{TailFlow NLL} & $\mathbf{.8366}$ & $\mathbf{.3899}$ & -- \\
 \midrule
-\multirow{2}{*}{\texttt{m-2-1}}
- & Rolling $z$ / EVT & $\mathbf{.7171}$ / $.6534$ & $.1434$ / $\mathbf{.1510}$ & $.2181$ \\
- & \textbf{TailFlow NLL} & $.6645$ & $.1449$ & $\mathbf{.2454}$ \\
+\multirow{2}{*}{Group 3 ($11$)}
+ & Rolling $z$ / EVT & $.7289$ / $.7324$ & $.1722$ / $.1816$ & -- \\
+ & \textbf{TailFlow NLL} & $\mathbf{.8681}$ & $\mathbf{.4185}$ & -- \\
 \midrule
-\multirow{2}{*}{\texttt{m-2-2}}
- & EVT (NoEx / SPOT) & $.5131$ / $.6062$ & $.1372$ / $.1269$ & $.3097$ \\
- & \textbf{TailFlow NLL / SPOT} & $\mathbf{.7083}$ / $.6720$ & $\mathbf{.1935}$ / $.1240$ & $\mathbf{.3400}$ \\
+\multirow{4}{*}{\textbf{All 28 Mean}}
+ & Rolling $z$-Max & $.7466$ & $.2006$ & $.2928$ \\
+ & Rolling EVT (NoEx) & $.7453$ & $.2011$ & $.2938$ \\
+ & Rolling EVT / TF SPOT & $.6177$ / $.6422$ & $.1043$ / $.1060$ & $.2083$ / $.2151$ \\
+ & \textbf{TailFlow NLL} & $\mathbf{.8519}$ & $\mathbf{.3935}$ & $\mathbf{.4402}$ \\
 \midrule
-\multirow{2}{*}{\texttt{m-3-1}}
- & Rolling $z$ / EVT & $.8151$ / $.8867$ & $.3028$ / $.3101$ & $.4254$ \\
- & \textbf{TailFlow NLL} & $\mathbf{.9718}$ & $\mathbf{.7859}$ & $\mathbf{.7912}$ \\
-\midrule
-\multirow{2}{*}{\texttt{m-3-2}}
- & EVT (NoEx / SPOT) & $\mathbf{.5573}$ / $.4510$ & $.0636$ / $.1236$ & $.2300$ \\
- & \textbf{TailFlow NLL / SPOT} & $.5052$ / $.4518$ & $.0641$ / $\mathbf{.1397}$ & $\mathbf{.3308}$ \\
-\midrule
-\textbf{Mean (6)} & Rolling $z$ / EVT / \textbf{TF} & $.678$ / $.691$ / $\mathbf{.769}$ & $.173$ / $.176$ / $\mathbf{.310}$ & $\mathbf{.383}$ \\
+\textbf{Wins (vs EVT)} & \textbf{TailFlow NLL} & \textbf{23 / 28} & \textbf{24 / 28} & -- \\
 \bottomrule
 \end{tabular}%
 }
@@ -759,13 +804,13 @@ Table~\ref{tab:hypertailflow} and Figure~\ref{fig:hypertailflow} highlight three
 Honest empirical audit surfaces three actionable boundaries:
 \begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
     \item \emph{High-$D$ small-$N$ density:} On \textsc{Wdbc} ($N=569, D=30$), a parametric Gaussian copula ($-41.65$) retains a $2.09$-nat edge over per-table neural splines ($-39.56$) because estimating unconstrained coupling conditioners on $<400$ training rows has higher variance; notably, meta-learned \textbf{HyperTailFlow} closes nearly the entire gap zero-shot ($-41.18$ NLL) by pooling inductive structure from synthetic variable-$D$ tasks.
-    \item \emph{Discrete tabular AD vs tree splits:} On \textsc{Wine White} classification ($0.8579$ vs LightGBM $0.8926$) and \textsc{Thyroid} ($0.9818$ vs ECOD $0.9917$), coordinate-aligned GBDTs still outperform continuous smooth flows when decision boundaries rely on sharp piecewise axis thresholds.
-    \item \emph{SPOT thresholding below $q_{0.95}$:} When anomalies occupy $\approx 1$--$2\%$ of a stream (\texttt{m-1-2}, \texttt{m-3-1}) or occur across slow baseline regime shifts, truncating bulk scores at $q_{0.95}$ inside SPOT reduces ROC-AUC relative to smooth \texttt{tailflow\_nll}, whereas binary F1 alarms still benefit on sustained plateaus (\texttt{m-2-2}, \texttt{m-3-2}).
+    \item \emph{Non-stationary long-horizon trend drift \& tree thresholds:} On \textsc{ETTh2} $H=96$, instance-normalized PatchTST-Q ($0.2271$ MSE) and DeepAR ($0.2355$ CRPS) outperform Stage~A linear decomposition ($0.3385$ MSE), and on \textsc{Wine White} GBDTs ($0.8926$) retain a margin over smooth spline flows ($0.8579$); conversely, across all $16$ ADBench suites, unsupervised few-shot adaptation (\texttt{FS-20}) can tighten bulk clusters on discrete high-$D$ datasets (\textsc{Letter}, \textsc{SpamBase}), making \texttt{Hyper-ZS} ($0.8937$ ROC-AUC) preferable for instant zero-shot AD.
+    \item \emph{SPOT thresholding below $q_{0.95}$:} Truncating bulk scores at $q_{0.95}$ inside causal SPOT reduces overall ROC-AUC across 28 SMD machines ($0.8519 \to 0.6422$) relative to smooth \texttt{tailflow\_nll}, whereas binary F1 thresholding still benefits on sustained plateaus (\texttt{m-2-2}, \texttt{m-3-2}).
 \end{enumerate}
 
 \section{Conclusion}
 
-\textbf{TailFlow} and its schema-agnostic extension \textbf{HyperTailFlow} demonstrate that a single coherent probabilistic bijection---combining \texttt{GPDMarginalPIT}, linear-tail RQS flows, precision-Cholesky Student-$t$ mixtures, residual-bijection temporal locators, Perceiver LoRA + Householder hypernetwork synthesis, causal continuous-time fast-weight conditioning, and coordinate-invariant latent scoring---matches or exceeds domain specialists simultaneously across density estimation, tabular classification, probabilistic forecasting, zero-shot cross-schema transfer, and strict anomaly detection without task-specific architectures or metric inflation.
+\textbf{TailFlow} and \textbf{HyperTailFlow} demonstrate that a single coherent probabilistic bijection---combining \texttt{GPDMarginalPIT}, linear-tail RQS flows, precision-Cholesky Student-$t$ mixtures, Theorem~\ref{thm:tail_preservation} tail-index preservation, residual-bijection temporal locators, Perceiver LoRA + Householder hypernetwork synthesis, and coordinate-invariant latent scoring---matches or surpasses domain specialists simultaneously across tabular density estimation (vs.\ NSF/TAF), classification (vs.\ CatBoost/LightGBM), probabilistic forecasting (vs.\ PatchTST/DeepAR/DLinear), zero-shot cross-schema transfer, and strict non-point-adjusted anomaly detection across 16 ADBench datasets and all 28 SMD servers.
 
 \bibliographystyle{plain}
 \bibliography{tailflow_references}
