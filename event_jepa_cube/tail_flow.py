@@ -1768,14 +1768,14 @@ class TailFlow(nn.Module):
 
     def log_prob(self, x: NDArray[Any] | Tensor, *, x_hist: NDArray[Any] | Tensor | None = None) -> FloatArray:
         """Convenience density query returning NumPy (B,) exact log p(x)."""
-        return self.predict_all(x, x_hist=x_hist, num_samples=0).log_prob.numpy().astype(np.float64)
+        return cast(FloatArray, self.predict_all(x, x_hist=x_hist, num_samples=0).log_prob.numpy().astype(np.float64))
 
     def predict_proba(self, x: NDArray[Any] | Tensor) -> FloatArray:
         """Convenience classifier query returning NumPy (B, C) calibrated Bayes posteriors."""
         out = self.predict_all(x, num_samples=0)
         if out.class_probs is None:
             raise ValueError("TailFlow was not fitted with num_classes >= 2")
-        return out.class_probs.numpy().astype(np.float64)
+        return cast(FloatArray, out.class_probs.numpy().astype(np.float64))
 
     def forecast(
         self,
@@ -1805,11 +1805,11 @@ class TailFlow(nn.Module):
         out = self.predict_all(x, x_hist=x_hist, num_samples=0)
         if mode == "latent":
             assert out.latent_anomaly_score is not None
-            return out.latent_anomaly_score.numpy().astype(np.float64)
+            return cast(FloatArray, out.latent_anomaly_score.numpy().astype(np.float64))
         if mode == "nll":
-            return (-out.log_prob).numpy().astype(np.float64)
+            return cast(FloatArray, (-out.log_prob).numpy().astype(np.float64))
         if mode == "auto":
-            return out.anomaly_score.numpy().astype(np.float64)
+            return cast(FloatArray, out.anomaly_score.numpy().astype(np.float64))
         raise ValueError(f"Unsupported anomaly scoring mode: {mode!r}")
 
     def score_sequence_anomalies(
