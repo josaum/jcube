@@ -370,3 +370,27 @@ try:
     ]
 except ImportError:
     pass
+
+# HyperTailFlow schema-agnostic meta-flow is optional (requires PyTorch)
+try:
+    from .hyper_tail_flow import (
+        ColumnCardExtractor,
+        CompiledTableFlow,
+        HyperTailFlow,
+        HyperTailFlowConfig,
+        HyperTailFlowOutput,
+        IrregularFastWeightContext,
+        PerceiverFlowHypernet,
+    )
+
+    __all__ += [
+        "ColumnCardExtractor",
+        "CompiledTableFlow",
+        "HyperTailFlow",
+        "HyperTailFlowConfig",
+        "HyperTailFlowOutput",
+        "IrregularFastWeightContext",
+        "PerceiverFlowHypernet",
+    ]
+except ImportError:
+    pass
