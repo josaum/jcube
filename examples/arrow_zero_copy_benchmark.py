@@ -62,9 +62,7 @@ def verify_zero_copy_contracts() -> dict[str, bool]:
         reader = stream_arrow(con, "SELECT range::INT32 AS x FROM range(256)", batch_size=128)
         batch = reader.read_next_batch()
         t_stream = arrow_array_to_torch(batch.column("x"))
-        checks["duckdb_stream_batch_to_torch_ptr_equal"] = (
-            batch.column("x").buffers()[1].address == t_stream.data_ptr()
-        )
+        checks["duckdb_stream_batch_to_torch_ptr_equal"] = batch.column("x").buffers()[1].address == t_stream.data_ptr()
 
     # 2. PyTorch -> FixedSizeListArray -> DuckDB SQL transform -> Arrow -> PyTorch
     src_tensor = torch.arange(24, dtype=torch.float32).reshape(8, 3)
@@ -80,9 +78,7 @@ def verify_zero_copy_contracts() -> dict[str, bool]:
         write_arrow_ipc(arrow_in, ipc_path)
         mmap_tbl = read_arrow_ipc_mmap(ipc_path)
         t_mmap = arrow_array_to_torch(mmap_tbl["id"])
-        checks["mmap_ipc_arrow_to_torch_ptr_equal"] = (
-            mmap_tbl["id"].chunk(0).buffers()[1].address == t_mmap.data_ptr()
-        )
+        checks["mmap_ipc_arrow_to_torch_ptr_equal"] = mmap_tbl["id"].chunk(0).buffers()[1].address == t_mmap.data_ptr()
 
         shared_path = Path(tmpdir) / "shared.arrow"
         shared = ArrowIpcSharedTensor(shared_path, shape=(4, 2), dtype="float32", create=True)

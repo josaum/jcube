@@ -9,9 +9,10 @@ import duckdb
 import numpy as np
 import pyarrow as pa
 import pytest
-import torch
 
-from event_jepa_cube import (
+torch = pytest.importorskip("torch")
+
+from event_jepa_cube import (  # noqa: E402
     ArrowBatchLoader,
     ArrowCSRSequence,
     ArrowIpcSharedTensor,
@@ -30,8 +31,8 @@ from event_jepa_cube import (
     transform_arrow_sql,
     write_arrow_ipc,
 )
-from examples.hyper_platonic_hospital import arrow_view_to_padded_tensors, load_dual_view_arrow
-from examples.platonic_hospital_jepa import load_dual_view_admissions
+from examples.hyper_platonic_hospital import arrow_view_to_padded_tensors, load_dual_view_arrow  # noqa: E402
+from examples.platonic_hospital_jepa import load_dual_view_admissions  # noqa: E402
 
 
 def test_arrow_1d_and_2d_zero_copy_pointer_equality() -> None:
@@ -198,8 +199,14 @@ def test_arrow_hospital_loader_matches_legacy_on_synthetic_db(tmp_path: Path) ->
         con.execute(
             "INSERT INTO agg_tb_capta_evolucao_caev VALUES "
             "('GOHOSP-CNU', 101, 1, '1', ?, ?, ?), ('GOHOSP-CNU', 101, 2, '3', ?, ?, ?)",
-            [admit + timedelta(hours=2), admit + timedelta(hours=2), admit + timedelta(hours=2),
-             admit + timedelta(hours=10), admit + timedelta(hours=10), admit + timedelta(hours=10)],
+            [
+                admit + timedelta(hours=2),
+                admit + timedelta(hours=2),
+                admit + timedelta(hours=2),
+                admit + timedelta(hours=10),
+                admit + timedelta(hours=10),
+                admit + timedelta(hours=10),
+            ],
         )
         con.execute(
             "CREATE TABLE agg_tb_capta_hist_leitos_cahl (source_db VARCHAR, id_cd_internacao BIGINT, "
@@ -217,8 +224,12 @@ def test_arrow_hospital_loader_matches_legacy_on_synthetic_db(tmp_path: Path) ->
         con.execute(
             "INSERT INTO agg_tb_capta_dados_cli_ccli VALUES "
             "('GOHOSP-CNU', 101, 11, '31309054', ?, ?), ('GOHOSP-CNU', 101, 12, '31005470', ?, ?)",
-            [admit + timedelta(hours=5), admit + timedelta(hours=5),
-             admit + timedelta(hours=20), admit + timedelta(hours=20)],
+            [
+                admit + timedelta(hours=5),
+                admit + timedelta(hours=5),
+                admit + timedelta(hours=20),
+                admit + timedelta(hours=20),
+            ],
         )
         con.execute(
             "CREATE TABLE agg_tb_capta_internacao_dispositivos_cidi (source_db VARCHAR, id_cd_internacao BIGINT, "

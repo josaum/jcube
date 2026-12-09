@@ -7,9 +7,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from examples.platonic_hospital_jepa import roc_auc
-
 torch = pytest.importorskip("torch")
+pytest.importorskip("scipy")
 
 from event_jepa_cube.hyper_tail_flow import (  # noqa: E402
     HyperTailFlow,
@@ -21,6 +20,7 @@ from event_jepa_cube.tail_flow import (  # noqa: E402
     _student_t_log_const,
     _StudentTMixtureBase,
 )
+from examples.platonic_hospital_jepa import roc_auc  # noqa: E402
 
 
 def test_variable_dim_exact_invertibility_and_autograd_jacobian() -> None:
@@ -61,9 +61,9 @@ def test_variable_dim_exact_invertibility_and_autograd_jacobian() -> None:
         for row in range(3):
             z_row = z[row].clone().requires_grad_(True)
             jac = torch.autograd.functional.jacobian(
-                lambda v, _ce=col_emb, _dw=dws, _hv=hvs: model.flow_forward(
-                    v.unsqueeze(0), _ce, _dw, _hv
-                )[0].squeeze(0),
+                lambda v, _ce=col_emb, _dw=dws, _hv=hvs: model.flow_forward(v.unsqueeze(0), _ce, _dw, _hv)[0].squeeze(
+                    0
+                ),
                 z_row,
             )
             sign, abs_logdet = torch.linalg.slogdet(jac)

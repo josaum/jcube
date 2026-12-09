@@ -21,20 +21,10 @@ try:
     import torch
     from torch import Tensor, nn
     from torch.nn import functional as F
-
-    _TORCH_AVAILABLE = True
-except ImportError:
-    _TORCH_AVAILABLE = False
-    Tensor = None  # type: ignore[assignment,misc]
-    nn = None  # type: ignore[assignment,misc]
-    F = None  # type: ignore[assignment,misc]
-
-
-def _require_torch() -> None:
-    if not _TORCH_AVAILABLE:
-        raise ImportError(
-            "PyTorch is required for HyperPlatonic-JEPA. Install with: pip install event-jepa-cube[torch]"
-        )
+except ImportError as exc:
+    raise ImportError(
+        "PyTorch is required for HyperPlatonic-JEPA. Install with: pip install event-jepa-cube[torch]"
+    ) from exc
 
 
 @dataclass(frozen=True)
@@ -81,7 +71,6 @@ class SchemaToWeightHypernet(nn.Module):
         val_dim: int = 16,
         hidden_dim: int = 128,
     ) -> None:
-        _require_torch()
         super().__init__()
         self.text_dim = text_dim
         self.embed_dim = embed_dim
@@ -135,7 +124,6 @@ class PerceiverLoRAHypernet(nn.Module):
         hidden_dim: int = 64,
         alpha: float = 1.0,
     ) -> None:
-        _require_torch()
         super().__init__()
         self.text_dim = text_dim
         self.in_dim = in_dim
@@ -199,7 +187,6 @@ class FastWeightTemporalMemory(nn.Module):
         num_probes: int = 4,
         max_lr: float = 0.5,
     ) -> None:
-        _require_torch()
         super().__init__()
         self.embed_dim = embed_dim
         self.key_dim = key_dim
@@ -282,7 +269,6 @@ class HyperPlatonicEncoder(nn.Module):
         hidden_dim: int = 96,
         latent_dim: int = 32,
     ) -> None:
-        _require_torch()
         super().__init__()
         self.text_dim = text_dim
         self.embed_dim = embed_dim
@@ -399,7 +385,6 @@ class HyperPlatonicEncoder(nn.Module):
         from .arrow_bridge import encode_string_list_arrow, list_array_to_csr_torch
         from .tail_analytics import compute_surprise_trajectory
 
-        _require_torch()
         if max_len < 1:
             raise ValueError("max_len must be >= 1")
         if batch_size < 1:
@@ -500,7 +485,6 @@ class TemporalJEPAPredictor(nn.Module):
     """Residual latent predictor conditioned on a scalar context-to-target signal."""
 
     def __init__(self, latent_dim: int = 32, hidden_dim: int = 64) -> None:
-        _require_torch()
         super().__init__()
         self.net = nn.Sequential(
             nn.Linear(latent_dim + 1, hidden_dim),
@@ -537,7 +521,6 @@ def hyper_platonic_loss(
     infonce_temp: float = 0.15,
 ) -> tuple[Tensor, dict[str, float]]:
     """Compute HyperPlatonic-JEPA loss with MSE or InfoNCE JEPA, vocab CE/MSE memory, and full/weak SIGReg."""
-    _require_torch()
     if jepa_mode == "infonce":
         u1 = F.normalize(z_pred, dim=-1, eps=1e-6)
         u2 = F.normalize(z_target, dim=-1, eps=1e-6)
@@ -547,8 +530,10 @@ def hyper_platonic_loss(
     else:
         jepa_loss = F.mse_loss(z_pred, z_target.detach())
 
-    if mem_state is not None and held_keys is not None and (
-        (codebook_values is not None and held_indices is not None) or held_values is not None
+    if (
+        mem_state is not None
+        and held_keys is not None
+        and ((codebook_values is not None and held_indices is not None) or held_values is not None)
     ):
         pred_held = torch.einsum("bkv,bk->bv", mem_state, held_keys)
         if codebook_values is not None and held_indices is not None:

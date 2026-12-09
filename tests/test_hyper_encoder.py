@@ -6,9 +6,10 @@ from pathlib import Path
 
 import pyarrow as pa
 import pytest
-import torch
 
-from event_jepa_cube import (
+torch = pytest.importorskip("torch")
+
+from event_jepa_cube import (  # noqa: E402
     FastWeightTemporalMemory,
     HyperEncodingResult,
     HyperPlatonicEncoder,

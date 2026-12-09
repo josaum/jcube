@@ -160,7 +160,7 @@ def _smd_machine_channels(
     mu_tr = np.mean(z_tr, axis=0)
     centered_tr = z_tr - mu_tr
     _, s_vals, vt = np.linalg.svd(centered_tr, full_matrices=False)
-    eig = (s_vals ** 2) / max(np.sum(s_vals ** 2), 1e-12)
+    eig = (s_vals**2) / max(np.sum(s_vals**2), 1e-12)
     cum_var = np.cumsum(eig)
     k_pca = int(min(12, max(2, int(np.searchsorted(cum_var, 0.95)) + 1)))
     proj = vt[:k_pca].T @ vt[:k_pca]
@@ -684,9 +684,7 @@ def audit_eicu_demo(cache_dir: Path, *, seeds: tuple[int, ...] = (42, 43, 44), n
             vol_ens = fit_evt_ensemble(vol_ch_prb, vol_ch_tst, y_train_extreme=y_prb_bin)
             resid_evt = evt_calibrate_scores(r_surp_prb, r_surp_tst)
             cnt_evt = evt_calibrate_scores(count_prb, count_tst)
-            e5_evt = evt_calibrate_scores(
-                triv_prb["baseline_e5_mean_pool_knn"], triv_tst["baseline_e5_mean_pool_knn"]
-            )
+            e5_evt = evt_calibrate_scores(triv_prb["baseline_e5_mean_pool_knn"], triv_tst["baseline_e5_mean_pool_knn"])
             e5_xv_evt = evt_calibrate_scores(
                 triv_prb["baseline_e5_view_disagreement"], triv_tst["baseline_e5_view_disagreement"]
             )
@@ -732,9 +730,7 @@ def audit_eicu_demo(cache_dir: Path, *, seeds: tuple[int, ...] = (42, 43, 44), n
                 sup_los_rows.setdefault("gpd_hybrid_p90", []).append(
                     roc_auc(y_los_ext_tst, gpd_hyb.predict(x_te_hyb)["exceed_prob"])
                 )
-                lg_t_bow = _score_lgbm_tail_baseline(
-                    raw_prb, y_rem_prb, raw_tst, y_rem_tst, seed=seed, boot_idx=b_idx
-                )
+                lg_t_bow = _score_lgbm_tail_baseline(raw_prb, y_rem_prb, raw_tst, y_rem_tst, seed=seed, boot_idx=b_idx)
                 lg_t_hyb = _score_lgbm_tail_baseline(
                     x_tr_hyb, y_rem_prb, x_te_hyb, y_rem_tst, seed=seed, boot_idx=b_idx
                 )

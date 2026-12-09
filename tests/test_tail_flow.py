@@ -7,9 +7,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from examples.platonic_hospital_jepa import roc_auc
-
 torch = pytest.importorskip("torch")
+pytest.importorskip("scipy")
 
 from event_jepa_cube.tail_flow import (  # noqa: E402
     GPDMarginalPIT,
@@ -20,6 +19,7 @@ from event_jepa_cube.tail_flow import (  # noqa: E402
     _RQSCouplingLayer,
     _StudentTMixtureBase,
 )
+from examples.platonic_hospital_jepa import roc_auc  # noqa: E402
 
 
 def _crps_from_samples(samples: np.ndarray, target: np.ndarray) -> float:
@@ -89,7 +89,6 @@ def test_gpd_marginal_pit_normalization_invertibility_and_jacobian() -> None:
     z_c, ld_c = pit_c.forward_np(np.array([[1.0, 0.5], [1e4, -3.0]]))
     assert np.all(np.isfinite(z_c))
     assert np.all(np.isfinite(ld_c))
-
 
 
 def test_rqs_actnorm_lu_and_flow_exact_invertibility_and_jacobian() -> None:
@@ -375,4 +374,3 @@ def test_theorem2_asymptotic_tail_index_preservation() -> None:
         f"Expected Theorem 2 polynomial slope ~ {pred_slope:.3f}, got {slope_heavy:.3f}"
     )
     assert float(lp_ray_heavy[-1] - lp_ray_gauss[-1]) > 100.0
-

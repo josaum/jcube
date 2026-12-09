@@ -6,10 +6,11 @@ from datetime import date, timedelta
 
 import numpy as np
 import pytest
-import torch
 
-from event_jepa_cube.regularizers import WeakSIGReg, effective_rank
-from examples.platonic_hospital_jepa import (
+torch = pytest.importorskip("torch")
+
+from event_jepa_cube.regularizers import WeakSIGReg, effective_rank  # noqa: E402
+from examples.platonic_hospital_jepa import (  # noqa: E402
     VIEW_A_SOURCES,
     DualViewAdmission,
     TemporalJEPAEncoder,
@@ -23,7 +24,7 @@ from examples.platonic_hospital_jepa import (
     split_four_way,
     train_temporal_jepa,
 )
-from examples.platonic_views import _ridge_head, fit_rotation
+from examples.platonic_views import _ridge_head, fit_rotation  # noqa: E402
 
 
 def _synthetic_dual_admissions(n_days: int = 60) -> list[DualViewAdmission]:

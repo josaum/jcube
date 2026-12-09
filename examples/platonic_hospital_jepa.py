@@ -735,10 +735,7 @@ def benchmark(db_path: Path, source: str = SOURCE, target_source: str = TARGET_S
         raw_bow_features([row.view_b for row in split.test], vocab_b),
     )
 
-    runs = {
-        seed: run_seed(split, vocab_a, vocab_b, bow_a, bow_b, target_admissions, seed)
-        for seed in SEEDS
-    }
+    runs = {seed: run_seed(split, vocab_a, vocab_b, bow_a, bow_b, target_admissions, seed) for seed in SEEDS}
 
     summary: dict[str, dict[str, dict[str, float]]] = {}
     for pairing in PAIRINGS:

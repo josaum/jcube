@@ -821,9 +821,7 @@ class HyperTailFlow(nn.Module):
 
         self.train()
         for _ in range(synthetic_steps):
-            x_sup, y_sup, x_qry, y_qry = self._sample_synthetic_task(
-                rng, dim_range=dim_range, n_sup=n_sup, n_qry=n_qry
-            )
+            x_sup, y_sup, x_qry, y_qry = self._sample_synthetic_task(rng, dim_range=dim_range, n_sup=n_sup, n_qry=n_qry)
             pit, cards_np, lf_np = self.card_extractor.extract(x_sup, seed=use_seed)
             z_sup_np, _ = pit.forward_np(x_sup)
             z_qry_np, ld_qry_np = pit.forward_np(x_qry)
@@ -964,9 +962,7 @@ class HyperTailFlow(nn.Module):
             classes, y_idx_raw = np.unique(y_raw, return_inverse=True)
             y_idx_np = y_idx_raw.astype(np.int64)
 
-        pit, cards_np, lf_np = self.card_extractor.extract(
-            x_np, column_text_embs=column_text_embs, seed=seed
-        )
+        pit, cards_np, lf_np = self.card_extractor.extract(x_np, column_text_embs=column_text_embs, seed=seed)
         z_sup_np, ld_sup_np = pit.forward_np(x_np)
         z_sup_t = self._to_device(z_sup_np)
         ld_sup_t = self._to_device(ld_sup_np.sum(axis=-1))
@@ -1399,9 +1395,7 @@ class HyperTailFlow(nn.Module):
         log_c = _student_t_log_const(base_df)
 
         # Student-t_nu factorized standard density on final whitened flow output u_{b,t}
-        def seq_step_log_probs(
-            zs: Tensor, dt: Tensor, msk: Tensor, ld_p: Tensor
-        ) -> tuple[Tensor, Tensor]:
+        def seq_step_log_probs(zs: Tensor, dt: Tensor, msk: Tensor, ld_p: Tensor) -> tuple[Tensor, Tensor]:
             assert self.temporal_ctx is not None
             b, t_len, _ = zs.shape
             dmu, ls, ctx = self.temporal_ctx(zs, dt, msk, col_emb)

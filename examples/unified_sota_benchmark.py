@@ -217,9 +217,7 @@ def load_adbench_dataset(name: str) -> tuple[FloatArray, FloatArray]:
 # ---------------------------------------------------------------------------
 
 
-def _run_lgbm_binary_subprocess(
-    x_tr: FloatArray, y_tr: FloatArray, x_te: FloatArray, seed: int
-) -> FloatArray | None:
+def _run_lgbm_binary_subprocess(x_tr: FloatArray, y_tr: FloatArray, x_te: FloatArray, seed: int) -> FloatArray | None:
     """Invoke LightGBM in a clean torch-free subprocess (avoids macOS libomp crash)."""
     with tempfile.TemporaryDirectory() as td:
         td_p = Path(td)
@@ -939,11 +937,7 @@ def run_pillar_forecasting(quick: bool) -> dict[str, Any]:
                 "mae": float(np.mean(np.abs(f_mean - xf_te))),
                 "crps": float(np.mean(crps_vals)),
                 "pinball": float(
-                    (
-                        pinball_loss(xf_te, q10, 0.1)
-                        + pinball_loss(xf_te, q50, 0.5)
-                        + pinball_loss(xf_te, q90, 0.9)
-                    )
+                    (pinball_loss(xf_te, q10, 0.1) + pinball_loss(xf_te, q50, 0.5) + pinball_loss(xf_te, q90, 0.9))
                     / 3.0
                 ),
                 "nll": float(-out_nll.log_prob.mean().item()),

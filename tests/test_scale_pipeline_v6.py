@@ -116,7 +116,8 @@ class TestPostOntologyTrain:
 
         import pyarrow as pa
         import pyarrow.parquet as pq
-        import torch
+
+        torch = pytest.importorskip("torch")
 
         from event_jepa_cube import scale_pipeline_v6 as spv
         from event_jepa_cube.train_local import _LocalVolume
@@ -304,6 +305,7 @@ class TestFullGraphCap:
         assert seen["snapshot"] is False
 
     def test_create_loader_refuses_before_building_a_loader(self, monkeypatch):
+        pytest.importorskip("torch")
         import event_jepa_cube.scale_pipeline_v6 as spv
 
         monkeypatch.setattr(spv, "neighbor_sampler_ready", lambda: False)

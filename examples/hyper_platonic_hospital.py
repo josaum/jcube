@@ -216,9 +216,7 @@ def load_code_descriptions(
         elif family == "specialist":
             raw = spec_src.get(code) or spec_any.get(code)
             desc = (
-                f"avaliacao especialista: {_clean_text(str(raw))}"
-                if raw
-                else f"avaliacao especialista codigo {code}"
+                f"avaliacao especialista: {_clean_text(str(raw))}" if raw else f"avaliacao especialista codigo {code}"
             )
         elif family == "device":
             raw = None
@@ -308,9 +306,7 @@ def build_schema_tensors(
     max_tokens: int = MAX_SCHEMA_TOKENS,
 ) -> tuple[dict[str, int], Tensor, Tensor]:
     """Build full schema vocab, frozen LLM matrix ``(V, E5_DIM)``, and encoder-only log-freqs."""
-    if isinstance(encoder_tokens, (pa.Array, pa.ChunkedArray)) and isinstance(
-        all_tokens, (pa.Array, pa.ChunkedArray)
-    ):
+    if isinstance(encoder_tokens, (pa.Array, pa.ChunkedArray)) and isinstance(all_tokens, (pa.Array, pa.ChunkedArray)):
         enc_counts = _value_counts_arrow(encoder_tokens)
         all_counts = _value_counts_arrow(all_tokens)
     else:
@@ -663,9 +659,7 @@ def _train_single_arm_arrow(
                 optimizer.step()
                 last_stats = st
         else:
-            (pt, pd, ps, pl), held_idx, gaps = _sample_prefix_and_held_tensors(
-                ft, fd, fl, pad_id, vocab_size, rng
-            )
+            (pt, pd, ps, pl), held_idx, gaps = _sample_prefix_and_held_tensors(ft, fd, fl, pad_id, vocab_size, rng)
             tft, tfd, tfs, tfl = ft, fd, fs, fl
             theld, tgaps = held_idx, gaps
             if arm == "shuffled_admission":
@@ -764,12 +758,8 @@ def _train_paired_multimodal_arrow(
     for _epoch in range(EPOCHS):
         enc_a.train()
         enc_b.train()
-        (pta, pda, psa, pla), held_a, gap_a = _sample_prefix_and_held_tensors(
-            fta, fda, fla, pad_a, vocab_size_a, rng
-        )
-        (ptb, pdb, psb, plb), held_b, gap_b = _sample_prefix_and_held_tensors(
-            ftb, fdb, flb, pad_b, vocab_size_b, rng
-        )
+        (pta, pda, psa, pla), held_a, gap_a = _sample_prefix_and_held_tensors(fta, fda, fla, pad_a, vocab_size_a, rng)
+        (ptb, pdb, psb, plb), held_b, gap_b = _sample_prefix_and_held_tensors(ftb, fdb, flb, pad_b, vocab_size_b, rng)
         perm = torch.from_numpy(rng.permutation(n))
         for start in range(0, n, BATCH_SIZE):
             idx = perm[start : start + BATCH_SIZE]

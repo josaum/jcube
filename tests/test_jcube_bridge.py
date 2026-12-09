@@ -5,9 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
-import torch
+import pytest
 
-from event_jepa_cube import (
+torch = pytest.importorskip("torch")
+
+from event_jepa_cube import (  # noqa: E402
     BridgeConfig,
     HyperPlatonicEncoder,
     push_hyper_encodings_to_mycelia,

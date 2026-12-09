@@ -14,7 +14,7 @@ class _Props:
 
 
 def _cuda(monkeypatch: pytest.MonkeyPatch, devices: list[_Props]) -> None:
-    import torch
+    torch = pytest.importorskip("torch")
 
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: len(devices))

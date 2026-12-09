@@ -8,11 +8,9 @@ import math
 import numpy as np
 import pyarrow as pa
 import pytest
-import torch
 
 from event_jepa_cube import (
     EVTEnsembleResult,
-    HyperPlatonicEncoder,
     MultiChannelEVTDetector,
     StreamingEVTAlert,
     StreamingEVTDetector,
@@ -32,7 +30,29 @@ from event_jepa_cube import (
     taleb_kappa,
     upper_tail_dependence_matrix,
 )
-from examples.platonic_hospital_jepa import roc_auc
+
+
+def _roc_auc(y_true: np.ndarray, scores: np.ndarray) -> float:
+    """Exact Mann-Whitney U ROC-AUC with average-rank tie handling."""
+    y = np.asarray(y_true, dtype=np.int64)
+    s = np.asarray(scores, dtype=np.float64)
+    n_pos = int((y == 1).sum())
+    n_neg = int((y == 0).sum())
+    if n_pos == 0 or n_neg == 0:
+        return 0.5
+    order = np.argsort(s, kind="mergesort")
+    sorted_s = s[order]
+    sorted_y = y[order]
+    ranks = np.empty(len(s), dtype=np.float64)
+    i = 0
+    while i < len(sorted_s):
+        j = i + 1
+        while j < len(sorted_s) and sorted_s[j] == sorted_s[i]:
+            j += 1
+        ranks[i:j] = 0.5 * ((i + 1) + j)
+        i = j
+    pos_rank_sum = float(ranks[sorted_y == 1].sum())
+    return float((pos_rank_sum - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg))
 
 
 def test_pareto_vs_gaussian_taleb_diagnostics_and_arrow_input() -> None:
@@ -130,6 +150,9 @@ def test_evt_calibration_surprise_trajectory_and_spherical_knn() -> None:
     assert 0.004 < frac_01 < 0.02
 
     # Surprise trajectory detects injected novel token at step 3
+    torch = pytest.importorskip("torch")
+    from event_jepa_cube import HyperPlatonicEncoder
+
     torch.manual_seed(42)
     enc = HyperPlatonicEncoder(
         text_dim=8,
@@ -162,6 +185,7 @@ def test_evt_calibration_surprise_trajectory_and_spherical_knn() -> None:
 
 
 def test_conditional_gpd_head_learns_tail_risk() -> None:
+    pytest.importorskip("torch")
     rng = np.random.default_rng(23)
     n = 1200
     x = rng.normal(size=(n, 4))
@@ -173,13 +197,14 @@ def test_conditional_gpd_head_learns_tail_risk() -> None:
     )
     head = fit_conditional_gpd_head(x[:800], y[:800], threshold_quantile=0.85, epochs=100, seed=42)
     preds = head.predict(x[800:])
-    auc = roc_auc((y[800:] > head.threshold).astype(np.int64), preds["exceed_prob"])
+    auc = _roc_auc((y[800:] > head.threshold).astype(np.int64), preds["exceed_prob"])
     assert auc > 0.85
     assert np.all(np.isfinite(preds["conditional_shadow_mean"]))
     assert np.all(preds["q99"] >= preds["q90"]) and np.all(preds["q90"] >= preds["q50"])
 
 
 def test_conditional_gpd_head_high_dim_shrinkage_prevents_nll_overfit() -> None:
+    pytest.importorskip("torch")
     rng = np.random.default_rng(101)
     n_train, n_test, d = 600, 600, 64
     x = rng.normal(size=(n_train + n_test, d))
@@ -197,7 +222,7 @@ def test_conditional_gpd_head_high_dim_shrinkage_prevents_nll_overfit() -> None:
     head = fit_conditional_gpd_head(x_tr, y_tr, threshold_quantile=0.90, epochs=120, seed=42)
     preds = head.predict(x_te)
     u = head.threshold
-    auc = roc_auc((y_te > u).astype(np.int64), preds["exceed_prob"])
+    auc = _roc_auc((y_te > u).astype(np.int64), preds["exceed_prob"])
     assert auc > 0.78
 
     marg = fit_gpd_mle(y_tr[y_tr > u] - u, threshold=u, tail_fraction=float(np.mean(y_tr > u)))
@@ -244,6 +269,7 @@ def test_evt_ensemble_routes_away_from_noise_and_anti_correlated_channels() -> N
 def test_lgbm_tail_and_binary_baseline_helpers() -> None:
     if importlib.util.find_spec("lightgbm") is None:
         pytest.skip("lightgbm not installed")
+    pytest.importorskip("torch")
     from examples.hospital_fat_tail_audit import _score_lgbm_binary_auc, _score_lgbm_tail_baseline
 
     rng = np.random.default_rng(123)
@@ -294,6 +320,7 @@ def test_rolling_evt_calibrate_scores_adapts_to_drift_without_lookahead() -> Non
 
 
 def test_trivial_zeroshot_baselines_and_bootstrap_ci_helpers() -> None:
+    torch = pytest.importorskip("torch")
     from examples.hospital_fat_tail_audit import (
         _bootstrap_auc_ci,
         _bootstrap_auc_delta_ci,
@@ -486,5 +513,3 @@ def test_streaming_evt_spot_anomaly_exclusion_and_drift_cap() -> None:
     alerts_cap = det_cap.score_batch(shifted)
     assert all(a.is_anomaly for a in alerts_cap[:40])
     assert np.mean([a.is_anomaly for a in alerts_cap[-50:]]) < 0.20
-
-

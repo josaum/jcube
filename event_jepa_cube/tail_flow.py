@@ -160,9 +160,7 @@ def _fit_1d_marginal(
 
 def _student_t_log_const(df: float) -> float:
     """Compute log(Gamma((df+1)/2) / (sqrt(df*pi) * Gamma(df/2)))."""
-    return float(
-        math.lgamma(0.5 * (df + 1.0)) - 0.5 * math.log(df * math.pi) - math.lgamma(0.5 * df)
-    )
+    return float(math.lgamma(0.5 * (df + 1.0)) - 0.5 * math.log(df * math.pi) - math.lgamma(0.5 * df))
 
 
 def _student_t_log_pdf(z: FloatArray, df: float) -> FloatArray:
@@ -905,10 +903,7 @@ class _StudentTMixtureBase(nn.Module):
 
         df = 2.05 + F.softplus(self.raw_df)  # (K,)
         log_norm = (
-            torch.lgamma(0.5 * (df + d_f))
-            - torch.lgamma(0.5 * df)
-            - 0.5 * d_f * torch.log(df * math.pi)
-            + log_det_half
+            torch.lgamma(0.5 * (df + d_f)) - torch.lgamma(0.5 * df) - 0.5 * d_f * torch.log(df * math.pi) + log_det_half
         )
         return log_norm.unsqueeze(0) - 0.5 * (df + d_f).unsqueeze(0) * torch.log1p(quad / df.unsqueeze(0))
 
@@ -1196,9 +1191,7 @@ class TailFlow(nn.Module):
     def _flow_inverse(self, u: Tensor, context: Tensor | None = None) -> tuple[Tensor, Tensor]:
         h = u
         ld_sum = torch.zeros(h.shape[0], device=h.device, dtype=h.dtype)
-        pairs = list(
-            zip(reversed(self.actnorms), reversed(self.linears), reversed(self.couplings), strict=True)
-        )
+        pairs = list(zip(reversed(self.actnorms), reversed(self.linears), reversed(self.couplings), strict=True))
         for act, lin, cpl in pairs:
             assert isinstance(act, _ActNorm)
             assert isinstance(lin, _LULinear)
@@ -1342,9 +1335,7 @@ class TailFlow(nn.Module):
             n = x_np.shape[0]
             if x_val is not None:
                 x_val_np = (
-                    x_val.detach().cpu().numpy()
-                    if isinstance(x_val, Tensor)
-                    else np.asarray(x_val, dtype=np.float64)
+                    x_val.detach().cpu().numpy() if isinstance(x_val, Tensor) else np.asarray(x_val, dtype=np.float64)
                 )
                 x_hv_np = (
                     x_hist_val.detach().cpu().numpy()
@@ -1639,9 +1630,7 @@ class TailFlow(nn.Module):
         mu0_all_t: Tensor | None = None
         if self.locator is not None and self.temporal_ctx is not None and x_hist is not None:
             xh_np = (
-                x_hist.detach().cpu().numpy()
-                if isinstance(x_hist, Tensor)
-                else np.asarray(x_hist, dtype=np.float64)
+                x_hist.detach().cpu().numpy() if isinstance(x_hist, Tensor) else np.asarray(x_hist, dtype=np.float64)
             )
             xh_all_t = self._to_device(xh_np)
             xh_norm_all = (xh_all_t - self.hist_mean) / self.hist_std
@@ -1662,8 +1651,8 @@ class TailFlow(nn.Module):
                 ctx_flat = ctx.reshape(bs * h_len, -1)
                 u_samp = self.base.sample(num_samples, bs * h_len, dev, xhn_b.dtype)
                 u_flat = u_samp.reshape(num_samples * bs * h_len, self.config.in_dim)
-                ctx_rep = ctx_flat.unsqueeze(0).expand(num_samples, bs * h_len, -1).reshape(
-                    num_samples * bs * h_len, -1
+                ctx_rep = (
+                    ctx_flat.unsqueeze(0).expand(num_samples, bs * h_len, -1).reshape(num_samples * bs * h_len, -1)
                 )
                 eps_flat, _ = self._flow_inverse(u_flat, context=ctx_rep)
                 eps_s = eps_flat.view(num_samples, bs, h_len, self.config.in_dim)

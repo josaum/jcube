@@ -252,10 +252,7 @@ class _DeepARStudentTNet(nn.Module):
 def _student_t_1d_nll(y: torch.Tensor, mu: torch.Tensor, scale: torch.Tensor, df: torch.Tensor) -> torch.Tensor:
     z = (y - mu) / scale
     log_norm = (
-        torch.lgamma(0.5 * (df + 1.0))
-        - torch.lgamma(0.5 * df)
-        - 0.5 * torch.log(df * math.pi)
-        - torch.log(scale)
+        torch.lgamma(0.5 * (df + 1.0)) - torch.lgamma(0.5 * df) - 0.5 * torch.log(df * math.pi) - torch.log(scale)
     )
     return -(log_norm - 0.5 * (df + 1.0) * torch.log1p((z * z) / df))
 

@@ -1093,10 +1093,7 @@ def _run_pot_jepa_with_state(
         + evt_calibrate_scores(tot_knn_prb, tot_knn_prb, threshold_quantile=0.95).surprise_bits
     )
     comb_tst_bits = (
-        evt_disagree.surprise_bits
-        + evt_surprise.surprise_bits
-        + evt_radial.surprise_bits
-        + evt_knn.surprise_bits
+        evt_disagree.surprise_bits + evt_surprise.surprise_bits + evt_radial.surprise_bits + evt_knn.surprise_bits
     )
     evt_combined = evt_calibrate_scores(comb_prb_bits, comb_tst_bits, threshold_quantile=0.95)
 
@@ -1395,22 +1392,16 @@ def _evaluate_zeroshot_evt_transfer(
         res_b_eval.embeddings.numpy().astype(np.float64),
     )
 
-    tot_surp_cal = (
-        res_a_cal.max_surprise.numpy().astype(np.float64)
-        + res_b_cal.max_surprise.numpy().astype(np.float64)
-    )
-    tot_surp_eval = (
-        res_a_eval.max_surprise.numpy().astype(np.float64)
-        + res_b_eval.max_surprise.numpy().astype(np.float64)
+    tot_surp_cal = res_a_cal.max_surprise.numpy().astype(np.float64) + res_b_cal.max_surprise.numpy().astype(np.float64)
+    tot_surp_eval = res_a_eval.max_surprise.numpy().astype(np.float64) + res_b_eval.max_surprise.numpy().astype(
+        np.float64
     )
 
-    tot_rad_cal = (
-        np.log1p(res_a_cal.radial_energy.numpy().astype(np.float64))
-        + np.log1p(res_b_cal.radial_energy.numpy().astype(np.float64))
+    tot_rad_cal = np.log1p(res_a_cal.radial_energy.numpy().astype(np.float64)) + np.log1p(
+        res_b_cal.radial_energy.numpy().astype(np.float64)
     )
-    tot_rad_eval = (
-        np.log1p(res_a_eval.radial_energy.numpy().astype(np.float64))
-        + np.log1p(res_b_eval.radial_energy.numpy().astype(np.float64))
+    tot_rad_eval = np.log1p(res_a_eval.radial_energy.numpy().astype(np.float64)) + np.log1p(
+        res_b_eval.radial_energy.numpy().astype(np.float64)
     )
 
     dir_a_cal = res_a_cal.directions.numpy().astype(np.float64)
@@ -1434,15 +1425,9 @@ def _evaluate_zeroshot_evt_transfer(
         "cross_view_disagreement": evt_calibrate_scores(
             disagree_cal, disagree_cal, threshold_quantile=0.95
         ).surprise_bits,
-        "fast_weight_surprise": evt_calibrate_scores(
-            tot_surp_cal, tot_surp_cal, threshold_quantile=0.95
-        ).surprise_bits,
-        "radial_tail_energy": evt_calibrate_scores(
-            tot_rad_cal, tot_rad_cal, threshold_quantile=0.95
-        ).surprise_bits,
-        "spherical_knn_density": evt_calibrate_scores(
-            tot_knn_cal, tot_knn_cal, threshold_quantile=0.95
-        ).surprise_bits,
+        "fast_weight_surprise": evt_calibrate_scores(tot_surp_cal, tot_surp_cal, threshold_quantile=0.95).surprise_bits,
+        "radial_tail_energy": evt_calibrate_scores(tot_rad_cal, tot_rad_cal, threshold_quantile=0.95).surprise_bits,
+        "spherical_knn_density": evt_calibrate_scores(tot_knn_cal, tot_knn_cal, threshold_quantile=0.95).surprise_bits,
     }
     eval_bits = {
         "cross_view_disagreement": evt_disagree.surprise_bits,
@@ -1650,8 +1635,10 @@ def _aggregate_flat_numeric_dict(items: list[dict[str, Any]], skip_sd_keys: set[
             lo = float(np.mean([float(v[0]) for v in vals if v is not None]))
             hi = float(np.mean([float(v[1]) for v in vals if v is not None]))
             out[k] = [lo, hi]
-        elif isinstance(val, (int, float)) and not isinstance(val, bool) and all(
-            isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals
+        elif (
+            isinstance(val, (int, float))
+            and not isinstance(val, bool)
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals)
         ):
             arr = np.asarray([float(v) for v in vals if v is not None], dtype=np.float64)
             out[k] = float(np.mean(arr))
@@ -1691,12 +1678,10 @@ def _aggregate_cohort_reports(reports: list[dict[str, Any]]) -> dict[str, object
     if ref["glosa_models"] is not None:
         glosa_agg = _aggregate_flat_numeric_dict([r["glosa_models"] for r in reports], set())
     dep_mats = [
-        np.asarray(r["latent_outcome_tail_dependence_p95"]["upper_tail_dependence"], dtype=np.float64)
-        for r in reports
+        np.asarray(r["latent_outcome_tail_dependence_p95"]["upper_tail_dependence"], dtype=np.float64) for r in reports
     ]
     corr_mats = [
-        np.asarray(r["latent_outcome_tail_dependence_p95"]["spearman_correlation"], dtype=np.float64)
-        for r in reports
+        np.asarray(r["latent_outcome_tail_dependence_p95"]["spearman_correlation"], dtype=np.float64) for r in reports
     ]
     return {
         "source": ref["source"],

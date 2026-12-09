@@ -101,8 +101,7 @@ def make_evt_alert_rule(
     min_surprise_bits: float | None = None,
     severity: str = "critical",
     message: str = (
-        "EVT anomaly on {sequence_id}: p={exceedance_prob} "
-        "bits={surprise_bits} channel={top_channel} step={spike_step}"
+        "EVT anomaly on {sequence_id}: p={exceedance_prob} bits={surprise_bits} channel={top_channel} step={spike_step}"
     ),
     actions: list[str] | None = None,
 ) -> AlertRule:

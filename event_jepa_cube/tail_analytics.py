@@ -1076,9 +1076,7 @@ class StreamingEVTDetector:
             else (deque(maxlen=self.window_size) if self.residualize_covariate else None)
         )
         saved_sorted_tr = state.get("sorted_tr")
-        self._sorted_tr = (
-            np.asarray(saved_sorted_tr, dtype=np.float64) if saved_sorted_tr is not None else None
-        )
+        self._sorted_tr = np.asarray(saved_sorted_tr, dtype=np.float64) if saved_sorted_tr is not None else None
         self._n_seen = int(state["n_seen"])
         self._steps_since_refit = int(state["steps_since_refit"])
         self._threshold = float(state["threshold"])
@@ -1666,11 +1664,7 @@ def fit_conditional_gpd_head(
             ls_delta = max_log_sigma_delta * torch.tanh(raw[:, 0])
             sigma_rel = torch.exp(ls_delta)
             xi_val = (base_xi + max_xi_delta * torch.tanh(raw[:, 1])).clamp(0.02, 0.90)
-            nll = (
-                log_base_sigma
-                + ls_delta
-                + (1.0 + 1.0 / xi_val) * torch.log1p(xi_val * y_sub / sigma_rel)
-            ).mean()
+            nll = (log_base_sigma + ls_delta + (1.0 + 1.0 / xi_val) * torch.log1p(xi_val * y_sub / sigma_rel)).mean()
             reg = (l2_weight / n_sub) * layer.weight.pow(2).sum() + 0.5 * tail_shrinkage * raw.pow(2).mean()
             (nll + reg).backward()
             torch.nn.utils.clip_grad_norm_(layer.parameters(), 2.0)
@@ -1700,9 +1694,7 @@ def fit_conditional_gpd_head(
             ls_va = max_log_sigma_delta * np.tanh(alpha * raw_va[:, 0])
             sr_va = np.exp(ls_va)
             xi_va = np.clip(base_xi + max_xi_delta * np.tanh(alpha * raw_va[:, 1]), 0.02, 0.90)
-            nll_va = float(
-                np.mean(log_base_sigma + ls_va + (1.0 + 1.0 / xi_va) * np.log1p(xi_va * y_va / sr_va))
-            )
+            nll_va = float(np.mean(log_base_sigma + ls_va + (1.0 + 1.0 / xi_va) * np.log1p(xi_va * y_va / sr_va)))
             if nll_va < best_nll - 1e-6:
                 best_nll = nll_va
                 best_alpha = float(alpha)

@@ -24,7 +24,7 @@ dependencies = ["pyarrow>=23.0.1", "duckdb>=2.0"]
 
 [project.optional-dependencies]
 numpy = ["numpy>=1.24"]
-torch = ["torch>=2.0"]
+torch = ["torch>=2.0", "scipy>=1.10"]
 # Canonical Arrow extra. The redundant `duckdb` / `duckdb-arrow` extras were
 # removed; DuckDB is still pulled transitively by `twin` and `train`, which
 # genuinely open `duckdb.connect` against local `.duckdb` warehouse files.
