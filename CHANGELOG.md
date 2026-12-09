@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+### Added
+- **TailFlow (`event_jepa_cube/tail_flow.py`)**: Single-pass heavy-tailed normalizing flow combining `GPDMarginalPIT` (piecewise-linear KDE bulk + Grimshaw GPD tails mapped to Student-$t_{\nu_0}$), linear-tail Rational-Quadratic Spline coupling layers (`_ActNorm`, `_LULinear`, `_RQSCouplingLayer`), class-conditional `_StudentTMixtureBase` with post-hoc temperature calibration, causal residual-bijection forecasting, and rolling SPOT EVT anomaly detection.
+- **HyperTailFlow (`event_jepa_cube/hyper_tail_flow.py`)**: Schema-agnostic Perceiver LoRA + orthogonal Householder reflection hypernetwork (`ColumnCardExtractor`, `PerceiverFlowHypernet`, `CompiledTableFlow`, `IrregularFastWeightContext`) synthesizing normalized heavy-tailed flows zero-shot across unseen tabular schemas of arbitrary dimensionality $D$.
+- **First-Principles Formal Verification in Lean 4 (`lean/TailFlow/`)**: Complete machine-checked proofs in Lean `v4.36.0` + Mathlib `v4.36.0` (`0 sorry`, `0 admit`, standard axioms `[propext, Classical.choice, Quot.sound]` only; `causal_fold_zero_lookahead` uses zero axioms) covering Proposition 1 (`GPDMarginalPIT` global bijection) and Theorems 1–3 (exact invertibility/Jacobian/calibration invariance, exact regular-variation exponents vs. Gaussian tail collapse / $D_{\mathrm{KL}} = +\infty$ / $\chi^2$ explosion, and continuous-time BIBO stability + causality).
+- **Arrow-Native Database Connectors with Automatic ODBC Fallback (`event_jepa_cube/db_connectors.py`)**: Universal `connect()`, `DatabaseConnector`, lazy composable `TableRef` (with `__arrow_c_stream__`), zero-leakage `TabularArrowAdapter`, `available_db_drivers()`, and Arrow write-back (`db.write(..., mode="replace" | "append")`) — always preferring Arrow-native transports (`ADBC` → `DuckDB-Arrow` → `Flight SQL` → `ConnectorX` → `arrow-odbc`) before falling back seamlessly to plain `pyodbc` / `sqlite3` / custom DB-API 2.0.
+- **Scikit-Learn Style `.fit()` / `.predict()` / `.transform()` DX**: Zero-config `TailFlow()` / `HyperTailFlow()` with automatic `in_dim` and `num_classes` inference, `TailFlow.from_db(...)`, and unified `.fit()`, `.predict()`, `.predict_proba()`, `.transform()`, `.inverse_transform()`, `.fit_transform()`, `.score()`, and `.predict_arrow()` across database `TableRef`s, Arrow tables, DataFrames, NumPy, and PyTorch.
+- **Ultracompatible Databricks Integration (`event_jepa_cube/databricks.py`)**: `connect_databricks()` & `jc.connect("databricks://...")` with 7-tier Arrow-first → Simba ODBC fallback (`databricks-spark-arrow` → `databricks-sql-arrow` → `databricks-sdk-arrow` → zero-dep `databricks-rest-arrow` → `arrow-odbc` → `pyodbc`), literal Unity Catalog 3-level backtick quoting (`quote_uc_identifier`), Delta write-back, Unity Catalog Volumes model persistence (`save_model`/`load_model`), distributed Spark `mapInArrow` scoring (`score_spark_dataframe`), MLflow Unity Catalog `pyfunc` registration (`TailFlowMLflowModel`, `log_tailflow_to_mlflow`), and Lakebase Postgres (`connect_lakebase`).
+- **Developer Docs Hub & AI Discovery**: Added `docs/README.md`, `docs/database-connectors.md`, `docs/databricks.md`, `docs/tailflow-guide.md`, `docs/formal-verification.md`, `llms.txt`, `llms-full.txt`, `.well-known/llms.txt`, `.well-known/agent-card.json`, and 1280×640 social preview card (`docs/assets/social-preview.png`).
+- **Preprints & Reproducibility Artifacts**: Added flagship `PDF/A-2b:2010` manuscript (`10.5281/zenodo.24993685`) and standalone-verified arXiv LaTeX source bundle under `paper/`.
+- Exported `__version__` from `event_jepa_cube` and added optional packaging extras `db-arrow`, `db-odbc`, `db`, `databricks`, and `databricks-mlflow` in `pyproject.toml`.
+
 ### Fixed
 - Dense context supervision now scales linearly with `lambda_coeff`; previously,
   lambda cancelled during weight normalization and every non-zero value had the

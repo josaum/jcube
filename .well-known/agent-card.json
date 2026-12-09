@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "name": "JCube (event-jepa-cube)",
   "short_name": "jcube",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "TailFlow & HyperTailFlow (JCube): Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, Arrow-first database connectors with automatic ODBC fallback, and Event-JEPA-Cube — machine-verified in Lean 4 (zero sorry).",
   "homepage": "https://doi.org/10.5281/zenodo.24993685",
   "repository": "https://github.com/josaum/jcube",
