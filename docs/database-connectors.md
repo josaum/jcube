@@ -1,5 +1,7 @@
 # Database Connectors (Arrow-First with Automatic ODBC Fallback)
 
+> **Navigation:** [Docs Hub](README.md) · [Databricks Integration](databricks.md) · [TailFlow Guide](tailflow-guide.md) · [Formal Verification](formal-verification.md)
+
 JCube provides a universal, zero-boilerplate database layer in [`event_jepa_cube/db_connectors.py`](../event_jepa_cube/db_connectors.py) that **always selects Apache Arrow native transports first** and **falls back seamlessly to plain ODBC / DB-API 2.0** whenever native Arrow drivers are unavailable.
 
 Every query, stream, and lazy `TableRef` returns Apache Arrow (`pyarrow.Table` or `pyarrow.RecordBatchReader`) and plugs directly into `TailFlow.fit()`, `.predict()`, `.transform()`, `.score()`, `.predict_arrow()`, and `HyperTailFlow.compile_table()`.

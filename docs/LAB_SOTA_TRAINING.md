@@ -192,7 +192,7 @@ Primary references checked during this assessment:
   Shared source/data was not overwritten; shared dependencies were mounted
   read-only. Source hashes match the current benchmark/trainer files.
 - Local manifest, source hashes, job/pod status, logs, report and checkpoints:
-  `/Users/josaum/Documents/Codex/2026-11-13/assess-the-project-and-make-sure/lab-smoke/`.
+  retained in the local lab audit archive (`2026-11-13/lab-smoke/`).
 
 No new hospital training, 12-hour experiment, full 35.2M-node training,
 forecasting validation, public TGB reproduction or downstream clinical/product

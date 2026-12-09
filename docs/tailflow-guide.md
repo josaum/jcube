@@ -1,5 +1,7 @@
 # TailFlow & HyperTailFlow Developer Guide
 
+> **Navigation:** [Docs Hub](README.md) · [Database Connectors](database-connectors.md) · [Databricks Integration](databricks.md) · [Formal Verification](formal-verification.md)
+
 **TailFlow** ([`event_jepa_cube/tail_flow.py`](../event_jepa_cube/tail_flow.py)) is a single-pass heavy-tailed normalizing flow unifying **density estimation**, **calibrated classification**, **probabilistic forecasting**, and **EVT anomaly detection** inside one exact invertible bijection.
 
 **HyperTailFlow** ([`event_jepa_cube/hyper_tail_flow.py`](../event_jepa_cube/hyper_tail_flow.py)) generalizes TailFlow zero-shot across unseen tabular schemas of arbitrary dimensionality $D$ via a Perceiver LoRA + orthogonal Householder hypernetwork.

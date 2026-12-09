@@ -1,10 +1,12 @@
 # Multidimensional Fat-Tail Audit & Arrow-First HyperPlatonic POT-JEPA Benchmark
 
-This report documents the empirical evaluation of Taleb *Statistical Consequences of Fat Tails* (SCFT) diagnostics, multivariate Extreme Value Theory (EVT), zero-copy Arrow integration in `HyperPlatonicEncoder.encode_arrow(...)`, and Peak-Over-Threshold JEPA (`POT-JEPA`) on [aggregated_fixed_union.db](file:///Users/josaum/projects/jcube/data/aggregated_fixed_union.db).
+> **Navigation:** [Docs Hub](README.md) · [TailFlow Guide](tailflow-guide.md) · [Public Anomaly Benchmark](public-anomaly-benchmark.md) · [Lean 4 Proofs](formal-verification.md)
 
-- Benchmark runner: [hospital_fat_tail_audit.py](file:///Users/josaum/projects/jcube/examples/hospital_fat_tail_audit.py)
-- Raw JSON output: [hospital-fat-tail-audit.json](file:///Users/josaum/projects/jcube/docs/benchmarks/hospital-fat-tail-audit.json) (3 seeds `42, 43, 44`, `bootstrap_draws = 500`, `runtime_seconds = 287.74 s`, zero warnings, `allow_nan=False`, zero patient/admission IDs or free text exported)
-- Core implementation: [tail_analytics.py](file:///Users/josaum/projects/jcube/event_jepa_cube/tail_analytics.py), [hyper_encoder.py](file:///Users/josaum/projects/jcube/event_jepa_cube/hyper_encoder.py), [jcube_bridge.py](file:///Users/josaum/projects/jcube/event_jepa_cube/jcube_bridge.py), [arrow_bridge.py](file:///Users/josaum/projects/jcube/event_jepa_cube/arrow_bridge.py)
+This report documents the empirical evaluation of Taleb *Statistical Consequences of Fat Tails* (SCFT) diagnostics, multivariate Extreme Value Theory (EVT), zero-copy Arrow integration in `HyperPlatonicEncoder.encode_arrow(...)`, and Peak-Over-Threshold JEPA (`POT-JEPA`) on `data/aggregated_fixed_union.db`.
+
+- Benchmark runner: [`examples/hospital_fat_tail_audit.py`](../examples/hospital_fat_tail_audit.py)
+- Raw JSON output: [`benchmarks/hospital-fat-tail-audit.json`](benchmarks/hospital-fat-tail-audit.json) (3 seeds `42, 43, 44`, `bootstrap_draws = 500`, `runtime_seconds = 287.74 s`, zero warnings, `allow_nan=False`, zero patient/admission IDs or free text exported)
+- Core implementation: [`tail_analytics.py`](../event_jepa_cube/tail_analytics.py), [`hyper_encoder.py`](../event_jepa_cube/hyper_encoder.py), [`jcube_bridge.py`](../event_jepa_cube/jcube_bridge.py), [`arrow_bridge.py`](../event_jepa_cube/arrow_bridge.py)
 
 Reproduce with:
 

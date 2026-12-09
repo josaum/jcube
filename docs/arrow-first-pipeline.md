@@ -50,8 +50,6 @@ All 8 zero-copy memory-pointer contracts and exact tensor parity checks passed
 
 ## Downstream Integration
 
-This Arrow-first layer directly powers `HyperPlatonicEncoder.encode_arrow(...)`,
-[`tail_analytics.py`](../event_jepa_cube/tail_analytics.py),
-[`examples/hospital_fat_tail_audit.py`](../examples/hospital_fat_tail_audit.py),
-and Flight-first vector ingestion via `push_hyper_encodings_to_mycelia(...)`
-([fat-tail-multidimensional-audit.md](fat-tail-multidimensional-audit.md)).
+This Arrow-first layer directly powers:
+- **Universal Arrow-First Database Connectors & Databricks Integration:** [`db_connectors.py`](../event_jepa_cube/db_connectors.py) ([database-connectors.md](database-connectors.md)) and [`databricks.py`](../event_jepa_cube/databricks.py) ([databricks.md](databricks.md)) streaming zero-copy Arrow directly into `TailFlow` / `HyperTailFlow` ([tailflow-guide.md](tailflow-guide.md)) with automatic ODBC fallback.
+- **HyperPlatonic POT-JEPA & Fat-Tail Telemetry:** `HyperPlatonicEncoder.encode_arrow(...)`, [`tail_analytics.py`](../event_jepa_cube/tail_analytics.py), [`examples/hospital_fat_tail_audit.py`](../examples/hospital_fat_tail_audit.py), and Flight-first vector ingestion via `push_hyper_encodings_to_mycelia(...)` ([fat-tail-multidimensional-audit.md](fat-tail-multidimensional-audit.md)).

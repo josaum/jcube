@@ -1,6 +1,8 @@
 # Public Anomaly Detection Benchmark: SMD (38D) & PhysioNet eICU-CRD Demo
 
-This report documents the reproducible dual public benchmark implemented in [public_anomaly_benchmark.py](file:///Users/josaum/projects/jcube/examples/public_anomaly_benchmark.py) and saved to [public-anomaly-benchmark.json](file:///Users/josaum/projects/jcube/docs/benchmarks/public-anomaly-benchmark.json) (`seeds = 42, 43, 44`, `bootstrap_draws = 500`, `runtime_seconds = 63.13 s`, zero warnings, `allow_nan=False`).
+> **Navigation:** [Docs Hub](README.md) · [TailFlow Guide](tailflow-guide.md) · [Fat-Tail Audit](fat-tail-multidimensional-audit.md) · [Lean 4 Proofs](formal-verification.md)
+
+This report documents the reproducible dual public benchmark implemented in [`examples/public_anomaly_benchmark.py`](../examples/public_anomaly_benchmark.py) and saved to [`benchmarks/public-anomaly-benchmark.json`](benchmarks/public-anomaly-benchmark.json) (`seeds = 42, 43, 44`, `bootstrap_draws = 500`, `runtime_seconds = 63.13 s`, zero warnings, `allow_nan=False`).
 
 Reproduce with:
 
