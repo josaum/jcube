@@ -16,6 +16,12 @@
 - **Companion Paper:** [*HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams*](https://doi.org/10.5281/zenodo.24989226)
 - **Author:** Dionisio Chiuratto Agourakis ([ORCID: 0009-0000-4863-9143](https://orcid.org/0009-0000-4863-9143)) · Sovereign namespace: `https://github.com/josaum/jcube`
 
+<p align="center">
+  <a href="https://doi.org/10.5281/zenodo.24993685">
+    <img src="docs/assets/social-preview.png" alt="TailFlow & HyperTailFlow — Single-Pass Heavy-Tailed Normalizing Flows Architecture and Lean 4 Formal Verification Summary" width="100%" />
+  </a>
+</p>
+
 ---
 
 ## TailFlow & HyperTailFlow — Unified Single-Pass Heavy-Tailed Normalizing Flows
