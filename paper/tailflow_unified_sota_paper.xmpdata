@@ -1,0 +1,6 @@
+\Title{TailFlow: A Single-Pass Heavy-Tailed Normalizing Flow for Unified Multidimensional Density Estimation, Classification, Forecasting, and Anomaly Detection}
+\Author{Dionisio Chiuratto Agourakis}
+\Language{en-US}
+\Subject{Unified single-pass multidimensional normalizing flow combining semiparametric GPD Marginal Probability Integral Transforms, Rational-Quadratic Spline coupling layers, Student-t Mixture Bayes classifiers, causal residual-bijection forecasting, and causal SPOT Extreme Value Theory across UCI, ETT, ADBench, and SMD (38D) benchmarks. ORCID: 0009-0000-4863-9143. Related work DOI: 10.5281/zenodo.24989226.}
+\Keywords{Normalizing Flows\sep Extreme Value Theory\sep Generalized Pareto Distribution\sep Rational-Quadratic Splines\sep Student-t Mixture\sep Tabular Classification\sep Probabilistic Time-Series Forecasting\sep Anomaly Detection\sep Coordinate Invariance}
+\Copyright{CC-BY-4.0 (2026) Dionisio Chiuratto Agourakis (ORCID: 0009-0000-4863-9143)}

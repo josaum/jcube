@@ -440,3 +440,51 @@ def test_streaming_evt_covariate_residualization_and_multichannel_attribution() 
     assert spike.trigger_context["tok"] == "LAB:K"
     assert spike.channel_bits["ch_b"] > spike.channel_bits["ch_a"]
 
+
+def test_streaming_evt_spot_anomaly_exclusion_and_drift_cap() -> None:
+    rng = np.random.default_rng(77)
+    warm = rng.normal(0.0, 1.0, size=120)
+    plateau = np.concatenate((rng.normal(0.0, 1.0, size=40), rng.normal(6.0, 0.8, size=300)))
+
+    det_std = StreamingEVTDetector(window_size=120, refit_stride=16, alarm_alpha=0.05, exclude_anomalies=False)
+    det_std.warmup(warm)
+    alerts_std = det_std.score_batch(plateau)
+
+    det_spot = StreamingEVTDetector(
+        window_size=120,
+        refit_stride=16,
+        alarm_alpha=0.05,
+        exclude_anomalies=True,
+        max_consecutive_exclusions=None,
+    )
+    det_spot.warmup(warm)
+    alerts_spot = det_spot.score_batch(plateau)
+
+    # Without exclusion, sustained plateau contaminates buffer and drops tail alarms after ~150 steps
+    late_flag_std = np.mean([a.is_anomaly for a in alerts_std[-100:]])
+    late_flag_spot = np.mean([a.is_anomaly for a in alerts_spot[-100:]])
+    assert late_flag_spot >= 0.99
+    assert late_flag_std < 0.25
+
+    # state_dict preserves exclusion counter and settings
+    saved = det_spot.state_dict()
+    det_restored = StreamingEVTDetector()
+    det_restored.load_state_dict(saved)
+    assert det_restored.exclude_anomalies is True
+    assert det_restored.update(6.0).is_anomaly
+
+    # With max_consecutive_exclusions cap, a permanent benign shift eventually adapts
+    det_cap = StreamingEVTDetector(
+        window_size=100,
+        refit_stride=16,
+        alarm_alpha=0.05,
+        exclude_anomalies=True,
+        max_consecutive_exclusions=60,
+    )
+    det_cap.warmup(warm)
+    shifted = rng.normal(6.0, 1.0, size=300)
+    alerts_cap = det_cap.score_batch(shifted)
+    assert all(a.is_anomaly for a in alerts_cap[:40])
+    assert np.mean([a.is_anomaly for a in alerts_cap[-50:]]) < 0.20
+
+

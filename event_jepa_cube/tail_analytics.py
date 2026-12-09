@@ -604,7 +604,10 @@ def _fit_evt_window(
     if exc.size < 5:
         u = float(tr[-min(15, tr.size // 2) - 1])
         exc = tr[tr > u] - u
-    tail_frac = float(exc.size / float(tr.size))
+    tail_frac = max(float(exc.size / float(tr.size)), 1.0 / float(tr.size))
+    if exc.size < 5:
+        sigma_fb = max(float(np.mean(exc)) if exc.size > 0 else float(np.std(tr)), 1e-6)
+        return tr, u, 0.0, sigma_fb, tail_frac
     gpd = fit_gpd_mle(exc, threshold=u, tail_fraction=tail_frac)
     return tr, u, float(gpd.xi), float(gpd.sigma), tail_frac
 
@@ -785,6 +788,9 @@ class StreamingEVTDetector:
         alarm_alpha: float = 0.05,
         min_warmup: int = 50,
         residualize_covariate: bool = False,
+        exclude_anomalies: bool = False,
+        exclude_alpha: float | None = None,
+        max_consecutive_exclusions: int | None = None,
     ) -> None:
         if window_size < 20:
             raise ValueError("window_size must be at least 20")
@@ -796,6 +802,10 @@ class StreamingEVTDetector:
             raise ValueError("threshold_quantile must lie in [0.5, 1.0)")
         if not (0.0 < alarm_alpha <= 1.0):
             raise ValueError("alarm_alpha must lie in (0.0, 1.0]")
+        if exclude_alpha is not None and not (0.0 < exclude_alpha <= 1.0):
+            raise ValueError("exclude_alpha must lie in (0.0, 1.0]")
+        if max_consecutive_exclusions is not None and max_consecutive_exclusions < 1:
+            raise ValueError("max_consecutive_exclusions must be at least 1")
 
         self.window_size = int(window_size)
         self.refit_stride = int(refit_stride)
@@ -803,11 +813,18 @@ class StreamingEVTDetector:
         self.alarm_alpha = float(alarm_alpha)
         self.min_warmup = int(min_warmup)
         self.residualize_covariate = bool(residualize_covariate)
+        self.exclude_anomalies = bool(exclude_anomalies)
+        self.exclude_alpha: float | None = float(exclude_alpha) if exclude_alpha is not None else None
+        self.max_consecutive_exclusions: int | None = (
+            int(max_consecutive_exclusions) if max_consecutive_exclusions is not None else None
+        )
 
         self._scores: deque[float] = deque(maxlen=self.window_size)
         self._covariates: deque[float] | None = deque(maxlen=self.window_size) if self.residualize_covariate else None
         self._n_seen: int = 0
         self._steps_since_refit: int = self.refit_stride
+        self._consecutive_exclusions: int = 0
+        self._adaptation_remaining: int = 0
 
         self._sorted_tr: NDArray[np.float64] | None = None
         self._threshold: float = 0.0
@@ -946,11 +963,33 @@ class StreamingEVTDetector:
         b_val = float(bits[0])
         is_anom = bool(p_val <= self.alarm_alpha)
 
-        self._scores.append(s_val)
-        if self._covariates is not None:
-            self._covariates.append(c_val)
+        skip_push = False
+        if self.exclude_anomalies:
+            eff_alpha = self.alarm_alpha if self.exclude_alpha is None else self.exclude_alpha
+            if self._adaptation_remaining > 0:
+                skip_push = False
+                self._adaptation_remaining -= 1
+                self._consecutive_exclusions = 0
+            elif p_val <= eff_alpha:
+                if (
+                    self.max_consecutive_exclusions is None
+                    or self._consecutive_exclusions < self.max_consecutive_exclusions
+                ):
+                    skip_push = True
+                    self._consecutive_exclusions += 1
+                else:
+                    self._adaptation_remaining = self.window_size
+                    self._consecutive_exclusions = 0
+                    skip_push = False
+            else:
+                self._consecutive_exclusions = 0
+
         self._n_seen += 1
-        self._steps_since_refit += 1
+        if not skip_push:
+            self._scores.append(s_val)
+            if self._covariates is not None:
+                self._covariates.append(c_val)
+            self._steps_since_refit += 1
 
         return StreamingEVTAlert(
             score=eval_val,
@@ -994,6 +1033,11 @@ class StreamingEVTDetector:
             "alarm_alpha": self.alarm_alpha,
             "min_warmup": self.min_warmup,
             "residualize_covariate": self.residualize_covariate,
+            "exclude_anomalies": self.exclude_anomalies,
+            "exclude_alpha": self.exclude_alpha,
+            "max_consecutive_exclusions": self.max_consecutive_exclusions,
+            "consecutive_exclusions": self._consecutive_exclusions,
+            "adaptation_remaining": self._adaptation_remaining,
             "scores": list(self._scores),
             "covariates": list(self._covariates) if self._covariates is not None else None,
             "sorted_tr": self._sorted_tr.tolist() if self._sorted_tr is not None else None,
@@ -1016,6 +1060,13 @@ class StreamingEVTDetector:
         self.alarm_alpha = float(state["alarm_alpha"])
         self.min_warmup = int(state["min_warmup"])
         self.residualize_covariate = bool(state["residualize_covariate"])
+        self.exclude_anomalies = bool(state.get("exclude_anomalies", False))
+        saved_ex_alpha = state.get("exclude_alpha")
+        self.exclude_alpha = float(saved_ex_alpha) if saved_ex_alpha is not None else None
+        saved_max_ex = state.get("max_consecutive_exclusions")
+        self.max_consecutive_exclusions = int(saved_max_ex) if saved_max_ex is not None else None
+        self._consecutive_exclusions = int(state.get("consecutive_exclusions", 0))
+        self._adaptation_remaining = int(state.get("adaptation_remaining", 0))
 
         self._scores = deque((float(v) for v in state["scores"]), maxlen=self.window_size)
         covs = state.get("covariates")
@@ -1053,6 +1104,9 @@ class MultiChannelEVTDetector:
         threshold_quantile: float = 0.95,
         alarm_alpha: float = 0.05,
         min_warmup: int = 50,
+        exclude_anomalies: bool = False,
+        exclude_alpha: float | None = None,
+        max_consecutive_exclusions: int | None = None,
     ) -> None:
         if not channels:
             raise ValueError("MultiChannelEVTDetector requires at least one channel")
@@ -1073,6 +1127,9 @@ class MultiChannelEVTDetector:
                 alarm_alpha=alarm_alpha,
                 min_warmup=min_warmup,
                 residualize_covariate=(ch in resid_set),
+                exclude_anomalies=exclude_anomalies,
+                exclude_alpha=exclude_alpha,
+                max_consecutive_exclusions=max_consecutive_exclusions,
             )
             for ch in self.channels
         }
@@ -1083,6 +1140,9 @@ class MultiChannelEVTDetector:
             alarm_alpha=alarm_alpha,
             min_warmup=min_warmup,
             residualize_covariate=False,
+            exclude_anomalies=exclude_anomalies,
+            exclude_alpha=exclude_alpha,
+            max_consecutive_exclusions=max_consecutive_exclusions,
         )
 
     def warmup(
@@ -1115,6 +1175,9 @@ class MultiChannelEVTDetector:
                     alarm_alpha=self._detectors[ch].alarm_alpha,
                     min_warmup=min_w,
                     residualize_covariate=self._detectors[ch].residualize_covariate,
+                    exclude_anomalies=self._detectors[ch].exclude_anomalies,
+                    exclude_alpha=self._detectors[ch].exclude_alpha,
+                    max_consecutive_exclusions=self._detectors[ch].max_consecutive_exclusions,
                 )
                 for ch in self.channels
             }

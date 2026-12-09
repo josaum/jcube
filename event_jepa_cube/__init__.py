@@ -352,3 +352,21 @@ try:
     ]
 except ImportError:
     pass
+
+# TailFlow unified normalizing flow is optional (requires PyTorch)
+try:
+    from .tail_flow import (
+        GPDMarginalPIT,
+        TailFlow,
+        TailFlowConfig,
+        TailFlowOutput,
+    )
+
+    __all__ += [
+        "GPDMarginalPIT",
+        "TailFlow",
+        "TailFlowConfig",
+        "TailFlowOutput",
+    ]
+except ImportError:
+    pass
