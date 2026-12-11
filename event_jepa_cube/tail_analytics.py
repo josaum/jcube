@@ -393,6 +393,7 @@ def tail_profile(
     gpd_quantile: float = 0.95,
     kappa_n: int = 100,
     seed: int = 42,
+    min_tail_exceedances: int = 20,
 ) -> TailProfile:
     """Compute full Taleb SCFT 1D diagnostic profile and classify statistical regime."""
     arr = _to_1d_float64(values)
@@ -420,11 +421,16 @@ def tail_profile(
     r_ratios = max_to_sum_ratios(pos)
 
     hill_95 = next((h for h in hills if abs(h.quantile - 0.95) < 1e-6), hills[-1])
-    if hill_95.alpha <= 1.0:
+    if exc.size < min_tail_exceedances:
+        regime = "insufficient_tail_sample"
+    elif gpd_fit.xi < 0.0:
+        # Negative GPD shape indicates a bounded upper tail (finite variance).
+        regime = "bounded_concentrated_tail" if (kap > 0.15 or hill_95.alpha <= 4.0) else "mediocristan_thin_tail"
+    elif hill_95.alpha <= 1.0 and gpd_fit.xi >= 1.0:
         regime = "extremistan_infinite_mean"
-    elif hill_95.alpha <= 2.0:
+    elif hill_95.alpha <= 2.0 and gpd_fit.xi >= 0.5:
         regime = "extremistan_infinite_variance"
-    elif hill_95.alpha <= 4.0 or kap > 0.15:
+    elif hill_95.alpha <= 4.0 or gpd_fit.xi > 0.25 or kap > 0.15:
         regime = "subexponential_fat_tail"
     else:
         regime = "mediocristan_thin_tail"

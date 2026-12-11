@@ -513,3 +513,18 @@ def test_streaming_evt_spot_anomaly_exclusion_and_drift_cap() -> None:
     alerts_cap = det_cap.score_batch(shifted)
     assert all(a.is_anomaly for a in alerts_cap[:40])
     assert np.mean([a.is_anomaly for a in alerts_cap[-50:]]) < 0.20
+
+
+def test_tail_profile_small_sample_and_negative_gpd_shape_guard() -> None:
+    rng = np.random.default_rng(2026)
+
+    # 86 positive observations -> only ~5 exceedances above p95: must not claim infinite variance
+    small = rng.lognormal(mean=2.0, sigma=1.5, size=86)
+    prof_small = tail_profile(small)
+    assert prof_small.regime == "insufficient_tail_sample"
+
+    # Bounded distribution (Uniform) with enough tail exceedances -> negative GPD xi, never infinite variance
+    bounded = rng.uniform(1.0, 100.0, size=1000)
+    prof_bounded = tail_profile(bounded)
+    assert prof_bounded.gpd_p95.xi < 0.0
+    assert prof_bounded.regime in {"mediocristan_thin_tail", "bounded_concentrated_tail"}
