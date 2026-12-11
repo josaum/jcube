@@ -50,7 +50,7 @@ import event_jepa_cube as jc
 
 with jc.connect("prod.duckdb") as db:
     model = jc.bind_ontology(tbox="commerce_tbox.ttl", abox=db)
-    bindings = model.bind_columns("daily_sales")           # Rust signatures + TBox domain/range/vocab
+    bindings = model.bind_columns("daily_sales")  # Rust signatures + TBox domain/range/vocab
     audit = model.verify_invariants(
         "daily_sales",
         period_col="period_label",
