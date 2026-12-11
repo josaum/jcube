@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "event-jepa-cube"
-version = "0.4.0"
+version = "0.4.1"
 description = "TailFlow & HyperTailFlow (JCube): Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, EVT anomaly detection, and Arrow-first Event-JEPA-Cube — machine-verified in Lean 4"
 readme = "README.md"
 license = "MIT"
@@ -68,7 +68,7 @@ twin = ["duckdb>=2.0", "pyarrow>=23.0.1", "fastapi>=0.100", "uvicorn>=0.20"]
 train = ["torch>=2.0", "transformers>=4.40", "peft>=0.10", "accelerate>=0.25", "duckdb>=2.0", "pyarrow>=23.0.1", "torch-geometric>=2.5"]
 dev = ["pytest>=7.0", "pytest-cov", "ruff", "mypy"]
 test = ["event-jepa-cube[dev,twin,numpy]", "httpx2>=2.0"]
-all = ["event-jepa-cube[torch,mycelia-arrow,train,test]"]
+all = ["event-jepa-cube[numpy,torch,mycelia-arrow,db,databricks-mlflow,twin,train,test]"]
 
 [project.scripts]
 digital-twin = "event_jepa_cube.twin_api:main"
@@ -86,6 +86,9 @@ Issues = "https://github.com/josaum/jcube/issues"
 [tool.setuptools.packages.find]
 include = ["event_jepa_cube*"]
 exclude = ["reports*"]
+
+[tool.setuptools.package-data]
+event_jepa_cube = ["*.so", "*.dylib", "*.dll", "py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
