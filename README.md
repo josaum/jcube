@@ -3,20 +3,20 @@
 **Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, and Arrow-first Joint-Embedding Predictive Architectures (JEPA) for multidimensional tabular density estimation, classification, probabilistic forecasting, and Extreme Value Theory (EVT) anomaly detection — machine-verified from first principles in Lean 4 (`0 sorry`).**
 
 [![CI](https://github.com/josaum/jcube/actions/workflows/ci.yml/badge.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.5.0-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.5.0)
-[![Rust ABI](https://img.shields.io/badge/Rust%20Arrow%20IPC-zero--torch%20runtime-f97316.svg)](docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md)
+[![Release](https://img.shields.io/badge/release-v0.5.1-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.5.1)
+[![Rust ABI](https://img.shields.io/badge/Rust%20Arrow%20IPC-zero--torch%20runtime-f97316.svg)](docs/ontology-and-rust-kernels.md)
 [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24993685.svg)](https://doi.org/10.5281/zenodo.24993685)
 [![Companion DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24989226.svg)](https://doi.org/10.5281/zenodo.24989226)
 [![Lean 4](https://img.shields.io/badge/Lean%204-v4.36.0%20%7C%200%20sorry-6f42c1.svg)](docs/formal-verification.md)
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0000--4863--9143-A6CE39.svg?logo=orcid&logoColor=white)](https://orcid.org/0009-0000-4863-9143)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Tests](https://img.shields.io/badge/tests-591%20passed-brightgreen.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-664%20passed-brightgreen.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
 
 - **Preprints & Docs:**
   - **Flagship Paper:** [*TailFlow: A Single-Pass Heavy-Tailed Normalizing Flow for Unified Multidimensional Density Estimation, Classification, Forecasting, and Anomaly Detection*](https://doi.org/10.5281/zenodo.24993685) ([PDF/A-2b](paper/Agourakis_2026_TailFlow_Unified_Single_Pass_SOTA_PDFA.pdf) · [arXiv Source](paper/Agourakis_2026_TailFlow_arXiv_source.tar.gz) · [Lean 4 Proofs](docs/formal-verification.md))
   - **Companion Paper:** [*HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams*](https://doi.org/10.5281/zenodo.24989226)
-  - **Developer Docs & AI Index:** [Docs Hub](docs/README.md) · [Multi-Target Wheels & Rust Runtime](docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md) · [Database Connectors](docs/database-connectors.md) · [Databricks Integration](docs/databricks.md) · [TailFlow Guide](docs/tailflow-guide.md) · [Formal Verification](docs/formal-verification.md) · [`llms.txt`](llms.txt) · [`llms-full.txt`](llms-full.txt) · [`.well-known/agent-card.json`](.well-known/agent-card.json)
+  - **Developer Docs & AI Index:** [Docs Hub](docs/README.md) · [Ontology & Rust Kernels](docs/ontology-and-rust-kernels.md) · [Multi-Target Wheels](docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md) · [Database Connectors](docs/database-connectors.md) · [Databricks Integration](docs/databricks.md) · [TailFlow Guide](docs/tailflow-guide.md) · [Formal Verification](docs/formal-verification.md) · [`llms.txt`](llms.txt) · [`llms-full.txt`](llms-full.txt) · [`.well-known/agent-card.json`](.well-known/agent-card.json)
   - **Author:** Dionisio Chiuratto Agourakis ([ORCID: 0009-0000-4863-9143](https://orcid.org/0009-0000-4863-9143)) · Sovereign namespace: `https://github.com/josaum/jcube`
 
 <p align="center">
@@ -27,20 +27,21 @@
 
 ---
 
-## Pure-Rust Arrow Runtime, Ontology Engine (TBox + ABox) & Multi-Target Wheels (`v0.5.0`, Zero-`torch`)
+## Pure-Rust Arrow Runtime, Ontology Engine (TBox + ABox) & Multi-Target Wheels (`v0.5.1`, Zero-`torch`)
 
-Every core production kernel — entity identity hashing, SCFT/GPD tail diagnostics, EVT score calibration, zero-copy Arrow C Data Interface column signatures, batch Rayon table profiling, zero-shot correlated Student-$t_\nu$ tabular anomaly scoring, and pure-Rust RDF/TBox parsing (Turtle `.ttl`, JSON-LD `.jsonld`, N-Quads/N-Triples `.nq`/`.nt`) — ships compiled in **pure Rust** inside `libjcube_arrow_ipc` (`cdylib`, zero PyO3/NumPy ABI coupling). All PyTorch modules in `event_jepa_cube` are **100% lazy (PEP 562 `__getattr__`)**, so production runtimes never import or allocate PyTorch unless a neural model is explicitly called.
+Every core production kernel — entity identity hashing, SCFT/GPD tail diagnostics, EVT score calibration, zero-copy Arrow C Data Interface column signatures, batch Rayon table profiling, zero-shot correlated Student-$t_\nu$ tabular anomaly scoring, pure-Rust RDF/TBox parsing (Turtle `.ttl`, JSON-LD `.jsonld`, N-Quads/N-Triples `.nq`/`.nt`), and Arrow IPC edge discovery / level-split / placeholder detection / multi-hop inherited-read walks — ships compiled in **pure Rust** inside `libjcube_arrow_ipc` (`cdylib`, zero PyO3/NumPy ABI coupling). All PyTorch modules in `event_jepa_cube` are **100% lazy (PEP 562 `__getattr__`)**, so production runtimes never import or allocate PyTorch unless a neural model is explicitly called. See the full **[Ontology & Pure-Rust Arrow Kernels Guide](docs/ontology-and-rust-kernels.md)**.
 
 ### Measured Native Rust Performance (warm dylib, zero `torch`)
 
-| Kernel | Workload | Pure Rust (`v0.5.0`) | Throughput / Speedup |
+| Kernel | Workload | Pure Rust (`v0.5.1`) | Throughput / Capabilities |
 | :--- | :--- | ---: | :--- |
-| `table_column_signatures` (Rayon batch) | `100 cols × 10,000 rows` | **33.82 ms** | **0.34 ms/col** (all 100 cols in parallel, zero DuckDB) |
+| `table_column_signatures` (Rayon batch) | `100 cols × 10,000 rows` | **33.82 ms** | **0.34 ms/col** (all 100 cols in parallel, full Arrow Date/Timestamp/Binary/Decimal parity) |
 | `column_signature` (Arrow C Data zero-copy) | `1 col × 10,000 rows` | **1.46 ms** | Zero IPC serialization (`FFI_ArrowArray` pointer handoff) |
 | `tail_profile_native` (`jcube_tail_profile`) | `1,000` / `10,000` / `100,000` rows | **0.81 / 1.34 / 10.47 ms** | **1.5–5.3× faster** than Python/NumPy |
 | `tailflow_score_table` (zero-shot) | `10,000` / `100,000` rows × 16 cols | **4.65 / 38.37 ms** | **2.61M rows/sec** (shrinkage Cholesky Student-$t_\nu$, `adapt_steps=0`) |
 | `identity_keys` (`jcube_graph_identity_keys`) | `100,000` string IDs | **6.04 ms** | **16.5M keys/sec** (SHA-256 + collision check) |
 | `parse_tbox_native` (`jcube_parse_tbox`) | `.ttl` / `.jsonld` / `.nq` / `.nt` | **Pure Rust** | Zero RDF/JSON crate deps → Arrow quad table `(s, p, o, g)` |
+| `score_edge_native`, `level_split_native`, `detect_placeholders_native`, `inherited_walk_native` | Relational Arrow IPC tables | **Pure Rust + Rayon** | Edge containment/uniqueness/cycles, complementary fill-rate splits, lexical placeholder detection, fan-out-guarded multi-hop walks |
 
 ### Ontology-Native TBox + ABox Binding (`jc.bind_ontology`)
 Pass a **TBox** (`.ttl`, `.jsonld`, `.nq`/`.nt`, or Arrow quads) and an **ABox** (any `jc.connect(...)`, `jc.connect_databricks(...)`, DuckDB connection, or Arrow table dict) directly:
@@ -615,7 +616,9 @@ cube.load_registered_model("graph_attention", input_dim=768, heads=4)
 ```
 jcube/
 ├── event_jepa_cube/
-│   ├── __init__.py          # Public API exports + __version__ ("0.4.0")
+│   ├── __init__.py          # Public API exports + __version__ ("0.5.1") + PEP 562 lazy torch imports
+│   ├── ontology.py          # OntologyModel, TBoxContract, PropertyContract, load_tbox, bind_ontology (zero torch)
+│   ├── native_graph.py      # Rust C ABI bindings (Arrow C Data signatures, TBox parser, tail/EVT, edge/walk kernels)
 │   ├── tail_flow.py         # TailFlow: GPDMarginalPIT, RQS stack, Student-t base, .fit/.predict/.transform
 │   ├── hyper_tail_flow.py   # HyperTailFlow: Perceiver LoRA + Householder zero-shot schema compiler
 │   ├── db_connectors.py     # Arrow-first DB connectors (ADBC/DuckDB/FlightSQL/ConnectorX) + ODBC fallback
@@ -638,8 +641,10 @@ jcube/
 │   ├── digital_twin.py      # Warehouse profiling and metadata graphs
 │   ├── jcube_bridge.py      # Flight-first vector & HyperEncodingResult ingestion to Mycelia/Milvus
 │   └── mycelia_store.py     # Vector storage, search, and Flight ingestion
+├── rust/src/                # Pure-Rust Arrow C Data & IPC cdylib (c_data, edges, graph, ontology, tail_analytics, tail_flow)
 ├── lean/TailFlow/           # First-principles Lean 4 (v4.36.0) formal proofs (0 sorry, standard axioms)
-├── docs/                    # Developer Docs Hub, DB & Databricks guides, benchmarks, research logs
+├── scripts/build_wheels.py  # Multi-target native wheel builder (macOS arm64/x86_64, Linux x86_64/arm64, Windows)
+├── docs/                    # Developer Docs Hub, Ontology/Rust, DB & Databricks guides, benchmarks, research logs
 ├── paper/                   # Flagship PDF/A-2b preprint (Zenodo 10.5281/zenodo.24993685) & arXiv source
 ├── llms.txt & llms-full.txt # AI/LLM documentation index (llmstxt.org)
 └── .well-known/             # Machine-readable agent-card.json & llms.txt discovery manifests
@@ -720,7 +725,7 @@ python -m examples.hyper_platonic_hospital --db data/aggregated_fixed_union.db
 python -m examples.hospital_fat_tail_audit --db data/aggregated_fixed_union.db
 ```
 
-See [docs/README.md](docs/README.md) for all guides, [CONTRIBUTING.md](CONTRIBUTING.md) for contributor guidelines, and [CHANGELOG.md](CHANGELOG.md) for the full release history (`v0.4.0`).
+See [docs/README.md](docs/README.md) for all guides, [CONTRIBUTING.md](CONTRIBUTING.md) for contributor guidelines, and [CHANGELOG.md](CHANGELOG.md) for the full release history (`v0.5.1`).
 
 ---
 

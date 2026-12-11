@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "name": "JCube (event-jepa-cube)",
   "short_name": "jcube",
-  "version": "0.4.0",
+  "version": "0.5.1",
   "description": "TailFlow & HyperTailFlow (JCube): Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, Arrow-first database connectors with automatic ODBC fallback, and Event-JEPA-Cube — machine-verified in Lean 4 (zero sorry).",
   "homepage": "https://doi.org/10.5281/zenodo.24993685",
   "repository": "https://github.com/josaum/jcube",
@@ -14,6 +14,8 @@
   },
   "documentation": {
     "hub": "https://github.com/josaum/jcube/blob/main/docs/README.md",
+    "ontology_and_rust_kernels": "https://github.com/josaum/jcube/blob/main/docs/ontology-and-rust-kernels.md",
+    "multi_target_wheels": "https://github.com/josaum/jcube/blob/main/docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md",
     "llms_txt": "https://raw.githubusercontent.com/josaum/jcube/main/llms.txt",
     "llms_full_txt": "https://raw.githubusercontent.com/josaum/jcube/main/llms-full.txt",
     "database_connectors": "https://github.com/josaum/jcube/blob/main/docs/database-connectors.md",
@@ -53,6 +55,9 @@
     "zero-shot-cross-schema-hypernetwork-transfer",
     "arrow-native-database-connectors-with-odbc-fallback",
     "databricks-unity-catalog-spark-arrow-mlflow-lakebase",
+    "pure-rust-arrow-c-data-ontology-tbox-abox-engine",
+    "pure-rust-edge-discovery-level-split-placeholder-inherited-walk",
+    "multi-target-native-wheels-zero-torch-runtime",
     "scikit-learn-fit-predict-transform-api"
   ],
   "keywords": [

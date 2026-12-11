@@ -14,7 +14,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Format: `ruff format .`
 - Type check: `mypy event_jepa_cube/ --ignore-missing-imports`
 - Formal proofs (Lean 4 v4.36.0): `cd lean && lake build`
-- CI: `lint` (torchless `.[test]`) + Python 3.11/3.12 (`.[test]` + Rust native) + `test-torch` (`.[all]`)
+- Build multi-target native wheels: `python3 scripts/build_wheels.py` (or `--targets host`)
+- CI: `lint` (torchless `.[test]`) + Python 3.11/3.12 (`.[test]` + Rust native) + `test-torch` (`.[all]`), plus `.github/workflows/wheels.yml` (`macos-15`, `ubuntu-latest`, `ubuntu-24.04-arm`, `windows-latest`)
 - Run digital twin API: `digital-twin --db /path/to/db.duckdb --port 8000`
 - GPU training (Modal): `modal run event_jepa_cube/scale_pipeline_v6.py --action full`
 - Pre-flight before ANY paid training run: `--action smoke`, then the gated order in `docs/V63_PREFLIGHT.md`
@@ -23,7 +24,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 The package has a layered dependency structure — PyArrow and DuckDB are required, while heavier deps are imported lazily and guarded by try/except in `__init__.py`.
 
-### Core Layer (PyArrow and DuckDB required)
+### Core Layer (PyArrow and DuckDB required; PyTorch is 100% lazy via PEP 562 `__getattr__`)
+- `ontology.py` — Pure-Rust TBox + ABox ontology engine (`OntologyModel`, `TBoxContract`, `PropertyContract`, `load_tbox`, `bind_ontology`) for deterministic governance invariants + column binding
+- `native_graph.py` — Rust C ABI bindings (`rust/src/{c_data,edges,graph,ontology,tail_analytics,tail_flow}.rs`): Arrow C Data Interface `column_signature`, Rayon `table_column_signatures`, `tail_profile_native`, `evt_calibrate_native`, `tailflow_score_table`, `parse_tbox_native`, and `v0.5.1` Arrow IPC `score_edge_native`, `level_split_native`, `detect_placeholders_native`, `inherited_walk_native`
 - `sequence.py` — `EventSequence` and `Entity` dataclasses
 - `event_jepa.py` — Hierarchical temporal processor (multi-level windowing, time-decay weighting, pattern detection, trend prediction)
 - `embedding_cube.py` — Multi-modal entity manager (cosine similarity across shared modalities)

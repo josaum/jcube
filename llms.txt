@@ -12,7 +12,9 @@
 
 ## Developer Documentation
 
-- [Documentation Hub](https://github.com/josaum/jcube/blob/main/docs/README.md): Curated index of guides, architecture docs, benchmarks, and papers.
+- [Documentation Hub](https://github.com/josaum/jcube/blob/main/docs/README.md): Curated index of guides, architecture docs, benchmarks, and papers (`v0.5.1`).
+- [Pure-Rust Arrow Kernels & Ontology Engine](https://github.com/josaum/jcube/blob/main/docs/ontology-and-rust-kernels.md): Zero-torch Rust Arrow C Data Interface signatures, TBox + ABox `OntologyModel`, pure-Rust tail/EVT/TailFlow scoring, and `v0.5.1` Arrow IPC edge discovery, level-split, placeholder, and inherited-read kernels.
+- [Multi-Target Native Wheels & Atlas Integration](https://github.com/josaum/jcube/blob/main/docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md): Prebuilt `py3-none-<platform>` wheels (macOS arm64/x86_64, Linux x86_64/arm64, Windows amd64) bundling `libjcube_arrow_ipc`, strict monotonic tail guards, and Atlas 1P/3P evaluation harness.
 - [Database Connectors Guide](https://github.com/josaum/jcube/blob/main/docs/database-connectors.md): Arrow-native-first `jc.connect(uri)` (ADBC, DuckDB-Arrow, Flight SQL, ConnectorX, arrow-odbc) with automatic `pyodbc`/DB-API fallback, lazy `TableRef`, and zero-leakage `TabularArrowAdapter`.
 - [Ultracompatible Databricks Integration](https://github.com/josaum/jcube/blob/main/docs/databricks.md): 7-tier Arrow-first Databricks connector (Spark, Cloud Fetch SQL, SDK/REST Arrow IPC, Simba ODBC fallback), Unity Catalog Volumes, Delta write-back, Spark `mapInArrow` scoring, MLflow UC `pyfunc`, and Lakebase.
 - [TailFlow & HyperTailFlow Guide](https://github.com/josaum/jcube/blob/main/docs/tailflow-guide.md): Single-pass density estimation, calibrated classification, probabilistic forecasting, EVT/SPOT anomaly detection, and scikit-learn verbs (`.fit`, `.predict`, `.predict_proba`, `.transform`, `.inverse_transform`, `.score`, `.predict_arrow`).
@@ -20,6 +22,8 @@
 
 ## Core Python Modules
 
+- [`event_jepa_cube/ontology.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/ontology.py): `OntologyModel`, `TBoxContract`, `PropertyContract`, `load_tbox()`, `bind_ontology()` (zero-torch TBox + ABox governance & binding).
+- [`event_jepa_cube/native_graph.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/native_graph.py): Pure-Rust Arrow C Data Interface & IPC bindings (`column_signature`, `table_column_signatures`, `tail_profile_native`, `evt_calibrate_native`, `tailflow_score_table`, `parse_tbox_native`, `score_edge_native`, `level_split_native`, `detect_placeholders_native`, `inherited_walk_native`).
 - [`event_jepa_cube/db_connectors.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/db_connectors.py): `connect()`, `DatabaseConnector`, `TableRef`, `TabularArrowAdapter`, `available_db_drivers()`.
 - [`event_jepa_cube/databricks.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/databricks.py): `connect_databricks()`, `DatabricksConnector`, `connect_lakebase()`, `score_spark_dataframe()`, `TailFlowMLflowModel`, `log_tailflow_to_mlflow()`.
 - [`event_jepa_cube/tail_flow.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/tail_flow.py): `TailFlow`, `TailFlowConfig`, `TailFlowOutput`, `GPDMarginalPIT`.

@@ -3,7 +3,7 @@
 > Single-pass heavy-tailed normalizing flows (`TailFlow`), zero-shot schema-agnostic Perceiver hypernetworks (`HyperTailFlow`), Arrow-native-first database connectors with automatic ODBC fallback (`jc.connect`), and Arrow-first Joint-Embedding Predictive Architectures (`Event-JEPA-Cube`) — machine-verified from first principles in Lean 4 (`v4.36.0`, `0 sorry`, standard axioms only).
 
 - **Canonical Repository:** https://github.com/josaum/jcube
-- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.4.0
+- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.5.1
 - **Flagship Paper DOI:** https://doi.org/10.5281/zenodo.24993685
 - **Companion Paper DOI:** https://doi.org/10.5281/zenodo.24989226
 - **Author:** Dionisio Chiuratto Agourakis (`dionisio.ca@gmail.com`, ORCID: `0009-0000-4863-9143`)
@@ -67,6 +67,17 @@ with jc.connect_databricks(catalog="my-catalog", schema="telemetry") as db:
 ```
 
 Also provides distributed Spark Arrow scoring (`jc.score_spark_dataframe(model, spark_df)` via `mapInArrow`), MLflow Unity Catalog `pyfunc` packaging (`jc.log_tailflow_to_mlflow(model, registered_model_name="cat.sch.model")`), and Databricks Lakebase Postgres (`jc.connect_lakebase(...)`).
+
+---
+
+## 2b. Pure-Rust Arrow Kernels & Ontology Engine (`v0.5.0`–`v0.5.1`, Zero-`torch`)
+
+All PyTorch exports in `event_jepa_cube` are **100% lazy (PEP 562 `__getattr__`)**. Core production kernels run in pure Rust inside `libjcube_arrow_ipc` (`rust/src/{c_data,edges,graph,ontology,tail_analytics,tail_flow}.rs`), shipped in precompiled multi-target wheels (`macosx_11_0_arm64`, `macosx_10_12_x86_64`, `manylinux_2_17_x86_64`, `manylinux_2_17_aarch64`, `win_amd64`, plus `py3-none-any`):
+
+- **TBox + ABox Ontology Engine (`event_jepa_cube.ontology`):** `load_tbox(ttl_or_jsonld_or_nq)`, `bind_ontology(tbox, abox)` -> `OntologyModel.profile_table()`, `.bind_columns()`, `.verify_invariants()` (non-additive basis guards, freshness skews, canonical vocabularies, empty!=zero periods, sentinel conservation, zero-shot Rust anomalies).
+- **Zero-Copy Arrow C Data & Batch Signatures (`native_graph`):** `column_signature(col)` (`FFI_ArrowArray`), Rayon-parallel `table_column_signatures(table)` (full Date/Timestamp/Binary/Decimal parity).
+- **Pure-Rust Tail Analytics & Correlated TailFlow (`native_graph`):** `tail_profile_native`, `evt_calibrate_native`, `tailflow_score_table` (**2.61M rows/sec**, zero torch) with strict monotonic exceedance and negative-$\xi$ guards.
+- **Arrow IPC Edge Discovery & Inheritance (`v0.5.1`, `rust/src/edges.rs`):** `score_edge_native`, `level_split_native`, `detect_placeholders_native`, `inherited_walk_native` (with duplicate-parent fan-out guard).
 
 ---
 
