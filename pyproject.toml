@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "event-jepa-cube"
-version = "0.4.3"
+version = "0.4.4"
 description = "TailFlow & HyperTailFlow (JCube): Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, EVT anomaly detection, and Arrow-first Event-JEPA-Cube — machine-verified in Lean 4"
 readme = "README.md"
 license = "MIT"

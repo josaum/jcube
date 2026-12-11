@@ -14,12 +14,17 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
 use arrow_array::{
-    Array, BooleanArray, Decimal128Array, Float32Array, Float64Array, Int16Array, Int32Array,
-    Int64Array, Int8Array, LargeStringArray, RecordBatch, StringArray, UInt16Array, UInt32Array,
-    UInt64Array, UInt8Array,
+    Array, BinaryArray, BinaryViewArray, BooleanArray, Date32Array, Date64Array, Decimal128Array,
+    Decimal256Array, DurationMicrosecondArray, DurationMillisecondArray, DurationNanosecondArray,
+    DurationSecondArray, FixedSizeBinaryArray, Float32Array, Float64Array, Int16Array, Int32Array,
+    Int64Array, Int8Array, LargeBinaryArray, LargeStringArray, RecordBatch, StringArray,
+    StringViewArray, Time32MillisecondArray, Time32SecondArray, Time64MicrosecondArray,
+    Time64NanosecondArray, TimestampMicrosecondArray, TimestampMillisecondArray,
+    TimestampNanosecondArray, TimestampSecondArray, UInt16Array, UInt32Array, UInt64Array,
+    UInt8Array,
 };
 use arrow_ipc::writer::StreamWriter;
-use arrow_schema::{DataType, Field, Schema};
+use arrow_schema::{DataType, Field, Schema, TimeUnit};
 
 use crate::{read_ipc_batches, IpcBuffer};
 
@@ -414,6 +419,7 @@ fn column_signature_ipc(input: &[u8], seed: u64) -> Result<Vec<u8>, String> {
     let mut numeric_vals: Vec<f64> = Vec::new();
     let mut distinct_bits: HashSet<u64> = HashSet::new();
     let mut distinct_strs: HashSet<String> = HashSet::new();
+    let mut distinct_bytes: HashSet<Vec<u8>> = HashSet::new();
 
     for batch in &batches {
         let col = batch.column(0);
@@ -540,12 +546,152 @@ fn column_signature_ipc(input: &[u8], seed: u64) -> Result<Vec<u8>, String> {
                 let a = col.as_any().downcast_ref::<Decimal128Array>().unwrap();
                 for i in 0..a.len() {
                     if !a.is_null(i) {
-                        let v = (a.value(i) as f64) * factor;
+                        let raw = a.value(i);
+                        let v = (raw as f64) * factor;
                         numeric_vals.push(v);
-                        distinct_bits.insert(v.to_bits());
+                        distinct_bytes.insert(raw.to_le_bytes().to_vec());
                     }
                 }
             }
+            DataType::Decimal256(_, scale) => {
+                is_numeric = true;
+                let factor = 10.0_f64.powi(-(*scale as i32));
+                let a = col.as_any().downcast_ref::<Decimal256Array>().unwrap();
+                for i in 0..a.len() {
+                    if !a.is_null(i) {
+                        let raw = a.value(i);
+                        distinct_bytes.insert(raw.to_le_bytes().to_vec());
+                        if let Ok(parsed) = raw.to_string().parse::<f64>() {
+                            let v = parsed * factor;
+                            if v.is_finite() {
+                                numeric_vals.push(v);
+                            }
+                        }
+                    }
+                }
+            }
+            DataType::Date32 => {
+                let a = col.as_any().downcast_ref::<Date32Array>().unwrap();
+                for i in 0..a.len() {
+                    if !a.is_null(i) {
+                        distinct_bits.insert(a.value(i) as u64);
+                    }
+                }
+            }
+            DataType::Date64 => {
+                let a = col.as_any().downcast_ref::<Date64Array>().unwrap();
+                for i in 0..a.len() {
+                    if !a.is_null(i) {
+                        distinct_bits.insert(a.value(i) as u64);
+                    }
+                }
+            }
+            DataType::Timestamp(unit, _) => match unit {
+                TimeUnit::Second => {
+                    let a = col.as_any().downcast_ref::<TimestampSecondArray>().unwrap();
+                    for i in 0..a.len() {
+                        if !a.is_null(i) {
+                            distinct_bits.insert(a.value(i) as u64);
+                        }
+                    }
+                }
+                TimeUnit::Millisecond => {
+                    let a = col.as_any().downcast_ref::<TimestampMillisecondArray>().unwrap();
+                    for i in 0..a.len() {
+                        if !a.is_null(i) {
+                            distinct_bits.insert(a.value(i) as u64);
+                        }
+                    }
+                }
+                TimeUnit::Microsecond => {
+                    let a = col.as_any().downcast_ref::<TimestampMicrosecondArray>().unwrap();
+                    for i in 0..a.len() {
+                        if !a.is_null(i) {
+                            distinct_bits.insert(a.value(i) as u64);
+                        }
+                    }
+                }
+                TimeUnit::Nanosecond => {
+                    let a = col.as_any().downcast_ref::<TimestampNanosecondArray>().unwrap();
+                    for i in 0..a.len() {
+                        if !a.is_null(i) {
+                            distinct_bits.insert(a.value(i) as u64);
+                        }
+                    }
+                }
+            },
+            DataType::Time32(unit) => match unit {
+                TimeUnit::Second => {
+                    let a = col.as_any().downcast_ref::<Time32SecondArray>().unwrap();
+                    for i in 0..a.len() {
+                        if !a.is_null(i) {
+                            distinct_bits.insert(a.value(i) as u64);
+                        }
+                    }
+                }
+                TimeUnit::Millisecond => {
+                    let a = col.as_any().downcast_ref::<Time32MillisecondArray>().unwrap();
+                    for i in 0..a.len() {
+                        if !a.is_null(i) {
+                            distinct_bits.insert(a.value(i) as u64);
+                        }
+                    }
+                }
+                _ => {}
+            },
+            DataType::Time64(unit) => match unit {
+                TimeUnit::Microsecond => {
+                    let a = col.as_any().downcast_ref::<Time64MicrosecondArray>().unwrap();
+                    for i in 0..a.len() {
+                        if !a.is_null(i) {
+                            distinct_bits.insert(a.value(i) as u64);
+                        }
+                    }
+                }
+                TimeUnit::Nanosecond => {
+                    let a = col.as_any().downcast_ref::<Time64NanosecondArray>().unwrap();
+                    for i in 0..a.len() {
+                        if !a.is_null(i) {
+                            distinct_bits.insert(a.value(i) as u64);
+                        }
+                    }
+                }
+                _ => {}
+            },
+            DataType::Duration(unit) => match unit {
+                TimeUnit::Second => {
+                    let a = col.as_any().downcast_ref::<DurationSecondArray>().unwrap();
+                    for i in 0..a.len() {
+                        if !a.is_null(i) {
+                            distinct_bits.insert(a.value(i) as u64);
+                        }
+                    }
+                }
+                TimeUnit::Millisecond => {
+                    let a = col.as_any().downcast_ref::<DurationMillisecondArray>().unwrap();
+                    for i in 0..a.len() {
+                        if !a.is_null(i) {
+                            distinct_bits.insert(a.value(i) as u64);
+                        }
+                    }
+                }
+                TimeUnit::Microsecond => {
+                    let a = col.as_any().downcast_ref::<DurationMicrosecondArray>().unwrap();
+                    for i in 0..a.len() {
+                        if !a.is_null(i) {
+                            distinct_bits.insert(a.value(i) as u64);
+                        }
+                    }
+                }
+                TimeUnit::Nanosecond => {
+                    let a = col.as_any().downcast_ref::<DurationNanosecondArray>().unwrap();
+                    for i in 0..a.len() {
+                        if !a.is_null(i) {
+                            distinct_bits.insert(a.value(i) as u64);
+                        }
+                    }
+                }
+            },
             DataType::Utf8 => {
                 let a = col.as_any().downcast_ref::<StringArray>().unwrap();
                 for i in 0..a.len() {
@@ -559,6 +705,46 @@ fn column_signature_ipc(input: &[u8], seed: u64) -> Result<Vec<u8>, String> {
                 for i in 0..a.len() {
                     if !a.is_null(i) {
                         distinct_strs.insert(a.value(i).to_string());
+                    }
+                }
+            }
+            DataType::Utf8View => {
+                let a = col.as_any().downcast_ref::<StringViewArray>().unwrap();
+                for i in 0..a.len() {
+                    if !a.is_null(i) {
+                        distinct_strs.insert(a.value(i).to_string());
+                    }
+                }
+            }
+            DataType::Binary => {
+                let a = col.as_any().downcast_ref::<BinaryArray>().unwrap();
+                for i in 0..a.len() {
+                    if !a.is_null(i) {
+                        distinct_bytes.insert(a.value(i).to_vec());
+                    }
+                }
+            }
+            DataType::LargeBinary => {
+                let a = col.as_any().downcast_ref::<LargeBinaryArray>().unwrap();
+                for i in 0..a.len() {
+                    if !a.is_null(i) {
+                        distinct_bytes.insert(a.value(i).to_vec());
+                    }
+                }
+            }
+            DataType::BinaryView => {
+                let a = col.as_any().downcast_ref::<BinaryViewArray>().unwrap();
+                for i in 0..a.len() {
+                    if !a.is_null(i) {
+                        distinct_bytes.insert(a.value(i).to_vec());
+                    }
+                }
+            }
+            DataType::FixedSizeBinary(_) => {
+                let a = col.as_any().downcast_ref::<FixedSizeBinaryArray>().unwrap();
+                for i in 0..a.len() {
+                    if !a.is_null(i) {
+                        distinct_bytes.insert(a.value(i).to_vec());
                     }
                 }
             }
@@ -580,6 +766,8 @@ fn column_signature_ipc(input: &[u8], seed: u64) -> Result<Vec<u8>, String> {
     let nf = total_rows as f64;
     let distinct = if !distinct_strs.is_empty() {
         distinct_strs.len()
+    } else if !distinct_bytes.is_empty() {
+        distinct_bytes.len()
     } else {
         distinct_bits.len()
     };
@@ -793,5 +981,45 @@ mod tests {
         for i in 0..12 {
             assert!(arr.value(i).is_finite());
         }
+
+        // Date32 & TimestampMicrosecond columns must report exact distinct ratio (never 0)
+        let dates = Date32Array::from(vec![Some(20000), Some(20001), Some(20000), Some(20002)]);
+        let d_schema = Arc::new(Schema::new(vec![Field::new("d", DataType::Date32, true)]));
+        let d_batch = RecordBatch::try_new(d_schema.clone(), vec![Arc::new(dates)]).unwrap();
+        let mut d_buf = Vec::new();
+        {
+            let mut w = StreamWriter::try_new(&mut d_buf, &d_schema).unwrap();
+            w.write(&d_batch).unwrap();
+            w.finish().unwrap();
+        }
+        let d_out = column_signature_ipc(&d_buf, 42).unwrap();
+        let (_, d_batches) = read_ipc_batches(&d_out).unwrap();
+        let d_arr = d_batches[0].column(0).as_any().downcast_ref::<Float64Array>().unwrap();
+        assert!((d_arr.value(1) - 0.75).abs() < 1e-12); // 3 distinct / 4 rows
+        assert_eq!(d_arr.value(2), 0.0); // non-numeric
+
+        // Decimal128 column must report exact distinct ratio + numeric slog(min/max/mean)
+        let decs = Decimal128Array::from(vec![Some(1000i128), Some(2500), Some(1000), Some(5000)])
+            .with_precision_and_scale(10, 2)
+            .unwrap();
+        let dec_schema = Arc::new(Schema::new(vec![Field::new(
+            "amt",
+            DataType::Decimal128(10, 2),
+            true,
+        )]));
+        let dec_batch = RecordBatch::try_new(dec_schema.clone(), vec![Arc::new(decs)]).unwrap();
+        let mut dec_buf = Vec::new();
+        {
+            let mut w = StreamWriter::try_new(&mut dec_buf, &dec_schema).unwrap();
+            w.write(&dec_batch).unwrap();
+            w.finish().unwrap();
+        }
+        let dec_out = column_signature_ipc(&dec_buf, 42).unwrap();
+        let (_, dec_batches) = read_ipc_batches(&dec_out).unwrap();
+        let dec_arr = dec_batches[0].column(0).as_any().downcast_ref::<Float64Array>().unwrap();
+        assert!((dec_arr.value(1) - 0.75).abs() < 1e-12);
+        assert_eq!(dec_arr.value(2), 1.0);
+        assert!((dec_arr.value(3) - 10.0_f64.ln_1p()).abs() < 1e-9); // min = 10.00
+        assert!((dec_arr.value(4) - 50.0_f64.ln_1p()).abs() < 1e-9); // max = 50.00
     }
 }

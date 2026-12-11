@@ -152,6 +152,8 @@ def column_signature(column: pa.Array | pa.ChunkedArray, *, seed: int = 42) -> l
     lib = _graph_lib()
     if lib is None or not hasattr(lib, "jcube_column_signature"):
         return None
+    if pa.types.is_dictionary(column.type):
+        column = column.dictionary_decode()
     table = pa.table({"v": column})
     sink = pa.BufferOutputStream()
     with ipc.new_stream(sink, table.schema) as writer:

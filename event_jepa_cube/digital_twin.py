@@ -588,6 +588,8 @@ def _serialize(val: Any) -> Any:
         if isinstance(val, float) and (math.isnan(val) or math.isinf(val)):
             return str(val)
         return val
+    if hasattr(val, "as_tuple") and hasattr(val, "is_finite"):  # decimal.Decimal
+        return float(val) if val.is_finite() else str(val)
     return str(val)
 
 
