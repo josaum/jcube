@@ -1,6 +1,6 @@
-# JCube Documentation (`v0.4.0`)
+# JCube Documentation (`v0.5.1`)
 
-Welcome to the documentation hub for **JCube (`event-jepa-cube`)** — uniting **TailFlow**, **HyperTailFlow**, **Arrow-First Database Connectors**, **Ultracompatible Databricks Integration**, **Lean 4 Formal Proofs (`0 sorry`)**, and **Event-JEPA-Cube**.
+Welcome to the documentation hub for **JCube (`event-jepa-cube`)** — uniting **Pure-Rust Arrow Kernels & Ontology Engine (TBox + ABox)**, **TailFlow**, **HyperTailFlow**, **Arrow-First Database Connectors**, **Ultracompatible Databricks Integration**, **Lean 4 Formal Proofs (`0 sorry`)**, and **Event-JEPA-Cube**.
 
 - **AI & Agent Indexes:** [`llms.txt`](../llms.txt) · [`llms-full.txt`](../llms-full.txt) · [`.well-known/agent-card.json`](../.well-known/agent-card.json)
 - **Project Root:** [`README.md`](../README.md) · [`CHANGELOG.md`](../CHANGELOG.md) · [`CONTRIBUTING.md`](../CONTRIBUTING.md) · [`CITATION.cff`](../CITATION.cff)
@@ -11,6 +11,8 @@ Welcome to the documentation hub for **JCube (`event-jepa-cube`)** — uniting *
 
 | Guide | What You Will Learn |
 | :--- | :--- |
+| **[Pure-Rust Arrow Kernels & Ontology Engine](ontology-and-rust-kernels.md)** | Zero-torch Rust Arrow C Data Interface signatures, TBox/ABox `OntologyModel` invariant checks, pure-Rust tail/EVT/TailFlow scoring, and `v0.5.1` Arrow IPC edge discovery, level-split, placeholder, and inherited-read kernels. |
+| **[Multi-Target Native Wheels & Atlas Integration](MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md)** | Precompiled `py3-none-<platform>` native wheels across macOS/Linux/Windows, strict monotonic tail regime guards, and Atlas 1P/3P evaluation harness. |
 | **[Database Connectors (Arrow-First + ODBC Fallback)](database-connectors.md)** | Connect to DuckDB, PostgreSQL, SQLite, MySQL, Arrow Flight SQL, Snowflake, BigQuery, Parquet/CSV/IPC, and ODBC DSNs with Arrow-native priority and automatic `pyodbc` fallback. |
 | **[Ultracompatible Databricks Integration](databricks.md)** | 7-tier Arrow-first Databricks connector (Spark, Cloud Fetch SQL, SDK/REST Arrow IPC, Simba ODBC fallback), Unity Catalog Volumes, Delta write-back, distributed Spark `mapInArrow` scoring, MLflow UC Registry, and Lakebase. |
 | **[TailFlow & HyperTailFlow Guide](tailflow-guide.md)** | Single-pass density estimation, calibrated classification, probabilistic forecasting, EVT/SPOT anomaly detection, `.fit()` / `.predict()` / `.transform()` / `.inverse_transform()` verbs, and zero-shot schema compilation. |

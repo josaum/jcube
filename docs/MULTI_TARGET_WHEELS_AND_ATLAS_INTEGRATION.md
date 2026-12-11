@@ -1,4 +1,6 @@
-# Multi-Target Wheels, Tail Regime Guards & Atlas Integration (`v0.4.1`)
+# Multi-Target Wheels, Tail Regime Guards & Atlas Integration (`v0.4.1`–`v0.5.1`)
+
+> **Navigation:** [Docs Hub](README.md) · [Ontology & Rust Kernels](ontology-and-rust-kernels.md) · [Database Connectors](database-connectors.md) · [Databricks Integration](databricks.md)
 
 ## 1. Multi-Target Python Wheels
 
@@ -19,7 +21,7 @@
   python3 scripts/build_wheels.py                   # all 5 native targets + py3-none-any + sdist
   python3 scripts/build_wheels.py --targets host    # host platform only
   ```
-- **CI workflow**: `.github/workflows/wheels.yml` builds all 5 native targets on `v*` tags or manual dispatch.
+- **CI workflow**: [`.github/workflows/wheels.yml`](../.github/workflows/wheels.yml) builds all 5 native targets (`macos-15` for `arm64`/`x86_64`, `ubuntu-latest`, `ubuntu-24.04-arm`, `windows-latest`) on `v*` tags or manual dispatch.
 
 ---
 

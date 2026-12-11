@@ -2,6 +2,49 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-11
+
+### Added
+- **Pure-Rust Arrow IPC Edge Discovery & Inheritance Kernels (`rust/src/edges.rs`, `event_jepa_cube/native_graph.py`)**:
+  - `score_edge_native`: scores candidate many-to-one edges (containment, target uniqueness, self-loops, cycle depth, partition purity) with optional placeholder filtering.
+  - `level_split_native`: Rayon-parallel complementary fill-rate analysis separating child-owned vs. parent-inherited attributes.
+  - `detect_placeholders_native`: recurring cross-group sentinel/placeholder and lexical-variant detector.
+  - `inherited_walk_native`: multi-hop inherited attribute read with strict fan-out guard (`ValueError` on duplicate non-blank parent keys).
+- Added unit tests in `tests/test_edges_native.py`.
+
+### Fixed
+- Migrated macOS wheel builds in `.github/workflows/wheels.yml` from retired `macos-14` to `macos-15` so all 5 platform wheel targets (`macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`, `win-amd64`) build cleanly.
+- Unpinned hardcoded `0.4.0` version check in `tests/test_db_connectors.py` and applied `ruff format` / `mypy` fixes across new native bindings.
+
+## [0.5.0] - 2026-12-11
+
+### Added
+- **Pure-Rust TBox + ABox Ontology Engine (`rust/src/ontology.rs`, `event_jepa_cube/ontology.py`)**: Zero-dependency Rust parser (`parse_tbox_native`) for Turtle (`.ttl`), JSON-LD (`.jsonld`), and N-Quads/N-Triples (`.nq`/`.nt`), plus `TBoxContract`, `PropertyContract`, `OntologyModel`, `load_tbox`, and `bind_ontology` verifying non-additive basis guards, freshness skews, canonical vocabularies, empty≠zero period coverage, sentinel bucket conservation, and zero-shot Rust tail anomalies directly over any `jc.connect` / `jc.connect_databricks` / DuckDB / Arrow ABox.
+- **Zero-Copy Arrow C Data Interface & Batch Rayon Signatures (`rust/src/c_data.rs`, `native_graph.py`)**: `column_signature` (`FFI_ArrowArray` pointer handoff, zero IPC serialization) and Rayon-parallel `table_column_signatures` (`33.82 ms` on 100×10k).
+- Added unit tests in `tests/test_ontology_model.py`.
+
+## [0.4.4] - 2026-12-11
+
+### Fixed
+- Full Arrow Date, Timestamp, Binary, and Decimal type parity in `column_signature` and `table_column_signatures`.
+
+## [0.4.3] - 2026-12-11
+
+### Fixed
+- Enforced strict monotonic tail exceedance count guard in `tail_profile()` and `tail_profile_native()` so small samples never drop thresholds below the requested `gpd_quantile`.
+
+## [0.4.2] - 2026-12-11
+
+### Added
+- **Pure-Rust Tail Analytics & Zero-Shot Correlated TailFlow (`rust/src/tail_analytics.rs`, `rust/src/tail_flow.rs`)**: `tail_profile_native`, `evt_calibrate_native`, and `tailflow_score_table` (**2.61M rows/sec**, zero `torch`).
+- **100% Lazy PEP 562 PyTorch Exports (`event_jepa_cube/__init__.py`)**: Importing `event_jepa_cube` never eagerly loads `torch`.
+- Guarded small-sample and negative-$\xi$ regimes in `tail_analytics.py` and added the Atlas Amazon 1P/3P evaluation harness (`scripts/eval_atlas_amazon_benchmark.py`).
+
+## [0.4.1] - 2026-12-11
+
+### Added
+- **Multi-Target Native Wheels (`scripts/build_wheels.py`, `.github/workflows/wheels.yml`)**: Precompiled `py3-none-<platform>` wheels bundling `libjcube_arrow_ipc` across macOS (`arm64`, `x86_64`), Linux (`x86_64`, `aarch64`), Windows (`amd64`), plus `py3-none-any` and sdist, documented in `docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md`.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
