@@ -25,6 +25,7 @@ use arrow_array::{
 };
 use arrow_ipc::writer::StreamWriter;
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
+use rayon::prelude::*;
 
 use crate::{read_ipc_batches, IpcBuffer};
 
@@ -406,11 +407,10 @@ fn slog(v: f64) -> f64 {
     v.signum() * v.abs().ln_1p()
 }
 
-fn column_signature_ipc(input: &[u8], seed: u64) -> Result<Vec<u8>, String> {
-    let (_, batches) = read_ipc_batches(input)?;
+pub fn compute_column_signature_arrays(cols: &[&dyn Array], seed: u64) -> [f64; 12] {
     let mut sig = [0.0_f64; 12];
-    if batches.is_empty() || batches[0].num_columns() == 0 {
-        return encode_f64_vec(sig.to_vec());
+    if cols.is_empty() {
+        return sig;
     }
 
     let mut total_rows: usize = 0;
@@ -421,8 +421,7 @@ fn column_signature_ipc(input: &[u8], seed: u64) -> Result<Vec<u8>, String> {
     let mut distinct_strs: HashSet<String> = HashSet::new();
     let mut distinct_bytes: HashSet<Vec<u8>> = HashSet::new();
 
-    for batch in &batches {
-        let col = batch.column(0);
+    for &col in cols {
         total_rows += col.len();
         null_rows += col.null_count();
         match col.data_type() {
@@ -761,7 +760,7 @@ fn column_signature_ipc(input: &[u8], seed: u64) -> Result<Vec<u8>, String> {
     }
 
     if total_rows == 0 {
-        return encode_f64_vec(sig.to_vec());
+        return sig;
     }
     let nf = total_rows as f64;
     let distinct = if !distinct_strs.is_empty() {
@@ -799,7 +798,128 @@ fn column_signature_ipc(input: &[u8], seed: u64) -> Result<Vec<u8>, String> {
             *v = 0.0;
         }
     }
-    encode_f64_vec(sig.to_vec())
+    sig
+}
+
+fn column_signature_ipc(input: &[u8], seed: u64) -> Result<Vec<u8>, String> {
+    let (_, batches) = read_ipc_batches(input)?;
+    if batches.is_empty() || batches[0].num_columns() == 0 {
+        return encode_f64_vec(vec![0.0_f64; 12]);
+    }
+    let cols: Vec<&dyn Array> = batches.iter().map(|b| b.column(0).as_ref()).collect();
+    encode_f64_vec(compute_column_signature_arrays(&cols, seed).to_vec())
+}
+
+fn table_column_signatures_ipc(input: &[u8], seed: u64) -> Result<Vec<u8>, String> {
+    let (schema, batches) = read_ipc_batches(input)?;
+    let n_cols = schema.fields().len();
+    if n_cols == 0 || batches.is_empty() {
+        return encode_f64_vec(Vec::new());
+    }
+    let per_col: Vec<[f64; 12]> = (0..n_cols)
+        .into_par_iter()
+        .map(|c| {
+            let cols: Vec<&dyn Array> = batches.iter().map(|b| b.column(c).as_ref()).collect();
+            compute_column_signature_arrays(&cols, seed)
+        })
+        .collect();
+    let mut flat = Vec::with_capacity(n_cols * 12);
+    for sig in per_col {
+        flat.extend_from_slice(&sig);
+    }
+    encode_f64_vec(flat)
+}
+
+pub fn evt_calibrate_rs(
+    cal_scores: &[f64],
+    test_scores: &[f64],
+    threshold_quantile: f64,
+) -> Result<(f64, f64, f64, [f64; 4], Vec<f64>, Vec<f64>), String> {
+    let mut finite_cal: Vec<f64> = cal_scores.iter().copied().filter(|v| v.is_finite()).collect();
+    if finite_cal.len() < 10 {
+        return Err("At least 10 finite calibration scores required for EVT calibration".into());
+    }
+    finite_cal.sort_by(|a, b| a.total_cmp(b));
+    let u = quantile_sorted(&finite_cal, threshold_quantile);
+    let exc: Vec<f64> = finite_cal.iter().copied().filter(|&v| v > u).map(|v| v - u).collect();
+    let tail_frac = (exc.len() as f64 / finite_cal.len() as f64).max(1e-6);
+    let gpd = fit_gpd_mle_rs(&exc, u, tail_frac);
+    let xi = gpd.xi;
+    let sigma = gpd.sigma.max(1e-9);
+
+    let survival = |s: f64| -> f64 {
+        if !s.is_finite() {
+            return 1.0;
+        }
+        if s <= u {
+            let idx = finite_cal.partition_point(|&v| v < s);
+            let emp_surv = 1.0 - (idx as f64) / (finite_cal.len() as f64);
+            return emp_surv.clamp(tail_frac, 1.0);
+        }
+        let y = s - u;
+        let cond = if xi.abs() < 1e-8 {
+            (-y / sigma).exp()
+        } else {
+            let base = 1.0 + xi * y / sigma;
+            if base <= 0.0 {
+                1e-15
+            } else {
+                base.powf(-1.0 / xi)
+            }
+        };
+        (tail_frac * cond).clamp(1e-15, 1.0)
+    };
+
+    let mut probs = Vec::with_capacity(test_scores.len());
+    let mut bits = Vec::with_capacity(test_scores.len());
+    for &s in test_scores {
+        let p = survival(s);
+        probs.push(p);
+        bits.push(-p.log2());
+    }
+
+    let alphas = [0.10_f64, 0.05, 0.01, 0.001];
+    let mut alarms = [u; 4];
+    for (i, &alpha) in alphas.iter().enumerate() {
+        let q_ratio = (tail_frac / alpha).max(1.0);
+        alarms[i] = if xi.abs() < 1e-8 {
+            u + sigma * q_ratio.ln()
+        } else {
+            u + (sigma / xi) * (q_ratio.powf(xi) - 1.0)
+        };
+    }
+    Ok((u, xi, sigma, alarms, probs, bits))
+}
+
+fn evt_calibrate_ipc(cal_ipc: &[u8], test_ipc: &[u8], threshold_quantile: f64) -> Result<Vec<u8>, String> {
+    let extract = |ipc: &[u8]| -> Result<Vec<f64>, String> {
+        let (_, batches) = read_ipc_batches(ipc)?;
+        let mut out = Vec::new();
+        for b in &batches {
+            let col = b.column(0);
+            if let Some(a) = col.as_any().downcast_ref::<Float64Array>() {
+                out.extend((0..a.len()).map(|i| if a.is_null(i) { f64::NAN } else { a.value(i) }));
+            } else if let Some(a) = col.as_any().downcast_ref::<Float32Array>() {
+                out.extend((0..a.len()).map(|i| if a.is_null(i) { f64::NAN } else { a.value(i) as f64 }));
+            } else {
+                return Err("EVT calibrate expects Float64/Float32 column".into());
+            }
+        }
+        Ok(out)
+    };
+    let cal = extract(cal_ipc)?;
+    let test = extract(test_ipc)?;
+    let (u, xi, sigma, alarms, probs, bits) = evt_calibrate_rs(&cal, &test, threshold_quantile)?;
+    // Layout: [0..7] = u, xi, sigma, alarm_10, alarm_05, alarm_01, alarm_001
+    //         [7]    = len(test)
+    //         [8..8+m] = probs
+    //         [8+m..8+2m] = bits
+    let m = probs.len();
+    let mut packed = Vec::with_capacity(8 + 2 * m);
+    packed.extend_from_slice(&[u, xi, sigma, alarms[0], alarms[1], alarms[2], alarms[3], m as f64]);
+    packed.extend_from_slice(&probs);
+    packed.extend_from_slice(&bits);
+    encode_f64_vec(packed)
 }
 
 fn tail_profile_ipc(
@@ -896,6 +1016,49 @@ pub extern "C" fn jcube_column_signature(ipc_ptr: *const u8, ipc_len: usize, see
         Ok(Ok(bytes)) => IpcBuffer::ok(bytes),
         Ok(Err(msg)) => IpcBuffer::err(msg),
         Err(_) => IpcBuffer::err("panic in jcube_column_signature".to_string()),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn jcube_table_column_signatures(
+    ipc_ptr: *const u8,
+    ipc_len: usize,
+    seed: u64,
+) -> IpcBuffer {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if ipc_ptr.is_null() || ipc_len == 0 {
+            return Err("empty Arrow IPC buffer".to_string());
+        }
+        let slice = unsafe { std::slice::from_raw_parts(ipc_ptr, ipc_len) };
+        table_column_signatures_ipc(slice, seed)
+    }));
+    match result {
+        Ok(Ok(bytes)) => IpcBuffer::ok(bytes),
+        Ok(Err(msg)) => IpcBuffer::err(msg),
+        Err(_) => IpcBuffer::err("panic in jcube_table_column_signatures".to_string()),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn jcube_evt_calibrate(
+    cal_ptr: *const u8,
+    cal_len: usize,
+    test_ptr: *const u8,
+    test_len: usize,
+    threshold_quantile: f64,
+) -> IpcBuffer {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if cal_ptr.is_null() || cal_len == 0 || test_ptr.is_null() || test_len == 0 {
+            return Err("empty Arrow IPC buffer".to_string());
+        }
+        let cal = unsafe { std::slice::from_raw_parts(cal_ptr, cal_len) };
+        let test = unsafe { std::slice::from_raw_parts(test_ptr, test_len) };
+        evt_calibrate_ipc(cal, test, threshold_quantile)
+    }));
+    match result {
+        Ok(Ok(bytes)) => IpcBuffer::ok(bytes),
+        Ok(Err(msg)) => IpcBuffer::err(msg),
+        Err(_) => IpcBuffer::err("panic in jcube_evt_calibrate".to_string()),
     }
 }
 

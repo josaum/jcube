@@ -3,7 +3,7 @@
 **Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, and Arrow-first Joint-Embedding Predictive Architectures (JEPA) for multidimensional tabular density estimation, classification, probabilistic forecasting, and Extreme Value Theory (EVT) anomaly detection — machine-verified from first principles in Lean 4 (`0 sorry`).**
 
 [![CI](https://github.com/josaum/jcube/actions/workflows/ci.yml/badge.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.4.4-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.4.4)
+[![Release](https://img.shields.io/badge/release-v0.5.0-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.5.0)
 [![Rust ABI](https://img.shields.io/badge/Rust%20Arrow%20IPC-zero--torch%20runtime-f97316.svg)](docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md)
 [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24993685.svg)](https://doi.org/10.5281/zenodo.24993685)
 [![Companion DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24989226.svg)](https://doi.org/10.5281/zenodo.24989226)
@@ -27,21 +27,39 @@
 
 ---
 
-## Pure-Rust Arrow IPC Runtime & Multi-Target Wheels (`v0.4.3`, Zero-`torch`)
+## Pure-Rust Arrow Runtime, Ontology Engine (TBox + ABox) & Multi-Target Wheels (`v0.5.0`, Zero-`torch`)
 
-Every core production kernel — entity identity hashing, SCFT/GPD tail diagnostics, 12-feature Arrow column signatures, and zero-shot correlated Student-$t_\nu$ tabular anomaly scoring — ships compiled in **pure Rust** inside `libjcube_arrow_ipc` (`cdylib`, loaded via `ctypes` over Arrow IPC with zero PyO3/NumPy ABI coupling). All PyTorch modules in `event_jepa_cube` are **100% lazy (PEP 562 `__getattr__`)**, so production runtimes never import or allocate PyTorch unless a neural model is explicitly called.
+Every core production kernel — entity identity hashing, SCFT/GPD tail diagnostics, EVT score calibration, zero-copy Arrow C Data Interface column signatures, batch Rayon table profiling, zero-shot correlated Student-$t_\nu$ tabular anomaly scoring, and pure-Rust RDF/TBox parsing (Turtle `.ttl`, JSON-LD `.jsonld`, N-Quads/N-Triples `.nq`/`.nt`) — ships compiled in **pure Rust** inside `libjcube_arrow_ipc` (`cdylib`, zero PyO3/NumPy ABI coupling). All PyTorch modules in `event_jepa_cube` are **100% lazy (PEP 562 `__getattr__`)**, so production runtimes never import or allocate PyTorch unless a neural model is explicitly called.
 
-### Measured Native Rust Performance (Arrow IPC round-trip, warm dylib, zero `torch`)
+### Measured Native Rust Performance (warm dylib, zero `torch`)
 
-| Kernel | Workload | Pure Rust (`v0.4.3`) | Baseline / Throughput |
+| Kernel | Workload | Pure Rust (`v0.5.0`) | Throughput / Speedup |
 | :--- | :--- | ---: | :--- |
-| `tail_profile_native` (`jcube_tail_profile`) | `1,000` rows | **0.81 ms** | `4.30 ms` Python/NumPy (**5.3× faster**) |
-| `tail_profile_native` (`jcube_tail_profile`) | `10,000` rows | **1.34 ms** | `3.61 ms` Python/NumPy (**2.7× faster**) |
-| `tail_profile_native` (`jcube_tail_profile`) | `100,000` rows | **10.47 ms** | `15.84 ms` Python/NumPy (**1.5× faster**) |
-| `column_signature` (`jcube_column_signature`) | `20 cols × 10,000 rows` | **29.36 ms** | **1.47 ms/col** (single-shot Arrow, zero DuckDB spinup) |
-| `tailflow_score_table` (`jcube_tailflow_score_table`) | `10,000 rows × 16 cols` | **4.65 ms** | **2.15M rows/sec** (shrinkage Cholesky Student-$t_\nu$, `adapt_steps=0`) |
-| `tailflow_score_table` (`jcube_tailflow_score_table`) | `100,000 rows × 16 cols` | **38.37 ms** | **2.61M rows/sec** |
+| `table_column_signatures` (Rayon batch) | `100 cols × 10,000 rows` | **33.82 ms** | **0.34 ms/col** (all 100 cols in parallel, zero DuckDB) |
+| `column_signature` (Arrow C Data zero-copy) | `1 col × 10,000 rows` | **1.46 ms** | Zero IPC serialization (`FFI_ArrowArray` pointer handoff) |
+| `tail_profile_native` (`jcube_tail_profile`) | `1,000` / `10,000` / `100,000` rows | **0.81 / 1.34 / 10.47 ms** | **1.5–5.3× faster** than Python/NumPy |
+| `tailflow_score_table` (zero-shot) | `10,000` / `100,000` rows × 16 cols | **4.65 / 38.37 ms** | **2.61M rows/sec** (shrinkage Cholesky Student-$t_\nu$, `adapt_steps=0`) |
 | `identity_keys` (`jcube_graph_identity_keys`) | `100,000` string IDs | **6.04 ms** | **16.5M keys/sec** (SHA-256 + collision check) |
+| `parse_tbox_native` (`jcube_parse_tbox`) | `.ttl` / `.jsonld` / `.nq` / `.nt` | **Pure Rust** | Zero RDF/JSON crate deps → Arrow quad table `(s, p, o, g)` |
+
+### Ontology-Native TBox + ABox Binding (`jc.bind_ontology`)
+Pass a **TBox** (`.ttl`, `.jsonld`, `.nq`/`.nt`, or Arrow quads) and an **ABox** (any `jc.connect(...)`, `jc.connect_databricks(...)`, DuckDB connection, or Arrow table dict) directly:
+
+```python
+import event_jepa_cube as jc
+
+with jc.connect("prod.duckdb") as db:
+    model = jc.bind_ontology(tbox="commerce_tbox.ttl", abox=db)
+    bindings = model.bind_columns("daily_sales")           # Rust signatures + TBox domain/range/vocab
+    audit = model.verify_invariants(
+        "daily_sales",
+        period_col="period_label",
+        expected_periods=["Sep 2026", "Oct 2026", "Dec 1-7 2026"],
+        value_col="reported_sales_usd",
+    )
+    # Deterministically surfaces non-additive basis guards (1P vs 3P),
+    # freshness skews, missing (UNOBSERVED != 0) periods, sentinel (-1) conservation & tail anomalies
+```
 
 ### Monotonic Tail Regime Guards
 `tail_profile()` and `tail_profile_native()` enforce two statistical invariants before assigning a regime label:

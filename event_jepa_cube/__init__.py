@@ -1,6 +1,6 @@
 """Core classes for Event-JEPA-Cube framework."""
 
-__version__ = "0.4.4"
+__version__ = "0.5.0"
 
 from .embedding_cube import EmbeddingCube
 from .event_jepa import EventJEPA
@@ -385,6 +385,31 @@ try:
     __all__ += ["Materializer", "MaterializationResult", "result_to_mycelia_payloads"]
 except ImportError:
     pass
+
+# Pure-Rust TBox + ABox Ontology Engine (zero torch)
+from .native_graph import (
+    column_signature,
+    evt_calibrate_native,
+    parse_tbox_native,
+    table_column_signatures,
+    tail_profile_native,
+    tailflow_score_table,
+)
+from .ontology import OntologyModel, PropertyContract, TBoxContract, bind_ontology, load_tbox
+
+__all__ += [
+    "OntologyModel",
+    "PropertyContract",
+    "TBoxContract",
+    "bind_ontology",
+    "load_tbox",
+    "column_signature",
+    "table_column_signatures",
+    "tail_profile_native",
+    "evt_calibrate_native",
+    "tailflow_score_table",
+    "parse_tbox_native",
+]
 
 # Optional PyTorch symbol names advertised when torch is installed (resolved lazily via __getattr__)
 import importlib.util as _importlib_util

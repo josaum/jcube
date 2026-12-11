@@ -51,6 +51,49 @@ def _graph_lib() -> ctypes.CDLL | None:
                 ctypes.c_uint64,
             ]
             lib.jcube_column_signature.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_table_column_signatures"):
+            lib.jcube_table_column_signatures.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_uint64,
+            ]
+            lib.jcube_table_column_signatures.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_evt_calibrate"):
+            lib.jcube_evt_calibrate.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_double,
+            ]
+            lib.jcube_evt_calibrate.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_parse_tbox"):
+            lib.jcube_parse_tbox.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_uint32,
+            ]
+            lib.jcube_parse_tbox.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_cdata_column_signature"):
+            lib.jcube_cdata_column_signature.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_uint64,
+                ctypes.POINTER(ctypes.c_double),
+            ]
+            lib.jcube_cdata_column_signature.restype = ctypes.c_int32
+        if hasattr(lib, "jcube_cdata_tail_profile"):
+            lib.jcube_cdata_tail_profile.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_double,
+                ctypes.c_size_t,
+                ctypes.c_size_t,
+                ctypes.c_uint64,
+                ctypes.POINTER(ctypes.c_double),
+                ctypes.c_size_t,
+            ]
+            lib.jcube_cdata_tail_profile.restype = ctypes.c_int32
         if hasattr(lib, "jcube_tail_profile"):
             lib.jcube_tail_profile.argtypes = [
                 ctypes.c_void_p,
@@ -147,13 +190,66 @@ def tailflow_score_table(table: pa.Table, *, nu: float = 4.0) -> pa.Array | None
     return out.column("anomaly_score").combine_chunks()
 
 
+class _ArrowSchema(ctypes.Structure):
+    _fields_ = [
+        ("format", ctypes.c_char_p),
+        ("name", ctypes.c_char_p),
+        ("metadata", ctypes.c_char_p),
+        ("flags", ctypes.c_int64),
+        ("n_children", ctypes.c_int64),
+        ("children", ctypes.c_void_p),
+        ("dictionary", ctypes.c_void_p),
+        ("release", ctypes.c_void_p),
+        ("private_data", ctypes.c_void_p),
+    ]
+
+
+class _ArrowArray(ctypes.Structure):
+    _fields_ = [
+        ("length", ctypes.c_int64),
+        ("null_count", ctypes.c_int64),
+        ("offset", ctypes.c_int64),
+        ("n_buffers", ctypes.c_int64),
+        ("n_children", ctypes.c_int64),
+        ("buffers", ctypes.c_void_p),
+        ("children", ctypes.c_void_p),
+        ("dictionary", ctypes.c_void_p),
+        ("release", ctypes.c_void_p),
+        ("private_data", ctypes.c_void_p),
+    ]
+
+
 def column_signature(column: pa.Array | pa.ChunkedArray, *, seed: int = 42) -> list[float] | None:
-    """Compute the 12-feature Atlas binder column signature in pure Rust over Arrow IPC."""
+    """Compute the 12-feature Atlas binder column signature in pure Rust.
+
+    Uses zero-copy Arrow C Data Interface (pointer handoff, zero IPC serialization)
+    whenever available; falls back to Arrow IPC stream for multi-chunk arrays.
+    """
     lib = _graph_lib()
-    if lib is None or not hasattr(lib, "jcube_column_signature"):
+    if lib is None:
         return None
     if pa.types.is_dictionary(column.type):
-        column = column.dictionary_decode()
+        column = column.cast(column.type.value_type)
+    if hasattr(lib, "jcube_cdata_column_signature"):
+        single = column.combine_chunks() if isinstance(column, pa.ChunkedArray) else column
+        c_arr = _ArrowArray()
+        c_sch = _ArrowSchema()
+        single._export_to_c(ctypes.addressof(c_arr), ctypes.addressof(c_sch))
+        out_buf = (ctypes.c_double * 12)()
+        rc = lib.jcube_cdata_column_signature(
+            ctypes.addressof(c_arr),
+            ctypes.addressof(c_sch),
+            int(seed) & 0xFFFFFFFFFFFFFFFF,
+            out_buf,
+        )
+        # Release schema (Rust took ownership of c_arr via from_ffi; c_sch was borrowed)
+        if c_sch.release:
+            release_fn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)(c_sch.release)
+            release_fn(ctypes.addressof(c_sch))
+        if rc == 0:
+            return [float(out_buf[i]) for i in range(12)]
+    if not hasattr(lib, "jcube_column_signature"):
+        return None
     table = pa.table({"v": column})
     sink = pa.BufferOutputStream()
     with ipc.new_stream(sink, table.schema) as writer:
@@ -161,6 +257,105 @@ def column_signature(column: pa.Array | pa.ChunkedArray, *, seed: int = 42) -> l
     packed = sink.getvalue()
     arr = _output(lib, lib.jcube_column_signature(packed.address, packed.size, int(seed) & 0xFFFFFFFFFFFFFFFF))
     return [float(x) for x in arr.to_pylist()]
+
+
+def table_column_signatures(table: pa.Table, *, seed: int = 42) -> dict[str, list[float]] | None:
+    """Compute 12-feature signatures for all columns of an Arrow table in parallel (Rayon)."""
+    lib = _graph_lib()
+    if lib is None or not hasattr(lib, "jcube_table_column_signatures"):
+        return None
+    cols = []
+    for name in table.column_names:
+        col = table.column(name)
+        cols.append(col.cast(col.type.value_type) if pa.types.is_dictionary(col.type) else col)
+    decoded = pa.table(cols, names=table.column_names)
+    sink = pa.BufferOutputStream()
+    with ipc.new_stream(sink, decoded.schema) as writer:
+        writer.write_table(decoded)
+    packed = sink.getvalue()
+    raw = _output(
+        lib,
+        lib.jcube_table_column_signatures(packed.address, packed.size, int(seed) & 0xFFFFFFFFFFFFFFFF),
+    )
+    flat = [float(x) for x in raw.to_pylist()]
+    return {name: flat[i * 12 : (i + 1) * 12] for i, name in enumerate(decoded.column_names)}
+
+
+def evt_calibrate_native(
+    cal_scores: Sequence[float] | pa.Array | pa.ChunkedArray,
+    test_scores: Sequence[float] | pa.Array | pa.ChunkedArray,
+    *,
+    threshold_quantile: float = 0.95,
+) -> dict[str, Any] | None:
+    """Pure-Rust Grimshaw GPD EVT calibration returning exceedance probs, surprise bits & alarm thresholds."""
+    lib = _graph_lib()
+    if lib is None or not hasattr(lib, "jcube_evt_calibrate"):
+        return None
+
+    def _pack(vals: Sequence[float] | pa.Array | pa.ChunkedArray) -> pa.Buffer:
+        arr = (
+            vals.cast(pa.float64())
+            if isinstance(vals, (pa.Array, pa.ChunkedArray))
+            else pa.array(vals, type=pa.float64())
+        )
+        t = pa.table({"v": arr})
+        s = pa.BufferOutputStream()
+        with ipc.new_stream(s, t.schema) as w:
+            w.write_table(t)
+        return s.getvalue()
+
+    cal_buf = _pack(cal_scores)
+    test_buf = _pack(test_scores)
+    raw = _output(
+        lib,
+        lib.jcube_evt_calibrate(
+            cal_buf.address,
+            cal_buf.size,
+            test_buf.address,
+            test_buf.size,
+            float(threshold_quantile),
+        ),
+    )
+    v = [float(x) for x in raw.to_pylist()]
+    m = int(v[7])
+    return {
+        "threshold": v[0],
+        "xi": v[1],
+        "sigma": v[2],
+        "alarm_thresholds": {0.10: v[3], 0.05: v[4], 0.01: v[5], 0.001: v[6]},
+        "exceedance_probs": v[8 : 8 + m],
+        "surprise_bits": v[8 + m : 8 + 2 * m],
+    }
+
+
+_TBOX_FORMAT_CODE: dict[str, int] = {
+    "nq": 0,
+    "nt": 0,
+    "nquads": 0,
+    "ntriples": 0,
+    "ttl": 1,
+    "turtle": 1,
+    "jsonld": 2,
+    "json-ld": 2,
+    "json": 2,
+}
+
+
+def parse_tbox_native(content: str | bytes, *, fmt: str = "turtle") -> pa.Table | None:
+    """Parse Turtle (.ttl), N-Quads/N-Triples (.nq/.nt), or JSON-LD (.jsonld) in pure Rust."""
+    lib = _graph_lib()
+    if lib is None or not hasattr(lib, "jcube_parse_tbox"):
+        return None
+    code = _TBOX_FORMAT_CODE.get(fmt.lower().lstrip("."))
+    if code is None:
+        raise ValueError(f"Unsupported TBox format: {fmt!r}")
+    raw_bytes = content.encode("utf-8") if isinstance(content, str) else bytes(content)
+    buf = ctypes.create_string_buffer(raw_bytes, len(raw_bytes))
+    payload = arrow_ipc._consume_ipc_buffer(
+        lib,
+        lib.jcube_parse_tbox(ctypes.addressof(buf), len(raw_bytes), code),
+    )
+    return ipc.open_stream(pa.BufferReader(payload)).read_all()
 
 
 _REGIME_CODE_MAP: dict[int, str] = {
