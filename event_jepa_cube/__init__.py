@@ -1,6 +1,6 @@
 """Core classes for Event-JEPA-Cube framework."""
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 from .embedding_cube import EmbeddingCube
 from .event_jepa import EventJEPA
@@ -23,49 +23,61 @@ __all__ = [
     "stable_node_key",
 ]
 
-# Regularizers are optional (require PyTorch)
-try:
-    from .regularizers import (
-        CorrelatedSIGReg,
-        NormReg,
-        RDMReg,
-        SACReg,
-        SIGReg,
-        SubSIGReg,
-        TemporalDifferenceReg,
-        WeakSIGReg,
-        effective_rank,
-    )
+# Optional PyTorch exports are resolved lazily via PEP 562 __getattr__ below
+# so importing event_jepa_cube never eagerly loads torch.
+_LAZY_TORCH_EXPORTS: dict[str, tuple[str, str]] = {
+    # regularizers
+    "SIGReg": (".regularizers", "SIGReg"),
+    "WeakSIGReg": (".regularizers", "WeakSIGReg"),
+    "RDMReg": (".regularizers", "RDMReg"),
+    "NormReg": (".regularizers", "NormReg"),
+    "SACReg": (".regularizers", "SACReg"),
+    "SubSIGReg": (".regularizers", "SubSIGReg"),
+    "TemporalDifferenceReg": (".regularizers", "TemporalDifferenceReg"),
+    "CorrelatedSIGReg": (".regularizers", "CorrelatedSIGReg"),
+    "effective_rank": (".regularizers", "effective_rank"),
+    # predictors
+    "MLPPredictor": (".predictors", "MLPPredictor"),
+    "TransformerPredictor": (".predictors", "TransformerPredictor"),
+    "PredictorTrainer": (".predictors", "PredictorTrainer"),
+    # bijepa
+    "BiJEPATrainer": (".bijepa", "BiJEPATrainer"),
+    # hyper_encoder
+    "CompiledCodebook": (".hyper_encoder", "CompiledCodebook"),
+    "CompiledSchema": (".hyper_encoder", "CompiledSchema"),
+    "FastWeightTemporalMemory": (".hyper_encoder", "FastWeightTemporalMemory"),
+    "HyperEncodingResult": (".hyper_encoder", "HyperEncodingResult"),
+    "HyperPlatonicEncoder": (".hyper_encoder", "HyperPlatonicEncoder"),
+    "PerceiverLoRAHypernet": (".hyper_encoder", "PerceiverLoRAHypernet"),
+    "SchemaToWeightHypernet": (".hyper_encoder", "SchemaToWeightHypernet"),
+    "TemporalJEPAPredictor": (".hyper_encoder", "TemporalJEPAPredictor"),
+    "hyper_platonic_loss": (".hyper_encoder", "hyper_platonic_loss"),
+    # tail_flow
+    "GPDMarginalPIT": (".tail_flow", "GPDMarginalPIT"),
+    "TailFlow": (".tail_flow", "TailFlow"),
+    "TailFlowConfig": (".tail_flow", "TailFlowConfig"),
+    "TailFlowOutput": (".tail_flow", "TailFlowOutput"),
+    # hyper_tail_flow
+    "ColumnCardExtractor": (".hyper_tail_flow", "ColumnCardExtractor"),
+    "CompiledTableFlow": (".hyper_tail_flow", "CompiledTableFlow"),
+    "HyperTailFlow": (".hyper_tail_flow", "HyperTailFlow"),
+    "HyperTailFlowConfig": (".hyper_tail_flow", "HyperTailFlowConfig"),
+    "HyperTailFlowOutput": (".hyper_tail_flow", "HyperTailFlowOutput"),
+    "IrregularFastWeightContext": (".hyper_tail_flow", "IrregularFastWeightContext"),
+    "PerceiverFlowHypernet": (".hyper_tail_flow", "PerceiverFlowHypernet"),
+}
 
-    __all__ += [
-        "SIGReg",
-        "WeakSIGReg",
-        "RDMReg",
-        "NormReg",
-        "SACReg",
-        "SubSIGReg",
-        "TemporalDifferenceReg",
-        "CorrelatedSIGReg",
-        "effective_rank",
-    ]
-except ImportError:
-    pass
 
-# Predictors are optional (require PyTorch)
-try:
-    from .predictors import MLPPredictor, PredictorTrainer, TransformerPredictor
+def __getattr__(name: str) -> object:
+    if name in _LAZY_TORCH_EXPORTS:
+        import importlib
 
-    __all__ += ["MLPPredictor", "TransformerPredictor", "PredictorTrainer"]
-except ImportError:
-    pass
-
-# Bidirectional cycle-consistent JEPA training is optional (requires PyTorch)
-try:
-    from .bijepa import BiJEPATrainer
-
-    __all__ += ["BiJEPATrainer"]
-except ImportError:
-    pass
+        mod_name, attr_name = _LAZY_TORCH_EXPORTS[name]
+        module = importlib.import_module(mod_name, __name__)
+        val = getattr(module, attr_name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # DuckDB connector is optional (requires duckdb)
 try:
@@ -374,72 +386,8 @@ try:
 except ImportError:
     pass
 
-# HyperPlatonic-JEPA encoder is optional (requires PyTorch)
-try:
-    from .hyper_encoder import (
-        CompiledCodebook,
-        CompiledSchema,
-        FastWeightTemporalMemory,
-        HyperEncodingResult,
-        HyperPlatonicEncoder,
-        PerceiverLoRAHypernet,
-        SchemaToWeightHypernet,
-        TemporalJEPAPredictor,
-        hyper_platonic_loss,
-    )
+# Optional PyTorch symbol names advertised when torch is installed (resolved lazily via __getattr__)
+import importlib.util as _importlib_util
 
-    __all__ += [
-        "CompiledCodebook",
-        "CompiledSchema",
-        "FastWeightTemporalMemory",
-        "HyperEncodingResult",
-        "HyperPlatonicEncoder",
-        "PerceiverLoRAHypernet",
-        "SchemaToWeightHypernet",
-        "TemporalJEPAPredictor",
-        "hyper_platonic_loss",
-    ]
-except ImportError:
-    pass
-
-# TailFlow unified normalizing flow is optional (requires PyTorch)
-try:
-    from .tail_flow import (
-        GPDMarginalPIT,
-        TailFlow,
-        TailFlowConfig,
-        TailFlowOutput,
-    )
-
-    __all__ += [
-        "GPDMarginalPIT",
-        "TailFlow",
-        "TailFlowConfig",
-        "TailFlowOutput",
-    ]
-except ImportError:
-    pass
-
-# HyperTailFlow schema-agnostic meta-flow is optional (requires PyTorch)
-try:
-    from .hyper_tail_flow import (
-        ColumnCardExtractor,
-        CompiledTableFlow,
-        HyperTailFlow,
-        HyperTailFlowConfig,
-        HyperTailFlowOutput,
-        IrregularFastWeightContext,
-        PerceiverFlowHypernet,
-    )
-
-    __all__ += [
-        "ColumnCardExtractor",
-        "CompiledTableFlow",
-        "HyperTailFlow",
-        "HyperTailFlowConfig",
-        "HyperTailFlowOutput",
-        "IrregularFastWeightContext",
-        "PerceiverFlowHypernet",
-    ]
-except ImportError:
-    pass
+if _importlib_util.find_spec("torch") is not None:
+    __all__ += list(_LAZY_TORCH_EXPORTS.keys())

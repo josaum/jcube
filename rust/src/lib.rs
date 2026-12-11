@@ -28,6 +28,9 @@ use arrow_schema::{DataType, Field, Schema};
 use memmap2::Mmap;
 use rayon::prelude::*;
 
+pub mod tail_analytics;
+pub mod tail_flow;
+
 mod graph;
 
 const ARROW_MAGIC: &[u8; 6] = b"ARROW1";

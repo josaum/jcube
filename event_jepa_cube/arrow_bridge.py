@@ -35,15 +35,9 @@ except ImportError:
     np = None  # type: ignore[assignment]
     NDArray = Any  # type: ignore[assignment,misc]
 
-try:
-    import torch
-    from torch import Tensor
-
-    _TORCH_AVAILABLE = True
-except ImportError:
-    _TORCH_AVAILABLE = False
-    torch = None  # type: ignore[assignment]
-    Tensor = None  # type: ignore[assignment,misc]
+_TORCH_AVAILABLE = False
+torch = None  # type: ignore[assignment]
+Tensor = Any  # type: ignore[assignment,misc]
 
 try:
     import duckdb
@@ -60,8 +54,17 @@ def _require_numpy() -> None:
 
 
 def _require_torch() -> None:
+    global _TORCH_AVAILABLE, torch, Tensor
     if not _TORCH_AVAILABLE:
-        raise ImportError("PyTorch is required for zero-copy tensor views")
+        try:
+            import torch as _torch
+            from torch import Tensor as _Tensor
+
+            torch = _torch  # type: ignore[assignment]
+            Tensor = _Tensor  # type: ignore[assignment,misc]
+            _TORCH_AVAILABLE = True
+        except ImportError as exc:
+            raise ImportError("PyTorch is required for zero-copy tensor views") from exc
 
 
 def _require_duckdb() -> None:

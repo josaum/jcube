@@ -37,6 +37,30 @@ def _graph_lib() -> ctypes.CDLL | None:
         lib.jcube_graph_identity_keys.restype = arrow_ipc._IpcBuffer
         lib.jcube_graph_lcg_samples.argtypes = [ctypes.c_uint32, ctypes.c_size_t, ctypes.c_uint32]
         lib.jcube_graph_lcg_samples.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_tailflow_score_table"):
+            lib.jcube_tailflow_score_table.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_double,
+            ]
+            lib.jcube_tailflow_score_table.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_column_signature"):
+            lib.jcube_column_signature.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_uint64,
+            ]
+            lib.jcube_column_signature.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_tail_profile"):
+            lib.jcube_tail_profile.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_double,
+                ctypes.c_size_t,
+                ctypes.c_size_t,
+                ctypes.c_uint64,
+            ]
+            lib.jcube_tail_profile.restype = arrow_ipc._IpcBuffer
         _CONFIGURED = lib
     return lib
 
@@ -104,3 +128,115 @@ def lcg_samples(numel: int, seed: int, *, normal: bool) -> pa.Array | None:
     if lib is None:
         return None
     return _output(lib, lib.jcube_graph_lcg_samples(0 if normal else 1, numel, int(seed) & 0xFFFFFFFF))
+
+
+def tailflow_score_table(table: pa.Table, *, nu: float = 4.0) -> pa.Array | None:
+    """Zero-shot heavy-tailed anomaly scoring for any numeric Arrow table in pure Rust (zero torch)."""
+    lib = _graph_lib()
+    if lib is None or not hasattr(lib, "jcube_tailflow_score_table"):
+        return None
+    sink = pa.BufferOutputStream()
+    with ipc.new_stream(sink, table.schema) as writer:
+        writer.write_table(table)
+    packed = sink.getvalue()
+    payload = arrow_ipc._consume_ipc_buffer(
+        lib,
+        lib.jcube_tailflow_score_table(packed.address, packed.size, float(nu)),
+    )
+    out = ipc.open_stream(pa.BufferReader(payload)).read_all()
+    return out.column("anomaly_score").combine_chunks()
+
+
+def column_signature(column: pa.Array | pa.ChunkedArray, *, seed: int = 42) -> list[float] | None:
+    """Compute the 12-feature Atlas binder column signature in pure Rust over Arrow IPC."""
+    lib = _graph_lib()
+    if lib is None or not hasattr(lib, "jcube_column_signature"):
+        return None
+    table = pa.table({"v": column})
+    sink = pa.BufferOutputStream()
+    with ipc.new_stream(sink, table.schema) as writer:
+        writer.write_table(table)
+    packed = sink.getvalue()
+    arr = _output(lib, lib.jcube_column_signature(packed.address, packed.size, int(seed) & 0xFFFFFFFFFFFFFFFF))
+    return [float(x) for x in arr.to_pylist()]
+
+
+_REGIME_CODE_MAP: dict[int, str] = {
+    0: "insufficient_tail_sample",
+    1: "extremistan_infinite_mean",
+    2: "extremistan_infinite_variance",
+    3: "subexponential_fat_tail",
+    4: "bounded_concentrated_tail",
+    5: "mediocristan_thin_tail",
+}
+
+
+def tail_profile_native(
+    values: Sequence[float] | pa.Array | pa.ChunkedArray,
+    *,
+    gpd_quantile: float = 0.95,
+    kappa_n: int = 100,
+    min_tail_exceedances: int = 20,
+    seed: int = 42,
+) -> dict[str, Any] | None:
+    """Run full SCFT + Grimshaw GPD MLE tail profile in pure Rust over Arrow IPC."""
+    lib = _graph_lib()
+    if lib is None or not hasattr(lib, "jcube_tail_profile"):
+        return None
+    arr_in = (
+        values.cast(pa.float64())
+        if isinstance(values, (pa.Array, pa.ChunkedArray))
+        else pa.array(values, type=pa.float64())
+    )
+    table = pa.table({"v": arr_in})
+    sink = pa.BufferOutputStream()
+    with ipc.new_stream(sink, table.schema) as writer:
+        writer.write_table(table)
+    packed = sink.getvalue()
+    raw = _output(
+        lib,
+        lib.jcube_tail_profile(
+            packed.address,
+            packed.size,
+            float(gpd_quantile),
+            int(kappa_n),
+            int(min_tail_exceedances),
+            int(seed) & 0xFFFFFFFFFFFFFFFF,
+        ),
+    )
+    v = [float(x) for x in raw.to_pylist()]
+    n_hills = int(v[21])
+    hills = []
+    for i in range(n_hills):
+        base = 22 + i * 4
+        hills.append(
+            {
+                "quantile": v[base],
+                "threshold": v[base + 1],
+                "k": int(v[base + 2]),
+                "alpha": v[base + 3],
+            }
+        )
+    return {
+        "n": int(v[0]),
+        "median": v[1],
+        "mean": v[2],
+        "iqr": v[3],
+        "p95": v[4],
+        "p99": v[5],
+        "max_val": v[6],
+        "top_1pct_empirical_share": v[7],
+        "top_10pct_empirical_share": v[8],
+        "max_to_sum": {1: v[9], 2: v[10], 3: v[11], 4: v[12]},
+        "kappa_100": v[13],
+        "equivalent_gaussian_n30": v[14],
+        "regime": _REGIME_CODE_MAP.get(int(v[15]), "mediocristan_thin_tail"),
+        "gpd_p95": {
+            "threshold": v[16],
+            "xi": v[17],
+            "sigma": v[18],
+            "tail_fraction": v[19],
+            "n_exceedances": int(v[20]),
+        },
+        "hill_estimates": hills,
+    }
