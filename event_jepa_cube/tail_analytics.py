@@ -418,17 +418,28 @@ def tail_profile(
     hills = hill_estimator(pos)
     u_gpd = float(np.quantile(pos, gpd_quantile))
     exc = pos[pos > u_gpd] - u_gpd
-    if exc.size < 5:
-        u_gpd = float(pos[-min(20, n // 2) - 1])
-        exc = pos[pos > u_gpd] - u_gpd
-    gpd_fit = fit_gpd_mle(exc, threshold=u_gpd, tail_fraction=1.0 - gpd_quantile)
+    raw_exceedances = int(exc.size)
+    if raw_exceedances >= 5:
+        gpd_fit = fit_gpd_mle(exc, threshold=u_gpd, tail_fraction=1.0 - gpd_quantile)
+    else:
+        mean_exc = float(np.mean(exc)) if raw_exceedances > 0 else 1.0
+        gpd_fit = GPDFit(
+            threshold=u_gpd,
+            tail_count=raw_exceedances,
+            xi=0.0,
+            sigma=max(mean_exc, 1e-6),
+            alpha_equiv=float("inf"),
+            shadow_mean_excess=max(mean_exc, 1e-6),
+            expected_shortfall_99=u_gpd + max(mean_exc, 1e-6),
+            neg_log_likelihood=float("nan"),
+        )
 
     kap = taleb_kappa(pos, n=kappa_n, seed=seed)
     n_eq = equivalent_gaussian_n(kap, n0=30)
     r_ratios = max_to_sum_ratios(pos)
 
     hill_95 = next((h for h in hills if abs(h.quantile - 0.95) < 1e-6), hills[-1])
-    if exc.size < min_tail_exceedances:
+    if raw_exceedances < min_tail_exceedances:
         regime = "insufficient_tail_sample"
     elif gpd_fit.xi < 0.0:
         # Negative GPD shape indicates a bounded upper tail (finite variance).

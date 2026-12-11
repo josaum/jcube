@@ -335,13 +335,9 @@ pub fn compute_tail_profile_rs(
     let top10_share = pos[top10_idx..].iter().sum::<f64>() / total;
 
     let hills = hill_estimates_rs(&pos);
-    let mut u_gpd = quantile_sorted(&pos, gpd_quantile);
-    let mut exc: Vec<f64> = pos.iter().copied().filter(|&v| v > u_gpd).map(|v| v - u_gpd).collect();
-    if exc.len() < 5 {
-        let idx = n.saturating_sub((n / 2).min(20) + 1);
-        u_gpd = pos[idx];
-        exc = pos.iter().copied().filter(|&v| v > u_gpd).map(|v| v - u_gpd).collect();
-    }
+    let u_gpd = quantile_sorted(&pos, gpd_quantile);
+    let exc: Vec<f64> = pos.iter().copied().filter(|&v| v > u_gpd).map(|v| v - u_gpd).collect();
+    let raw_exceedances = exc.len();
     let gpd = fit_gpd_mle_rs(&exc, u_gpd, 1.0 - gpd_quantile);
     let kap = taleb_kappa_rs(&pos, kappa_n, seed);
     let n_eq = equivalent_gaussian_n_rs(kap, 30);
@@ -361,7 +357,7 @@ pub fn compute_tail_profile_rs(
     // 3 = subexponential_fat_tail
     // 4 = bounded_concentrated_tail
     // 5 = mediocristan_thin_tail
-    let regime_code = if exc.len() < min_tail_exceedances {
+    let regime_code = if raw_exceedances < min_tail_exceedances {
         0
     } else if gpd.xi < 0.0 {
         if kap > 0.15 || hill_95_alpha <= 4.0 {
@@ -747,6 +743,14 @@ mod tests {
         let small: Vec<f64> = (1..=86).map(|i| (i as f64).powf(1.5)).collect();
         let tp_small = compute_tail_profile_rs(&small, 0.95, 100, 20, 42).unwrap();
         assert_eq!(tp_small.regime_code, 0); // insufficient_tail_sample
+
+        // Monotonicity check: every sample size with < 20 exceedances above p95 must stay insufficient_tail_sample
+        for n in [40usize, 41, 60, 100, 200, 381] {
+            let v: Vec<f64> = (1..=n).map(|i| (i as f64).powf(1.5)).collect();
+            let tp = compute_tail_profile_rs(&v, 0.95, 100, 20, 42).unwrap();
+            assert_eq!(tp.regime_code, 0, "n={n} must stay insufficient_tail_sample");
+            assert!(tp.gpd.n_exceedances < 20, "n={n} exceedances={}", tp.gpd.n_exceedances);
+        }
 
         // Bounded uniform(1, 100) of size 1000 -> negative xi, never infinite variance
         let bounded: Vec<f64> = (0..1000).map(|i| 1.0 + 99.0 * (i as f64) / 999.0).collect();

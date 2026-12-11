@@ -518,10 +518,12 @@ def test_streaming_evt_spot_anomaly_exclusion_and_drift_cap() -> None:
 def test_tail_profile_small_sample_and_negative_gpd_shape_guard() -> None:
     rng = np.random.default_rng(2026)
 
-    # 86 positive observations -> only ~5 exceedances above p95: must not claim infinite variance
-    small = rng.lognormal(mean=2.0, sigma=1.5, size=86)
-    prof_small = tail_profile(small)
-    assert prof_small.regime == "insufficient_tail_sample"
+    # Monotonicity across small sample sizes: n=40..381 all have < 20 exceedances above p95
+    for n in (40, 41, 60, 86, 100, 200, 381):
+        small = rng.lognormal(mean=2.0, sigma=1.5, size=n)
+        prof_small = tail_profile(small, gpd_quantile=0.95, min_tail_exceedances=20)
+        assert prof_small.regime == "insufficient_tail_sample", f"failed monotonicity at n={n}"
+        assert prof_small.gpd_p95.tail_count < 20
 
     # Bounded distribution (Uniform) with enough tail exceedances -> negative GPD xi, never infinite variance
     bounded = rng.uniform(1.0, 100.0, size=1000)

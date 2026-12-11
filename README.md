@@ -3,7 +3,8 @@
 **Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, and Arrow-first Joint-Embedding Predictive Architectures (JEPA) for multidimensional tabular density estimation, classification, probabilistic forecasting, and Extreme Value Theory (EVT) anomaly detection — machine-verified from first principles in Lean 4 (`0 sorry`).**
 
 [![CI](https://github.com/josaum/jcube/actions/workflows/ci.yml/badge.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.4.0-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.4.0)
+[![Release](https://img.shields.io/badge/release-v0.4.3-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.4.3)
+[![Rust ABI](https://img.shields.io/badge/Rust%20Arrow%20IPC-zero--torch%20runtime-f97316.svg)](docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md)
 [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24993685.svg)](https://doi.org/10.5281/zenodo.24993685)
 [![Companion DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24989226.svg)](https://doi.org/10.5281/zenodo.24989226)
 [![Lean 4](https://img.shields.io/badge/Lean%204-v4.36.0%20%7C%200%20sorry-6f42c1.svg)](docs/formal-verification.md)
@@ -15,7 +16,7 @@
 - **Preprints & Docs:**
   - **Flagship Paper:** [*TailFlow: A Single-Pass Heavy-Tailed Normalizing Flow for Unified Multidimensional Density Estimation, Classification, Forecasting, and Anomaly Detection*](https://doi.org/10.5281/zenodo.24993685) ([PDF/A-2b](paper/Agourakis_2026_TailFlow_Unified_Single_Pass_SOTA_PDFA.pdf) · [arXiv Source](paper/Agourakis_2026_TailFlow_arXiv_source.tar.gz) · [Lean 4 Proofs](docs/formal-verification.md))
   - **Companion Paper:** [*HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams*](https://doi.org/10.5281/zenodo.24989226)
-  - **Developer Docs & AI Index:** [Docs Hub](docs/README.md) · [Database Connectors](docs/database-connectors.md) · [Databricks Integration](docs/databricks.md) · [TailFlow Guide](docs/tailflow-guide.md) · [Formal Verification](docs/formal-verification.md) · [`llms.txt`](llms.txt) · [`llms-full.txt`](llms-full.txt) · [`.well-known/agent-card.json`](.well-known/agent-card.json)
+  - **Developer Docs & AI Index:** [Docs Hub](docs/README.md) · [Multi-Target Wheels & Rust Runtime](docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md) · [Database Connectors](docs/database-connectors.md) · [Databricks Integration](docs/databricks.md) · [TailFlow Guide](docs/tailflow-guide.md) · [Formal Verification](docs/formal-verification.md) · [`llms.txt`](llms.txt) · [`llms-full.txt`](llms-full.txt) · [`.well-known/agent-card.json`](.well-known/agent-card.json)
   - **Author:** Dionisio Chiuratto Agourakis ([ORCID: 0009-0000-4863-9143](https://orcid.org/0009-0000-4863-9143)) · Sovereign namespace: `https://github.com/josaum/jcube`
 
 <p align="center">
@@ -23,6 +24,47 @@
     <img src="docs/assets/social-preview.png" alt="TailFlow & HyperTailFlow — Single-Pass Heavy-Tailed Normalizing Flows Architecture and Lean 4 Formal Verification Summary" width="100%" />
   </a>
 </p>
+
+---
+
+## Pure-Rust Arrow IPC Runtime & Multi-Target Wheels (`v0.4.3`, Zero-`torch`)
+
+Every core production kernel — entity identity hashing, SCFT/GPD tail diagnostics, 12-feature Arrow column signatures, and zero-shot correlated Student-$t_\nu$ tabular anomaly scoring — ships compiled in **pure Rust** inside `libjcube_arrow_ipc` (`cdylib`, loaded via `ctypes` over Arrow IPC with zero PyO3/NumPy ABI coupling). All PyTorch modules in `event_jepa_cube` are **100% lazy (PEP 562 `__getattr__`)**, so production runtimes never import or allocate PyTorch unless a neural model is explicitly called.
+
+### Measured Native Rust Performance (Arrow IPC round-trip, warm dylib, zero `torch`)
+
+| Kernel | Workload | Pure Rust (`v0.4.3`) | Baseline / Throughput |
+| :--- | :--- | ---: | :--- |
+| `tail_profile_native` (`jcube_tail_profile`) | `1,000` rows | **0.81 ms** | `4.30 ms` Python/NumPy (**5.3× faster**) |
+| `tail_profile_native` (`jcube_tail_profile`) | `10,000` rows | **1.34 ms** | `3.61 ms` Python/NumPy (**2.7× faster**) |
+| `tail_profile_native` (`jcube_tail_profile`) | `100,000` rows | **10.47 ms** | `15.84 ms` Python/NumPy (**1.5× faster**) |
+| `column_signature` (`jcube_column_signature`) | `20 cols × 10,000 rows` | **29.36 ms** | **1.47 ms/col** (single-shot Arrow, zero DuckDB spinup) |
+| `tailflow_score_table` (`jcube_tailflow_score_table`) | `10,000 rows × 16 cols` | **4.65 ms** | **2.15M rows/sec** (shrinkage Cholesky Student-$t_\nu$, `adapt_steps=0`) |
+| `tailflow_score_table` (`jcube_tailflow_score_table`) | `100,000 rows × 16 cols` | **38.37 ms** | **2.61M rows/sec** |
+| `identity_keys` (`jcube_graph_identity_keys`) | `100,000` string IDs | **6.04 ms** | **16.5M keys/sec** (SHA-256 + collision check) |
+
+### Monotonic Tail Regime Guards
+`tail_profile()` and `tail_profile_native()` enforce two statistical invariants before assigning a regime label:
+- **Strict monotonic sample guard**: exceedances are counted strictly above the requested `gpd_quantile` (never lowered to the median on small $n$); any sample with fewer than `min_tail_exceedances` (default `20`) returns `"insufficient_tail_sample"`.
+- **Hill / GPD shape reconciliation**: negative GPD shape ($\hat{\xi} < 0$, bounded upper tail) can never be classified as `"extremistan_infinite_variance"` or `"extremistan_infinite_mean"`.
+
+### Prebuilt Multi-Target Wheels (All 55 Modules, All 13 Extras)
+Every GitHub Release ships verified `py3-none-<platform>` wheels (working across Python 3.11+) plus `py3-none-any`, `tar.gz`, and `SHA256SUMS.txt`:
+- `macosx_11_0_arm64` (Apple Silicon) · `macosx_10_12_x86_64` (macOS Intel)
+- `manylinux_2_17_x86_64` (Linux x86_64) · `manylinux_2_17_aarch64` (Linux ARM64)
+- `win_amd64` (Windows x64) · `py3-none-any` (pure-Python fallback)
+
+```bash
+# Install core + native Rust runtime (zero torch)
+pip install event-jepa-cube
+
+# Install with specific extras or everything (all 13 extras)
+pip install "event-jepa-cube[torch,db,databricks-mlflow]"
+pip install "event-jepa-cube[all]"
+
+# Rebuild all 5 native platform wheels locally
+python3 scripts/build_wheels.py
+```
 
 ---
 
