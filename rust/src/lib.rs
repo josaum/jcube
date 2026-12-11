@@ -29,6 +29,7 @@ use memmap2::Mmap;
 use rayon::prelude::*;
 
 pub mod c_data;
+pub mod edges;
 pub mod ontology;
 pub mod tail_analytics;
 pub mod tail_flow;

@@ -1,6 +1,6 @@
 """Core classes for Event-JEPA-Cube framework."""
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 from .embedding_cube import EmbeddingCube
 from .event_jepa import EventJEPA
@@ -390,8 +390,12 @@ except ImportError:
 # Pure-Rust TBox + ABox Ontology Engine (zero torch)
 from .native_graph import (
     column_signature,
+    detect_placeholders_native,
     evt_calibrate_native,
+    inherited_walk_native,
+    level_split_native,
     parse_tbox_native,
+    score_edge_native,
     table_column_signatures,
     tail_profile_native,
     tailflow_score_table,
@@ -410,6 +414,10 @@ __all__ += [
     "evt_calibrate_native",
     "tailflow_score_table",
     "parse_tbox_native",
+    "score_edge_native",
+    "level_split_native",
+    "detect_placeholders_native",
+    "inherited_walk_native",
 ]
 
 # Optional PyTorch symbol names advertised when torch is installed (resolved lazily via __getattr__)

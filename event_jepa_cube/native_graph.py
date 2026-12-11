@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from typing import Any, cast
 
@@ -104,6 +104,50 @@ def _graph_lib() -> ctypes.CDLL | None:
                 ctypes.c_uint64,
             ]
             lib.jcube_tail_profile.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_score_edge_ipc"):
+            lib.jcube_score_edge_ipc.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+            ]
+            lib.jcube_score_edge_ipc.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_level_split_ipc"):
+            lib.jcube_level_split_ipc.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_double,
+                ctypes.c_double,
+            ]
+            lib.jcube_level_split_ipc.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_detect_placeholders_ipc"):
+            lib.jcube_detect_placeholders_ipc.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_uint32,
+                ctypes.c_double,
+                ctypes.c_double,
+            ]
+            lib.jcube_detect_placeholders_ipc.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_inherited_walk_ipc"):
+            lib.jcube_inherited_walk_ipc.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_uint32,
+            ]
+            lib.jcube_inherited_walk_ipc.restype = arrow_ipc._IpcBuffer
         _CONFIGURED = lib
     return lib
 
@@ -437,3 +481,181 @@ def tail_profile_native(
         },
         "hill_estimates": hills,
     }
+
+
+def _pack_table_ipc(table: pa.Table) -> pa.Buffer:
+    cols = []
+    for name in table.column_names:
+        col = table.column(name)
+        cols.append(col.cast(col.type.value_type) if pa.types.is_dictionary(col.type) else col)
+    decoded = pa.table(cols, names=table.column_names)
+    sink = pa.BufferOutputStream()
+    with ipc.new_stream(sink, decoded.schema) as writer:
+        writer.write_table(decoded)
+    return sink.getvalue()
+
+
+def _pack_placeholders_ipc(
+    placeholders: Sequence[str] | Mapping[str, Sequence[str]] | pa.Table | None,
+) -> pa.Buffer | None:
+    if placeholders is None:
+        return None
+    if isinstance(placeholders, pa.Table):
+        return _pack_table_ipc(placeholders) if placeholders.num_rows > 0 else None
+    cols: list[str] = []
+    vals: list[str] = []
+    if isinstance(placeholders, Mapping):
+        for col_name, items in placeholders.items():
+            for item in items:
+                cols.append(str(col_name))
+                vals.append(str(item))
+    else:
+        for item in placeholders:
+            cols.append("")
+            vals.append(str(item))
+    if not vals:
+        return None
+    tbl = pa.table(
+        {
+            "column": pa.array(cols, type=pa.string()),
+            "value": pa.array(vals, type=pa.string()),
+        }
+    )
+    return _pack_table_ipc(tbl)
+
+
+def score_edge_native(
+    from_table: pa.Table,
+    to_table: pa.Table,
+    *,
+    is_self_ref: bool = False,
+    max_depth: int = 16,
+    placeholders: Sequence[str] | Mapping[str, Sequence[str]] | pa.Table | None = None,
+) -> dict[str, Any] | None:
+    """Score a candidate many-to-one edge (containment, uniqueness, loops, cycles, partition purity) in pure Rust.
+
+    Column layout contract:
+    - ``from_table``: ``[ref_col, self_key_col_or_null, part_0, part_1, ...]``
+    - ``to_table``: ``[key_col, part_0, part_1, ...]``
+    """
+    lib = _graph_lib()
+    if lib is None or not hasattr(lib, "jcube_score_edge_ipc"):
+        return None
+    from_buf = _pack_table_ipc(from_table)
+    to_buf = _pack_table_ipc(to_table)
+    pl_buf = _pack_placeholders_ipc(placeholders)
+    payload = arrow_ipc._consume_ipc_buffer(
+        lib,
+        lib.jcube_score_edge_ipc(
+            from_buf.address,
+            from_buf.size,
+            to_buf.address,
+            to_buf.size,
+            pl_buf.address if pl_buf is not None else 0,
+            pl_buf.size if pl_buf is not None else 0,
+            1 if is_self_ref else 0,
+            int(max_depth),
+        ),
+    )
+    out = ipc.open_stream(pa.BufferReader(payload)).read_all()
+    return {name: out.column(name)[0].as_py() for name in out.column_names}
+
+
+def level_split_native(
+    child_table: pa.Table,
+    parent_table: pa.Table,
+    *,
+    low_bound: float = 0.10,
+    high_bound: float = 0.70,
+    placeholders: Sequence[str] | Mapping[str, Sequence[str]] | pa.Table | None = None,
+) -> pa.Table | None:
+    """Compute complementary fill rates across child and parent sides in parallel pure Rust (Rayon)."""
+    lib = _graph_lib()
+    if lib is None or not hasattr(lib, "jcube_level_split_ipc"):
+        return None
+    c_buf = _pack_table_ipc(child_table)
+    p_buf = _pack_table_ipc(parent_table)
+    pl_buf = _pack_placeholders_ipc(placeholders)
+    payload = arrow_ipc._consume_ipc_buffer(
+        lib,
+        lib.jcube_level_split_ipc(
+            c_buf.address,
+            c_buf.size,
+            p_buf.address,
+            p_buf.size,
+            pl_buf.address if pl_buf is not None else 0,
+            pl_buf.size if pl_buf is not None else 0,
+            float(low_bound),
+            float(high_bound),
+        ),
+    )
+    return ipc.open_stream(pa.BufferReader(payload)).read_all()
+
+
+def detect_placeholders_native(
+    group_col: pa.Array | pa.ChunkedArray | Sequence[Any],
+    target_col: pa.Array | pa.ChunkedArray | Sequence[Any],
+    *,
+    min_groups: int = 3,
+    min_group_share: float = 0.5,
+    max_edit_ratio: float = 0.35,
+) -> pa.Table | None:
+    """Detect recurring cross-group placeholder values and lexical variants in pure Rust."""
+    lib = _graph_lib()
+    if lib is None or not hasattr(lib, "jcube_detect_placeholders_ipc"):
+        return None
+    g_arr = group_col if isinstance(group_col, (pa.Array, pa.ChunkedArray)) else pa.array(group_col)
+    t_arr = target_col if isinstance(target_col, (pa.Array, pa.ChunkedArray)) else pa.array(target_col)
+    packed = _pack_table_ipc(pa.table({"group": g_arr, "target": t_arr}))
+    payload = arrow_ipc._consume_ipc_buffer(
+        lib,
+        lib.jcube_detect_placeholders_ipc(
+            packed.address,
+            packed.size,
+            int(min_groups),
+            float(min_group_share),
+            float(max_edit_ratio),
+        ),
+    )
+    return ipc.open_stream(pa.BufferReader(payload)).read_all()
+
+
+def inherited_walk_native(
+    child_table: pa.Table,
+    parent_table: pa.Table,
+    *,
+    max_depth: int = 1,
+    placeholders: Sequence[str] | Mapping[str, Sequence[str]] | pa.Table | None = None,
+) -> pa.Table | None:
+    """Execute a multi-hop inherited read over child and parent Arrow tables in pure Rust.
+
+    Column layout contract:
+    - ``child_table``: ``[ref_col, self_key_col_or_null, field_0, field_1, ...]``
+    - ``parent_table``: ``[key_col, next_ref_col_or_null, field_0, field_1, ...]``
+
+    Raises ``ValueError`` if ``parent_table`` has duplicate non-blank keys (fan-out guard).
+    """
+    lib = _graph_lib()
+    if lib is None or not hasattr(lib, "jcube_inherited_walk_ipc"):
+        return None
+    c_buf = _pack_table_ipc(child_table)
+    p_buf = _pack_table_ipc(parent_table)
+    pl_buf = _pack_placeholders_ipc(placeholders)
+    try:
+        payload = arrow_ipc._consume_ipc_buffer(
+            lib,
+            lib.jcube_inherited_walk_ipc(
+                c_buf.address,
+                c_buf.size,
+                p_buf.address,
+                p_buf.size,
+                pl_buf.address if pl_buf is not None else 0,
+                pl_buf.size if pl_buf is not None else 0,
+                int(max_depth),
+            ),
+        )
+    except RuntimeError as exc:
+        if "referenced key is not unique" in str(exc):
+            raise ValueError(str(exc)) from exc
+        raise
+    return ipc.open_stream(pa.BufferReader(payload)).read_all()
