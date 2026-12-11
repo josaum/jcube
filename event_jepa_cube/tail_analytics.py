@@ -31,10 +31,10 @@ from numpy.typing import NDArray
 from .arrow_bridge import arrow_array_to_numpy
 
 _TORCH_AVAILABLE = False
-torch = None  # type: ignore[assignment]
-Tensor = Any  # type: ignore[assignment,misc]
-nn = None  # type: ignore[assignment]
-F = None  # type: ignore[assignment]
+torch: Any = None
+Tensor: Any = Any
+nn: Any = None
+F: Any = None
 
 
 def _require_torch() -> None:
@@ -42,7 +42,8 @@ def _require_torch() -> None:
     if not _TORCH_AVAILABLE:
         try:
             import torch as _torch
-            from torch import Tensor as _Tensor, nn as _nn
+            from torch import Tensor as _Tensor
+            from torch import nn as _nn
             from torch.nn import functional as _F
 
             torch = _torch  # type: ignore[assignment]
@@ -51,9 +52,7 @@ def _require_torch() -> None:
             F = _F  # type: ignore[assignment]
             _TORCH_AVAILABLE = True
         except ImportError as exc:
-            raise ImportError(
-                "PyTorch is required for neural tail heads and surprise trajectories"
-            ) from exc
+            raise ImportError("PyTorch is required for neural tail heads and surprise trajectories") from exc
 
 
 def _to_1d_float64(values: pa.Array | pa.ChunkedArray | Sequence[float] | NDArray[Any]) -> NDArray[np.float64]:

@@ -36,8 +36,8 @@ except ImportError:
     NDArray = Any  # type: ignore[assignment,misc]
 
 _TORCH_AVAILABLE = False
-torch = None  # type: ignore[assignment]
-Tensor = Any  # type: ignore[assignment,misc]
+torch: Any = None
+Tensor: Any = Any
 
 try:
     import duckdb

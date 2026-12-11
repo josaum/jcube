@@ -13,7 +13,6 @@ import pyarrow as pa
 
 import event_jepa_cube as jc
 
-
 SAMPLE_TTL = """
 @prefix atlas: <https://atlas.central.com/ontologies/commerce#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -70,11 +69,13 @@ SAMPLE_JSONLD = """
 }
 """
 
-SAMPLE_NQUADS = """
-<https://atlas.central.com/ontologies/commerce#model> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://atlas.central.com/ontologies/commerce#NonAdditiveDimension> <urn:tbox:v1> .
-<https://atlas.central.com/ontologies/commerce#model> <https://atlas.central.com/ontologies/commerce#allowedValue> "1P" <urn:tbox:v1> .
-<https://atlas.central.com/ontologies/commerce#model> <https://atlas.central.com/ontologies/commerce#allowedValue> "3P" <urn:tbox:v1> .
-"""
+_NQ_COMMERCE = "https://atlas.central.com/ontologies/commerce#"
+_NQ_RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+SAMPLE_NQUADS = (
+    f"<{_NQ_COMMERCE}model> <{_NQ_RDF_TYPE}> <{_NQ_COMMERCE}NonAdditiveDimension> <urn:tbox:v1> .\n"
+    f'<{_NQ_COMMERCE}model> <{_NQ_COMMERCE}allowedValue> "1P" <urn:tbox:v1> .\n'
+    f'<{_NQ_COMMERCE}model> <{_NQ_COMMERCE}allowedValue> "3P" <urn:tbox:v1> .\n'
+)
 
 
 def test_pure_rust_tbox_loaders_across_ttl_jsonld_nquads() -> None:
@@ -101,7 +102,12 @@ def test_zero_copy_cdata_and_batch_table_signatures_match() -> None:
                 type=pa.date32(),
             ),
             "amt": pa.array(
-                [decimal.Decimal("10.00"), decimal.Decimal("25.50"), decimal.Decimal("10.00"), decimal.Decimal("50.00")],
+                [
+                    decimal.Decimal("10.00"),
+                    decimal.Decimal("25.50"),
+                    decimal.Decimal("10.00"),
+                    decimal.Decimal("50.00"),
+                ],
                 type=pa.decimal128(10, 2),
             ),
             "acct": pa.array(["Amazon Vendor", "Amazon Seller", "Amazon Vendor", "Amazon Seller"]).dictionary_encode(),
@@ -183,9 +189,10 @@ def test_ontology_model_enforces_all_traps_on_duckdb_abox() -> None:
 
 
 def test_full_ontology_and_rust_pipeline_never_loads_torch() -> None:
+    ttl = '@prefix a: <urn:> . a:m a a:NonAdditiveDimension ; a:allowedValue "1P", "3P" .'
     probe = (
         "import sys, pyarrow as pa, event_jepa_cube as jc; "
-        "t = jc.load_tbox('@prefix a: <urn:> . a:m a a:NonAdditiveDimension ; a:allowedValue \"1P\", \"3P\" .', fmt='ttl'); "
+        f"t = jc.load_tbox({ttl!r}, fmt='ttl'); "
         "tbl = pa.table({'m': ['1P', '3P', '1P', '3P'], 'x': [1.0, 2.0, 3.0, 100.0]}); "
         "m = jc.bind_ontology(t, {'t': tbl}); "
         "m.profile_table('t'); m.bind_columns('t'); m.verify_invariants('t'); "

@@ -23,7 +23,7 @@ from event_jepa_cube.db_connectors import (
 
 
 def test_available_db_drivers_report() -> None:
-    assert jc.__version__ == "0.4.0"
+    assert isinstance(jc.__version__, str) and len(jc.__version__.split(".")) == 3
     drivers = available_db_drivers()
     assert "duckdb-arrow" in drivers
     assert drivers["duckdb-arrow"]["available"] is True

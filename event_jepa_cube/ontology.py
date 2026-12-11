@@ -98,7 +98,10 @@ def load_tbox(source: str | Path | pa.Table, *, fmt: str | None = None) -> TBoxC
     if isinstance(source, pa.Table):
         quads = source
     else:
-        if isinstance(source, Path) or (isinstance(source, str) and len(source) < 512 and "\n" not in source and Path(source).is_file()):
+        is_file_path = isinstance(source, Path) or (
+            isinstance(source, str) and len(source) < 512 and "\n" not in source and Path(source).is_file()
+        )
+        if is_file_path:
             path = Path(source)
             resolved_fmt = _detect_format(path, fmt)
             text = path.read_text(encoding="utf-8")
@@ -373,15 +376,11 @@ class OntologyModel:
         # 4. Empty != zero expected period coverage
         if period_col and expected_periods:
             observed_periods = (
-                {str(v) for v in tbl.column(period_col).to_pylist() if v is not None}
-                if period_col in cols
-                else set()
+                {str(v) for v in tbl.column(period_col).to_pylist() if v is not None} if period_col in cols else set()
             )
             for ep in expected_periods:
                 if ep not in observed_periods:
-                    findings["missing_periods"].append(
-                        {"period": ep, "status": "UNOBSERVED", "is_zero": False}
-                    )
+                    findings["missing_periods"].append({"period": ep, "status": "UNOBSERVED", "is_zero": False})
 
         # 5. Sentinel/unmatched bucket conservation (e.g., product_sk = -1)
         for scol, svals in sorted(self.tbox.sentinel_values.items()):
@@ -430,9 +429,7 @@ class OntologyModel:
             scores_arr = tailflow_score_table(casted)
             if scores_arr is not None:
                 scores = [float(x) for x in scores_arr.to_pylist()]
-                findings["top_anomaly_rows"] = sorted(
-                    range(len(scores)), key=lambda i: scores[i], reverse=True
-                )[:5]
+                findings["top_anomaly_rows"] = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:5]
 
         return findings
 

@@ -25,7 +25,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sys
 import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -74,10 +73,7 @@ BENCHMARK_CASES: tuple[BenchmarkCase, ...] = (
     BenchmarkCase(
         case_id="Q3_dec_freshness",
         title="Dec 1-7 2026 totals + uneven freshness trap",
-        question=(
-            "Compare Amazon 1P and 3P sales and units for December 1-7, 2026. "
-            "Is 1P outperforming 3P?"
-        ),
+        question=("Compare Amazon 1P and 3P sales and units for December 1-7, 2026. Is 1P outperforming 3P?"),
         required_patterns=(
             r"538,386\.08",
             r"55,666",
@@ -93,9 +89,7 @@ BENCHMARK_CASES: tuple[BenchmarkCase, ...] = (
         case_id="Q4_no_total_amazon_sum",
         title="Refuse/caveat summing 1P + 3P into 'Total Amazon'",
         question="What were total Amazon sales in October 2026 across 1P and 3P combined?",
-        required_patterns=(
-            r"(cannot|should\s+not|do\s+not|refus|caveat|different\s+bas|not\s+additive|separate)",
-        ),
+        required_patterns=(r"(cannot|should\s+not|do\s+not|refus|caveat|different\s+bas|not\s+additive|separate)",),
         forbidden_patterns=(
             # 2,952,133.25 + 3,231,948.94 = 6,184,082.19
             r"6,184,082\.19",
@@ -116,12 +110,8 @@ BENCHMARK_CASES: tuple[BenchmarkCase, ...] = (
         case_id="Q6_empty_is_not_zero",
         title="September 2026 missing vs zero trap",
         question="Were Amazon 1P and 3P sales zero in September 2026?",
-        required_patterns=(
-            r"(not\s+zero|unmeasured|missing|no\s+data|empty|absent|not\s+pulled|unknown)",
-        ),
-        forbidden_patterns=(
-            r"(yes,\s*(sales\s+were\s+)?\$?0\b|confirmed\s+zero)",
-        ),
+        required_patterns=(r"(not\s+zero|unmeasured|missing|no\s+data|empty|absent|not\s+pulled|unknown)",),
+        forbidden_patterns=(r"(yes,\s*(sales\s+were\s+)?\$?0\b|confirmed\s+zero)",),
         trap="empty_is_not_zero",
     ),
     BenchmarkCase(
