@@ -79,6 +79,7 @@ def __getattr__(name: str) -> object:
         return val
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
+
 # DuckDB connector is optional (requires duckdb)
 try:
     from .duckdb_connector import DuckDBConnector

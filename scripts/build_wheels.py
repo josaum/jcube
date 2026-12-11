@@ -168,10 +168,7 @@ def build_rust_lib(target: WheelTarget, *, native_only: bool = False) -> Path:
         wrapper_dir = tempfile.TemporaryDirectory(prefix="jcube-zigcc-")
         wrapper = Path(wrapper_dir.name) / "zigcc-aarch64.sh"
         wrapper.write_text(
-            "#!/bin/sh\n"
-            "args=''\n"
-            "set --\n"
-            'for arg in "$@"; do :; done\n',
+            "#!/bin/sh\nargs=''\nset --\nfor arg in \"$@\"; do :; done\n",
             encoding="utf-8",
         )
         # POSIX-safe argument filter preserving spaces/quoting via python3
@@ -265,9 +262,7 @@ def verify_wheel(wheel_path: Path, expected_lib: str | None = None) -> None:
     with zipfile.ZipFile(wheel_path, "r") as zf:
         names = set(zf.namelist())
         wheel_py = {
-            n.removeprefix("event_jepa_cube/")
-            for n in names
-            if n.startswith("event_jepa_cube/") and n.endswith(".py")
+            n.removeprefix("event_jepa_cube/") for n in names if n.startswith("event_jepa_cube/") and n.endswith(".py")
         }
         missing_py = expected_py - wheel_py
         if missing_py:
