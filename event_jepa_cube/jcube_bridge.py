@@ -46,7 +46,7 @@ DEFAULT_COLLECTION = "jcube_twin_v5"
 DEFAULT_FILTER_TAG = "graph_node"
 DEFAULT_BATCH_SIZE = 10_000
 DEFAULT_GRAPH_PATH = "/data/jcube_graph.parquet"
-DEFAULT_WEIGHTS_PATH = "/cache/tkg-v5/node_emb_epoch_1.pt"
+DEFAULT_WEIGHTS_PATH = "/cache/tkg-v5/node_embeddings.arrow"
 _NODE_ID_RE = re.compile(r"^(?:(?P<source_db>[^/]+)/)?ID_CD_(?P<entity_type>[A-Z0-9]+)_(?P<entity_id>.+)$")
 
 
@@ -437,27 +437,14 @@ def push_hyper_encodings_to_mycelia(
 
 
 def _push_embeddings_impl() -> dict[str, Any]:
-    import pyarrow as pa
-    import pyarrow.compute as pc
-    import pyarrow.parquet as pq
-    import torch
-
+    from .embedding_artifact import load_graph_embeddings
     from .mycelia_store import MyceliaStore
 
     config = load_bridge_config()
+    node_names, embeddings = load_graph_embeddings(config.graph_path, config.weights_path)
+    print(f"Loaded {len(node_names):,} nodes, shape={embeddings.shape}")
 
-    print("[1/4] Loading node vocabulary...")
-    table = pq.read_table(config.graph_path, columns=["subject_id", "object_id"])
-    all_nodes = pa.chunked_array(table.column("subject_id").chunks + table.column("object_id").chunks)
-    node_names = pc.unique(all_nodes).to_numpy(zero_copy_only=False)
-    print(f"  {len(node_names):,} nodes")
-
-    print("[2/4] Loading embeddings...")
-    state = torch.load(config.weights_path, map_location="cpu", weights_only=True)
-    embeddings = (state if isinstance(state, torch.Tensor) else list(state.values())[0]).float().numpy()
-    print(f"  shape={embeddings.shape}")
-
-    print("[3/4] Connecting to Mycelia...")
+    print("[2/3] Connecting to Mycelia...")
     store = MyceliaStore(
         config.base_url,
         api_key=config.api_key,
@@ -465,7 +452,7 @@ def _push_embeddings_impl() -> dict[str, Any]:
         vector_ingest_transport="flight",
     )
 
-    print("[4/4] Pushing scoped graph vectors...")
+    print("[3/3] Pushing scoped graph vectors...")
     result = push_embeddings_to_mycelia(store, config, list(node_names), embeddings)
     print(result)
     return result
@@ -477,7 +464,6 @@ if modal is not None:  # pragma: no branch - import-time configuration
     data_vol = modal.Volume.from_name("jcube-data", create_if_missing=True)
 
     image = modal.Image.debian_slim(python_version="3.12").pip_install(
-        "torch>=2.6",
         "numpy>=2.0",
         "pyarrow>=23.0.1",
     )

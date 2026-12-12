@@ -41,10 +41,23 @@ import event_jepa_cube as jc
 edges = pa.table({"subject_id": ["a", "b"], "object_id": ["c", "d"]})
 fit = jc.train_graph(edges, dim=32)
 print(fit.before, fit.after)
+fit.save("node_embeddings.arrow")
+vectors_by_symbol = jc.build_embeddings_by_symbol_from_vocab(["d", "c", "b", "a"], fit.embeddings)
 vectors = fit.embeddings["embedding"]
 health = jc.representation_health(vectors)
 projected = jc.project_embeddings(vectors, dim=16)
 ```
+
+The saved Arrow IPC file contains node IDs, fixed-size float vectors and a
+training receipt. The twin API, command-line reader, ingestion adapters and
+bridge align these by ID. Reordering the graph leaves the mapping intact.
+Duplicate, missing and extra IDs fail before serving or writing any vectors.
+Use the same vocabulary as training for historical anonymous matrices since
+they only carry row positions. A row-count mismatch now fails. Explicit
+`.pt` and `.pth` inputs support one contiguous floating-point matrix in the standard
+protocol-2 ZIP layout. The reader only disassembles the metadata. It never
+unpickles the checkpoint. Convert other training formats in their original
+environment before import.
 
 The Rust kernel fits pairwise rankings on undirected edges, excludes known
 neighbours from negative sampling and reports in-sample diagnostics. Input

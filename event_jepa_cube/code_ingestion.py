@@ -15,6 +15,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .embedding_artifact import load_embedding_matrix
+
 NODE_VOCAB_CANDIDATES = (
     "node_vocab_full.json",
     "node_vocab_sample.json",
@@ -52,24 +54,16 @@ def load_node_vocab(path: str | Path) -> dict[str, int] | list[str]:
     raise ValueError(f"node vocab must be a list of IDs or a mapping of ID -> index: {resolved}")
 
 
-def load_embedding_matrix(path: str | Path) -> Any:
-    try:
-        import torch
-    except ImportError as exc:  # pragma: no cover - optional runtime dependency
-        raise ImportError("torch is required to load embedding tensor artifacts") from exc
-
-    state = torch.load(path, map_location="cpu", weights_only=True)
-    if isinstance(state, dict):
-        return next(iter(state.values()))
-    return state
-
-
 def build_embeddings_by_symbol_from_vocab(
     node_vocab: dict[str, int] | list[str],
     embedding_matrix: Any,
     *,
     symbol_ids: list[str] | None = None,
 ) -> dict[str, list[float]]:
+    import pyarrow as pa
+
+    if isinstance(embedding_matrix, (pa.Table, Path, str)):
+        embedding_matrix = load_embedding_matrix(embedding_matrix, node_vocab=node_vocab)
     if isinstance(node_vocab, list):
         index_by_id = {node_id: idx for idx, node_id in enumerate(node_vocab)}
     else:

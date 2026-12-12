@@ -107,7 +107,8 @@ sys.meta_path.insert(0, Guard())
 import pyarrow as pa
 import event_jepa_cube as j
 t=pa.table({'x':[1.,2.,3.,4.]*10,'y':[0.,1.,2.,3.]*10})
-j.train_graph(pa.table({'subject_id':['a','b'],'object_id':['c','d']}))
+fit=j.train_graph(pa.table({'subject_id':['a','b'],'object_id':['c','d']}))
+assert j.load_embedding_matrix(fit.embeddings,node_vocab=['d','c','a','b']).shape==(4,64)
 j.predict_sequence(t)
 j.project_embeddings(t,dim=3)
 j.representation_health(t)

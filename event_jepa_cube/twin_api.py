@@ -100,7 +100,7 @@ _runtime = TwinApiState(config=load_runtime_config_from_env())
 # CLI-configured paths (set in main() before server starts)
 _default_catalog_path: str = "data/ai_friendly_catalog.json"
 _default_graph_path: str = "data/jcube_graph.parquet"
-_default_weights_path: str = "data/weights/node_emb_epoch_2.pt"
+_default_weights_path: str = "data/weights/node_embeddings.arrow"
 
 
 def _state() -> TwinApiState:
@@ -238,60 +238,26 @@ def _load_embeddings(
 ) -> None:
     """Load embeddings lazily on first request."""
     state = _state()
-    if state.emb_data.get("loaded"):
+    if state.emb_data.get("loaded") and graph_path is None and weights_path is None:
         return
 
     gp = graph_path or _default_graph_path
     wp = weights_path or _default_weights_path
 
-    import pyarrow as pa
-    import pyarrow.compute as pc
-    import pyarrow.ipc as pa_ipc
-    import pyarrow.parquet as pq
+    from .embedding_artifact import load_graph_embeddings
 
-    from .arrow_ipc import matrix_from_ipc_stream
-
-    print(f"Loading embedding graph vocabulary from {gp}...")
     t0 = time.time()
-    if gp.endswith((".arrow", ".ipc", ".feather")):
-        with pa.memory_map(gp, "r") as mmap_src:
-            table = pa_ipc.open_file(mmap_src).read_all()
-        if "subject_id" in table.column_names and "object_id" in table.column_names:
-            table = table.select(["subject_id", "object_id"])
-    else:
-        table = pq.read_table(gp, columns=["subject_id", "object_id"])
-    all_nodes = pa.chunked_array(table.column("subject_id").chunks + table.column("object_id").chunks)
-    unique_nodes = pc.unique(all_nodes)
-    node_names = unique_nodes.to_numpy(zero_copy_only=False).astype(object)
-    del table, all_nodes, unique_nodes
+    node_names, embeddings = load_graph_embeddings(gp, wp)
 
-    print(f"Loading weights from {wp}...")
-    if wp.endswith((".arrow", ".ipc", ".feather")):
-        with pa.memory_map(wp, "r") as mmap_src:
-            raw_ipc = mmap_src.read_buffer().to_pybytes()
-        embeddings = np.asarray(matrix_from_ipc_stream(raw_ipc), dtype=np.float32)
-    else:
-        import torch
-
-        weights_obj = torch.load(wp, map_location="cpu", weights_only=True)
-        if isinstance(weights_obj, torch.Tensor):
-            embeddings = weights_obj.float().numpy()
-        elif isinstance(weights_obj, dict) and "weight" in weights_obj:
-            embeddings = weights_obj["weight"].float().numpy()
-        else:
-            embeddings = list(weights_obj.values())[0].float().numpy()
-
-    if len(node_names) != embeddings.shape[0]:
-        print(f"WARNING: {len(node_names)} names vs {embeddings.shape[0]} vectors — truncating")
-        n = min(len(node_names), embeddings.shape[0])
-        node_names = node_names[:n]
-        embeddings = embeddings[:n]
-
-    state.emb_data["embeddings"] = embeddings
-    state.emb_data["node_names"] = node_names
-    state.emb_data["node_to_idx"] = {str(name): i for i, name in enumerate(node_names)}
-    state.emb_data["dim"] = embeddings.shape[1]
-    state.emb_data["loaded"] = True
+    loaded = {
+        "embeddings": embeddings,
+        "node_names": node_names,
+        "node_to_idx": {str(name): i for i, name in enumerate(node_names)},
+        "dim": embeddings.shape[1],
+        "loaded": True,
+    }
+    with state.lock:
+        state.emb_data = loaded
     print(f"Embeddings loaded: {embeddings.shape} in {time.time() - t0:.1f}s")
 
 
@@ -1293,13 +1259,13 @@ def main() -> None:
         "--graph",
         type=str,
         default="data/jcube_graph.parquet",
-        help="Graph parquet for building node vocabulary",
+        help="Graph Parquet or Arrow IPC for building the node vocabulary",
     )
     parser.add_argument(
         "--weights",
         type=str,
-        default="data/weights/node_emb_epoch_2.pt",
-        help="Embedding weights file (V4 64-dim .pt)",
+        default="data/weights/node_embeddings.arrow",
+        help="Keyed Arrow graph embeddings",
     )
     args = parser.parse_args()
 

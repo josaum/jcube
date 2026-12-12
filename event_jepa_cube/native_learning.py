@@ -46,6 +46,11 @@ class GraphFit:
     after: dict[str, float]
     comparisons: int
 
+    def save(self, path: str | Path) -> None:
+        from .embedding_artifact import save_embeddings
+
+        save_embeddings(self.embeddings, path)
+
 
 def train_graph(edges: pa.Table, *, dim: int = 64, epochs: int = 3, seed: int = 42) -> GraphFit:
     """Fit unit vectors to undirected edges. Diagnostics use the same training triples before and after."""

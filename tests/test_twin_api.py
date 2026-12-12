@@ -148,14 +148,28 @@ def test_entity_timeline_endpoint_single_entity(tmp_path: Path) -> None:
         assert missing.status_code == 404
 
 
-def test_load_embeddings_and_vector_endpoints_edge_cases(tmp_path: Path) -> None:
+def _write_weights(path, ids, values):
+    if path.suffix == ".pt":
+        torch = pytest.importorskip("torch")
+        torch.save(torch.as_tensor(values, dtype=torch.float32), path)
+        return
+    import pyarrow as pa
+
+    from event_jepa_cube.embedding_artifact import save_embeddings
+
+    vectors = pa.array(list(values), type=pa.list_(pa.float32(), len(values[0])))
+    table = pa.table({"node_id": ids, "embedding": vectors})
+    save_embeddings(table.take(list(reversed(range(len(ids))))), path)
+
+
+@pytest.mark.parametrize("ext", ["arrow", "pt"])
+def test_load_embeddings_and_vector_endpoints_edge_cases(tmp_path: Path, ext: str) -> None:
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
-    torch = pytest.importorskip("torch")
     from event_jepa_cube.twin_api import _load_embeddings
 
     graph_path = tmp_path / "graph.parquet"
-    weights_path = tmp_path / "weights.pt"
+    weights_path = tmp_path / f"weights.{ext}"
 
     table = pa.table(
         {
@@ -165,16 +179,13 @@ def test_load_embeddings_and_vector_endpoints_edge_cases(tmp_path: Path) -> None
     )
     pq.write_table(table, graph_path)
 
-    weights = torch.tensor(
-        [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.9, 0.1, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ],
-        dtype=torch.float32,
-    )
-    torch.save(weights, weights_path)
+    weights = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.9, 0.1, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]
+    _write_weights(weights_path, table["subject_id"].to_pylist() + table["object_id"].to_pylist(), weights)
 
     _load_embeddings(graph_path=str(graph_path), weights_path=str(weights_path))
 
@@ -213,13 +224,13 @@ def test_load_embeddings_and_vector_endpoints_edge_cases(tmp_path: Path) -> None
         assert vec_one.json()["matches"][0]["node_id"] == "GHO/ID_CD_FATURA_99"
 
 
-def test_twin_anomalies_evt_knn_catches_intercluster_outlier(tmp_path: Path) -> None:
+@pytest.mark.parametrize("ext", ["arrow", "pt"])
+def test_twin_anomalies_evt_knn_catches_intercluster_outlier(tmp_path: Path, ext: str) -> None:
     """Spherical k-NN + EVT must flag a centroid-adjacent void outlier between two clusters."""
     import numpy as np
 
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
-    torch = pytest.importorskip("torch")
     from event_jepa_cube.twin_api import _load_embeddings
 
     rng = np.random.default_rng(7)
@@ -234,9 +245,9 @@ def test_twin_anomalies_evt_knn_catches_intercluster_outlier(tmp_path: Path) -> 
     node_ids = [f"GHO/ID_CD_PACIENTE_{i}" for i in range(len(vecs) - 1)] + ["GHO/ID_CD_PACIENTE_VOID"]
     table = pa.table({"subject_id": node_ids, "object_id": node_ids})
     graph_path = tmp_path / "bimodal_graph.parquet"
-    weights_path = tmp_path / "bimodal_weights.pt"
+    weights_path = tmp_path / f"bimodal_weights.{ext}"
     pq.write_table(table, graph_path)
-    torch.save(torch.from_numpy(vecs), weights_path)
+    _write_weights(weights_path, node_ids, vecs)
 
     _load_embeddings(graph_path=str(graph_path), weights_path=str(weights_path))
 
