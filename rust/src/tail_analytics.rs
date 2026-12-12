@@ -342,7 +342,12 @@ pub fn compute_tail_profile_rs(
 
     let hills = hill_estimates_rs(&pos);
     let u_gpd = quantile_sorted(&pos, gpd_quantile);
-    let exc: Vec<f64> = pos.iter().copied().filter(|&v| v > u_gpd).map(|v| v - u_gpd).collect();
+    let exc: Vec<f64> = pos
+        .iter()
+        .copied()
+        .filter(|&v| v > u_gpd)
+        .map(|v| v - u_gpd)
+        .collect();
     let raw_exceedances = exc.len();
     let gpd = fit_gpd_mle_rs(&exc, u_gpd, 1.0 - gpd_quantile);
     let kap = taleb_kappa_rs(&pos, kappa_n, seed);
@@ -595,7 +600,10 @@ pub fn compute_column_signature_arrays(cols: &[&dyn Array], seed: u64) -> [f64; 
                     }
                 }
                 TimeUnit::Millisecond => {
-                    let a = col.as_any().downcast_ref::<TimestampMillisecondArray>().unwrap();
+                    let a = col
+                        .as_any()
+                        .downcast_ref::<TimestampMillisecondArray>()
+                        .unwrap();
                     for i in 0..a.len() {
                         if !a.is_null(i) {
                             distinct_bits.insert(a.value(i) as u64);
@@ -603,7 +611,10 @@ pub fn compute_column_signature_arrays(cols: &[&dyn Array], seed: u64) -> [f64; 
                     }
                 }
                 TimeUnit::Microsecond => {
-                    let a = col.as_any().downcast_ref::<TimestampMicrosecondArray>().unwrap();
+                    let a = col
+                        .as_any()
+                        .downcast_ref::<TimestampMicrosecondArray>()
+                        .unwrap();
                     for i in 0..a.len() {
                         if !a.is_null(i) {
                             distinct_bits.insert(a.value(i) as u64);
@@ -611,7 +622,10 @@ pub fn compute_column_signature_arrays(cols: &[&dyn Array], seed: u64) -> [f64; 
                     }
                 }
                 TimeUnit::Nanosecond => {
-                    let a = col.as_any().downcast_ref::<TimestampNanosecondArray>().unwrap();
+                    let a = col
+                        .as_any()
+                        .downcast_ref::<TimestampNanosecondArray>()
+                        .unwrap();
                     for i in 0..a.len() {
                         if !a.is_null(i) {
                             distinct_bits.insert(a.value(i) as u64);
@@ -629,7 +643,10 @@ pub fn compute_column_signature_arrays(cols: &[&dyn Array], seed: u64) -> [f64; 
                     }
                 }
                 TimeUnit::Millisecond => {
-                    let a = col.as_any().downcast_ref::<Time32MillisecondArray>().unwrap();
+                    let a = col
+                        .as_any()
+                        .downcast_ref::<Time32MillisecondArray>()
+                        .unwrap();
                     for i in 0..a.len() {
                         if !a.is_null(i) {
                             distinct_bits.insert(a.value(i) as u64);
@@ -640,7 +657,10 @@ pub fn compute_column_signature_arrays(cols: &[&dyn Array], seed: u64) -> [f64; 
             },
             DataType::Time64(unit) => match unit {
                 TimeUnit::Microsecond => {
-                    let a = col.as_any().downcast_ref::<Time64MicrosecondArray>().unwrap();
+                    let a = col
+                        .as_any()
+                        .downcast_ref::<Time64MicrosecondArray>()
+                        .unwrap();
                     for i in 0..a.len() {
                         if !a.is_null(i) {
                             distinct_bits.insert(a.value(i) as u64);
@@ -648,7 +668,10 @@ pub fn compute_column_signature_arrays(cols: &[&dyn Array], seed: u64) -> [f64; 
                     }
                 }
                 TimeUnit::Nanosecond => {
-                    let a = col.as_any().downcast_ref::<Time64NanosecondArray>().unwrap();
+                    let a = col
+                        .as_any()
+                        .downcast_ref::<Time64NanosecondArray>()
+                        .unwrap();
                     for i in 0..a.len() {
                         if !a.is_null(i) {
                             distinct_bits.insert(a.value(i) as u64);
@@ -667,7 +690,10 @@ pub fn compute_column_signature_arrays(cols: &[&dyn Array], seed: u64) -> [f64; 
                     }
                 }
                 TimeUnit::Millisecond => {
-                    let a = col.as_any().downcast_ref::<DurationMillisecondArray>().unwrap();
+                    let a = col
+                        .as_any()
+                        .downcast_ref::<DurationMillisecondArray>()
+                        .unwrap();
                     for i in 0..a.len() {
                         if !a.is_null(i) {
                             distinct_bits.insert(a.value(i) as u64);
@@ -675,7 +701,10 @@ pub fn compute_column_signature_arrays(cols: &[&dyn Array], seed: u64) -> [f64; 
                     }
                 }
                 TimeUnit::Microsecond => {
-                    let a = col.as_any().downcast_ref::<DurationMicrosecondArray>().unwrap();
+                    let a = col
+                        .as_any()
+                        .downcast_ref::<DurationMicrosecondArray>()
+                        .unwrap();
                     for i in 0..a.len() {
                         if !a.is_null(i) {
                             distinct_bits.insert(a.value(i) as u64);
@@ -683,7 +712,10 @@ pub fn compute_column_signature_arrays(cols: &[&dyn Array], seed: u64) -> [f64; 
                     }
                 }
                 TimeUnit::Nanosecond => {
-                    let a = col.as_any().downcast_ref::<DurationNanosecondArray>().unwrap();
+                    let a = col
+                        .as_any()
+                        .downcast_ref::<DurationNanosecondArray>()
+                        .unwrap();
                     for i in 0..a.len() {
                         if !a.is_null(i) {
                             distinct_bits.insert(a.value(i) as u64);
@@ -777,7 +809,10 @@ pub fn compute_column_signature_arrays(cols: &[&dyn Array], seed: u64) -> [f64; 
         sig[2] = 1.0;
         if !numeric_vals.is_empty() {
             let min_v = numeric_vals.iter().copied().fold(f64::INFINITY, f64::min);
-            let max_v = numeric_vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let max_v = numeric_vals
+                .iter()
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max);
             let mean_v = numeric_vals.iter().sum::<f64>() / (numeric_vals.len() as f64);
             sig[3] = slog(min_v);
             sig[4] = slog(max_v);
@@ -835,13 +870,22 @@ pub fn evt_calibrate_rs(
     test_scores: &[f64],
     threshold_quantile: f64,
 ) -> Result<(f64, f64, f64, [f64; 4], Vec<f64>, Vec<f64>), String> {
-    let mut finite_cal: Vec<f64> = cal_scores.iter().copied().filter(|v| v.is_finite()).collect();
+    let mut finite_cal: Vec<f64> = cal_scores
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .collect();
     if finite_cal.len() < 10 {
         return Err("At least 10 finite calibration scores required for EVT calibration".into());
     }
     finite_cal.sort_by(|a, b| a.total_cmp(b));
     let u = quantile_sorted(&finite_cal, threshold_quantile);
-    let exc: Vec<f64> = finite_cal.iter().copied().filter(|&v| v > u).map(|v| v - u).collect();
+    let exc: Vec<f64> = finite_cal
+        .iter()
+        .copied()
+        .filter(|&v| v > u)
+        .map(|v| v - u)
+        .collect();
     let tail_frac = (exc.len() as f64 / finite_cal.len() as f64).max(1e-6);
     let gpd = fit_gpd_mle_rs(&exc, u, tail_frac);
     let xi = gpd.xi;
@@ -891,7 +935,11 @@ pub fn evt_calibrate_rs(
     Ok((u, xi, sigma, alarms, probs, bits))
 }
 
-fn evt_calibrate_ipc(cal_ipc: &[u8], test_ipc: &[u8], threshold_quantile: f64) -> Result<Vec<u8>, String> {
+fn evt_calibrate_ipc(
+    cal_ipc: &[u8],
+    test_ipc: &[u8],
+    threshold_quantile: f64,
+) -> Result<Vec<u8>, String> {
     let extract = |ipc: &[u8]| -> Result<Vec<f64>, String> {
         let (_, batches) = read_ipc_batches(ipc)?;
         let mut out = Vec::new();
@@ -900,7 +948,13 @@ fn evt_calibrate_ipc(cal_ipc: &[u8], test_ipc: &[u8], threshold_quantile: f64) -
             if let Some(a) = col.as_any().downcast_ref::<Float64Array>() {
                 out.extend((0..a.len()).map(|i| if a.is_null(i) { f64::NAN } else { a.value(i) }));
             } else if let Some(a) = col.as_any().downcast_ref::<Float32Array>() {
-                out.extend((0..a.len()).map(|i| if a.is_null(i) { f64::NAN } else { a.value(i) as f64 }));
+                out.extend((0..a.len()).map(|i| {
+                    if a.is_null(i) {
+                        f64::NAN
+                    } else {
+                        a.value(i) as f64
+                    }
+                }));
             } else {
                 return Err("EVT calibrate expects Float64/Float32 column".into());
             }
@@ -916,7 +970,9 @@ fn evt_calibrate_ipc(cal_ipc: &[u8], test_ipc: &[u8], threshold_quantile: f64) -
     //         [8+m..8+2m] = bits
     let m = probs.len();
     let mut packed = Vec::with_capacity(8 + 2 * m);
-    packed.extend_from_slice(&[u, xi, sigma, alarms[0], alarms[1], alarms[2], alarms[3], m as f64]);
+    packed.extend_from_slice(&[
+        u, xi, sigma, alarms[0], alarms[1], alarms[2], alarms[3], m as f64,
+    ]);
     packed.extend_from_slice(&probs);
     packed.extend_from_slice(&bits);
     encode_f64_vec(packed)
@@ -1004,7 +1060,11 @@ fn encode_f64_vec(vals: Vec<f64>) -> Result<Vec<u8>, String> {
 }
 
 #[no_mangle]
-pub extern "C" fn jcube_column_signature(ipc_ptr: *const u8, ipc_len: usize, seed: u64) -> IpcBuffer {
+pub extern "C" fn jcube_column_signature(
+    ipc_ptr: *const u8,
+    ipc_len: usize,
+    seed: u64,
+) -> IpcBuffer {
     let result = catch_unwind(AssertUnwindSafe(|| {
         if ipc_ptr.is_null() || ipc_len == 0 {
             return Err("empty Arrow IPC buffer".to_string());
@@ -1099,8 +1159,15 @@ mod tests {
         for n in [40usize, 41, 60, 100, 200, 381] {
             let v: Vec<f64> = (1..=n).map(|i| (i as f64).powf(1.5)).collect();
             let tp = compute_tail_profile_rs(&v, 0.95, 100, 20, 42).unwrap();
-            assert_eq!(tp.regime_code, 0, "n={n} must stay insufficient_tail_sample");
-            assert!(tp.gpd.n_exceedances < 20, "n={n} exceedances={}", tp.gpd.n_exceedances);
+            assert_eq!(
+                tp.regime_code, 0,
+                "n={n} must stay insufficient_tail_sample"
+            );
+            assert!(
+                tp.gpd.n_exceedances < 20,
+                "n={n} exceedances={}",
+                tp.gpd.n_exceedances
+            );
         }
 
         // Bounded uniform(1, 100) of size 1000 -> negative xi, never infinite variance
@@ -1128,7 +1195,8 @@ mod tests {
     fn column_signature_produces_12_finite_features() {
         let vals: Vec<f64> = (1..=500).map(|i| (i as f64) * 1.25).collect();
         let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Float64, false)]));
-        let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(Float64Array::from(vals))]).unwrap();
+        let batch =
+            RecordBatch::try_new(schema.clone(), vec![Arc::new(Float64Array::from(vals))]).unwrap();
         let mut buf = Vec::new();
         {
             let mut w = StreamWriter::try_new(&mut buf, &schema).unwrap();
@@ -1137,7 +1205,11 @@ mod tests {
         }
         let out = column_signature_ipc(&buf, 42).unwrap();
         let (_, batches) = read_ipc_batches(&out).unwrap();
-        let arr = batches[0].column(0).as_any().downcast_ref::<Float64Array>().unwrap();
+        let arr = batches[0]
+            .column(0)
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
         assert_eq!(arr.len(), 12);
         assert_eq!(arr.value(2), 1.0); // numeric
         assert_eq!(arr.value(6), 1.0); // has_tail
@@ -1157,7 +1229,11 @@ mod tests {
         }
         let d_out = column_signature_ipc(&d_buf, 42).unwrap();
         let (_, d_batches) = read_ipc_batches(&d_out).unwrap();
-        let d_arr = d_batches[0].column(0).as_any().downcast_ref::<Float64Array>().unwrap();
+        let d_arr = d_batches[0]
+            .column(0)
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
         assert!((d_arr.value(1) - 0.75).abs() < 1e-12); // 3 distinct / 4 rows
         assert_eq!(d_arr.value(2), 0.0); // non-numeric
 
@@ -1179,7 +1255,11 @@ mod tests {
         }
         let dec_out = column_signature_ipc(&dec_buf, 42).unwrap();
         let (_, dec_batches) = read_ipc_batches(&dec_out).unwrap();
-        let dec_arr = dec_batches[0].column(0).as_any().downcast_ref::<Float64Array>().unwrap();
+        let dec_arr = dec_batches[0]
+            .column(0)
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
         assert!((dec_arr.value(1) - 0.75).abs() < 1e-12);
         assert_eq!(dec_arr.value(2), 1.0);
         assert!((dec_arr.value(3) - 10.0_f64.ln_1p()).abs() < 1e-9); // min = 10.00

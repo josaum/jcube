@@ -22,40 +22,74 @@ use crate::{read_ipc_batches, IpcBuffer};
 fn extract_numeric_column(col: &dyn Array) -> Option<Vec<f64>> {
     let n = col.len();
     if let Some(a) = col.as_any().downcast_ref::<Float64Array>() {
-        return Some((0..n).map(|i| if a.is_null(i) { f64::NAN } else { a.value(i) }).collect());
+        return Some(
+            (0..n)
+                .map(|i| if a.is_null(i) { f64::NAN } else { a.value(i) })
+                .collect(),
+        );
     }
     if let Some(a) = col.as_any().downcast_ref::<Float32Array>() {
         return Some(
             (0..n)
-                .map(|i| if a.is_null(i) { f64::NAN } else { a.value(i) as f64 })
+                .map(|i| {
+                    if a.is_null(i) {
+                        f64::NAN
+                    } else {
+                        a.value(i) as f64
+                    }
+                })
                 .collect(),
         );
     }
     if let Some(a) = col.as_any().downcast_ref::<Int64Array>() {
         return Some(
             (0..n)
-                .map(|i| if a.is_null(i) { f64::NAN } else { a.value(i) as f64 })
+                .map(|i| {
+                    if a.is_null(i) {
+                        f64::NAN
+                    } else {
+                        a.value(i) as f64
+                    }
+                })
                 .collect(),
         );
     }
     if let Some(a) = col.as_any().downcast_ref::<Int32Array>() {
         return Some(
             (0..n)
-                .map(|i| if a.is_null(i) { f64::NAN } else { a.value(i) as f64 })
+                .map(|i| {
+                    if a.is_null(i) {
+                        f64::NAN
+                    } else {
+                        a.value(i) as f64
+                    }
+                })
                 .collect(),
         );
     }
     if let Some(a) = col.as_any().downcast_ref::<UInt64Array>() {
         return Some(
             (0..n)
-                .map(|i| if a.is_null(i) { f64::NAN } else { a.value(i) as f64 })
+                .map(|i| {
+                    if a.is_null(i) {
+                        f64::NAN
+                    } else {
+                        a.value(i) as f64
+                    }
+                })
                 .collect(),
         );
     }
     if let Some(a) = col.as_any().downcast_ref::<UInt32Array>() {
         return Some(
             (0..n)
-                .map(|i| if a.is_null(i) { f64::NAN } else { a.value(i) as f64 })
+                .map(|i| {
+                    if a.is_null(i) {
+                        f64::NAN
+                    } else {
+                        a.value(i) as f64
+                    }
+                })
                 .collect(),
         );
     }
@@ -121,7 +155,8 @@ fn score_table_ipc(input: &[u8], nu: f64) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())?;
         let mut output = Vec::new();
         {
-            let mut writer = StreamWriter::try_new(&mut output, &out_schema).map_err(|e| e.to_string())?;
+            let mut writer =
+                StreamWriter::try_new(&mut output, &out_schema).map_err(|e| e.to_string())?;
             writer.write(&batch).map_err(|e| e.to_string())?;
             writer.finish().map_err(|e| e.to_string())?;
         }
@@ -149,7 +184,10 @@ fn score_table_ipc(input: &[u8], nu: f64) -> Result<Vec<u8>, String> {
     let n_rows = numeric_cols[0].len();
     let d_usize = numeric_cols.len();
     let d = d_usize as f64;
-    let params: Vec<(f64, f64)> = numeric_cols.par_iter().map(|col| robust_loc_scale(col)).collect();
+    let params: Vec<(f64, f64)> = numeric_cols
+        .par_iter()
+        .map(|col| robust_loc_scale(col))
+        .collect();
 
     // Transform each column into signed dual-log space z_ij and compute shrinkage precision via Cholesky.
     let z_cols: Vec<Vec<f64>> = numeric_cols
@@ -254,7 +292,10 @@ fn score_table_ipc(input: &[u8], nu: f64) -> Result<Vec<u8>, String> {
                 }
                 q
             } else {
-                dz.iter().enumerate().map(|(j, &v)| v * v / cov[j][j].max(1e-6)).sum()
+                dz.iter()
+                    .enumerate()
+                    .map(|(j, &v)| v * v / cov[j][j].max(1e-6))
+                    .sum()
             };
             0.5 * (nu + d) * (1.0 + quad / nu).ln() + log_jac
         })
@@ -265,11 +306,15 @@ fn score_table_ipc(input: &[u8], nu: f64) -> Result<Vec<u8>, String> {
         DataType::Float64,
         false,
     )]));
-    let batch = RecordBatch::try_new(out_schema.clone(), vec![Arc::new(Float64Array::from(scores))])
-        .map_err(|e| e.to_string())?;
+    let batch = RecordBatch::try_new(
+        out_schema.clone(),
+        vec![Arc::new(Float64Array::from(scores))],
+    )
+    .map_err(|e| e.to_string())?;
     let mut output = Vec::new();
     {
-        let mut writer = StreamWriter::try_new(&mut output, &out_schema).map_err(|e| e.to_string())?;
+        let mut writer =
+            StreamWriter::try_new(&mut output, &out_schema).map_err(|e| e.to_string())?;
         writer.write(&batch).map_err(|e| e.to_string())?;
         writer.finish().map_err(|e| e.to_string())?;
     }
@@ -313,7 +358,10 @@ mod tests {
         ]));
         let batch = RecordBatch::try_new(
             schema.clone(),
-            vec![Arc::new(Float64Array::from(u)), Arc::new(Float64Array::from(rev))],
+            vec![
+                Arc::new(Float64Array::from(u)),
+                Arc::new(Float64Array::from(rev)),
+            ],
         )
         .unwrap();
         let mut buf = Vec::new();

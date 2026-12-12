@@ -140,7 +140,7 @@ pub fn create_ipc_tensor_file(
 
     let shape_str = shape
         .iter()
-        .map( usize::to_string)
+        .map(usize::to_string)
         .collect::<Vec<_>>()
         .join(",");
 
@@ -325,7 +325,8 @@ fn read_ipc_batches(ipc_bytes: &[u8]) -> Result<(Arc<Schema>, Vec<RecordBatch>),
         let schema = reader.schema();
         let mut batches = Vec::new();
         for batch_res in reader {
-            batches.push(batch_res.map_err(|e| format!("Failed reading Arrow IPC File batch: {e}"))?);
+            batches
+                .push(batch_res.map_err(|e| format!("Failed reading Arrow IPC File batch: {e}"))?);
         }
         Ok((schema, batches))
     } else {
@@ -940,7 +941,12 @@ pub fn centroid_anomalies_ipc(
     for c in &mut centroid {
         *c *= inv_n;
     }
-    let c_norm = centroid.iter().map(|&v| v * v).sum::<f64>().sqrt().max(1e-8);
+    let c_norm = centroid
+        .iter()
+        .map(|&v| v * v)
+        .sum::<f64>()
+        .sqrt()
+        .max(1e-8);
     for c in &mut centroid {
         *c /= c_norm;
     }
@@ -1276,10 +1282,8 @@ mod tests {
 
     #[test]
     fn test_zero_copy_arrow_ipc_tensor_file_mutation() {
-        let tmp_path = std::env::temp_dir().join(format!(
-            "jcube_rust_test_{}.arrow",
-            std::process::id()
-        ));
+        let tmp_path =
+            std::env::temp_dir().join(format!("jcube_rust_test_{}.arrow", std::process::id()));
         let layout = create_ipc_tensor_file(&tmp_path, &[3, 2], "int64").unwrap();
         assert_eq!(layout.status, 0);
         assert_eq!(layout.num_elements, 6);
@@ -1297,9 +1301,8 @@ mod tests {
             let mut mmap = unsafe { MmapMut::map_mut(&file).unwrap() };
             let slice_bytes =
                 &mut mmap[layout.data_offset..layout.data_offset + layout.data_byte_len];
-            let values: &mut [i64] = unsafe {
-                slice::from_raw_parts_mut(slice_bytes.as_mut_ptr().cast::<i64>(), 6)
-            };
+            let values: &mut [i64] =
+                unsafe { slice::from_raw_parts_mut(slice_bytes.as_mut_ptr().cast::<i64>(), 6) };
             values.copy_from_slice(&[10, 20, 30, 40, 50, 60]);
             mmap.flush().unwrap();
         }
@@ -1308,7 +1311,11 @@ mod tests {
         let file = OpenOptions::new().read(true).open(&tmp_path).unwrap();
         let mut reader = FileReader::try_new(file, None).unwrap();
         assert_eq!(
-            reader.schema().metadata().get("jcube.shape").map(String::as_str),
+            reader
+                .schema()
+                .metadata()
+                .get("jcube.shape")
+                .map(String::as_str),
             Some("3,2")
         );
         let batch = reader.next().unwrap().unwrap();

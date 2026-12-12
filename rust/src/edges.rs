@@ -193,7 +193,11 @@ fn format_list_element(arr: &dyn Array, idx: usize) -> String {
     }
     if let Some(a) = arr.as_any().downcast_ref::<Float64Array>() {
         let v = a.value(idx);
-        return if v.is_finite() { v.to_string() } else { "null".to_string() };
+        return if v.is_finite() {
+            v.to_string()
+        } else {
+            "null".to_string()
+        };
     }
     if let Some(a) = arr.as_any().downcast_ref::<BooleanArray>() {
         return if a.value(idx) { "true" } else { "false" }.to_string();
@@ -415,7 +419,11 @@ fn extract_column_values(
                     vals.push(None);
                     multi.push(false);
                 } else {
-                    push_str(if a.value(i) { "true" } else { "false" }, &mut vals, &mut multi);
+                    push_str(
+                        if a.value(i) { "true" } else { "false" },
+                        &mut vals,
+                        &mut multi,
+                    );
                 }
             }
         } else if let Some(a) = chunk.as_any().downcast_ref::<Date32Array>() {
@@ -560,7 +568,8 @@ fn score_edge_rs(
         return Err("to_ipc must contain at least 1 column (referenced key column)".into());
     }
 
-    let from_c_chunks: Vec<&dyn Array> = from_batches.iter().map(|b| b.column(0).as_ref()).collect();
+    let from_c_chunks: Vec<&dyn Array> =
+        from_batches.iter().map(|b| b.column(0).as_ref()).collect();
     let from_c = extract_column_strings(&from_c_chunks, true, Some((placeholders, None)));
 
     let from_k: Vec<Option<String>> = if is_self_ref && from_batches[0].num_columns() >= 2 {
@@ -583,11 +592,7 @@ fn score_edge_rs(
             None => key_blank_rows += 1,
         }
     }
-    let key_duplicate_rows: usize = key_counts
-        .values()
-        .filter(|&&cnt| cnt > 1)
-        .copied()
-        .sum();
+    let key_duplicate_rows: usize = key_counts.values().filter(|&&cnt| cnt > 1).copied().sum();
     let key_unique = to_total > 0 && key_blank_rows == 0 && key_duplicate_rows == 0;
 
     // 2. Value containment, row containment, self-loop rate
@@ -709,7 +714,9 @@ fn score_edge_rs(
     // 4. Partition discovery & purity across candidate discriminator columns
     // Convention: from_ipc columns 2.. are partition candidates; to_ipc columns 1.. match them.
     const FROM_PART_START: usize = 2;
-    let n_from_parts = from_batches[0].num_columns().saturating_sub(FROM_PART_START);
+    let n_from_parts = from_batches[0]
+        .num_columns()
+        .saturating_sub(FROM_PART_START);
     let n_to_parts = to_batches[0].num_columns().saturating_sub(1);
     let n_parts = n_from_parts.min(n_to_parts);
 
@@ -1116,9 +1123,7 @@ fn levenshtein(a: &str, b: &str) -> usize {
         curr[0] = i + 1;
         for (j, &cb) in bb.iter().enumerate() {
             let cost = usize::from(ca != cb);
-            curr[j + 1] = (prev[j + 1] + 1)
-                .min(curr[j] + 1)
-                .min(prev[j] + cost);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
         }
         std::mem::swap(&mut prev, &mut curr);
     }
@@ -1215,7 +1220,11 @@ pub extern "C" fn jcube_detect_placeholders_ipc(
                 }
             }
         }
-        seeds.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| b.2.cmp(&a.2)).then_with(|| a.0.cmp(b.0)));
+        seeds.sort_by(|a, b| {
+            b.3.cmp(&a.3)
+                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| a.0.cmp(b.0))
+        });
 
         let seed_set: HashSet<&str> = seeds.iter().map(|s| s.0).collect();
         let mut proposals: Vec<(String, i64, i64, i64, f64, &'static str, String)> = Vec::new();
@@ -1243,8 +1252,9 @@ pub extern "C" fn jcube_detect_placeholders_ipc(
 
             for (val, cnt, dg) in others {
                 let skel = alnum_skeleton(val);
-                if let Some((seed_val, seed_skel, _, _)) =
-                    seeds.iter().find(|(_, ss, _, _)| lexically_close(&skel, ss, max_edit_ratio))
+                if let Some((seed_val, seed_skel, _, _)) = seeds
+                    .iter()
+                    .find(|(_, ss, _, _)| lexically_close(&skel, ss, max_edit_ratio))
                 {
                     // Accept exact-skeleton match or truncated prefix (>=6) immediately;
                     // for fuzzy edits, require recurrence across >= 2 groups or >= 2 rows.
@@ -1345,18 +1355,22 @@ pub extern "C" fn jcube_inherited_walk_ipc(
 
         if c_schema.fields().len() < 3 || p_schema.fields().len() < 3 {
             return Err(
-                "child_ipc and parent_ipc require [ref/key, self_key/next_ref, field_0, ...]".into(),
+                "child_ipc and parent_ipc require [ref/key, self_key/next_ref, field_0, ...]"
+                    .into(),
             );
         }
         let n_fields = c_schema.fields().len() - 2;
         if p_schema.fields().len() - 2 != n_fields {
-            return Err("child_ipc and parent_ipc must carry the same number of requested fields".into());
+            return Err(
+                "child_ipc and parent_ipc must carry the same number of requested fields".into(),
+            );
         }
 
         let depth = (max_depth as usize).max(1);
 
         // Extract parent key & verify strict uniqueness (F6 fan-out guarantee!)
-        let p_key_chunks: Vec<&dyn Array> = p_batches.iter().map(|b| b.column(0).as_ref()).collect();
+        let p_key_chunks: Vec<&dyn Array> =
+            p_batches.iter().map(|b| b.column(0).as_ref()).collect();
         let p_keys = extract_column_strings(&p_key_chunks, true, Some((&pl, None)));
         let mut parent_index: HashMap<&str, usize> = HashMap::with_capacity(p_keys.len());
         let mut dup_count: usize = 0;
@@ -1373,13 +1387,16 @@ pub extern "C" fn jcube_inherited_walk_ipc(
             ));
         }
 
-        let p_next_chunks: Vec<&dyn Array> = p_batches.iter().map(|b| b.column(1).as_ref()).collect();
+        let p_next_chunks: Vec<&dyn Array> =
+            p_batches.iter().map(|b| b.column(1).as_ref()).collect();
         let p_next = extract_column_strings(&p_next_chunks, true, Some((&pl, None)));
 
-        let c_ref_chunks: Vec<&dyn Array> = c_batches.iter().map(|b| b.column(0).as_ref()).collect();
+        let c_ref_chunks: Vec<&dyn Array> =
+            c_batches.iter().map(|b| b.column(0).as_ref()).collect();
         let c_refs = extract_column_strings(&c_ref_chunks, true, Some((&pl, None)));
 
-        let c_self_chunks: Vec<&dyn Array> = c_batches.iter().map(|b| b.column(1).as_ref()).collect();
+        let c_self_chunks: Vec<&dyn Array> =
+            c_batches.iter().map(|b| b.column(1).as_ref()).collect();
         let c_self_keys = extract_column_strings(&c_self_chunks, true, Some((&pl, None)));
 
         let n_child = c_refs.len();
@@ -1567,7 +1584,11 @@ pub extern "C" fn jcube_inherited_walk_ipc(
 
         for (fname, vals, origins, hops, gaps, mvs, _) in per_field_cols {
             schema_fields.push(Field::new(format!("{fname}__value"), DataType::Utf8, true));
-            schema_fields.push(Field::new(format!("{fname}__origin"), DataType::Utf8, false));
+            schema_fields.push(Field::new(
+                format!("{fname}__origin"),
+                DataType::Utf8,
+                false,
+            ));
             schema_fields.push(Field::new(format!("{fname}__hops"), DataType::Int32, false));
             schema_fields.push(Field::new(
                 format!("{fname}__gap_reason"),

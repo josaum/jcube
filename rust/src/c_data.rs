@@ -77,7 +77,13 @@ pub extern "C" fn jcube_cdata_tail_profile(
                 .collect()
         } else if let Some(a) = arr.as_any().downcast_ref::<Float32Array>() {
             (0..a.len())
-                .filter_map(|i| if a.is_null(i) { None } else { Some(a.value(i) as f64) })
+                .filter_map(|i| {
+                    if a.is_null(i) {
+                        None
+                    } else {
+                        Some(a.value(i) as f64)
+                    }
+                })
                 .collect()
         } else {
             return Err("expected Float64 or Float32 array".into());

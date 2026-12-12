@@ -229,7 +229,10 @@ fn lex_turtle(src: &str) -> Vec<TtlTok> {
                 if i + 1 < n && bytes[i + 1].is_ascii_digit() {
                     let start = i;
                     i += 1;
-                    while i < n && (bytes[i].is_ascii_digit() || matches!(bytes[i], b'e' | b'E' | b'+' | b'-')) {
+                    while i < n
+                        && (bytes[i].is_ascii_digit()
+                            || matches!(bytes[i], b'e' | b'E' | b'+' | b'-'))
+                    {
                         i += 1;
                     }
                     tokens.push(TtlTok::Literal(src[start..i].to_string()));
@@ -282,7 +285,10 @@ fn lex_turtle(src: &str) -> Vec<TtlTok> {
                             i += 1;
                         }
                     } else {
-                        while i < n && !bytes[i].is_ascii_whitespace() && !matches!(bytes[i], b';' | b',' | b'.' | b']' | b')') {
+                        while i < n
+                            && !bytes[i].is_ascii_whitespace()
+                            && !matches!(bytes[i], b';' | b',' | b'.' | b']' | b')')
+                        {
                             i += 1;
                         }
                     }
@@ -307,7 +313,10 @@ fn lex_turtle(src: &str) -> Vec<TtlTok> {
                 let start = i;
                 while i < n
                     && !bytes[i].is_ascii_whitespace()
-                    && !matches!(bytes[i], b';' | b',' | b'[' | b']' | b'(' | b')' | b'<' | b'"')
+                    && !matches!(
+                        bytes[i],
+                        b';' | b',' | b'[' | b']' | b'(' | b')' | b'<' | b'"'
+                    )
                 {
                     if bytes[i] == b'.' {
                         // Allow dot inside numbers (e.g. 12.34) or mid-localname, not trailing dot
@@ -497,7 +506,12 @@ pub fn parse_turtle_to_ipc(text: &str) -> Result<Vec<u8>, String> {
         graphs: Vec::new(),
     };
     parser.parse_all();
-    encode_quads(parser.subjects, parser.predicates, parser.objects, parser.graphs)
+    encode_quads(
+        parser.subjects,
+        parser.predicates,
+        parser.objects,
+        parser.graphs,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -710,18 +724,26 @@ fn extract_jsonld_node(
                         JVal::Num(n) => n.clone(),
                         JVal::Bool(b) => b.to_string(),
                         JVal::Obj(opairs) => {
-                            if let Some((_, JVal::Str(id))) = opairs.iter().find(|(ok, _)| ok == "@id") {
+                            if let Some((_, JVal::Str(id))) =
+                                opairs.iter().find(|(ok, _)| ok == "@id")
+                            {
                                 if opairs.len() == 1 {
                                     expand_term(id, &local_ctx)
                                 } else {
-                                    extract_jsonld_node(val, &local_ctx, bseq, s_out, p_out, o_out, g_out)
-                                        .unwrap_or_default()
+                                    extract_jsonld_node(
+                                        val, &local_ctx, bseq, s_out, p_out, o_out, g_out,
+                                    )
+                                    .unwrap_or_default()
                                 }
-                            } else if let Some((_, JVal::Str(lv))) = opairs.iter().find(|(ok, _)| ok == "@value") {
+                            } else if let Some((_, JVal::Str(lv))) =
+                                opairs.iter().find(|(ok, _)| ok == "@value")
+                            {
                                 lv.clone()
                             } else {
-                                extract_jsonld_node(val, &local_ctx, bseq, s_out, p_out, o_out, g_out)
-                                    .unwrap_or_default()
+                                extract_jsonld_node(
+                                    val, &local_ctx, bseq, s_out, p_out, o_out, g_out,
+                                )
+                                .unwrap_or_default()
                             }
                         }
                         _ => continue,
@@ -739,20 +761,35 @@ fn extract_jsonld_node(
 }
 
 pub fn parse_jsonld_to_ipc(text: &str) -> Result<Vec<u8>, String> {
-    let mut jp = JsonParser { b: text.as_bytes(), i: 0 };
+    let mut jp = JsonParser {
+        b: text.as_bytes(),
+        i: 0,
+    };
     let root = jp.parse_val()?;
     let mut s = Vec::new();
     let mut p = Vec::new();
     let mut o = Vec::new();
     let mut g = Vec::new();
     let mut bseq = 0usize;
-    extract_jsonld_node(&root, &HashMap::new(), &mut bseq, &mut s, &mut p, &mut o, &mut g);
+    extract_jsonld_node(
+        &root,
+        &HashMap::new(),
+        &mut bseq,
+        &mut s,
+        &mut p,
+        &mut o,
+        &mut g,
+    );
     encode_quads(s, p, o, g)
 }
 
 /// Format codes: `0 = nquads/ntriples`, `1 = turtle`, `2 = jsonld`.
 #[no_mangle]
-pub extern "C" fn jcube_parse_tbox(utf8_ptr: *const u8, utf8_len: usize, format_code: u32) -> IpcBuffer {
+pub extern "C" fn jcube_parse_tbox(
+    utf8_ptr: *const u8,
+    utf8_len: usize,
+    format_code: u32,
+) -> IpcBuffer {
     let result = catch_unwind(AssertUnwindSafe(|| {
         if utf8_ptr.is_null() {
             return Err("null UTF-8 pointer".to_string());
@@ -809,7 +846,8 @@ atlas:model a atlas:NonAdditiveDimension ;
         let (_, b_jld) = read_ipc_batches(&ipc_jld).unwrap();
         assert_eq!(b_jld[0].num_rows(), 3);
 
-        let nq = "<urn:s1> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <urn:ClassA> <urn:g1> .\n";
+        let nq =
+            "<urn:s1> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <urn:ClassA> <urn:g1> .\n";
         let ipc_nq = parse_nquads_to_ipc(nq).unwrap();
         let (_, b_nq) = read_ipc_batches(&ipc_nq).unwrap();
         assert_eq!(b_nq[0].num_rows(), 1);
