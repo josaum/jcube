@@ -163,7 +163,7 @@ def benchmark_hospital_pipeline(db_path: Path, source: str = SOURCE) -> dict[str
                 "vb_hours": mmap_tbl["vb_hours"],
             }
         )
-        batches = list(ArrowBatchLoader(csr_tbl, batch_size=2048))
+        batches = list(ArrowBatchLoader(csr_tbl, batch_size=2048, backend="torch"))
         t_mmap_stream = time.perf_counter() - t5
 
         # Pointer check on mmap column

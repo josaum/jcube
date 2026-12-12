@@ -131,9 +131,8 @@ def fixed_size_list_to_numpy(
     if not isinstance(flat, pa.FixedSizeListArray):
         raise TypeError(f"Expected FixedSizeListArray, got {type(flat).__name__}")
     width = flat.type.list_size
-    values_np = arrow_array_to_numpy(flat.values, allow_chunk_combine=False)
-    offset = flat.offset * width
-    return values_np[offset : offset + len(flat) * width].reshape(len(flat), width)
+    values_np = arrow_array_to_numpy(flat.flatten(), allow_chunk_combine=False)
+    return values_np.reshape(len(flat), width)
 
 
 def fixed_size_list_to_torch(
@@ -177,7 +176,7 @@ def torch_to_fixed_size_list(tensor: Tensor) -> pa.FixedSizeListArray:
 
 @dataclass(frozen=True)
 class ArrowCSRSequence:
-    """Zero-copy CSR representation of ragged Arrow list sequences in PyTorch."""
+    """CSR representation of ragged sequences using compiled CPU arrays or explicit tensor views."""
 
     offsets: Tensor
     values: Tensor
@@ -199,9 +198,11 @@ class ArrowCSRSequence:
         tail: bool = True,
     ) -> tuple[Tensor, Tensor]:
         """Vectorized extraction of padded ``(B, max_len)`` tensor and lengths ``(B,)`` without Python item loops."""
-        _require_torch()
         if max_len < 1:
             raise ValueError("max_len must be >= 1")
+        if _NUMPY_AVAILABLE and isinstance(self.values, np.ndarray):
+            return self._padded_cpu(indices, max_len, pad_value, tail)
+        _require_torch()
         if indices is None:
             idx = torch.arange(self.num_sequences, dtype=torch.long)
         elif isinstance(indices, torch.Tensor):
@@ -225,6 +226,51 @@ class ArrowCSRSequence:
             gathered = self.values[gather_idx]
             out[valid] = gathered[valid]
         return out, kept_lens
+
+    def _padded_cpu(self, indices: Any, width: int, pad: int | float, tail: bool) -> tuple[NDArray[Any], NDArray[Any]]:
+        if indices is None:
+            ids = np.arange(self.num_sequences, dtype=np.intp)
+        else:
+            ids = np.asarray(indices)
+            if ids.ndim != 1 or (ids.size and ids.dtype.kind not in "iu"):
+                raise ValueError("expected one-dimensional integer sequence indices")
+            if np.any(ids < 0) or np.any(ids >= self.num_sequences):
+                raise IndexError("sequence index out of bounds")
+            ids = ids.astype(np.intp, copy=False)
+        starts = self.offsets[ids].astype(np.int64, copy=False)
+        ends = self.offsets[ids + 1].astype(np.int64, copy=False)
+        kept = np.minimum(ends - starts, width)
+        if tail:
+            starts = ends - kept
+        out = np.full((len(ids), width), pad, dtype=self.values.dtype)
+        if self.values.size and len(ids):
+            positions = np.arange(width, dtype=np.int64)
+            indices = starts[:, None] + positions
+            valid = positions < kept[:, None]
+            out[valid] = self.values[indices[valid]]
+        return out, kept
+
+
+def list_array_to_csr_numpy(
+    arr: pa.Array | pa.ChunkedArray,
+    *,
+    writable: bool = False,
+    allow_chunk_combine: bool = True,
+) -> ArrowCSRSequence:
+    """Borrow only the values belonging to this slice and rebase offsets when needed."""
+    if arr.null_count:
+        raise ValueError(f"Zero-copy CSR view does not support outer nulls (null_count={arr.null_count})")
+    flat = _single_chunk(arr, allow_chunk_combine=allow_chunk_combine)
+    if not isinstance(flat, (pa.ListArray, pa.LargeListArray)):
+        raise TypeError(f"Expected ListArray or LargeListArray, got {type(flat).__name__}")
+    offsets = arrow_array_to_numpy(flat.offsets)
+    values = arrow_array_to_numpy(flat.flatten())
+    if offsets[0] != 0:
+        offsets = offsets - offsets[0]
+        offsets.flags.writeable = writable
+    elif writable:
+        offsets = offsets.copy()
+    return ArrowCSRSequence(offsets, values.copy() if writable else values)
 
 
 def list_array_to_csr_torch(
@@ -335,7 +381,7 @@ def read_arrow_ipc_mmap(path: Path) -> pa.Table:
 
 
 class ArrowBatchLoader:
-    """Stream zero-copy PyTorch tensor/CSR batches directly from an Arrow Table or RecordBatchReader."""
+    """Stream bounded column views. A source chunk boundary can end a batch early."""
 
     def __init__(
         self,
@@ -344,33 +390,37 @@ class ArrowBatchLoader:
         batch_size: int = 512,
         columns: Sequence[str] | None = None,
         writable: bool = False,
+        backend: str = "numpy",
     ) -> None:
-        _require_torch()
         if batch_size < 1:
             raise ValueError("batch_size must be >= 1")
+        if backend == "numpy":
+            _require_numpy()
+        elif backend == "torch":
+            _require_torch()
+        else:
+            raise ValueError("backend must be numpy or torch")
+        self.backend = backend
         self.source = source
         self.batch_size = int(batch_size)
         self.columns = list(columns) if columns is not None else None
         self.writable = writable
 
-    def _convert_column(self, col: pa.Array | pa.ChunkedArray) -> Tensor | ArrowCSRSequence:
-        if isinstance(col.type, pa.FixedSizeListType):
-            return fixed_size_list_to_torch(col, writable=self.writable)
+    def _convert_column(self, col: pa.Array) -> Tensor | ArrowCSRSequence:
         if isinstance(col.type, (pa.ListType, pa.LargeListType)):
-            return list_array_to_csr_torch(col, writable=self.writable)
-        return arrow_array_to_torch(col, writable=self.writable)
+            csr = list_array_to_csr_numpy if self.backend == "numpy" else list_array_to_csr_torch
+            return csr(col, writable=self.writable)
+        fixed = isinstance(col.type, pa.FixedSizeListType)
+        if self.backend == "torch":
+            tensor = fixed_size_list_to_torch if fixed else arrow_array_to_torch
+            return tensor(col, writable=self.writable)
+        view = fixed_size_list_to_numpy(col) if fixed else arrow_array_to_numpy(col)
+        return view.copy() if self.writable else view
 
     def __iter__(self) -> Iterator[dict[str, Tensor | ArrowCSRSequence]]:
-        if isinstance(self.source, pa.RecordBatchReader):
-            for batch in self.source:
-                cols = self.columns or batch.schema.names
-                yield {name: self._convert_column(batch.column(name)) for name in cols}
-            return
-
-        table = self.source.select(self.columns) if self.columns is not None else self.source
-        combined = table.combine_chunks()
-        total = combined.num_rows
-        cols = combined.column_names
-        for start in range(0, total, self.batch_size):
-            chunk = combined.slice(start, min(self.batch_size, total - start))
-            yield {name: self._convert_column(chunk.column(name)) for name in cols}
+        batches = self.source.to_reader() if isinstance(self.source, pa.Table) else self.source
+        for batch in batches:
+            cols = self.columns if self.columns is not None else batch.schema.names
+            for start in range(0, batch.num_rows, self.batch_size):
+                chunk = batch.slice(start, self.batch_size)
+                yield {name: self._convert_column(chunk.column(name)) for name in cols}

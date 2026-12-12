@@ -1,8 +1,12 @@
 use super::{graph, read_ipc_batches, write_f64_vector_ipc_stream, IpcBuffer};
 use arrow_array::{
-    Array, ArrayRef, FixedSizeListArray, Float32Array, Float64Array, LargeStringArray, StringArray,
+    Array, ArrayRef, FixedSizeListArray, Float32Array, Float64Array, LargeStringArray, RecordBatch,
+    StringArray,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use arrow_schema::{DataType, Field, Schema};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 struct Stream(u64);
 impl Stream {
@@ -118,15 +122,22 @@ fn train(
         }
         for &(u, v, w) in &triples {
             let rate = 0.15 / (1. + (dot(&z[u], &z[v]) - dot(&z[u], &z[w])).exp());
-            for c in 0..d {
-                let (a, b, f) = (z[u][c], z[v][c], z[w][c]);
-                z[u][c] += rate * (b - f);
-                z[v][c] += rate * a;
-                z[w][c] -= rate * a;
+            let [query, positive, negative] = z
+                .get_disjoint_mut([u, v, w])
+                .map_err(|_| "invalid training triple")?;
+            for ((a, b), f) in query
+                .iter_mut()
+                .zip(positive.iter_mut())
+                .zip(negative.iter_mut())
+            {
+                let gradient = rate * *a;
+                *a += rate * (*b - *f);
+                *b += gradient;
+                *f -= gradient;
             }
-            for i in [u, v, w] {
-                unit(&mut z[i]);
-            }
+            unit(query);
+            unit(positive);
+            unit(negative);
         }
     }
     result.extend(diagnostics(&z, &triples));
@@ -134,11 +145,36 @@ fn train(
     Ok(result)
 }
 
-fn links(input: &[u8], dim: usize, epochs: usize, seed: u64) -> Result<Vec<f64>, String> {
-    let (_, batches) = read_ipc_batches(input)?;
+struct GraphResult {
+    ids: LargeStringArray,
+    digest: String,
+    values: Vec<f64>,
+}
+
+fn links(
+    batches: &[RecordBatch],
+    dim: usize,
+    epochs: usize,
+    seed: u64,
+) -> Result<GraphResult, String> {
+    if !(1..=4096).contains(&dim) || epochs > 10_000 {
+        return Err("invalid graph training dimensions".into());
+    }
     let mut ids = BTreeMap::new();
     let mut rows = Vec::new();
-    for batch in &batches {
+    for batch in batches {
+        for key in ["subject_id", "object_id"] {
+            if batch
+                .schema()
+                .fields()
+                .iter()
+                .filter(|f| f.name() == key)
+                .count()
+                != 1
+            {
+                return Err(format!("expected exactly one {key} column"));
+            }
+        }
         let src = strings(
             batch
                 .column_by_name("subject_id")
@@ -155,6 +191,9 @@ fn links(input: &[u8], dim: usize, epochs: usize, seed: u64) -> Result<Vec<f64>,
             }
             ids.insert(u, 0);
             ids.insert(v, 0);
+            if ids.len().saturating_mul(dim) > 32_000_000 {
+                return Err("invalid graph training dimensions".into());
+            }
             if u != v {
                 rows.push((u, v));
             }
@@ -168,11 +207,90 @@ fn links(input: &[u8], dim: usize, epochs: usize, seed: u64) -> Result<Vec<f64>,
     if keys.iter().collect::<BTreeSet<_>>().len() != keys.len() {
         return Err("identity key collision".into());
     }
-    let edges = rows
-        .iter()
+    let edges: BTreeSet<_> = rows
+        .into_iter()
         .map(|(u, v)| canonical(ids[u], ids[v]))
         .collect();
-    train(&edges, &keys, dim, epochs, seed)
+    let values = train(&edges, &keys, dim, epochs, seed)?;
+    if values.iter().any(|v| !v.is_finite()) {
+        return Err("non-finite graph model".into());
+    }
+    let mut h = Sha256::new();
+    h.update(b"jcube-undirected-v1\0");
+    h.update((ids.len() as u64).to_le_bytes());
+    for name in ids.keys() {
+        h.update((name.len() as u64).to_le_bytes());
+        h.update(name.as_bytes());
+    }
+    for &(a, b) in &edges {
+        h.update((a as u64).to_le_bytes());
+        h.update((b as u64).to_le_bytes());
+    }
+    Ok(GraphResult {
+        ids: LargeStringArray::from_iter_values(ids.into_keys()),
+        digest: format!("{:x}", h.finalize()),
+        values,
+    })
+}
+
+pub fn fit_graph(
+    batches: &[RecordBatch],
+    dim: usize,
+    epochs: usize,
+    seed: u32,
+) -> Result<RecordBatch, String> {
+    let GraphResult {
+        ids,
+        digest,
+        values,
+    } = links(batches, dim, epochs, seed as u64)?;
+    let receipt = format!(
+        r#"{{"model":"jcube-rust-pairwise-v1","metrics_on":"training_pairs","dim":{dim},"epochs":{epochs},"seed":{seed},"graph_sha256":"{digest}","comparisons":{},"initial":{:?},"fitted":{:?},"backend":{{"engine":"rust-graph-v1","version":"{}"}}}}"#,
+        values[0] as usize,
+        &values[1..5],
+        &values[5..9],
+        env!("CARGO_PKG_VERSION")
+    );
+    let coordinates = Float32Array::from_iter_values(values.into_iter().skip(9).map(|x| x as f32));
+    let vectors = FixedSizeListArray::try_new(
+        Arc::new(Field::new("item", DataType::Float32, false)),
+        dim as i32,
+        Arc::new(coordinates),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    let schema = Schema::new_with_metadata(
+        vec![
+            Field::new("node_id", DataType::LargeUtf8, false),
+            Field::new("embedding", vectors.data_type().clone(), false),
+        ],
+        HashMap::from([("jcube.training".into(), receipt)]),
+    );
+    RecordBatch::try_new(Arc::new(schema), vec![Arc::new(ids), Arc::new(vectors)])
+        .map_err(|e| e.to_string())
+}
+
+pub fn fit_graph_ipc(
+    input: &[u8],
+    dim: usize,
+    epochs: usize,
+    seed: u32,
+) -> Result<RecordBatch, String> {
+    let (_, batches) = read_ipc_batches(input)?;
+    fit_graph(&batches, dim, epochs, seed)
+}
+
+fn keyed_output(input: &[u8], dim: usize, epochs: usize, seed: u32) -> Result<Vec<u8>, String> {
+    let result = fit_graph_ipc(input, dim, epochs, seed)?;
+    let mut buf = Vec::new();
+    {
+        let mut writer =
+            arrow_ipc::writer::StreamWriter::try_new(&mut buf, result.schema().as_ref())
+                .map_err(|e| e.to_string())?;
+        writer.write(&result).map_err(|e| e.to_string())?;
+        writer.finish().map_err(|e| e.to_string())?;
+    }
+    Ok(buf)
 }
 
 fn matrix(input: &[u8]) -> Result<Vec<Vec<f64>>, String> {
@@ -341,15 +459,18 @@ fn spectrum(mut a: Vec<Vec<f64>>) -> Result<Vec<f64>, String> {
                 a[q][q] = s * s * pp + c * c * qq + 2. * s * c * x;
                 a[p][q] = 0.;
                 a[q][p] = 0.;
-                for k in 0..n {
-                    if k == p || k == q {
-                        continue;
+                let [row_p, row_q] = a.get_disjoint_mut([p, q]).map_err(|_| "invalid rotation")?;
+                for (k, (u, v)) in row_p.iter_mut().zip(row_q.iter_mut()).enumerate() {
+                    if k != p && k != q {
+                        (*u, *v) = (c * *u - s * *v, s * *u + c * *v);
                     }
-                    let (u, v) = (a[p][k], a[q][k]);
-                    a[p][k] = c * u - s * v;
-                    a[q][k] = s * u + c * v;
-                    a[k][p] = a[p][k];
-                    a[k][q] = a[q][k];
+                }
+                for (k, row) in a.iter_mut().enumerate() {
+                    if k != p && k != q {
+                        let (u, v) = (row[p], row[q]);
+                        row[p] = c * u - s * v;
+                        row[q] = s * u + c * v;
+                    }
                 }
             }
         }
@@ -454,7 +575,8 @@ pub unsafe extern "C" fn jcube_learning_ipc(
     graph::ffi_result(|| {
         let data = unsafe { std::slice::from_raw_parts(ptr, len) };
         let values = match op {
-            1 => links(data, a as usize, b as usize, c as u64)?,
+            1 => links(&read_ipc_batches(data)?.1, a as usize, b as usize, c as u64)?.values,
+            6 => return keyed_output(data, a as usize, b as usize, c),
             2 => forecast(&matrix(data)?, a as usize, b as usize, c as usize)?,
             3 => projection(&matrix(data)?, a as usize, c as u64)?,
             4 => geometry(matrix(data)?, a as usize, c)?,
@@ -471,6 +593,49 @@ pub unsafe extern "C" fn jcube_learning_ipc(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn endpoints(src: Vec<&str>, dst: Vec<&str>) -> RecordBatch {
+        RecordBatch::try_from_iter([
+            ("subject_id", Arc::new(StringArray::from(src)) as ArrayRef),
+            ("object_id", Arc::new(StringArray::from(dst)) as ArrayRef),
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn keyed_native_artifact_is_stable_and_matches_legacy_coordinates() {
+        let first = endpoints(vec!["δ", "b"], vec!["c", "a"]);
+        let second = endpoints(vec!["a", "c", "b"], vec!["b", "δ", "a"]);
+        let a = fit_graph(std::slice::from_ref(&first), 5, 3, 42).unwrap();
+        let b = fit_graph(&[second, first.clone()], 5, 3, 42).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.schema().metadata(), b.schema().metadata());
+        assert_eq!(strings(a.column(0)).unwrap(), ["a", "b", "c", "δ"]);
+        let keyed = a
+            .column(1)
+            .as_any()
+            .downcast_ref::<FixedSizeListArray>()
+            .unwrap();
+        let keys = ["a", "b", "c", "δ"].map(graph::identity_key);
+        let raw = train(&BTreeSet::from([(0, 1), (2, 3)]), &keys, 5, 3, 42).unwrap();
+        let expected = Float32Array::from_iter_values(raw[9..].iter().map(|x| *x as f32));
+        assert_eq!(
+            keyed.values().as_any().downcast_ref::<Float32Array>(),
+            Some(&expected)
+        );
+        let mut input = Vec::new();
+        {
+            let mut out =
+                arrow_ipc::writer::FileWriter::try_new(&mut input, &first.schema()).unwrap();
+            out.write(&first).unwrap();
+            out.finish().unwrap();
+        }
+        let data = keyed_output(&input, 5, 3, 42).unwrap();
+        let (schema, batches) = read_ipc_batches(&data).unwrap();
+        assert_eq!(schema.metadata(), a.schema().metadata());
+        assert_eq!(batches, vec![a]);
+        assert!(fit_graph_ipc(b"invalid input", 5, 3, 42).is_err());
+    }
+
     #[test]
     fn same_configuration_changes_weights() {
         let edges = BTreeSet::from([(0, 1), (2, 3)]);

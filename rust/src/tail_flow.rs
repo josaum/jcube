@@ -251,8 +251,8 @@ fn score_terms(numeric_cols: &[Vec<f64>]) -> Vec<(f64, f64)> {
         for j in 0..d_usize {
             for k in j..d_usize {
                 let mut acc = 0.0_f64;
-                for i in 0..n_rows {
-                    acc += (z_cols[j][i] - z_mean[j]) * (z_cols[k][i] - z_mean[k]);
+                for (u, v) in z_cols[j].iter().zip(&z_cols[k]) {
+                    acc += (u - z_mean[j]) * (v - z_mean[k]);
                 }
                 let c = acc / denom;
                 cov[j][k] = c;
@@ -261,13 +261,12 @@ fn score_terms(numeric_cols: &[Vec<f64>]) -> Vec<(f64, f64)> {
         }
     }
     let shrink = 0.15_f64;
-    for j in 0..d_usize {
-        let diag = cov[j][j].max(1e-6);
-        for k in 0..d_usize {
+    for (j, row) in cov.iter_mut().enumerate() {
+        for (k, entry) in row.iter_mut().enumerate() {
             if j == k {
-                cov[j][k] = diag + 1e-4;
+                *entry = entry.max(1e-6) + 1e-4;
             } else {
-                cov[j][k] *= 1.0 - shrink;
+                *entry *= 1.0 - shrink;
             }
         }
     }
@@ -278,8 +277,8 @@ fn score_terms(numeric_cols: &[Vec<f64>]) -> Vec<(f64, f64)> {
     for j in 0..d_usize {
         for k in 0..=j {
             let mut s = cov[j][k];
-            for m in 0..k {
-                s -= chol[j][m] * chol[k][m];
+            for (a, b) in chol[j][..k].iter().zip(&chol[k][..k]) {
+                s -= a * b;
             }
             if j == k {
                 if s <= 1e-12 || !s.is_finite() {
@@ -345,7 +344,9 @@ pub(crate) fn calibrate(grid: &[Vec<f64>], steps: u32, seed: u32) -> Result<Vec<
     for task in 0..steps {
         let samples = crate::graph::lcg_samples(true, 384, seed.wrapping_add(task))?;
         let mut cols: Vec<Vec<f64>> = samples
-            .chunks_exact(128)
+            .as_chunks::<128>()
+            .0
+            .iter()
             .map(|c| c.iter().copied().map(f64::from).collect())
             .collect();
         for x in &mut cols[0][112..] {
@@ -374,8 +375,11 @@ pub(crate) fn calibrate(grid: &[Vec<f64>], steps: u32, seed: u32) -> Result<Vec<
     Ok(vec![grid[best][0]])
 }
 
+/// # Safety
+/// Each non-null input must reference its declared number of immutable bytes
+/// for the duration of this call. Free the returned buffer once with jcube_ipc_free_buffer.
 #[no_mangle]
-pub extern "C" fn jcube_tailflow_score_table(
+pub unsafe extern "C" fn jcube_tailflow_score_table(
     ipc_ptr: *const u8,
     ipc_len: usize,
     nu: f64,

@@ -784,8 +784,11 @@ pub fn parse_jsonld_to_ipc(text: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Format codes: `0 = nquads/ntriples`, `1 = turtle`, `2 = jsonld`.
+/// # Safety
+/// Each non-null input must reference its declared number of immutable bytes
+/// for the duration of this call. Free the returned buffer once with jcube_ipc_free_buffer.
 #[no_mangle]
-pub extern "C" fn jcube_parse_tbox(
+pub unsafe extern "C" fn jcube_parse_tbox(
     utf8_ptr: *const u8,
     utf8_len: usize,
     format_code: u32,
@@ -810,9 +813,12 @@ pub extern "C" fn jcube_parse_tbox(
     }
 }
 
+/// # Safety
+/// Each non-null input must reference its declared number of immutable bytes
+/// for the duration of this call. Free the returned buffer once with jcube_ipc_free_buffer.
 #[no_mangle]
-pub extern "C" fn jcube_parse_nquads(utf8_ptr: *const u8, utf8_len: usize) -> IpcBuffer {
-    jcube_parse_tbox(utf8_ptr, utf8_len, 0)
+pub unsafe extern "C" fn jcube_parse_nquads(utf8_ptr: *const u8, utf8_len: usize) -> IpcBuffer {
+    unsafe { jcube_parse_tbox(utf8_ptr, utf8_len, 0) }
 }
 
 #[cfg(test)]

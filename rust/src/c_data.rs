@@ -22,15 +22,21 @@ unsafe fn import_c_array(
     if array_ptr.is_null() || schema_ptr.is_null() {
         return Err("null Arrow C Data Interface pointer".into());
     }
-    let ffi_array = std::ptr::read(array_ptr);
+    let ffi_array = std::ptr::replace(array_ptr, FFI_ArrowArray::empty());
+    if ffi_array.is_released() {
+        return Err("Arrow array already released".into());
+    }
     let data = from_ffi(ffi_array, &*schema_ptr).map_err(|e| e.to_string())?;
     Ok(make_array(data))
 }
 
 /// Zero-copy 12-feature column signature written straight into `out_ptr[0..12]`.
 /// Returns `0` on success, non-zero on error.
+/// # Safety
+/// Supply a valid, exclusively owned Arrow C array and its matching borrowed schema.
+/// The array is moved on import. The output must be disjoint and writable for 12 doubles.
 #[no_mangle]
-pub extern "C" fn jcube_cdata_column_signature(
+pub unsafe extern "C" fn jcube_cdata_column_signature(
     array_ptr: *mut FFI_ArrowArray,
     schema_ptr: *const FFI_ArrowSchema,
     seed: u64,
@@ -55,8 +61,11 @@ pub extern "C" fn jcube_cdata_column_signature(
 
 /// Zero-copy 1D SCFT + Grimshaw GPD tail profile written into caller's `out_ptr[0..out_cap]`.
 /// Returns number of `f64` values written (> 0) on success, or negative error code.
+/// # Safety
+/// Supply a valid, exclusively owned Arrow C array and its matching borrowed schema.
+/// The array is moved on import. The output must be disjoint and writable for out_cap doubles.
 #[no_mangle]
-pub extern "C" fn jcube_cdata_tail_profile(
+pub unsafe extern "C" fn jcube_cdata_tail_profile(
     array_ptr: *mut FFI_ArrowArray,
     schema_ptr: *const FFI_ArrowSchema,
     gpd_quantile: f64,
@@ -129,5 +138,50 @@ pub extern "C" fn jcube_cdata_tail_profile(
     match result {
         Ok(Ok(written)) => written as i32,
         _ => -1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ownership_is_transferred_exactly_once() {
+        let values = Float64Array::from(vec![2., 3., 4., 5.]);
+        let mut array = FFI_ArrowArray::new(&values.to_data());
+        let schema = FFI_ArrowSchema::try_from(values.data_type()).unwrap();
+        let mut out = [0.; 12];
+        assert!(!array.is_released());
+        let status =
+            unsafe { jcube_cdata_column_signature(&mut array, &schema, 42, out.as_mut_ptr()) };
+        assert_eq!(status, 0);
+        assert!(array.is_released());
+        assert_ne!(
+            unsafe { jcube_cdata_column_signature(&mut array, &schema, 42, out.as_mut_ptr()) },
+            0
+        );
+        assert_eq!(values.value(1), 3.);
+    }
+
+    #[test]
+    fn rejection_before_import_keeps_ownership_with_caller() {
+        let values = Float64Array::from(vec![2., 3., 4., 5.]);
+        let mut array = FFI_ArrowArray::new(&values.to_data());
+        let schema = FFI_ArrowSchema::try_from(values.data_type()).unwrap();
+        let mut out = [0.; 1];
+        let status = unsafe {
+            jcube_cdata_tail_profile(
+                &mut array,
+                &schema,
+                0.95,
+                2,
+                1,
+                42,
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        assert_ne!(status, 0);
+        assert!(!array.is_released());
     }
 }

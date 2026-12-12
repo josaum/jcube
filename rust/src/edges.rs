@@ -81,7 +81,7 @@ impl PlaceholderLookup {
             } else {
                 let cols = extract_column_strings(&[batch.column(0).as_ref()], false, None);
                 let vals = extract_column_strings(&[batch.column(1).as_ref()], false, None);
-                for (c, v) in cols.into_iter().zip(vals.into_iter()) {
+                for (c, v) in cols.into_iter().zip(vals) {
                     if let Some(val) = v {
                         let norm = val.to_ascii_lowercase();
                         match c {
@@ -929,8 +929,11 @@ fn encode_edge_score(r: &EdgeScoreResult) -> Result<Vec<u8>, String> {
     write_ipc_batch(&batch)
 }
 
+/// # Safety
+/// Each non-null input must reference its declared number of immutable bytes
+/// for the duration of this call. Free the returned buffer once with jcube_ipc_free_buffer.
 #[no_mangle]
-pub extern "C" fn jcube_score_edge_ipc(
+pub unsafe extern "C" fn jcube_score_edge_ipc(
     from_ptr: *const u8,
     from_len: usize,
     to_ptr: *const u8,
@@ -972,8 +975,11 @@ pub extern "C" fn jcube_score_edge_ipc(
 
 // ── Kernel 2: Level-Split Detection ──────────────────────────────────────────
 
+/// # Safety
+/// Each non-null input must reference its declared number of immutable bytes
+/// for the duration of this call. Free the returned buffer once with jcube_ipc_free_buffer.
 #[no_mangle]
-pub extern "C" fn jcube_level_split_ipc(
+pub unsafe extern "C" fn jcube_level_split_ipc(
     child_ptr: *const u8,
     child_len: usize,
     parent_ptr: *const u8,
@@ -1153,8 +1159,11 @@ fn lexically_close(skel_a: &str, skel_b: &str, max_edit_ratio: f64) -> bool {
     (dist as f64) / (max_len as f64) <= max_edit_ratio
 }
 
+/// # Safety
+/// Each non-null input must reference its declared number of immutable bytes
+/// for the duration of this call. Free the returned buffer once with jcube_ipc_free_buffer.
 #[no_mangle]
-pub extern "C" fn jcube_detect_placeholders_ipc(
+pub unsafe extern "C" fn jcube_detect_placeholders_ipc(
     table_ptr: *const u8,
     table_len: usize,
     min_groups: u32,
@@ -1327,8 +1336,11 @@ pub extern "C" fn jcube_detect_placeholders_ipc(
 
 // ── Kernel 4: Multi-Hop Inherited Read Graph Walk ────────────────────────────
 
+/// # Safety
+/// Each non-null input must reference its declared number of immutable bytes
+/// for the duration of this call. Free the returned buffer once with jcube_ipc_free_buffer.
 #[no_mangle]
-pub extern "C" fn jcube_inherited_walk_ipc(
+pub unsafe extern "C" fn jcube_inherited_walk_ipc(
     child_ptr: *const u8,
     child_len: usize,
     parent_ptr: *const u8,
@@ -1447,7 +1459,7 @@ pub extern "C" fn jcube_inherited_walk_ipc(
         }
 
         // Compute inherited values for every requested field in parallel across fields
-        let per_field_cols: Vec<(
+        type InheritedField = (
             String,
             Vec<Option<String>>,
             Vec<&'static str>,
@@ -1455,7 +1467,8 @@ pub extern "C" fn jcube_inherited_walk_ipc(
             Vec<Option<&'static str>>,
             Vec<bool>,
             Vec<bool>,
-        )> = (0..n_fields)
+        );
+        let per_field_cols: Vec<InheritedField> = (0..n_fields)
             .into_par_iter()
             .map(|f_idx| {
                 let (ref fname, ref cv, ref cm) = c_fields[f_idx];
@@ -1723,7 +1736,7 @@ mod tests {
         )
         .unwrap();
         let ipc = batch_to_ipc(&batch);
-        let buf = jcube_detect_placeholders_ipc(ipc.as_ptr(), ipc.len(), 3, 0.5, 0.35);
+        let buf = unsafe { jcube_detect_placeholders_ipc(ipc.as_ptr(), ipc.len(), 3, 0.5, 0.35) };
         assert_eq!(buf.status, 0);
         let out_bytes = unsafe { slice::from_raw_parts(buf.ptr, buf.len) };
         let (_, batches) = read_ipc_batches(out_bytes).unwrap();
@@ -1810,15 +1823,17 @@ mod tests {
 
         let c_ipc = batch_to_ipc(&child);
         let p_ipc = batch_to_ipc(&parent);
-        let buf = jcube_inherited_walk_ipc(
-            c_ipc.as_ptr(),
-            c_ipc.len(),
-            p_ipc.as_ptr(),
-            p_ipc.len(),
-            std::ptr::null(),
-            0,
-            2,
-        );
+        let buf = unsafe {
+            jcube_inherited_walk_ipc(
+                c_ipc.as_ptr(),
+                c_ipc.len(),
+                p_ipc.as_ptr(),
+                p_ipc.len(),
+                std::ptr::null(),
+                0,
+                2,
+            )
+        };
         assert_eq!(buf.status, 0);
         let out_bytes = unsafe { slice::from_raw_parts(buf.ptr, buf.len) };
         let (_, batches) = read_ipc_batches(out_bytes).unwrap();

@@ -865,11 +865,13 @@ fn table_column_signatures_ipc(input: &[u8], seed: u64) -> Result<Vec<u8>, Strin
     encode_f64_vec(flat)
 }
 
+pub type EvtCalibration = (f64, f64, f64, [f64; 4], Vec<f64>, Vec<f64>);
+
 pub fn evt_calibrate_rs(
     cal_scores: &[f64],
     test_scores: &[f64],
     threshold_quantile: f64,
-) -> Result<(f64, f64, f64, [f64; 4], Vec<f64>, Vec<f64>), String> {
+) -> Result<EvtCalibration, String> {
     let mut finite_cal: Vec<f64> = cal_scores
         .iter()
         .copied()
@@ -1059,8 +1061,11 @@ fn encode_f64_vec(vals: Vec<f64>) -> Result<Vec<u8>, String> {
     Ok(output)
 }
 
+/// # Safety
+/// Each non-null input must reference its declared number of immutable bytes
+/// for the duration of this call. Free the returned buffer once with jcube_ipc_free_buffer.
 #[no_mangle]
-pub extern "C" fn jcube_column_signature(
+pub unsafe extern "C" fn jcube_column_signature(
     ipc_ptr: *const u8,
     ipc_len: usize,
     seed: u64,
@@ -1079,8 +1084,11 @@ pub extern "C" fn jcube_column_signature(
     }
 }
 
+/// # Safety
+/// Each non-null input must reference its declared number of immutable bytes
+/// for the duration of this call. Free the returned buffer once with jcube_ipc_free_buffer.
 #[no_mangle]
-pub extern "C" fn jcube_table_column_signatures(
+pub unsafe extern "C" fn jcube_table_column_signatures(
     ipc_ptr: *const u8,
     ipc_len: usize,
     seed: u64,
@@ -1099,8 +1107,11 @@ pub extern "C" fn jcube_table_column_signatures(
     }
 }
 
+/// # Safety
+/// Each non-null input must reference its declared number of immutable bytes
+/// for the duration of this call. Free the returned buffer once with jcube_ipc_free_buffer.
 #[no_mangle]
-pub extern "C" fn jcube_evt_calibrate(
+pub unsafe extern "C" fn jcube_evt_calibrate(
     cal_ptr: *const u8,
     cal_len: usize,
     test_ptr: *const u8,
@@ -1122,8 +1133,11 @@ pub extern "C" fn jcube_evt_calibrate(
     }
 }
 
+/// # Safety
+/// Each non-null input must reference its declared number of immutable bytes
+/// for the duration of this call. Free the returned buffer once with jcube_ipc_free_buffer.
 #[no_mangle]
-pub extern "C" fn jcube_tail_profile(
+pub unsafe extern "C" fn jcube_tail_profile(
     ipc_ptr: *const u8,
     ipc_len: usize,
     gpd_quantile: f64,

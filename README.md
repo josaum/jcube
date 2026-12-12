@@ -48,6 +48,23 @@ health = jc.representation_health(vectors)
 projected = jc.project_embeddings(vectors, dim=16)
 ```
 
+Train without Python using the Rust library's `fit_graph` function with
+Arrow record batches, or run the standalone command below. Pass an Arrow
+IPC file or stream containing UTF-8 `subject_id` and `object_id` columns.
+
+```bash
+cargo run --release --locked --manifest-path rust/Cargo.toml --bin jcube-fit -- edges.arrow nodes.arrow 32 3 42
+```
+
+The last three arguments are dimension, epochs and seed. Omitting all three
+uses 64, 3 and 42. Both interfaces return the same sorted node IDs and
+fixed-size float vectors. The training receipt records the hash of the
+undirected graph, configuration, comparison count and initial and fitted
+metrics. The metrics are pair accuracy, positive cosine, negative cosine and
+ranking loss, in that order. The Python binding also records the library hash.
+The graph hash covers the sorted set of node names and unique undirected
+non-self edges. It does not attest to the provenance of the input.
+
 The saved Arrow IPC file contains node IDs, fixed-size float vectors and a
 training receipt. The twin API, command-line reader, ingestion adapters and
 bridge align these by ID. Reordering the graph leaves the mapping intact.
@@ -58,6 +75,13 @@ they only carry row positions. A row-count mismatch now fails. Explicit
 protocol-2 ZIP layout. The reader only disassembles the metadata. It never
 unpickles the checkpoint. Convert other training formats in their original
 environment before import.
+
+For streamed training input, `ArrowBatchLoader` defaults to NumPy views
+backed by Arrow buffers. Reading uses at most the requested batch size
+and preserves source chunk boundaries. A sliced ragged column borrows only
+its visible values and rebases its offsets when necessary. Use
+`writable=True` for copies or `backend="torch"` for historical consumers
+with their own reference environment.
 
 The Rust kernel fits pairwise rankings on undirected edges, excludes known
 neighbours from negative sampling and reports in-sample diagnostics. Input

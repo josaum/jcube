@@ -12,10 +12,10 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from . import arrow_ipc
-from .native_graph import _graph_lib, _output, _pack_table_ipc, backend_info, tailflow_score_table
+from .native_graph import _graph_lib, _pack_table_ipc, backend_info, tailflow_score_table
 
 
-def _run(table: pa.Table, operation: int, a: int, b: int, c: int) -> pa.Array:
+def _run_table(table: pa.Table, operation: int, a: int, b: int, c: int) -> pa.Table:
     if any(type(v) is not int or not 0 <= v <= 0xFFFFFFFF for v in (a, b, c)):
         raise ValueError("learning configuration requires uint32 integers")
     lib = _graph_lib()
@@ -25,7 +25,13 @@ def _run(table: pa.Table, operation: int, a: int, b: int, c: int) -> pa.Array:
     fn.argtypes = [ctypes.c_void_p, ctypes.c_size_t, *([ctypes.c_uint32] * 4)]
     fn.restype = arrow_ipc._IpcBuffer
     raw = _pack_table_ipc(table)
-    return _output(lib, fn(raw.address, raw.size, operation, a, b, c))
+    result = fn(raw.address, raw.size, operation, a, b, c)
+    payload = arrow_ipc._consume_ipc_buffer(lib, result)
+    return pa.ipc.open_stream(pa.BufferReader(payload)).read_all()
+
+
+def _run(table: pa.Table, operation: int, a: int, b: int, c: int) -> pa.Array:
+    return _run_table(table, operation, a, b, c).column("values").combine_chunks()
 
 
 def _numeric(table: pa.Table) -> pa.Table:
@@ -55,31 +61,19 @@ class GraphFit:
 def train_graph(edges: pa.Table, *, dim: int = 64, epochs: int = 3, seed: int = 42) -> GraphFit:
     """Fit unit vectors to undirected edges. Diagnostics use the same training triples before and after."""
     endpoints = edges.select(["subject_id", "object_id"])
-    ids = pc.unique(pa.concat_arrays([col.cast(pa.large_string()).combine_chunks() for col in endpoints.columns]))
-    if not 1 <= dim <= 4096 or not 0 <= epochs <= 10_000 or len(ids) * dim > 32_000_000:
+    if not 1 <= dim <= 4096 or not 0 <= epochs <= 10_000:
         raise ValueError("invalid graph dimensions or epochs")
-    ids = pc.take(ids, pc.sort_indices(ids))
-    values = _run(endpoints, 1, dim, epochs, seed)
-    if len(values) != 9 + len(ids) * dim:
+    table = _run_table(endpoints, 6, dim, epochs, seed)
+    receipt = json.loads(table.schema.metadata[b"jcube.training"])
+    if table.column_names != ["node_id", "embedding"] or table["embedding"].type.list_size != dim:
         raise RuntimeError("inconsistent graph result")
     fields = ("pair_accuracy", "positive_cosine", "negative_cosine", "ranking_loss")
-    initial = dict(zip(fields, values.slice(1, 4).to_pylist(), strict=True))
-    fitted = dict(zip(fields, values.slice(5, 4).to_pylist(), strict=True))
-    vectors = pa.FixedSizeListArray.from_arrays(values.slice(9).cast(pa.float32()), dim)
-    table = pa.table({"node_id": ids, "embedding": vectors})
-    receipt = {
-        "model": "jcube-rust-pairwise-v1",
-        "epochs": epochs,
-        "seed": seed,
-        "dim": dim,
-        "metrics_on": "training_pairs",
-        "backend": backend_info(),
-    }
+    receipt["backend"].update(backend_info())
     return GraphFit(
         table.replace_schema_metadata({"jcube.training": json.dumps(receipt, sort_keys=True)}),
-        initial,
-        fitted,
-        int(values[0].as_py()),
+        dict(zip(fields, receipt["initial"], strict=True)),
+        dict(zip(fields, receipt["fitted"], strict=True)),
+        receipt["comparisons"],
     )
 
 

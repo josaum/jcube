@@ -31,6 +31,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: rustup toolchain install 1.98.1 --profile minimal
       - run: cargo test --manifest-path rust/Cargo.toml --locked && cargo build --release --manifest-path rust/Cargo.toml --locked
+      - if: matrix.python-version == '3.11'
+        run: |
+          cargo fmt --manifest-path rust/Cargo.toml -- --check
+          cargo clippy --release --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings
       - run: pip install -e ".[test]"
       - run: JCUBE_REQUIRE_NATIVE=1 pytest tests/ -v --tb=short
 

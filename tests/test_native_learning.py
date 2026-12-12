@@ -193,3 +193,44 @@ def test_public_tail_engine_fits_saves_scores_and_reloads_without_a_pickle(tmp_p
     path.write_bytes(b"PK\x03\x04")
     with pytest.raises(ValueError, match="checkpoint"):
         jc.HyperTailFlow.load(path)
+
+
+def test_training_receipt_comes_from_native_keyed_result():
+    base = pa.table({"subject_id": ["z", "c", "a"], "object_id": ["d", "b", "g"]})
+    result = jc.train_graph(base, dim=8, epochs=4, seed=33)
+    receipt = json.loads(result.embeddings.schema.metadata[b"jcube.training"])
+    assert len(receipt["graph_sha256"]) == 64
+    assert receipt["comparisons"] == result.comparisons
+    assert receipt["initial"] == list(result.before.values())
+    assert receipt["fitted"] == list(result.after.values())
+    assert receipt["backend"]["library_sha256"]
+    changed = base.set_column(1, "object_id", pa.array(["g", "b", "d"]))
+    other = jc.train_graph(changed, dim=8, epochs=4, seed=33)
+    assert receipt["graph_sha256"] != json.loads(other.embeddings.schema.metadata[b"jcube.training"])["graph_sha256"]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_standalone_rust_graph_trainer_agrees_with_python(tmp_path, stream):
+    target = Path(os.environ.get("CARGO_TARGET_DIR", Path(__file__).parents[1] / "rust" / "target"))
+    name = "jcube-fit.exe" if os.name == "nt" else "jcube-fit"
+    binary = target / "release" / name
+    if not binary.exists() and os.getenv("JCUBE_REQUIRE_NATIVE") != "1":
+        pytest.skip("standalone graph trainer not built")
+    graph = pa.table({"subject_id": ["z", "a", "b"], "object_id": ["γ", "d", "c"]})
+    source = tmp_path / "input.arrow"
+    artifact = tmp_path / "out.arrow"
+    with source.open("xb") as sink, (pa.ipc.new_stream if stream else pa.ipc.new_file)(sink, graph.schema) as writer:
+        writer.write_table(graph, max_chunksize=1)
+    cmd = [str(binary), str(source), str(artifact), "7", "4", "97"]
+    completed = subprocess.run(cmd, capture_output=True, check=True, env={**os.environ, "PATH": ""})
+    with pa.ipc.open_file(str(artifact)) as reader:
+        trained = reader.read_all()
+    receipt = json.loads(completed.stdout)
+    assert receipt == json.loads(trained.schema.metadata[b"jcube.training"])
+    python = jc.train_graph(graph, dim=7, epochs=4, seed=97).embeddings
+    expected = json.loads(python.schema.metadata[b"jcube.training"])
+    assert all(v == expected[k] for k, v in receipt.items() if k != "backend")
+    assert trained.equals(python)
+    before = artifact.read_bytes()
+    assert subprocess.run(cmd, capture_output=True).returncode != 0
+    assert before == artifact.read_bytes()
