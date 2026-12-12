@@ -28,7 +28,7 @@ keywords = [
     "student-t",
     "generalized-pareto",
     "jepa",
-    "pytorch",
+    "rust",
     "duckdb",
     "apache-arrow",
 ]
@@ -47,7 +47,7 @@ dependencies = ["pyarrow>=23.0.1", "duckdb>=2.0"]
 
 [project.optional-dependencies]
 numpy = ["numpy>=1.24"]
-torch = ["torch>=2.0", "scipy>=1.10"]
+native = ["numpy>=1.24", "scipy>=1.10"]
 # Canonical Arrow extra. The redundant `duckdb` / `duckdb-arrow` extras were
 # removed; DuckDB is still pulled transitively by `twin` and `train`, which
 # genuinely open `duckdb.connect` against local `.duckdb` warehouse files.
@@ -63,12 +63,10 @@ db = ["event-jepa-cube[db-arrow,db-odbc]"]
 databricks = ["databricks-sdk>=0.38", "databricks-sql-connector>=3.0"]
 databricks-mlflow = ["databricks-sdk>=0.38", "databricks-sql-connector>=3.0", "mlflow>=2.14"]
 twin = ["duckdb>=2.0", "pyarrow>=23.0.1", "fastapi>=0.100", "uvicorn>=0.20"]
-# torch-geometric is required for NeighborLoader. pyg_lib is CUDA-specific
-# and is installed in the cluster image from the PyG wheel index, not here.
-train = ["torch>=2.0", "transformers>=4.40", "peft>=0.10", "accelerate>=0.25", "duckdb>=2.0", "pyarrow>=23.0.1", "torch-geometric>=2.5"]
+train = ["event-jepa-cube[native]"]
 dev = ["pytest>=7.0", "pytest-cov", "ruff", "mypy"]
 test = ["event-jepa-cube[dev,twin,numpy]", "httpx2>=2.0"]
-all = ["event-jepa-cube[numpy,torch,mycelia-arrow,db,databricks-mlflow,twin,train,test]"]
+all = ["event-jepa-cube[numpy,native,mycelia-arrow,db,databricks-mlflow,twin,train,test]"]
 
 [project.scripts]
 digital-twin = "event_jepa_cube.twin_api:main"

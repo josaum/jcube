@@ -31,7 +31,7 @@ fn encode(array: ArrayRef, dtype: DataType) -> Result<Vec<u8>, String> {
     Ok(output)
 }
 
-fn identity_key(value: &str) -> i64 {
+pub(crate) fn identity_key(value: &str) -> i64 {
     let mut digest = Sha256::new();
     digest.update(IDENTITY_PREFIX);
     digest.update(value.as_bytes());
@@ -96,7 +96,7 @@ fn advance(state: u32, mut steps: usize) -> u32 {
     acc_mul.wrapping_mul(state).wrapping_add(acc_plus)
 }
 
-fn lcg_samples(normal: bool, count: usize, seed: u32) -> Result<Vec<f32>, String> {
+pub(crate) fn lcg_samples(normal: bool, count: usize, seed: u32) -> Result<Vec<f32>, String> {
     count
         .checked_mul(std::mem::size_of::<f32>())
         .filter(|&bytes| bytes <= isize::MAX as usize)
@@ -133,7 +133,7 @@ fn lcg_samples(normal: bool, count: usize, seed: u32) -> Result<Vec<f32>, String
     Ok(output)
 }
 
-fn ffi_result(operation: impl FnOnce() -> Result<Vec<u8>, String>) -> IpcBuffer {
+pub(crate) fn ffi_result(operation: impl FnOnce() -> Result<Vec<u8>, String>) -> IpcBuffer {
     match catch_unwind(AssertUnwindSafe(operation)) {
         Ok(Ok(bytes)) => IpcBuffer::ok(bytes),
         Ok(Err(error)) => IpcBuffer::err(error),

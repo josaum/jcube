@@ -4,13 +4,30 @@ __version__ = "0.5.1"
 
 from .embedding_cube import EmbeddingCube
 from .event_jepa import EventJEPA
+from .hyper_tail_flow import HyperTailFlow, HyperTailFlowConfig
 from .identity import IDENTITY_VERSION, entity_scope, stable_node_key
+from .native_learning import (
+    CalibratedTailFlow,
+    GraphFit,
+    predict_sequence,
+    project_embeddings,
+    representation_health,
+    train_graph,
+)
 from .registry import register_embedding_type, register_model
 from .sequence import Entity, EventSequence
 from .training import CooldownSchedule
 
 __all__ = [
     "__version__",
+    "CalibratedTailFlow",
+    "HyperTailFlow",
+    "HyperTailFlowConfig",
+    "GraphFit",
+    "train_graph",
+    "predict_sequence",
+    "project_embeddings",
+    "representation_health",
     "EventSequence",
     "Entity",
     "EventJEPA",
@@ -58,13 +75,11 @@ _LAZY_TORCH_EXPORTS: dict[str, tuple[str, str]] = {
     "TailFlowConfig": (".tail_flow", "TailFlowConfig"),
     "TailFlowOutput": (".tail_flow", "TailFlowOutput"),
     # hyper_tail_flow
-    "ColumnCardExtractor": (".hyper_tail_flow", "ColumnCardExtractor"),
-    "CompiledTableFlow": (".hyper_tail_flow", "CompiledTableFlow"),
-    "HyperTailFlow": (".hyper_tail_flow", "HyperTailFlow"),
-    "HyperTailFlowConfig": (".hyper_tail_flow", "HyperTailFlowConfig"),
-    "HyperTailFlowOutput": (".hyper_tail_flow", "HyperTailFlowOutput"),
-    "IrregularFastWeightContext": (".hyper_tail_flow", "IrregularFastWeightContext"),
-    "PerceiverFlowHypernet": (".hyper_tail_flow", "PerceiverFlowHypernet"),
+    "ColumnCardExtractor": (".reference_hyper_tail_flow", "ColumnCardExtractor"),
+    "CompiledTableFlow": (".reference_hyper_tail_flow", "CompiledTableFlow"),
+    "HyperTailFlowOutput": (".reference_hyper_tail_flow", "HyperTailFlowOutput"),
+    "IrregularFastWeightContext": (".reference_hyper_tail_flow", "IrregularFastWeightContext"),
+    "PerceiverFlowHypernet": (".reference_hyper_tail_flow", "PerceiverFlowHypernet"),
 }
 
 
@@ -419,9 +434,3 @@ __all__ += [
     "detect_placeholders_native",
     "inherited_walk_native",
 ]
-
-# Optional PyTorch symbol names advertised when torch is installed (resolved lazily via __getattr__)
-import importlib.util as _importlib_util
-
-if _importlib_util.find_spec("torch") is not None:
-    __all__ += list(_LAZY_TORCH_EXPORTS.keys())

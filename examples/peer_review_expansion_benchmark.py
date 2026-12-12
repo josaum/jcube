@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from event_jepa_cube.hyper_tail_flow import HyperTailFlow, HyperTailFlowConfig  # noqa: E402
+from event_jepa_cube.reference_hyper_tail_flow import HyperTailFlow, HyperTailFlowConfig  # noqa: E402
 from event_jepa_cube.tail_analytics import StreamingEVTDetector  # noqa: E402
 from event_jepa_cube.tail_flow import TailFlow, TailFlowConfig  # noqa: E402
 from examples.platonic_hospital_jepa import roc_auc  # noqa: E402

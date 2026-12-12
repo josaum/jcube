@@ -6,7 +6,7 @@ Rectified LpJEPA (arXiv:2602.01456), BiJEPA (arXiv:2603.00049),
 lambda-JEPA (arXiv:2609.35288), Sub-JEPA (arXiv:2605.09241),
 MotionJEPA (arXiv:2609.23881), and MM-LeJEPA (arXiv:2610.24681).
 
-Requires PyTorch. Install with: pip install event-jepa-cube[torch]
+Requires PyTorch. Use a separate research environment.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ except ImportError:
 
 def _require_torch() -> None:
     if not _TORCH_AVAILABLE:
-        raise ImportError("PyTorch is required for regularizers. Install with: pip install event-jepa-cube[torch]")
+        raise ImportError("PyTorch is required for regularizers. Use a separate research environment.")
 
 
 class SIGReg:

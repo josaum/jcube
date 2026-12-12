@@ -405,7 +405,9 @@ def test_hypertailflow_db_zero_shot_compile_predict_and_transform() -> None:
         db.write("sup", tr_tbl)
         db.write("qry", te_tbl)
 
-        hyper = jc.HyperTailFlow(num_blocks=2, hidden_dim=32, seed=19)
+        from event_jepa_cube.reference_hyper_tail_flow import HyperTailFlow
+
+        hyper = HyperTailFlow(num_blocks=2, hidden_dim=32, seed=19)
         compiled = hyper.compile_table(db.table("sup"), target="cls")
         preds = compiled.predict(db.table("qry"))
         probs = compiled.predict_proba(db.table("qry"))

@@ -35,6 +35,7 @@ pub mod tail_analytics;
 pub mod tail_flow;
 
 mod graph;
+mod learning;
 
 const ARROW_MAGIC: &[u8; 6] = b"ARROW1";
 const VERSION_CSTR: &[u8] = b"0.3.0\0";

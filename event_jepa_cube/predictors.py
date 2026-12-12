@@ -4,7 +4,7 @@ Provides MLP and Transformer-based predictors that replace trend extrapolation
 with trained models. Supports optional SIGReg regularization to prevent
 representation collapse.
 
-Requires PyTorch. Install with: pip install event-jepa-cube[torch]
+Requires PyTorch. Use a separate research environment.
 """
 
 from __future__ import annotations

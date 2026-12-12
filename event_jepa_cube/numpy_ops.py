@@ -82,7 +82,7 @@ def weighted_aggregate(
     if HAS_NUMPY:
         emb_arr = np.asarray(embeddings, dtype=np.float64)  # (N, D)
         ts_arr = np.asarray(timestamps, dtype=np.float64)  # (N,)
-        t_max_np = float(ts_arr.max())
+        t_max_np = float(np.max(ts_arr))
         weights_arr = np.exp(-alpha * (t_max_np - ts_arr))  # (N,)
         total_w_np = float(weights_arr.sum())
         if total_w_np == 0.0:
@@ -213,7 +213,7 @@ def compute_trend(
         ts_arr = np.asarray(timestamps, dtype=np.float64)  # (N,)
         deltas_arr = np.diff(emb_arr, axis=0)  # (N-1, D)
         delta_times_arr = ts_arr[1:]  # (N-1,)
-        t_max_np = float(delta_times_arr.max())
+        t_max_np = float(np.max(delta_times_arr))
         weights_arr = np.exp(-alpha * (t_max_np - delta_times_arr))  # (N-1,)
         total_w_np = float(weights_arr.sum())
         if total_w_np == 0.0:

@@ -34,7 +34,7 @@ jobs:
       - run: pip install -e ".[test]"
       - run: JCUBE_REQUIRE_NATIVE=1 pytest tests/ -v --tb=short
 
-  test-torch:
+  legacy-model-reference:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -43,5 +43,5 @@ jobs:
           python-version: "3.11"
       - run: rustup toolchain install 1.98.1 --profile minimal
       - run: cargo build --release --manifest-path rust/Cargo.toml --locked
-      - run: pip install -e ".[all]" --extra-index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e ".[all]" torch transformers peft accelerate torch-geometric --extra-index-url https://download.pytorch.org/whl/cpu
       - run: JCUBE_REQUIRE_NATIVE=1 pytest tests/ -v --tb=short

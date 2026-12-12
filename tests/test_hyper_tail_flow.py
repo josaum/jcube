@@ -10,7 +10,7 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("scipy")
 
-from event_jepa_cube.hyper_tail_flow import (  # noqa: E402
+from event_jepa_cube.reference_hyper_tail_flow import (  # noqa: E402
     HyperTailFlow,
     HyperTailFlowConfig,
     _HyperRQSCouplingLayer,

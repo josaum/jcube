@@ -27,6 +27,48 @@
 
 ---
 
+## Native learning on Arrow
+
+From source, run `cargo build --release --locked --manifest-path rust/Cargo.toml`.
+The native platform wheel bundles the same library. Every dependency extra,
+including `train` and `all`, resolves without PyTorch. The historical neural
+experiments below still need their separate reference environment.
+
+```python
+import pyarrow as pa
+import event_jepa_cube as jc
+
+edges = pa.table({"subject_id": ["a", "b"], "object_id": ["c", "d"]})
+fit = jc.train_graph(edges, dim=32)
+print(fit.before, fit.after)
+vectors = fit.embeddings["embedding"]
+health = jc.representation_health(vectors)
+projected = jc.project_embeddings(vectors, dim=16)
+```
+
+The Rust kernel fits pairwise rankings on undirected edges, excludes known
+neighbours from negative sampling and reports in-sample diagnostics. Input
+order and duplicate edges leave the result unchanged. The vector operations
+also accept fixed-size Arrow float lists from other encoders. JCube serializes
+the input over its Arrow IPC boundary. `predict_sequence` fits a per-column
+autoregression in row order. `CalibratedTailFlow.meta_fit()` selects a
+Student-t parameter on synthetic examples. It has its own JSON checkpoint
+format. These methods do not load neural checkpoints or imply model parity.
+
+The default HyperTailFlow class uses this native scorer for synthetic fitting,
+checkpoint round trips, and Arrow predictions. Calibration runs in one Rust
+call and reuses the transformed rows and covariance across candidate values.
+Only numeric inputs are accepted. Scores describe the input batch. The
+checkpoint is always JSON, regardless of the filename. Loading never
+deserializes a Python object.
+
+The earlier Perceiver model, its neural configuration, table compilation,
+and invertible transforms remain available explicitly from
+`event_jepa_cube.reference_hyper_tail_flow`. Use that module for the
+historical experiments and their trusted checkpoints. A native score is
+not a neural likelihood or a classifier prediction. The reference imports
+and weights are separate from the native API.
+
 ## Pure-Rust Arrow Runtime, Ontology Engine (TBox + ABox) & Multi-Target Wheels (`v0.5.1`, Zero-`torch`)
 
 Every core production kernel — entity identity hashing, SCFT/GPD tail diagnostics, EVT score calibration, zero-copy Arrow C Data Interface column signatures, batch Rayon table profiling, zero-shot correlated Student-$t_\nu$ tabular anomaly scoring, pure-Rust RDF/TBox parsing (Turtle `.ttl`, JSON-LD `.jsonld`, N-Quads/N-Triples `.nq`/`.nt`), and Arrow IPC edge discovery / level-split / placeholder detection / multi-hop inherited-read walks — ships compiled in **pure Rust** inside `libjcube_arrow_ipc` (`cdylib`, zero PyO3/NumPy ABI coupling). All PyTorch modules in `event_jepa_cube` are **100% lazy (PEP 562 `__getattr__`)**, so production runtimes never import or allocate PyTorch unless a neural model is explicitly called. See the full **[Ontology & Pure-Rust Arrow Kernels Guide](docs/ontology-and-rust-kernels.md)**.
@@ -77,8 +119,8 @@ Every GitHub Release ships verified `py3-none-<platform>` wheels (working across
 # Install core + native Rust runtime (zero torch)
 pip install event-jepa-cube
 
-# Install with specific extras or everything (all 13 extras)
-pip install "event-jepa-cube[torch,db,databricks-mlflow]"
+# Install with specific extras or everything (all supported extras)
+pip install "event-jepa-cube[native,db,databricks-mlflow]"
 pip install "event-jepa-cube[all]"
 
 # Rebuild all 5 native platform wheels locally
@@ -129,12 +171,13 @@ cd lean && lake build
 
 ---
 
-## Quick Start: Arrow-First Databases → `.fit()` / `.predict()` / `.transform()`
+## Reference models on Arrow databases → `.fit()` / `.predict()` / `.transform()`
 
 `jc.connect(...)` connects to DuckDB, PostgreSQL, SQLite, MySQL, Arrow Flight SQL, Snowflake, BigQuery, Parquet/CSV/IPC files, or any ODBC DSN — **always preferring Apache Arrow native transports first** (`ADBC` → `DuckDB-Arrow` → `ConnectorX` → `arrow-odbc`) with **automatic plain `pyodbc` / DB-API fallback**. Both `TailFlow` and `HyperTailFlow` infer dimensions and classes automatically and expose standard scikit-learn verbs directly over database tables, SQL queries, Arrow tables, DataFrames, or NumPy arrays:
 
 ```bash
-pip install -e ".[torch,numpy]"          # Core + TailFlow / HyperTailFlow + DuckDB-Arrow
+pip install -e ".[native]"               # Native Arrow APIs
+# The neural examples below also require a separate PyTorch reference environment.
 pip install -e ".[db-arrow]"             # Optional ADBC drivers (Postgres, SQLite, FlightSQL)
 pip install -e ".[db-odbc]"              # Optional plain ODBC fallback (pyodbc)
 ```
@@ -210,8 +253,8 @@ zero-copy [Arrow-first pipelines](docs/arrow-first-pipeline.md), the
 # Core library (PyArrow >= 23.0.1 and DuckDB >= 2.0 required; includes Arrow-first DB connectors & zero-dep Databricks REST Arrow IPC)
 pip install -e .
 
-# With PyTorch + SciPy for TailFlow, HyperTailFlow, HyperPlatonicEncoder & JEPA regularizers
-pip install -e ".[torch,numpy]"
+# Native numerical support
+pip install -e ".[native]"
 
 # Optional database driver extras (Arrow-native ADBC drivers and/or plain ODBC fallback)
 pip install -e ".[db-arrow]"             # ADBC native drivers (PostgreSQL, SQLite, Flight SQL)
@@ -225,7 +268,7 @@ pip install -e ".[databricks-mlflow]"    # Adds MLflow Unity Catalog pyfunc regi
 # Complete test and development dependencies
 pip install -e ".[test]"
 
-# Full suite (PyTorch, training, tests, Arrow)
+# Supported extras including native learning and tests
 pip install -e ".[all]"
 ```
 

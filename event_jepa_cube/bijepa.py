@@ -20,7 +20,7 @@ where
     L_cycle_ctx = MSE(g(f(ctx)), ctx)       round trip through the future
     L_cycle_tgt = MSE(f(g(tgt)), tgt)       round trip through the past
 
-Requires PyTorch. Install with: pip install event-jepa-cube[torch]
+Requires PyTorch. Use a separate research environment.
 """
 
 from __future__ import annotations

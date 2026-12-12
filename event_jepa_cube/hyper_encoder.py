@@ -5,7 +5,7 @@ activations over schema code cards, and encodes irregular event sequences via an
 online delta-rule fast-weight memory matrix with IDF-weighted semantic skip
 connections.
 
-Requires PyTorch. Install with: pip install event-jepa-cube[torch]
+Requires PyTorch. Use a separate research environment.
 """
 
 from __future__ import annotations
@@ -22,9 +22,7 @@ try:
     from torch import Tensor, nn
     from torch.nn import functional as F
 except ImportError as exc:
-    raise ImportError(
-        "PyTorch is required for HyperPlatonic-JEPA. Install with: pip install event-jepa-cube[torch]"
-    ) from exc
+    raise ImportError("PyTorch is required for HyperPlatonic-JEPA. Use a separate research environment.") from exc
 
 
 @dataclass(frozen=True)

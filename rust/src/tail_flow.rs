@@ -181,9 +181,39 @@ fn score_table_ipc(input: &[u8], nu: f64) -> Result<Vec<u8>, String> {
         }
     }
 
+    let d = numeric_cols.len() as f64;
+    let scores: Vec<_> = score_terms(&numeric_cols)
+        .into_iter()
+        .map(|terms| score(terms, nu, d))
+        .collect();
+
+    let out_schema = Arc::new(Schema::new(vec![Field::new(
+        "anomaly_score",
+        DataType::Float64,
+        false,
+    )]));
+    let batch = RecordBatch::try_new(
+        out_schema.clone(),
+        vec![Arc::new(Float64Array::from(scores))],
+    )
+    .map_err(|e| e.to_string())?;
+    let mut output = Vec::new();
+    {
+        let mut writer =
+            StreamWriter::try_new(&mut output, &out_schema).map_err(|e| e.to_string())?;
+        writer.write(&batch).map_err(|e| e.to_string())?;
+        writer.finish().map_err(|e| e.to_string())?;
+    }
+    Ok(output)
+}
+
+fn score((quad, log_jac): (f64, f64), nu: f64, d: f64) -> f64 {
+    0.5 * (nu + d) * (1.0 + quad / nu).ln() + log_jac
+}
+
+fn score_terms(numeric_cols: &[Vec<f64>]) -> Vec<(f64, f64)> {
     let n_rows = numeric_cols[0].len();
     let d_usize = numeric_cols.len();
-    let d = d_usize as f64;
     let params: Vec<(f64, f64)> = numeric_cols
         .par_iter()
         .map(|col| robust_loc_scale(col))
@@ -267,7 +297,7 @@ fn score_table_ipc(input: &[u8], nu: f64) -> Result<Vec<u8>, String> {
     }
 
     // Parallel row-wise correlated Student-t(nu) NLL with dual-log marginal Jacobian.
-    let scores: Vec<f64> = (0..n_rows)
+    (0..n_rows)
         .into_par_iter()
         .map(|i| {
             let mut dz = vec![0.0_f64; d_usize];
@@ -297,28 +327,51 @@ fn score_table_ipc(input: &[u8], nu: f64) -> Result<Vec<u8>, String> {
                     .map(|(j, &v)| v * v / cov[j][j].max(1e-6))
                     .sum()
             };
-            0.5 * (nu + d) * (1.0 + quad / nu).ln() + log_jac
+            (quad, log_jac)
         })
-        .collect();
+        .collect()
+}
 
-    let out_schema = Arc::new(Schema::new(vec![Field::new(
-        "anomaly_score",
-        DataType::Float64,
-        false,
-    )]));
-    let batch = RecordBatch::try_new(
-        out_schema.clone(),
-        vec![Arc::new(Float64Array::from(scores))],
-    )
-    .map_err(|e| e.to_string())?;
-    let mut output = Vec::new();
+pub(crate) fn calibrate(grid: &[Vec<f64>], steps: u32, seed: u32) -> Result<Vec<f64>, String> {
+    if !(1..=1024).contains(&steps)
+        || !(1..=32).contains(&grid.len())
+        || grid
+            .iter()
+            .any(|r| r.len() != 1 || !(0.5..=1e6).contains(&r[0]) || r[0] == 0.5)
     {
-        let mut writer =
-            StreamWriter::try_new(&mut output, &out_schema).map_err(|e| e.to_string())?;
-        writer.write(&batch).map_err(|e| e.to_string())?;
-        writer.finish().map_err(|e| e.to_string())?;
+        return Err("invalid calibration grid or steps".into());
     }
-    Ok(output)
+    let mut wins = vec![0u64; grid.len()];
+    for task in 0..steps {
+        let samples = crate::graph::lcg_samples(true, 384, seed.wrapping_add(task))?;
+        let mut cols: Vec<Vec<f64>> = samples
+            .chunks_exact(128)
+            .map(|c| c.iter().copied().map(f64::from).collect())
+            .collect();
+        for x in &mut cols[0][112..] {
+            *x *= 8.;
+        }
+        let terms = score_terms(&cols);
+        let mut scores = [0.; 128];
+        for (row, count) in grid.iter().zip(&mut wins) {
+            for (out, term) in scores.iter_mut().zip(&terms) {
+                *out = score(*term, row[0], 3.);
+            }
+            for s in &scores[112..] {
+                *count += scores[..112]
+                    .iter()
+                    .filter(|&baseline| s > baseline)
+                    .count() as u64;
+            }
+        }
+    }
+    let mut best = 0;
+    for i in 1..wins.len() {
+        if wins[i] > wins[best] {
+            best = i;
+        }
+    }
+    Ok(vec![grid[best][0]])
 }
 
 #[no_mangle]
