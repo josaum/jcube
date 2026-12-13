@@ -2,8 +2,35 @@
 
 Welcome to the documentation hub for **JCube (`event-jepa-cube`)** — uniting **Pure-Rust Arrow Kernels & Ontology Engine (TBox + ABox)**, **TailFlow**, **HyperTailFlow**, **Arrow-First Database Connectors**, **Ultracompatible Databricks Integration**, **Lean 4 Formal Proofs (`0 sorry`)**, and **Event-JEPA-Cube**.
 
-- **AI & Agent Indexes:** [`llms.txt`](../llms.txt) · [`llms-full.txt`](../llms-full.txt) · [`.well-known/agent-card.json`](../.well-known/agent-card.json)
+- **AI & Agent Indexes:** [`llms.txt`](../llms.txt) · [`llms-full.txt`](../llms-full.txt) · [`.well-known/agent-card.json`](../.well-known/agent-card.json) · Antigravity customizations in `AGENTS.md` & `.agents/`
 - **Project Root:** [`README.md`](../README.md) · [`CHANGELOG.md`](../CHANGELOG.md) · [`CONTRIBUTING.md`](../CONTRIBUTING.md) · [`CITATION.cff`](../CITATION.cff)
+
+---
+
+## Engineering Governance, ADRs & Research (Engineering OS)
+
+Living governance, architecture evolution, and empirical research ledgers for the 3-tier Antigravity Engineering Operating System (`AGENTS.md`, `.agents/rules/`, `.agents/skills/`, `.agents/agents/`, `.agents/hooks.json`):
+
+| Document | Scope |
+| :--- | :--- |
+| **[Project Charter](engineering/CHARTER.md)** | Canonical project title, North-Star vision, description, explicit non-goals, metadata sync table, Solo + AI-Provenance attribution (with conditional team scaling), and folder/Diátaxis layout. |
+| **[Living Invariant Registry](engineering/INVARIANTS.md)** | Canonical invariants (`INV-001`–`INV-015`) across formal proofs, zero-`torch` runtime, Rust C ABI, EVT guards, node-ID alignment, and CI gates under the 5-Tier Enforcement Hierarchy. |
+| **[Roadmap & Major Milestones](engineering/ROADMAP_AND_MILESTONES.md)** | Verified historical releases (`V0`–`v0.5.1`), 5-era architecture evolution, Milestone Charters (`v0.6.0`, `v0.7.0`, `v0.8.0+`), and Release Readiness Gate. |
+| **[Session Deliverables Log](engineering/SESSION_LOG.md)** | Standardized 5-field reverse-chronological engineering session handoff ledger. |
+| **[Lessons Learned & Postmortems](engineering/LESSONS_LEARNED.md)** | Compounding evergreen lessons (`LL-001`–`LL-009`), graduation pipeline to mechanical guardrails, Blameless Postmortem Index, and Google SRE template. |
+| **[Technical Debt Register](engineering/TECH_DEBT.md)** | Point-in-time (`2026-12-13`, `b1f7542`) register (`TD-001`–`TD-010`) classified on Martin Fowler's Quadrant with all 8 mandatory fields and `TODO(TD-NNN)` policy. |
+| **[ADR Index & Policy](adr/README.md)** · **[ADR-0000](adr/0000-use-madr-and-engineering-os.md)** · **[Decision Log](adr/DECISION_LOG.md)** | MADR 4.0.0 Minimal immutable Architecture Decision Records (Nygard immutability) and Olaf Zimmermann Y-Statements (`Y-001`–`Y-006`). |
+| **[Hypotheses & Discoveries](research/HYPOTHESES_AND_DISCOVERIES.md)** | Engineering Lab Notebook separating Ideas Inbox, falsifiable hypotheses (`HYP-001`–`HYP-008`), timeboxed spikes, validated discoveries, and explicit Negative Results Ledger. |
+| **[SOTA Literature Hub](research/SOTA_LITERATURE.md)** | Keshav 3-Pass + Five Cs protocol, JCube Verbatim-vs-Summary provenance standard, Paper Critique Cards, Paper-to-Benchmark Spike Gate, and `paper/*.bib` hygiene audit. |
+
+### Diátaxis 4-Quadrant Navigation Map
+
+| Quadrant | Intent | Key JCube Entry Points |
+| :--- | :--- | :--- |
+| **Tutorials** | Learning-oriented onboarding | [README](../README.md), [TailFlow Guide](tailflow-guide.md), [Digital Twin](DIGITAL_TWIN.md), [`examples/`](../examples/) |
+| **How-To Guides** | Task-oriented operational procedures | [Database Connectors](database-connectors.md), [Databricks](databricks.md), [Multi-Target Wheels & Atlas](MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md), [Cluster Training](CLUSTER_TRAINING.md), [V6.3 Pre-flight](V63_PREFLIGHT.md), [Session Log](engineering/SESSION_LOG.md) |
+| **Reference** | Information-oriented specs & ledgers | [Ontology & Rust Kernels](ontology-and-rust-kernels.md), [Formal Verification](formal-verification.md), [Charter](engineering/CHARTER.md), [Invariants](engineering/INVARIANTS.md), [Roadmap](engineering/ROADMAP_AND_MILESTONES.md), [Tech Debt](engineering/TECH_DEBT.md), [Decision Log](adr/DECISION_LOG.md), [`benchmarks/`](benchmarks/) |
+| **Explanation** | Understanding-oriented rationale & research | [Arrow-First Pipeline](arrow-first-pipeline.md), [HyperPlatonic Encoder](hyper-platonic-encoder.md), [Fat-Tail Audit](fat-tail-multidimensional-audit.md), [SOTA 2026](SOTA_2026.md), [ADR-0000](adr/0000-use-madr-and-engineering-os.md), [Lessons Learned](engineering/LESSONS_LEARNED.md), [Hypotheses & Discoveries](research/HYPOTHESES_AND_DISCOVERIES.md), [SOTA Literature](research/SOTA_LITERATURE.md), [V5 Postmortem](V5_POSTMORTEM.md), [v7 Design](v7-design.md) |
 
 ---
 

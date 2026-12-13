@@ -1,5 +1,6 @@
 .claude/
 .leio-code/
+.agents/teamwork/
 __pycache__/
 *.py[cod]
 *$py.class

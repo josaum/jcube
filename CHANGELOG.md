@@ -1,6 +1,25 @@
 # Changelog
 
+All notable changes to **JCube (`event-jepa-cube`)** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) (`2.0.0`) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (`2.0.0`). Per Keep a Changelog 2.0.0, tools and LLMs may assist in drafting entries, while human curation governs every user-facing bullet.
+
 ## [Unreleased]
+
+### Added
+- **Pure-Rust CPU Graph Learning & Arrow Vector Scoring (`rust/src/learning.rs`, `event_jepa_cube/native_learning.py`, `event_jepa_cube/__init__.py`)**: Exported `GraphFit`, `train_graph`, `predict_sequence`, `project_embeddings`, `representation_health`, and `CalibratedTailFlow` directly from `event_jepa_cube` for reproducible zero-`torch` CPU graph ranking with true non-neighbor negatives, checked Arrow projections, sequence forecasts, spectral/loss diagnostics, and synthetic Student-$t$ calibration (`a1dd264`, `b1f7542`).
+- **Keyed Graph ABI & Standalone Rust CLI (`rust/src/bin/jcube-fit.rs`, `rust/src/learning.rs`)**: Added keyed Arrow record batch return with canonical graph digest and in-sample metrics plus the standalone `jcube-fit` binary training keyed graph models directly from Arrow inputs without Python and refusing to overwrite existing artifacts (`b1f7542`).
+- **Identity-Preserving Embedding Exchange & Safe Legacy Checkpoint Reader (`event_jepa_cube/embedding_artifact.py`, `event_jepa_cube/legacy_checkpoint.py`)**: Added `graph_vocabulary`, `save_embeddings`, `load_embedding_matrix`, `load_graph_embeddings` with Rust training receipts, and `load_legacy_matrix` reading contiguous protocol-2 ZIP tensor metadata via constrained `pickletools.genops` opcode disassembly without loading PyTorch or executing pickled bytecode (`b093ea9`).
+- **Borrowed NumPy CSR Slicing (`event_jepa_cube/arrow_bridge.py`)**: Exported `list_array_to_csr_numpy` and bounded record-batch streaming in `ArrowBatchLoader` (`b1f7542`).
+- **Antigravity Engineering Operating System & Living Governance Docs (`AGENTS.md`, `.agents/`, `docs/engineering/`, `docs/adr/`, `docs/research/`)**: Adopted a 3-tier progressive-disclosure Engineering OS with modular `.agents/rules/`, progressive-disclosure `.agents/skills/`, read-only specialist subagents, deterministic `.agents/hooks.json` and stdlib-only validator scripts, `.githooks/commit-msg`, `.github/PULL_REQUEST_TEMPLATE.md`, and living Charter, Invariants (`INV-001`–`INV-015`), Roadmap & Milestones, Session Log, Lessons Learned (`LL-001`–`LL-009`), Technical Debt Register (`TD-001`–`TD-010`), MADR 4.0.0 ADRs (`ADR-0000`, `Y-001`–`Y-006`), and Research Lab Notebook / SOTA Literature Hub (`HYP-001`–`HYP-008`).
+
+### Changed
+- **Native-First `HyperTailFlow` & Preserved PyTorch Reference (`event_jepa_cube/hyper_tail_flow.py`, `event_jepa_cube/reference_hyper_tail_flow.py`, `event_jepa_cube/__init__.py`)**: Promoted `HyperTailFlow` and `HyperTailFlowConfig` to eager zero-`torch` CPU exports backed by Rust Student-$t$ scoring and pickle-free native checkpoints while preserving the historical PyTorch Perceiver implementation byte-for-byte in `event_jepa_cube.reference_hyper_tail_flow` (`a1dd264`).
+- **Torchless Packaging & Stricter Rust CI Gates (`pyproject.toml`, `.github/workflows/ci.yml`, `rust/`)**: Removed PyTorch from all published extras (replacing `test-torch` with `legacy-model-reference` installing PyTorch explicitly outside `.[all]`), applied pinned `rustfmt` across Arrow kernels (`a6f2883`), gated `cargo fmt --check` and `cargo clippy --release --all-targets --locked -- -D warnings` in CI, and defaulted `ArrowBatchLoader` to borrowed NumPy buffers and bounded record batches (`a1dd264`, `b1f7542`).
+
+### Fixed
+- **Strict Node-ID Embedding Alignment Across Ingestion & Serving (`event_jepa_cube/embedding_artifact.py`, `twin_api.py`, `exploit_twin.py`, `code_ingestion.py`, `jcube_bridge.py`)**: Replaced silent positional truncation with exact `node_id` vocabulary validation and gather, rejecting duplicate, missing, extra, or invalid identities across reordered keyed Arrow artifacts (`b093ea9`).
+- **Arrow C Data Interface Ownership & Ragged Batch Slicing (`rust/src/c_data.rs`, `rust/src/edges.rs`, `event_jepa_cube/arrow_bridge.py`)**: Declared explicit raw-pointer caller contracts ensuring Arrow C arrays move out of callers exactly once on early rejection, and rebased visible ragged list offsets with reader-limit enforcement (`b1f7542`).
 
 ## [0.5.1] - 2026-12-11
 
@@ -173,3 +192,13 @@
 - Project packaging via `pyproject.toml`
 - CI/CD via GitHub Actions
 - Comprehensive test suite
+
+[Unreleased]: https://github.com/josaum/jcube/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/josaum/jcube/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/josaum/jcube/compare/v0.4.4...v0.5.0
+[0.4.4]: https://github.com/josaum/jcube/compare/v0.4.3...v0.4.4
+[0.4.3]: https://github.com/josaum/jcube/compare/v0.4.2...v0.4.3
+[0.4.2]: https://github.com/josaum/jcube/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/josaum/jcube/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/josaum/jcube/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/josaum/jcube/releases/tag/v0.3.0
