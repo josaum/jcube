@@ -1,0 +1,30 @@
+# Tactical Decision Log (Y-Statements) — JCube (`event-jepa-cube`)
+
+**Status:** Active Append-Only Log
+**Parent Index:** [ADR Index & Policy](README.md) · [ADR-0000](0000-use-madr-and-engineering-os.md)
+
+Use **Olaf Zimmermann's Y-Statement** format here for localized, reversible, or tactical engineering decisions that deserve durable rationale without the overhead of a full multi-page MADR 4.0.0 ADR:
+
+> **`Y-NNN` (YYYY-MM-DD, `<Scope>`):** *In the context of* `<use case / subsystem>`, *facing* `<concern / constraint>`, *we decided for* `<chosen option>` *and neglected* `<rejected option(s)>`, *to achieve* `<quality / goal>`, *accepting* `<downside / trade-off>`.
+
+---
+
+## Recorded Y-Statements (`Y-001`–`Y-006`)
+
+### `Y-001`
+**`Y-001` (2026-12-13, `Antigravity Skills`):** *In the context of* packaging reusable engineering workflows (problem structuring, scientific debugging, SOTA paper review, release ops, self-critic), *facing* Antigravity's official deprecation of `.agents/workflows/*.md` (and its 12,000-character monolithic file cap), *we decided for* open-standard progressive-disclosure `.agents/skills/<name>/SKILL.md` directories with companion `references/` files (zero `.agents/workflows/`) *and neglected* legacy `.agents/workflows/*.md` files, *to achieve* automatic `/<name>` slash-command exposure across App, CLI, and IDE with lean upfront metadata budget, *accepting* a slightly deeper directory structure per skill.
+
+### `Y-002`
+**`Y-002` (2026-12-13, `Hooks & Validators`):** *In the context of* deterministic guardrails and customization validation (`.agents/scripts/pre_tool_guard.py`, `.agents/scripts/commit_msg_check.py`, `.agents/scripts/validate_customizations.py`), *facing* minimal Python 3.11+ devbox/CI environments without third-party packages like `pyyaml` or `click` and repo-wide `ruff` enforcement ([`pyproject.toml`](../../pyproject.toml), `INV-009`), *we decided for* stdlib-only Python 3.11+ scripts *and neglected* third-party YAML/CLI libraries, *to achieve* zero-install execution in pre-tool hooks, git hooks, and CI runners, *accepting* writing a small, strict, purpose-built YAML frontmatter parser instead of supporting arbitrary YAML edge cases.
+
+### `Y-003`
+**`Y-003` (2026-12-13, `Attribution & Governance`):** *In the context of* maintainer attribution and ownership across `josaum/jcube`, *facing* verified git history showing `122/122` human commits authored by a single maintainer (`Dionisio Chiuratto Agourakis`, `@josaum`, ORCID `0009-0000-4863-9143`) with AI coding assistance (`20` Claude commits, `31` `Co-Authored-By` trailers), *we decided for* authentic **Solo + AI-Provenance** attribution ([`LICENSE`](../../LICENSE), [`CITATION.cff`](../../CITATION.cff), `Co-Authored-By` trailers) paired with explicit objective scaling triggers in [`CHARTER.md`](../engineering/CHARTER.md) for Small Team (`CODEOWNERS`, DRI) and Multi-Team/Research (`All Contributors`, `CRediT ANSI/NISO Z39.104-2022`, RACI) *and neglected* premature `CODEOWNERS` or multi-team RACI bureaucracy, *to achieve* honest provenance without self-blocking solo workflow friction, *accepting* the need to activate team mechanisms once a second sustained maintainer joins.
+
+### `Y-004`
+**`Y-004` (2026-11-03 / codified 2026-12-13, `Rust FFI & Wheels`):** *In the context of* shipping native Rust Arrow kernels (`jcube-arrow-ipc` in [`rust/Cargo.toml`](../../rust/Cargo.toml)) across macOS, Linux, and Windows, *facing* Python minor-version ABI churn (`3.11`, `3.12`, `3.13+`) and NumPy C ABI coupling, *we decided for* a pure-Rust C ABI (`cdylib`/`rlib`) exchanging data over the Arrow C Data Interface (`FFI_ArrowArray`/`FFI_ArrowSchema`) and Arrow IPC streams (`INV-003`, [`ontology-and-rust-kernels.md`](../ontology-and-rust-kernels.md)) *and neglected* PyO3/maturin Python-version-specific extension modules, *to achieve* single `py3-none-<platform>` wheels per OS/arch across 5 native targets ([`MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md`](../MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md)), *accepting* explicit raw-pointer ownership contracts and `ctypes` wrapper maintenance at the FFI boundary.
+
+### `Y-005`
+**`Y-005` (2026-12-13, `Documentation Layout`):** *In the context of* organizing JCube's engineering governance, ADRs, and research logs alongside Diátaxis quadrants, *facing* `32` pre-existing Markdown files under `docs/` that are externally linked from [`README.md`](../../README.md), [`docs/README.md`](../README.md), [`llms.txt`](../../llms.txt), [`llms-full.txt`](../../llms-full.txt), [`.well-known/agent-card.json`](../../.well-known/agent-card.json), [`CITATION.cff`](../../CITATION.cff), and archived Zenodo preprints, *we decided for* additive subdirectories (`docs/engineering/`, `docs/adr/`, `docs/research/`) indexed from [`docs/README.md`](../README.md) *and neglected* moving or renaming existing `docs/*.md` files into `docs/tutorials/`, `docs/howto/`, `docs/reference/`, and `docs/explanation/`, *to achieve* clean Diátaxis navigation with zero broken internal or external links, *accepting* that historical docs remain flat at `docs/*.md` while mapped conceptually in the Diátaxis table.
+
+### `Y-006`
+**`Y-006` (2026-12-11 / codified 2026-12-13, `Torchless Runtime Packaging`):** *In the context of* packaging `event-jepa-cube` (`v0.4.2+`) for lightweight CPU analytics, database connectors, ontology validation, and native Rust graph learning, *facing* PyTorch's multi-GB install footprint and GPU runtime fragility, *we decided for* zero-`torch` required dependencies (`pyarrow>=23.0.1`, `duckdb>=2.0` in [`pyproject.toml`](../../pyproject.toml)), torchless published extras (including `[train]` and `[all]`), and PEP 562 lazy `__getattr__` exports in [`event_jepa_cube/__init__.py`](../../event_jepa_cube/__init__.py) (`INV-002`) *and neglected* eager PyTorch imports or bundling `torch` in `[all]`, *to achieve* fast, deterministic torchless installs and CI parity, *accepting* deferred import-time resolution for optional neural reference symbols (such as `event_jepa_cube.reference_hyper_tail_flow`).

@@ -1,0 +1,26 @@
+#!/bin/sh
+# Conventional Commits 1.0.0 commit-msg hook for JCube (event-jepa-cube).
+# Opt-in activation (run once per clone):
+#   git config core.hooksPath .githooks
+
+set -eu
+
+if [ "$#" -lt 1 ] || [ -z "${1:-}" ]; then
+    printf '%s\n' "commit-msg hook error: expected commit message file path as argument 1." >&2
+    exit 1
+fi
+
+if ! command -v python3 >/dev/null 2>&1; then
+    printf '%s\n' "commit-msg hook error: python3 is required to run .agents/scripts/commit_msg_check.py." >&2
+    exit 1
+fi
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+CHECKER="${REPO_ROOT}/.agents/scripts/commit_msg_check.py"
+
+if [ ! -f "${CHECKER}" ]; then
+    printf '%s\n' "commit-msg hook error: validator script not found at ${CHECKER}." >&2
+    exit 1
+fi
+
+exec python3 "${CHECKER}" "$1"
