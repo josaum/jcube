@@ -1,0 +1,7 @@
+{
+  "status": "Exploratory control added after observing the selected model's initial held-out language means and intervals. It cannot serve as the original primary test.",
+  "question": "How does JCube's real-valued TemporalJEPAPredictor compare when fitted on the same balanced latent data?",
+  "architecture": "JCube TemporalJEPAPredictor with 576 input/output coordinates, one position-local scalar depth-similarity input and six GELU hidden units. It has 7500 trainable scalars versus 7594 in each structured model, including an output bias.",
+  "fit": "Five seeds 0..4 and the same balanced training and development windows. Compare teacher-normalized state error with and without 0.1 normalized consecutive-change loss. Eight epochs and batch size 512. AdamW starts at 0.001, decays to 0.00015 and follows the Sed14 MLP schedule. Select each seed's FP16-rounded epoch and the objective by the same worst-domain development-error ratio. Choose the best development seed for later head diagnostics.",
+  "evaluation": "Measure latent error over the same fresh chat and prose examples, and reference-token NLL and teacher KL for the one development-selected checkpoint. Keep this result outside the original selection and language gate. The head diagnostics and any comparisons are exploratory."
+}

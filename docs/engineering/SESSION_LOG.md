@@ -23,6 +23,22 @@ Copy this 5-field template to the top of **Sessions** below at the close of ever
 
 ## Sessions (Newest First)
 
+### 2026-12-13 local / 2026-12-14 UTC — Mixed-domain latent controls
+
+1. **Goal:** Compare latent-only Cayley–Dickson topologies and regularizers on mixed chat and prose, then check downstream language transfer and Arrow training compatibility.
+2. **Deliverables:** The isolated [`experiments/sedenion_mixed`](../../experiments/sedenion_mixed/) study, [report](../research/sedenion-mixed-sed15.md), [results](../benchmarks/sedenion-mixed-sed15.json), [post-hoc MLP results](../benchmarks/sedenion-mlp-sed15.json), [figure](../benchmarks/sedenion-mixed-sed15.png) and [next-study plan](../../experiments/sedenion_mixed/NEXT.md), based on `6995123bfbfaae32d47dbcb87ce6023d82c393d7`.
+3. **Decisions Made:** The latent-selected static topology did not meet the fixed language gate; retain the frozen parent. The separately added real-valued MLP is exploratory because initial held-out language results were inspected first. No production operator is promoted.
+4. **Verification Commands & Outcomes:** `python experiments/sedenion_mixed/check.py` passed 5 checks; `pytest -q tests/test_regularizers.py tests/test_hyper_encoder.py tests/test_arrow_bridge.py` passed 34 tests with one upstream deprecation warning; `ruff check .` and `ruff format --check .` passed; the strict customization validator passed 45 checks. Lean 4.22 compiled `MixedSelection.lean` with `[propext]`. Offline evidence audits and an isolated archive extraction verify the stored results. The full native Rust and JCube Mathlib suites were not run.
+5. **Next Concrete Step / Blockers:** Lock a fresh corpus and a single mechanism comparison before testing whether split 16D products improve latent prediction or language relative to a matched real-valued model.
+
+### 2026-12-14 — Cayley–Dickson and JCube latent research
+
+1. **Goal:** Test latent product topologies, JCube regularizers and keyed Arrow exchange with a frozen language-model parent.
+2. **Deliverables:** The isolated [`experiments/sedenion_jepa`](../../experiments/sedenion_jepa/) prototype, [research report](../research/sedenion-jepa-spike.md), [raw benchmark](../benchmarks/sedenion-jepa-sed14.json) and [regularizer patch](../../experiments/sedenion_jepa/temporal-regularizer-fix.patch), based on commit `6995123bfbfaae32d47dbcb87ce6023d82c393d7`.
+3. **Decisions Made:** Retain Sed10 for language use on this evidence. Keep the regularizer change in an isolated patch because it changes loss semantics; the research checkout retains the original implementation.
+4. **Verification Commands & Outcomes:** `python experiments/sedenion_jepa/check.py` passed 10 checks; `pytest -q tests/test_regularizers.py tests/test_hyper_encoder.py tests/test_arrow_bridge.py` passed 34 tests. The patch passed 71 tests across those modules plus predictors and BiJEPA in a separate checkout. Standalone Lean 4.22 compiled `SedenionJepa.lean` with standard axioms. The full native Rust and JCube Mathlib suites were not run.
+5. **Next Concrete Step / Blockers:** Test mixed-domain latent fitting with fresh document-disjoint evaluation, and evaluate the candidate temporal objective at multiple strengths.
+
 ### 2026-12-13 — Antigravity Engineering Operating System Adoption (M1–M5)
 
 1. **Goal:** Research, consolidate, and apply industry-standard software engineering best practices across all 16 dimensions (testing, git usage, project organization, timeline/session logs/lessons learned, milestones, hypotheses/discoveries, SOTA paper research, problem structuring & solving, project charter, invariants, time evolution/ADRs, Keep a Changelog 2.0.0, self-critic, point-in-time tech debt, and conditional attribution) as native, schema-valid Antigravity customizations and living governance docs for `josaum/jcube`.

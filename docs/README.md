@@ -22,6 +22,8 @@ Living governance, architecture evolution, and empirical research ledgers for th
 | **[ADR Index & Policy](adr/README.md)** · **[ADR-0000](adr/0000-use-madr-and-engineering-os.md)** · **[Decision Log](adr/DECISION_LOG.md)** | MADR 4.0.0 Minimal immutable Architecture Decision Records (Nygard immutability) and Olaf Zimmermann Y-Statements (`Y-001`–`Y-006`). |
 | **[Hypotheses & Discoveries](research/HYPOTHESES_AND_DISCOVERIES.md)** | Engineering Lab Notebook separating Ideas Inbox, falsifiable hypotheses (`HYP-001`–`HYP-008`), timeboxed spikes, validated discoveries, and explicit Negative Results Ledger. |
 | **[SOTA Literature Hub](research/SOTA_LITERATURE.md)** | Keshav 3-Pass + Five Cs protocol, JCube Verbatim-vs-Summary provenance standard, Paper Critique Cards, Paper-to-Benchmark Spike Gate, and `paper/*.bib` hygiene audit. |
+| **[Cayley–Dickson Latent Spike](research/sedenion-jepa-spike.md)** | CPU tests of latent products, JEPA regularizers, keyed Arrow exchange and downstream token loss. |
+| **[Mixed-Domain Latent Study](research/sedenion-mixed-sed15.md)** | Matched latent topologies and objectives, held-out language transfer, an exploratory JCube MLP control and Arrow-backed training checks. |
 
 ### Diátaxis 4-Quadrant Navigation Map
 
