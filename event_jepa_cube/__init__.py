@@ -16,6 +16,7 @@ from .native_learning import (
 )
 from .registry import register_embedding_type, register_model
 from .sequence import Entity, EventSequence
+from .temporal_loss import TemporalDifferenceResult, temporal_difference_loss
 from .training import CooldownSchedule
 
 __all__ = [
@@ -35,6 +36,8 @@ __all__ = [
     "register_embedding_type",
     "register_model",
     "CooldownSchedule",
+    "TemporalDifferenceResult",
+    "temporal_difference_loss",
     "IDENTITY_VERSION",
     "entity_scope",
     "stable_node_key",
@@ -82,6 +85,38 @@ _LAZY_TORCH_EXPORTS: dict[str, tuple[str, str]] = {
     "PerceiverFlowHypernet": (".reference_hyper_tail_flow", "PerceiverFlowHypernet"),
 }
 
+_NUMPY_TAIL_EXPORTS = (
+    "AngularArchetype",
+    "AngularArchetypeResult",
+    "ConditionalGPDHead",
+    "EVTAnomalyResult",
+    "EVTEnsembleResult",
+    "GPDFit",
+    "HillEstimate",
+    "MultiChannelEVTDetector",
+    "StreamingEVTAlert",
+    "StreamingEVTDetector",
+    "TailDependenceResult",
+    "TailProfile",
+    "compute_surprise_trajectory",
+    "dual_log_transform",
+    "equivalent_gaussian_n",
+    "evt_calibrate_scores",
+    "fit_conditional_gpd_head",
+    "fit_evt_ensemble",
+    "fit_gpd_mle",
+    "hill_estimator",
+    "inverse_dual_log_transform",
+    "max_to_sum_ratios",
+    "multivariate_angular_archetypes",
+    "residualize_against_covariate",
+    "rolling_evt_calibrate_scores",
+    "spherical_knn_anomaly_scores",
+    "tail_profile",
+    "taleb_kappa",
+    "upper_tail_dependence_matrix",
+)
+
 
 def __getattr__(name: str) -> object:
     if name in _LAZY_TORCH_EXPORTS:
@@ -92,6 +127,8 @@ def __getattr__(name: str) -> object:
         val = getattr(module, attr_name)
         globals()[name] = val
         return val
+    if name in _NUMPY_TAIL_EXPORTS:
+        raise ImportError("NumPy is required for tail analytics; install it with pip install 'event-jepa-cube[numpy]'")
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -292,70 +329,41 @@ __all__ += [
     "write_arrow_ipc",
 ]
 
-# Taleb SCFT fat-tail analytics, multivariate extremes, and POT-JEPA heads
-from .tail_analytics import (
-    AngularArchetype,
-    AngularArchetypeResult,
-    ConditionalGPDHead,
-    EVTAnomalyResult,
-    EVTEnsembleResult,
-    GPDFit,
-    HillEstimate,
-    MultiChannelEVTDetector,
-    StreamingEVTAlert,
-    StreamingEVTDetector,
-    TailDependenceResult,
-    TailProfile,
-    compute_surprise_trajectory,
-    dual_log_transform,
-    equivalent_gaussian_n,
-    evt_calibrate_scores,
-    fit_conditional_gpd_head,
-    fit_evt_ensemble,
-    fit_gpd_mle,
-    hill_estimator,
-    inverse_dual_log_transform,
-    max_to_sum_ratios,
-    multivariate_angular_archetypes,
-    residualize_against_covariate,
-    rolling_evt_calibrate_scores,
-    spherical_knn_anomaly_scores,
-    tail_profile,
-    taleb_kappa,
-    upper_tail_dependence_matrix,
-)
+# Taleb SCFT analytics require the optional NumPy extra.
+if HAS_NUMPY:
+    from .tail_analytics import (  # noqa: F401
+        AngularArchetype,
+        AngularArchetypeResult,
+        ConditionalGPDHead,
+        EVTAnomalyResult,
+        EVTEnsembleResult,
+        GPDFit,
+        HillEstimate,
+        MultiChannelEVTDetector,
+        StreamingEVTAlert,
+        StreamingEVTDetector,
+        TailDependenceResult,
+        TailProfile,
+        compute_surprise_trajectory,
+        dual_log_transform,
+        equivalent_gaussian_n,
+        evt_calibrate_scores,
+        fit_conditional_gpd_head,
+        fit_evt_ensemble,
+        fit_gpd_mle,
+        hill_estimator,
+        inverse_dual_log_transform,
+        max_to_sum_ratios,
+        multivariate_angular_archetypes,
+        residualize_against_covariate,
+        rolling_evt_calibrate_scores,
+        spherical_knn_anomaly_scores,
+        tail_profile,
+        taleb_kappa,
+        upper_tail_dependence_matrix,
+    )
 
-__all__ += [
-    "AngularArchetype",
-    "AngularArchetypeResult",
-    "ConditionalGPDHead",
-    "EVTAnomalyResult",
-    "EVTEnsembleResult",
-    "GPDFit",
-    "HillEstimate",
-    "MultiChannelEVTDetector",
-    "StreamingEVTAlert",
-    "StreamingEVTDetector",
-    "TailDependenceResult",
-    "TailProfile",
-    "compute_surprise_trajectory",
-    "dual_log_transform",
-    "equivalent_gaussian_n",
-    "evt_calibrate_scores",
-    "fit_conditional_gpd_head",
-    "fit_evt_ensemble",
-    "fit_gpd_mle",
-    "hill_estimator",
-    "inverse_dual_log_transform",
-    "max_to_sum_ratios",
-    "multivariate_angular_archetypes",
-    "residualize_against_covariate",
-    "rolling_evt_calibrate_scores",
-    "spherical_knn_anomaly_scores",
-    "tail_profile",
-    "taleb_kappa",
-    "upper_tail_dependence_matrix",
-]
+    __all__ += list(_NUMPY_TAIL_EXPORTS)
 
 # Mycelia Flight bridge helper
 from .jcube_bridge import BridgeConfig, push_hyper_encodings_to_mycelia

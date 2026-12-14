@@ -48,6 +48,11 @@ health = jc.representation_health(vectors)
 projected = jc.project_embeddings(vectors, dim=16)
 ```
 
+The [Arrow temporal latent loss](docs/temporal-latent-loss.md) also computes a
+state-and-change loss and an explicit gradient without PyTorch or a Rust
+extension. It operates on ordered fixed-size Arrow vectors and explicit sequence
+boundaries; it does not itself train model parameters.
+
 Train without Python using the Rust library's `fit_graph` function with
 Arrow record batches, or run the standalone command below. Pass an Arrow
 IPC file or stream containing UTF-8 `subject_id` and `object_id` columns.

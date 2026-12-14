@@ -33,11 +33,35 @@ Copy this 5-field template to the top of **Sessions** below at the close of ever
    - Codified pre-release coordination with `josaum/atlas-brain` before cutting `v0.6.0` or altering `jcube-arrow-ipc` ABI v1 ([`Y-007`](../adr/DECISION_LOG.md#y-007)).
 4. **Verification Commands & Outcomes:**
    - `python3 -B .agents/scripts/validate_customizations.py --strict` → `46/46` passed, `failed=0`, `ok=True` (exit `0`).
-   - `ruff check . && ruff format --check .` → `All checks passed!`, `214 files already formatted` (exit `0`).
+   - `ruff check . && ruff format --check .` → `All checks passed!` (exit `0`).
    - `pytest tests/e2e_antigravity/ -q` → `379/380` caught a hypothetical future-ADR ID reference in `ADR-0001`; after removing it, `pytest tests/e2e_antigravity/test_tier5_adversarial.py -v` passed 100% (`63/63`, exit `0`).
 5. **Next Concrete Step / Blockers:** Coordinate `atlas-brain` `TD-008` (`multiview.py:13` exact `0.5.1` pin) before executing JCube's `v0.6.0` Release Readiness Gate.
 
 ---
+
+### 2026-12-13 local / 2026-12-14 UTC — PyTorch-free temporal latent loss
+
+1. **Goal:** Provide a temporal state-and-change loss and prediction gradient without PyTorch, while retaining explicit sequence boundaries.
+2. **Deliverables:** [`temporal_loss.py`](../../event_jepa_cube/temporal_loss.py), its [Arrow tests](../../tests/test_temporal_loss_arrow.py), [usage and equations](../temporal-latent-loss.md), a [saved-latent smoke check](../../experiments/sedenion_mixed/arrow_temporal_smoke.py), and a guarded optional NumPy tail-analytics import.
+3. **Decisions Made:** Use Arrow compute on CPU with float64 loss and gradients; do not claim a Rust kernel, zero-copy computation, model-parameter gradients, or language improvement. A direct update to 32 saved training latent sequences lowered this objective from 0.05450 to 0.04257; it did not update a model. The earlier PyTorch-only PR remains separate and unmerged. Preserve the zero-PyTorch default runtime (`INV-002`).
+4. **Verification Commands & Outcomes:** In a clean environment without PyTorch, `pytest -q tests/test_temporal_loss_arrow.py tests/test_sequence.py tests/test_registry.py tests/test_embedding_cube.py tests/test_training.py tests/test_evaluation.py tests/test_event_jepa.py tests/test_tail_analytics.py::test_fit_gpd_mle_and_dual_log_transform tests/test_tail_analytics.py::test_upper_tail_dependence_and_angular_archetypes tests/test_tail_analytics.py::test_residualize_against_covariate_orthogonality_and_no_leak tests/e2e_antigravity/test_tier5_adversarial.py::test_t5_codebase_ground_truth_sync_toolchains_version_and_lazy_torch_exports` passed 119 tests with `JCUBE_NO_RUST=1`. A separate environment with only PyArrow and DuckDB imported the package and ran the loss without NumPy. `mypy event_jepa_cube/ --ignore-missing-imports` checked 49 files, `ruff check .`, `ruff format --check .`, and `python3 -B .agents/scripts/validate_customizations.py --strict` passed. The full native Rust suite was not run locally because the Rust toolchain is unavailable.
+5. **Next Concrete Step / Blockers:** Connect the prediction gradient to a PyTorch-free latent operator's parameter update and test it on a newly locked evaluation cohort.
+
+### 2026-12-13 local / 2026-12-14 UTC — Mixed-domain latent controls
+
+1. **Goal:** Compare latent-only Cayley–Dickson topologies and regularizers on mixed chat and prose, then check downstream language transfer and Arrow training compatibility.
+2. **Deliverables:** The isolated [`experiments/sedenion_mixed`](../../experiments/sedenion_mixed/) study, [report](../research/sedenion-mixed-sed15.md), [results](../benchmarks/sedenion-mixed-sed15.json), [post-hoc MLP results](../benchmarks/sedenion-mlp-sed15.json), [figure](../benchmarks/sedenion-mixed-sed15.png) and [next-study plan](../../experiments/sedenion_mixed/NEXT.md), based on `6995123bfbfaae32d47dbcb87ce6023d82c393d7`.
+3. **Decisions Made:** The latent-selected static topology did not meet the fixed language gate; retain the frozen parent. The separately added real-valued MLP is exploratory because initial held-out language results were inspected first. No production operator is promoted.
+4. **Verification Commands & Outcomes:** `python experiments/sedenion_mixed/check.py` passed 5 checks; `pytest -q tests/test_regularizers.py tests/test_hyper_encoder.py tests/test_arrow_bridge.py` passed 34 tests with one upstream deprecation warning; `ruff check .` and `ruff format --check .` passed; the strict customization validator passed 45 checks. Lean 4.22 compiled `MixedSelection.lean` with `[propext]`. Offline evidence audits and an isolated archive extraction verify the stored results. The full native Rust and JCube Mathlib suites were not run.
+5. **Next Concrete Step / Blockers:** Lock a fresh corpus and a single mechanism comparison before testing whether split 16D products improve latent prediction or language relative to a matched real-valued model.
+
+### 2026-12-14 — Cayley–Dickson and JCube latent research
+
+1. **Goal:** Test latent product topologies, JCube regularizers and keyed Arrow exchange with a frozen language-model parent.
+2. **Deliverables:** The isolated [`experiments/sedenion_jepa`](../../experiments/sedenion_jepa/) prototype, [research report](../research/sedenion-jepa-spike.md), [raw benchmark](../benchmarks/sedenion-jepa-sed14.json) and [regularizer patch](../../experiments/sedenion_jepa/temporal-regularizer-fix.patch), based on commit `6995123bfbfaae32d47dbcb87ce6023d82c393d7`.
+3. **Decisions Made:** Retain Sed10 for language use on this evidence. Keep the regularizer change in an isolated patch because it changes loss semantics; the research checkout retains the original implementation.
+4. **Verification Commands & Outcomes:** `python experiments/sedenion_jepa/check.py` passed 10 checks; `pytest -q tests/test_regularizers.py tests/test_hyper_encoder.py tests/test_arrow_bridge.py` passed 34 tests. The patch passed 71 tests across those modules plus predictors and BiJEPA in a separate checkout. Standalone Lean 4.22 compiled `SedenionJepa.lean` with standard axioms. The full native Rust and JCube Mathlib suites were not run.
+5. **Next Concrete Step / Blockers:** Test mixed-domain latent fitting with fresh document-disjoint evaluation, and evaluate the candidate temporal objective at multiple strengths.
 
 ### 2026-12-13 — Antigravity Engineering Operating System Adoption (M1–M5)
 
