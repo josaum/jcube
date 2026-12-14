@@ -23,6 +23,22 @@ Copy this 5-field template to the top of **Sessions** below at the close of ever
 
 ## Sessions (Newest First)
 
+### 2026-12-14 — `v0.6.0` Changelog & Release-Readiness Hygiene
+
+1. **Goal:** Bring [`CHANGELOG.md`](../../CHANGELOG.md) into strict Keep a Changelog 2.0.0 compliance ahead of cutting `v0.6.0` after coordinating `atlas-brain` compatibility (`ADR-0001`, `Y-007`).
+2. **Deliverables (Files / Commits):**
+   - [`CHANGELOG.md`](../../CHANGELOG.md): prefixed breaking `[Unreleased]` `Changed` entries (`HyperTailFlow` default switch to native Rust CPU and removal of PyTorch from `.[all]`) with `**Breaking:**` plus explicit migration pointers (`event_jepa_cube.reference_hyper_tail_flow`, `legacy-model-reference`, `ADR-0001`); merged duplicate `### Added` sections inside `[0.4.0]` into a single canonical `### Added` section.
+   - [`docs/engineering/SESSION_LOG.md`](SESSION_LOG.md): recorded session deliverables and verified tag inventory (`v0.3.0`–`v0.5.1` tagged on `origin`; pre-`v0.3.0` releases remain untagged so EOF comparison links stay strictly 200-valid).
+3. **Decisions Made:**
+   - Kept EOF comparison links limited to real Git tags (`v0.3.0`–`v0.5.1`) rather than emitting broken 404 tag links for untagged `0.1.0`/`0.2.0`/`0.2.1` history (`Y-007`).
+4. **Verification Commands & Outcomes:**
+   - `python3 -B .agents/scripts/validate_customizations.py --strict` → `46/46` passed, `failed=0` (exit `0`).
+   - `ruff check . && ruff format --check .` → clean (exit `0`).
+   - `pytest tests/e2e_antigravity/test_tier5_adversarial.py -v --tb=short` → `63/63` passed (exit `0`).
+5. **Next Concrete Step / Blockers:** Coordinate `v0.6.0` tag and wheel build once `atlas-brain`'s `multiview.py` `>= 0.5.1` PR merges.
+
+---
+
 ### 2026-12-13 — Four-Repository Ecosystem Integration (`ADR-0001` & `Y-007`)
 
 1. **Goal:** Codify explicit cross-repository integration contracts (`josaum/jcube`, `josaum/atlas-brain`, `josaum/leio-code`, `josaum/leanbc`) synchronized with the freshly bootstrapped Antigravity Engineering OS across all four repositories.
