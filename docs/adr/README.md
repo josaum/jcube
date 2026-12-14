@@ -9,8 +9,9 @@ This directory captures the **time evolution** of JCube's architecture using **M
 | ADR | Title | Status | Date |
 | :--- | :--- | :--- | :--- |
 | [ADR-0000](0000-use-madr-and-engineering-os.md) | Adopt MADR 4.0.0 and 3-Tier Antigravity Engineering Operating System | `accepted` | `2026-12-13` |
+| [ADR-0001](0001-ecosystem-integration-jcube-atlas-leio-leanbc.md) | Federated Four-Repository Ecosystem Integration (`jcube`, `atlas-brain`, `leio-code`, `leanbc`) | `accepted` | `2026-12-13` |
 
-- **Tactical & Localized Decisions:** [`DECISION_LOG.md`](DECISION_LOG.md) (`Y-001`–`Y-006`)
+- **Tactical & Localized Decisions:** [`DECISION_LOG.md`](DECISION_LOG.md) (`Y-001`–`Y-007`)
 
 ---
 
