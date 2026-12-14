@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 ## [Unreleased]
 
 ### Added
+- Rust Arrow `RelationEncoder` learns conditional embeddings on disjoint key folds. The independent `decision::DecisionAudit` reports collisions and coverage on finite supports.
 - Arrow-native temporal latent loss with an explicit prediction gradient and sequence-boundary checks; it requires no PyTorch or Rust extension.
 - Mixed-domain latent research study with Cayley–Dickson topologies, a post-hoc real-valued JCube control, downstream language diagnostics and Arrow training checks; no production operator is promoted.
 - Isolated research prototype for Cayley–Dickson latent operators with JCube regularizers and keyed Arrow IPC.
