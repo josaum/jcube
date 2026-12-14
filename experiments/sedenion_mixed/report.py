@@ -192,6 +192,11 @@ def main():
         "backbone and a limited sample, so the outcomes do not establish state-of-the-art performance "
         "or general language ability.",
         "",
+        "The recorded fits pin the earlier `regularizers.py` by hash. The subsequent temporal-regularizer "
+        "correction does not match that hash; an exact replay requires the "
+        "[documented historical checkout](../../experiments/sedenion_mixed/README.md#reproduction). "
+        "These fits were not rerun with the corrected implementation.",
+        "",
         "The independent recursive NumPy reference checked selected topologies on both domains. The "
         "evidence audit rechecks source hashes, all 80 fits, selection, score means, paired intervals, "
         "saved full-vocabulary logits, greedy traces and numerical witnesses. Standalone Lean 4.22 "

@@ -24,6 +24,8 @@ An additional [real-valued JCube MLP control](protocol_mlp.json) uses 7,500 trai
 
 The study requires the source datasets, frozen teacher, Sed10 parent archive and previous Sed11 and Sed13 hidden captures in the locations used by `/workspace`. The evidence archive omits these large inputs. To regenerate the later captures, install PyTorch, NumPy, PyArrow, Transformers and the other dependencies in `/workspace/requirements.txt`, and rebuild the earlier stage inputs first.
 
+The recorded fits pin the original `event_jepa_cube/regularizers.py` by hash. For an exact replay, use an isolated workspace with `/workspace/jcube` at commit `673da362296744682e2ddf7dab8948bc55822287`; later corrections to the regularizer fail the provenance check. The reported fits were not rerun with the corrected implementation.
+
 ```sh
 cd /workspace/jcube
 source /tmp/sedenv/bin/activate

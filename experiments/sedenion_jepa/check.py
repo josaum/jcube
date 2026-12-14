@@ -101,19 +101,32 @@ class ResearchChecks(unittest.TestCase):
                 grad = torch.autograd.grad(first, z, retain_graph=True)[0]
                 self.assertTrue(torch.isfinite(grad).all())
 
-    def test_jcube_temporal_difference_cancels_the_current_state(self):
+    def test_historical_shared_reference_cancels_the_current_state(self):
         predicted = torch.tensor([[[0.0], [1.0], [0.0]]])
         target = torch.zeros_like(predicted)
-        regularizer = TemporalDifferenceReg(delta_weight=2.0)
         current_a = torch.zeros_like(predicted)
         current_b = torch.tensor([[[8.0], [-7.0], [3.0]]])
-        loss_a = regularizer.compute_loss(current_a, predicted, target)
-        loss_b = regularizer.compute_loss(current_b, predicted, target)
+
+        def historical_loss(current):
+            residual = (predicted[:, 1:] - current[:, :-1]) - (target[:, 1:] - current[:, :-1])
+            return (predicted - target).square().mean() + 2 * residual.square().mean()
+
+        loss_a = historical_loss(current_a)
+        loss_b = historical_loss(current_b)
         expected = (predicted - target).square().mean() + 2 * (predicted[:, 1:] - target[:, 1:]).square().mean()
         torch.testing.assert_close(loss_a, expected)
         torch.testing.assert_close(loss_a, loss_b)
         actual_dynamics = ((predicted[:, 1:] - predicted[:, :-1]) - (target[:, 1:] - target[:, :-1])).square().mean()
         self.assertNotEqual(actual_dynamics.item(), (predicted[:, 1:] - target[:, 1:]).square().mean().item())
+
+    def test_jcube_temporal_difference_uses_consecutive_changes(self):
+        predicted = torch.tensor([[[0.0], [1.0], [0.0]]])
+        target = torch.zeros_like(predicted)
+        regularizer = TemporalDifferenceReg(delta_weight=2.0)
+        loss_a = regularizer.compute_loss(torch.zeros_like(predicted), predicted, target)
+        loss_b = regularizer.compute_loss(torch.tensor([[[8.0], [-7.0], [3.0]]]), predicted, target)
+        torch.testing.assert_close(loss_a, torch.tensor(7.0 / 3.0))
+        torch.testing.assert_close(loss_a, loss_b)
 
     def test_candidate_sequence_change_penalizes_motion(self):
         predicted = torch.tensor([[[0.0], [1.0], [0.0]]], requires_grad=True)

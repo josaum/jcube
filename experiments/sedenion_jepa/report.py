@@ -124,9 +124,9 @@ multiplicity adjustment.
 
 ## Sequence-change objective
 
-JCube's current `TemporalDifferenceReg` forms `(prediction - current) - (target - current)`. In exact arithmetic
+At the study baseline, `TemporalDifferenceReg` formed `(prediction - current) - (target - current)`. In exact arithmetic
 the `current` terms cancel. For multi-step inputs the implementation therefore adds a weighted prediction error
-for later positions. The [numerical regression test](../../experiments/sedenion_jepa/check.py) and a [Lean
+for later positions. The [historical cancellation check](../../experiments/sedenion_jepa/check.py) and a [Lean
 integer identity](../../experiments/sedenion_jepa/SedenionJepa.lean) demonstrate this behavior. Floating-point
 roundoff can produce small differences.
 
@@ -136,10 +136,10 @@ model with a 0.1 weight on a teacher-normalized pair-change loss. It reduced E s
 unregularized ordered model by {-motion["mean"] * 1e6:.2f} × 10⁻⁶, with paired interval [{
         motion["ci95"][0] * 1e6:+.2f}, {
         motion["ci95"][1] * 1e6:+.2f}] × 10⁻⁶ and 3/3 seed improvements. The follow-up was exploratory. Its
-selected checkpoint still increased next-token loss relative to Sed10. The JCube regularizer in this research
-checkout remains unchanged. A [separate patch](../../experiments/sedenion_jepa/temporal-regularizer-fix.patch)
-implements consecutive changes and uses the base loss for a single prediction position. It changes existing
-loss semantics. In an isolated checkout, 71 regularizer, predictor and Arrow tests passed with the patch.
+selected checkpoint still increased next-token loss relative to Sed10. JCube now implements consecutive changes
+and uses the base loss for a single prediction position. This changes the baseline loss semantics. The
+[original patch](../../experiments/sedenion_jepa/temporal-regularizer-fix.patch) remains for provenance and should
+not be applied again to the corrected implementation. The recorded study was not rerun with the new semantics.
 
 ## Language and transfer
 
@@ -193,11 +193,11 @@ do not establish end-to-end throughput.
 
 ## Sources
 
-- JCube [regularizers](../../event_jepa_cube/regularizers.py), [Arrow
-  bridge](../../event_jepa_cube/arrow_bridge.py), [keyed
+- The study used [JCube regularizers at its pinned baseline](https://github.com/josaum/jcube/blob/6995123bfbfaae32d47dbcb87ce6023d82c393d7/event_jepa_cube/regularizers.py).
+  The local [Arrow bridge](../../event_jepa_cube/arrow_bridge.py), [keyed
   artifacts](../../event_jepa_cube/embedding_artifact.py), [temporal memory
-  proof](../../lean/TailFlow/TemporalMemory.lean) and [research ledger](HYPOTHESES_AND_DISCOVERIES.md), all from
-  the revision above.
+  proof](../../lean/TailFlow/TemporalMemory.lean) and [research ledger](HYPOTHESES_AND_DISCOVERIES.md) are its
+  integration points.
 - Biss et al., [Eigentheory of Cayley–Dickson algebras](https://arxiv.org/abs/0905.2987), for higher-dimensional
   multiplication and its failure of norm composition.
 - JCube's [literature audit](SOTA_LITERATURE.md) documents the implementations and limitations of the JEPA

@@ -59,6 +59,8 @@ The chat test contains 192 new UltraChat first turns, with exact prior request a
 
 Paired latent intervals resample whole conversations or recognized prose titles and matched seeds. Language and generation intervals resample whole examples for one selected checkpoint. Secondary comparisons are exploratory and have no multiplicity adjustment. This is one frozen backbone and a limited sample, so the outcomes do not establish state-of-the-art performance or general language ability.
 
+The recorded fits pin the earlier `regularizers.py` by hash. The subsequent temporal-regularizer correction does not match that hash; an exact replay requires the [documented historical checkout](../../experiments/sedenion_mixed/README.md#reproduction). These fits were not rerun with the corrected implementation.
+
 The independent recursive NumPy reference checked selected topologies on both domains. The evidence audit rechecks source hashes, all 80 fits, selection, score means, paired intervals, saved full-vocabulary logits, greedy traces and numerical witnesses. Standalone Lean 4.22 checks a small integer version of the two-domain selection property using `propext`. It does not verify the floating-point optimizer or the transformer. The full JCube Lean/Mathlib and native Rust suites were not run in this environment.
 
 ## Sources

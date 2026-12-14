@@ -23,6 +23,14 @@ Copy this 5-field template to the top of **Sessions** below at the close of ever
 
 ## Sessions (Newest First)
 
+### 2026-12-13 local / 2026-12-14 UTC — Correct temporal difference loss
+
+1. **Goal:** Make `TemporalDifferenceReg` measure changes between consecutive predictions and targets, and preserve the historical research baseline.
+2. **Deliverables:** [`event_jepa_cube/regularizers.py`](../../event_jepa_cube/regularizers.py), regression tests, the README and changelog, plus updated research checks and replay instructions.
+3. **Decisions Made:** A single prediction position contributes only the base MSE; empty dimensions are rejected. The change alters loss semantics and is marked breaking. Earlier studies remain pinned to their original implementation and were not rerun with this fix.
+4. **Verification Commands & Outcomes:** `pytest -q tests/test_regularizers.py tests/test_hyper_encoder.py tests/test_arrow_bridge.py tests/test_predictors.py tests/test_bijepa.py` passed 71 tests with one upstream deprecation warning; `python experiments/sedenion_jepa/check.py` passed 11 checks; `ruff check .`, `ruff format --check .`, and the strict customization validator passed. The full native suite and JCube Lean/Mathlib build were not run locally.
+5. **Next Concrete Step / Blockers:** Evaluate the corrected objective under a newly locked research protocol before claiming any language-model improvement.
+
 ### 2026-12-13 local / 2026-12-14 UTC — Mixed-domain latent controls
 
 1. **Goal:** Compare latent-only Cayley–Dickson topologies and regularizers on mixed chat and prose, then check downstream language transfer and Arrow training compatibility.

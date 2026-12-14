@@ -17,7 +17,7 @@ For each topology, the grid fits no auxiliary regularizer, JCube `NormReg`, `Wea
 
 The three seeds use 512 fitting and 128 development conversations, 48 positions each. Epoch and regularizer selection are based on development hidden-state error. The 192-conversation sample E is additional UltraChat data with exact prompt and answer-prefix exclusions. The WikiText sample was used in earlier studies. Per-token score arrays and selected checkpoints are kept under `/workspace/scratch/sed14`.
 
-`TemporalDifferenceReg` in this JCube revision subtracts the same `current` from both predicted and target states. Its difference residual therefore equals prediction minus target in exact arithmetic. With a multi-step window the extra term reweights the later prediction errors. `temporal.py` contains a separate candidate that compares changes in successive predictions with changes in successive targets. A post-protocol follow-up trains this loss on ordered products, with matched seeds and a fixed multiplier of 0.1. The research checkout keeps the original implementation, while a [tested patch](temporal-regularizer-fix.patch) proposes the corrected semantics separately.
+`TemporalDifferenceReg` at the pinned study baseline subtracts the same `current` from both predicted and target states. Its difference residual therefore equals prediction minus target in exact arithmetic. With a multi-step window the extra term reweights the later prediction errors. `temporal.py` contains a separate candidate that compares changes in successive predictions with changes in successive targets. A post-protocol follow-up trains this loss on ordered products, with matched seeds and a fixed multiplier of 0.1. The JCube implementation now uses consecutive changes; this changes its loss semantics. The [original patch](temporal-regularizer-fix.patch) is retained for provenance and should not be applied again to the corrected implementation.
 
 ## Arrow interface
 
@@ -28,6 +28,8 @@ The result contains keyed fixed-size float vectors named `embedding` and can be 
 ## Run checks in this workspace
 
 The Python environment requires PyTorch, NumPy and PyArrow. This experiment imports the existing `/workspace/sed11` and `/workspace/sed13` source and captured states. It is not a self-contained installed JCube extension.
+
+The recorded study pins the earlier `regularizers.py` by hash. To replay its original fits and audits, use an isolated workspace with `/workspace/jcube` at commit `673da362296744682e2ddf7dab8948bc55822287` and the required earlier inputs. The corrected implementation in later commits does not match that hash; the recorded results were not rerun with it.
 
 ```sh
 cd /workspace/jcube
