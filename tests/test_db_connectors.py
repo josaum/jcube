@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import sqlite3
 import types
 from pathlib import Path
@@ -103,6 +104,146 @@ def test_sqlite_connector_query_stream_and_write(tmp_path: Path) -> None:
         assert out.column("v").to_pylist() == [20.0, 30.0]
         streamed = db.stream("SELECT * FROM metrics", batch_size=2).read_all()
         assert streamed.num_rows == 3
+
+
+@pytest.mark.parametrize("consume", ["all", "partial", "none", "raise"])
+def test_scoped_adbc_closes_reader_before_cursor(consume: str) -> None:
+    events: list[str] = []
+
+    class Reader:
+        def read_all(self) -> None:
+            events.append("read_all")
+
+        def read_next_batch(self) -> None:
+            events.append("read_next_batch")
+
+        def close(self) -> None:
+            events.append("reader_close")
+
+    class Cursor:
+        def execute(self, sql: str) -> None:
+            events.append("execute")
+
+        def fetch_record_batch(self) -> Reader:
+            return Reader()
+
+        def close(self) -> None:
+            events.append("cursor_close")
+
+    class Handle:
+        def cursor(self) -> Cursor:
+            return Cursor()
+
+    db = db_connectors.DatabaseConnector(
+        uri="sqlite://",
+        scheme="sqlite",
+        transport="adbc-sqlite",
+        is_arrow_native=True,
+        backend_handle=Handle(),
+    )
+    if consume == "raise":
+        with pytest.raises(RuntimeError, match="consumer failure"), db.stream_scoped("SELECT 1"):
+            raise RuntimeError("consumer failure")
+    else:
+        with db.stream_scoped("SELECT 1") as reader:
+            if consume == "all":
+                reader.read_all()
+            elif consume == "partial":
+                reader.read_next_batch()
+            assert "cursor_close" not in events
+    assert events[-2:] == ["reader_close", "cursor_close"]
+
+
+@pytest.mark.parametrize("failure", ["execute", "fetch"])
+def test_scoped_adbc_closes_cursor_on_open_failure(failure: str) -> None:
+    events: list[str] = []
+
+    class Cursor:
+        def execute(self, sql: str) -> None:
+            if failure == "execute":
+                raise RuntimeError("execute failed")
+
+        def fetch_record_batch(self) -> None:
+            raise RuntimeError("fetch failed")
+
+        def close(self) -> None:
+            events.append("cursor_close")
+
+    class Handle:
+        def cursor(self) -> Cursor:
+            return Cursor()
+
+    db = db_connectors.DatabaseConnector(
+        uri="sqlite://",
+        scheme="sqlite",
+        transport="adbc-sqlite",
+        is_arrow_native=True,
+        backend_handle=Handle(),
+    )
+    with pytest.raises(RuntimeError, match=f"{failure} failed"), db.stream_scoped("SELECT 1"):
+        pytest.fail("opening the stream should fail")
+    assert events == ["cursor_close"]
+
+
+def test_scoped_adbc_refuses_buffering_fallback_and_closes_cursor() -> None:
+    events: list[str] = []
+
+    class Cursor:
+        def execute(self, sql: str) -> None:
+            events.append("execute")
+
+        def fetch_arrow_table(self) -> pa.Table:
+            pytest.fail("scoped streaming must not materialize the result")
+
+        def close(self) -> None:
+            events.append("cursor_close")
+
+    class Handle:
+        def cursor(self) -> Cursor:
+            return Cursor()
+
+    db = db_connectors.DatabaseConnector(
+        uri="sqlite://",
+        scheme="sqlite",
+        transport="adbc-sqlite",
+        is_arrow_native=True,
+        backend_handle=Handle(),
+    )
+    with pytest.raises(NotImplementedError, match="streaming batches"), db.stream_scoped("SELECT 1"):
+        pytest.fail("opening the stream should fail")
+    assert events == ["cursor_close"]
+
+
+def test_scoped_stream_rejects_non_adbc_transport() -> None:
+    db = db_connectors.DatabaseConnector(
+        uri="sqlite://",
+        scheme="sqlite",
+        transport="sqlite3",
+        is_arrow_native=False,
+        backend_handle=object(),
+    )
+    with pytest.raises(NotImplementedError, match="ADBC transport"), db.stream_scoped("SELECT 1"):
+        pytest.fail("opening the stream should fail")
+
+
+def test_scoped_adbc_sqlite_survives_gc_and_releases_resources(tmp_path: Path) -> None:
+    pytest.importorskip("adbc_driver_sqlite.dbapi")
+    sq_path = tmp_path / "scoped.sqlite"
+    with sqlite3.connect(sq_path) as raw:
+        raw.execute("CREATE TABLE metrics (k INTEGER)")
+        raw.executemany("INSERT INTO metrics VALUES (?)", [(1,), (2,), (3,)])
+    with connect(f"sqlite:///{sq_path}", driver="adbc") as db:
+        assert db.transport == "adbc-sqlite"
+        with db.stream_scoped("SELECT k FROM metrics ORDER BY k") as reader:
+            gc.collect()
+            assert reader.read_all().column("k").to_pylist() == [1, 2, 3]
+        with db.stream_scoped("SELECT k FROM metrics"):
+            pass  # An unread reader is closed before its cursor.
+        with pytest.raises(RuntimeError, match="consumer stopped"):
+            with db.stream_scoped("SELECT k FROM metrics WHERE k > ?", params=(1,)) as reader:
+                assert reader.read_next_batch().column(0).to_pylist() == [2, 3]
+                raise RuntimeError("consumer stopped")
+        assert db.query("SELECT COUNT(*) AS n FROM metrics").column("n").to_pylist() == [3]
 
 
 def test_arrow_native_adbc_prioritized_first(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -422,3 +563,56 @@ def test_hypertailflow_db_zero_shot_compile_predict_and_transform() -> None:
         assert np.allclose(x_rec, x_te, atol=1e-4, rtol=1e-4)
         assert compiled.score(db.table("qry")) > 0.75
         assert "prediction" in out_tbl.schema.names and "anomaly_score" in out_tbl.schema.names
+
+
+def test_adbc_stream_and_exported_reader_own_their_cursor(tmp_path: Path) -> None:
+    pytest.importorskip("adbc_driver_sqlite.dbapi")
+    path = tmp_path / "catalog.sqlite"
+    with sqlite3.connect(path) as raw:
+        raw.execute('CREATE TABLE "a.b" (id INTEGER PRIMARY KEY AUTOINCREMENT)')
+        raw.execute('INSERT INTO "a.b" VALUES (5)')
+        raw.execute('CREATE VIEW v AS SELECT * FROM "a.b"')
+    with connect(f"sqlite:///{path}", driver="adbc") as db:
+        reader = db.stream("SELECT ? AS answer", (42,))
+        assert isinstance(reader, pa.RecordBatchReader)
+        gc.collect()
+        assert reader.read_all().to_pylist() == [{"answer": 42}]
+        exported = pa.RecordBatchReader.from_stream(db.table("v"))
+        gc.collect()
+        assert exported.read_all().to_pylist() == [{"id": 5}]
+        with db.catalog_stream() as catalog:
+            assert catalog.read_all().to_pylist() == [
+                {"table_schema": "main", "table_name": name} for name in ("a.b", "v")
+            ]
+        with db.catalog_stream():
+            pass
+        assert db.query("SELECT 1").num_rows == 1
+
+
+def test_catalog_stream_keeps_names_separate_and_isolates_attachments(tmp_path: Path) -> None:
+    with connect(tmp_path / "catalog.duckdb") as db:
+        for statement in (
+            "CREATE SCHEMA other",
+            "CREATE TABLE main.t(id INTEGER)",
+            "CREATE VIEW other.t AS SELECT * FROM main.t",
+            """CREATE TABLE other."a.b"(id INTEGER)""",
+            "ATTACH ':memory:' AS unrelated",
+            "CREATE TABLE unrelated.main.hidden(id INTEGER)",
+        ):
+            db._handle.execute(statement)
+        with db.catalog_stream(batch_size=1) as reader:
+            assert [batch.to_pylist() for batch in reader] == [
+                [{"table_schema": schema, "table_name": name}]
+                for schema, name in (("main", "t"), ("other", "a.b"), ("other", "t"))
+            ]
+        attached = db_connectors.DatabaseConnector(
+            uri="",
+            scheme="duckdb",
+            transport=db.transport,
+            is_arrow_native=True,
+            backend_handle=db._handle,
+            attached_alias="unrelated",
+            owns_handle=False,
+        )
+        with attached.catalog_stream() as reader:
+            assert reader.read_all().to_pylist() == [{"table_schema": "main", "table_name": "hidden"}]

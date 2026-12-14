@@ -3,7 +3,7 @@
 **Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, and Arrow-first Joint-Embedding Predictive Architectures (JEPA) for multidimensional tabular density estimation, classification, probabilistic forecasting, and Extreme Value Theory (EVT) anomaly detection — machine-verified from first principles in Lean 4 (`0 sorry`).**
 
 [![CI](https://github.com/josaum/jcube/actions/workflows/ci.yml/badge.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.5.1-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.5.1)
+[![Release](https://img.shields.io/badge/release-v0.6.0-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.6.0)
 [![Rust ABI](https://img.shields.io/badge/Rust%20Arrow%20IPC-zero--torch%20runtime-f97316.svg)](docs/ontology-and-rust-kernels.md)
 [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24993685.svg)](https://doi.org/10.5281/zenodo.24993685)
 [![Companion DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24989226.svg)](https://doi.org/10.5281/zenodo.24989226)
@@ -110,6 +110,27 @@ and invertible transforms remain available explicitly from
 historical experiments and their trusted checkpoints. A native score is
 not a neural likelihood or a classifier prediction. The reference imports
 and weights are separate from the native API.
+
+## Scoped Arrow database streams (v0.6.0)
+
+Use a scope for ADBC queries that may end early. Closing the scope releases
+the reader before its cursor, even when the first batch is never requested.
+Drivers control ADBC batch sizes. The scoped API rejects table-only drivers.
+
+```python
+import event_jepa_cube as jc
+
+with jc.connect("sqlite:///example.sqlite", driver="adbc") as db:
+    with db.catalog_stream() as catalog:
+        for batch in catalog:
+            print(batch.column("table_schema"), batch.column("table_name"))
+    with db.stream_scoped("SELECT ? AS n", (42,)) as rows:
+        print(rows.read_next_batch())
+```
+
+The catalog keeps names separate, filters PostgreSQL by SELECT privilege,
+and limits DuckDB results to the selected database. Install the `db-arrow`
+extra to use the SQLite and PostgreSQL ADBC drivers.
 
 ## Pure-Rust Arrow Runtime, Ontology Engine (TBox + ABox) & Multi-Target Wheels (`v0.5.1`, Zero-`torch`)
 
@@ -701,7 +722,7 @@ cube.load_registered_model("graph_attention", input_dim=768, heads=4)
 ```
 jcube/
 ├── event_jepa_cube/
-│   ├── __init__.py          # Public API exports + __version__ ("0.5.1") + PEP 562 lazy torch imports
+│   ├── __init__.py          # Public API exports + __version__ ("0.6.0") + PEP 562 lazy torch imports
 │   ├── ontology.py          # OntologyModel, TBoxContract, PropertyContract, load_tbox, bind_ontology (zero torch)
 │   ├── native_graph.py      # Rust C ABI bindings (Arrow C Data signatures, TBox parser, tail/EVT, edge/walk kernels)
 │   ├── tail_flow.py         # TailFlow: GPDMarginalPIT, RQS stack, Student-t base, .fit/.predict/.transform
@@ -810,7 +831,7 @@ python -m examples.hyper_platonic_hospital --db data/aggregated_fixed_union.db
 python -m examples.hospital_fat_tail_audit --db data/aggregated_fixed_union.db
 ```
 
-See [docs/README.md](docs/README.md) for all guides, [CONTRIBUTING.md](CONTRIBUTING.md) for contributor guidelines, and [CHANGELOG.md](CHANGELOG.md) for the full release history (`v0.5.1`).
+See [docs/README.md](docs/README.md) for all guides, [CONTRIBUTING.md](CONTRIBUTING.md) for contributor guidelines, and [CHANGELOG.md](CHANGELOG.md) for the full release history (`v0.6.0`).
 
 ---
 

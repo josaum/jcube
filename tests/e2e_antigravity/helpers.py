@@ -24,7 +24,7 @@ from typing import Any
 
 REPO_NAME = "josaum/jcube"
 PACKAGE_NAME = "event-jepa-cube"
-PACKAGE_VERSION = "0.5.1"
+PACKAGE_VERSION = "0.6.0"
 PYTHON_REQUIRES = ">=3.11"
 LICENSE_ID = "MIT"
 REPO_URL = "https://github.com/josaum/jcube"

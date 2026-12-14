@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "event-jepa-cube"
-version = "0.5.1"
+version = "0.6.0"
 description = "TailFlow & HyperTailFlow (JCube): Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, EVT anomaly detection, and Arrow-first Event-JEPA-Cube — machine-verified in Lean 4"
 readme = "README.md"
 license = "MIT"
@@ -65,7 +65,7 @@ databricks-mlflow = ["databricks-sdk>=0.38", "databricks-sql-connector>=3.0", "m
 twin = ["numpy>=1.24", "duckdb>=2.0", "pyarrow>=23.0.1", "fastapi>=0.100", "uvicorn>=0.20"]
 train = ["event-jepa-cube[native]"]
 dev = ["pytest>=7.0", "pytest-cov", "ruff", "mypy"]
-test = ["event-jepa-cube[dev,twin,numpy]", "httpx2>=2.0"]
+test = ["event-jepa-cube[dev,twin,numpy]", "httpx2>=2.0", "adbc-driver-sqlite>=1.0"]
 all = ["event-jepa-cube[numpy,native,mycelia-arrow,db,databricks-mlflow,twin,train,test]"]
 
 [project.scripts]

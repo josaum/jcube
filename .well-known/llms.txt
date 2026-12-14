@@ -5,6 +5,7 @@
 - **Canonical `llms.txt`:** https://raw.githubusercontent.com/josaum/jcube/main/llms.txt
 - **Full Context (`llms-full.txt`):** https://raw.githubusercontent.com/josaum/jcube/main/llms-full.txt
 - **Agent Discovery Card:** https://raw.githubusercontent.com/josaum/jcube/main/.well-known/agent-card.json
+- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.6.0 (scoped ADBC and schema-qualified catalog streams)
 - **Repository:** https://github.com/josaum/jcube
 - **Documentation Hub:** https://github.com/josaum/jcube/blob/main/docs/README.md
 - **Flagship Preprint (Zenodo DOI):** https://doi.org/10.5281/zenodo.24993685

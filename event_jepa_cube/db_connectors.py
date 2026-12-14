@@ -40,6 +40,7 @@ import math
 import re
 import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -741,6 +742,33 @@ class DatabaseConnector:
             return pa.Table.from_batches([], schema=schema)
         return pa.Table.from_batches(batches, schema=schema)
 
+    @contextmanager
+    def stream_scoped(
+        self,
+        sql: str,
+        params: Any = None,
+        *,
+        batch_size: int = 65_536,
+    ) -> Iterator[pa.RecordBatchReader]:
+        """Stream ADBC results within a scope that owns reader and cursor.
+
+        Some ADBC readers borrow the cursor and become invalid if it is
+        collected. The scope keeps it alive and closes reader before cursor,
+        including on early exit and query or fetch errors. This method rejects
+        non-ADBC transports and drivers without a batch reader rather than
+        silently materializing the query result. Batch sizing is controlled
+        by the ADBC driver; ``batch_size`` is accepted for API compatibility.
+        """
+        self._ensure_open()
+        if not self.transport.startswith("adbc"):
+            raise NotImplementedError("scoped streaming requires an ADBC transport")
+        with closing(self._handle.cursor()) as cursor:
+            if not callable(getattr(cursor, "fetch_record_batch", None)):
+                raise NotImplementedError("ADBC driver does not provide streaming batches")
+            cursor.execute(sql, params) if params is not None else cursor.execute(sql)
+            with closing(cursor.fetch_record_batch()) as reader:
+                yield cast(pa.RecordBatchReader, reader)
+
     def stream(
         self,
         sql: str,
@@ -748,7 +776,12 @@ class DatabaseConnector:
         *,
         batch_size: int = 65_536,
     ) -> pa.RecordBatchReader:
-        """Execute *sql* and stream results as an Arrow ``RecordBatchReader``."""
+        """Execute *sql* and stream results as an Arrow ``RecordBatchReader``.
+
+        An ADBC reader owns its cursor until exhaustion or destruction.
+        Use :meth:`stream_scoped` for deterministic release on early exit
+        and to reject drivers which only support materialized tables.
+        """
         self._ensure_open()
 
         if self.transport.startswith("duckdb"):
@@ -756,13 +789,23 @@ class DatabaseConnector:
             return cast(pa.RecordBatchReader, rel.to_arrow_reader(batch_size=batch_size))
 
         if self.transport.startswith("adbc"):
-            cur = self._handle.cursor()
-            cur.execute(sql, params) if params is not None else cur.execute(sql)
-            if hasattr(cur, "fetch_record_batch"):
-                return cast(pa.RecordBatchReader, cur.fetch_record_batch())
-            tbl = cast(pa.Table, cur.fetch_arrow_table())
-            cur.close()
-            return pa.RecordBatchReader.from_batches(tbl.schema, tbl.to_batches(max_chunksize=batch_size))
+            # The Arrow stream can outlive the Python reader (C stream
+            # export). Bind ownership to the batch iterator itself. Prime
+            # it once for the schema, without fetching the first batch.
+            def adbc_batches() -> Iterator[Any]:
+                with closing(self._handle.cursor()) as cursor:
+                    cursor.execute(sql, params) if params is not None else cursor.execute(sql)
+                    if callable(getattr(cursor, "fetch_record_batch", None)):
+                        with closing(cursor.fetch_record_batch()) as reader:
+                            yield reader.schema
+                            yield from reader
+                    else:
+                        table = cursor.fetch_arrow_table()
+                        yield table.schema
+                        yield from table.to_batches(max_chunksize=batch_size)
+
+            stream = adbc_batches()
+            return pa.RecordBatchReader.from_batches(next(stream), stream)
 
         if self.transport == "connectorx":
             tbl = cast(pa.Table, self._handle.read_sql(self.uri, sql, return_type="arrow"))
@@ -812,6 +855,42 @@ class DatabaseConnector:
     # ------------------------------------------------------------------
     # Introspection & lazy TableRef builders
     # ------------------------------------------------------------------
+
+    @contextmanager
+    def catalog_stream(self, *, batch_size: int = 65_536) -> Iterator[pa.RecordBatchReader]:
+        """Yield a scoped Arrow stream of visible (table_schema, table_name) pairs.
+
+        Names are separate, unquoted values. An attached DuckDB source is
+        restricted to its own catalog (see info()["attached_alias"]). Errors
+        propagate. No lookup uses the unqualified, materializing tables() API.
+        """
+        self._ensure_open()
+        if not self.transport.startswith(("duckdb", "adbc")) and self.transport != "sqlite3":
+            raise NotImplementedError("catalog requires a streaming database driver")
+        if self.scheme == "sqlite" and not self._attached_alias:
+            sql = (
+                "SELECT 'main' AS table_schema, name AS table_name FROM main.sqlite_master "
+                "WHERE type IN ('table', 'view') AND name NOT GLOB 'sqlite_*' ORDER BY name"
+            )
+        else:
+            sql = (
+                "SELECT table_schema, table_name FROM information_schema.tables "
+                "WHERE lower(table_schema) NOT IN ('information_schema', 'pg_catalog', "
+                "'sys', 'mysql', 'performance_schema') "
+            )
+            if self._attached_alias:
+                sql += f"AND table_catalog = '{_escape_sql_literal(self._attached_alias)}' "
+            elif self.transport.startswith("duckdb"):
+                sql += "AND table_catalog = current_database() "
+            elif self.scheme in {"postgres", "postgresql"}:
+                sql += "AND has_table_privilege(format('%I.%I', table_schema, table_name), 'SELECT') "
+            sql += "ORDER BY table_schema, table_name"
+        if self.transport.startswith("adbc"):
+            with self.stream_scoped(sql, batch_size=batch_size) as reader:
+                yield reader
+        else:
+            with self.stream(sql, batch_size=batch_size) as reader:
+                yield reader
 
     def tables(self) -> list[str]:
         """List available tables in the connected database."""

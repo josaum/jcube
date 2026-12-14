@@ -6,7 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-14
+
 ### Added
+- `DatabaseConnector.stream_scoped()` owns the ADBC reader and cursor through early exits and errors. Use `with db.stream_scoped(sql, params) as rows` for deterministic release.
+- `DatabaseConnector.catalog_stream()` streams separate schema and relation names for SQLite, DuckDB and PostgreSQL, preserving dotted names and restricting PostgreSQL results to readable relations.
 - Arrow-native temporal latent loss with an explicit prediction gradient and sequence-boundary checks; it requires no PyTorch or Rust extension.
 - Mixed-domain latent research study with Cayley–Dickson topologies, a post-hoc real-valued JCube control, downstream language diagnostics and Arrow training checks; no production operator is promoted.
 - Isolated research prototype for Cayley–Dickson latent operators with JCube regularizers and keyed Arrow IPC.
@@ -19,9 +23,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 
 ### Changed
 - **Breaking:** **Native-First `HyperTailFlow` & Preserved PyTorch Reference (`event_jepa_cube/hyper_tail_flow.py`, `event_jepa_cube/reference_hyper_tail_flow.py`, `event_jepa_cube/__init__.py`)**: Promoted `HyperTailFlow` and `HyperTailFlowConfig` to eager zero-`torch` CPU exports backed by Rust Student-$t$ scoring and pickle-free native checkpoints; migration: import the historical PyTorch Perceiver implementation byte-for-byte from `event_jepa_cube.reference_hyper_tail_flow` (`a1dd264`).
-- **Breaking:** **Torchless Packaging & Stricter Rust CI Gates (`pyproject.toml`, `.github/workflows/ci.yml`, `rust/`)**: Removed PyTorch from all published extras (`pip install "event-jepa-cube[all]"` no longer installs `torch`; migration: install the explicit `legacy-model-reference` extra when PyTorch reference modules are required), applied pinned `rustfmt` across Arrow kernels (`a6f2883`), gated `cargo fmt --check` and `cargo clippy --release --all-targets --locked -- -D warnings` in CI, and defaulted `ArrowBatchLoader` to borrowed NumPy buffers and bounded record batches (`a1dd264`, `b1f7542`, `docs/adr/0001-ecosystem-integration-jcube-atlas-leio-leanbc.md`).
+- **Breaking:** **Torchless Packaging & Stricter Rust CI Gates (`pyproject.toml`, `.github/workflows/ci.yml`, `rust/`)**: Removed PyTorch from all published extras (`pip install "event-jepa-cube[all]"` no longer installs `torch`; migration: install `torch` separately as in the `legacy-model-reference` CI job when PyTorch reference modules are required), applied pinned `rustfmt` across Arrow kernels (`a6f2883`), gated `cargo fmt --check` and `cargo clippy --release --all-targets --locked -- -D warnings` in CI, and defaulted `ArrowBatchLoader` to borrowed NumPy buffers and bounded record batches (`a1dd264`, `b1f7542`, `docs/adr/0001-ecosystem-integration-jcube-atlas-leio-leanbc.md`).
 
 ### Fixed
+- ADBC `stream()` and exported Arrow streams retain the cursor until exhaustion or destruction. Existing callers still receive a PyArrow record batch reader.
 - Keep core Arrow APIs importable without NumPy; NumPy-dependent tail analytics now report how to install the optional extra.
 - **Strict Node-ID Embedding Alignment Across Ingestion & Serving (`event_jepa_cube/embedding_artifact.py`, `twin_api.py`, `exploit_twin.py`, `code_ingestion.py`, `jcube_bridge.py`)**: Replaced silent positional truncation with exact `node_id` vocabulary validation and gather, rejecting duplicate, missing, extra, or invalid identities across reordered keyed Arrow artifacts (`b093ea9`).
 - **Arrow C Data Interface Ownership & Ragged Batch Slicing (`rust/src/c_data.rs`, `rust/src/edges.rs`, `event_jepa_cube/arrow_bridge.py`)**: Declared explicit raw-pointer caller contracts ensuring Arrow C arrays move out of callers exactly once on early rejection, and rebased visible ragged list offsets with reader-limit enforcement (`b1f7542`).
@@ -196,7 +201,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 - CI/CD via GitHub Actions
 - Comprehensive test suite
 
-[Unreleased]: https://github.com/josaum/jcube/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/josaum/jcube/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/josaum/jcube/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/josaum/jcube/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/josaum/jcube/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/josaum/jcube/compare/v0.4.3...v0.4.4

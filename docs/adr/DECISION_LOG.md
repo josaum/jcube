@@ -9,7 +9,7 @@ Use **Olaf Zimmermann's Y-Statement** format here for localized, reversible, or 
 
 ---
 
-## Recorded Y-Statements (`Y-001`–`Y-006`)
+## Recorded Y-Statements (`Y-001`–`Y-008`)
 
 ### `Y-001`
 **`Y-001` (2026-12-13, `Antigravity Skills`):** *In the context of* packaging reusable engineering workflows (problem structuring, scientific debugging, SOTA paper review, release ops, self-critic), *facing* Antigravity's official deprecation of `.agents/workflows/*.md` (and its 12,000-character monolithic file cap), *we decided for* open-standard progressive-disclosure `.agents/skills/<name>/SKILL.md` directories with companion `references/` files (zero `.agents/workflows/`) *and neglected* legacy `.agents/workflows/*.md` files, *to achieve* automatic `/<name>` slash-command exposure across App, CLI, and IDE with lean upfront metadata budget, *accepting* a slightly deeper directory structure per skill.
@@ -31,3 +31,6 @@ Use **Olaf Zimmermann's Y-Statement** format here for localized, reversible, or 
 
 ### `Y-007`
 **`Y-007` (2026-12-13, `Ecosystem Release Coordination`):** *In the context of* shipping `jcube-arrow-ipc` (`fit_graph`, `column_signature`, ABI v1) and cutting `event-jepa-cube` `v0.6.0`, *facing* downstream consumption in `josaum/atlas-brain` (`atlas-discovery/Cargo.toml`, `scripts/import_jcube.py`, and `cartridges/atlas/canon_v3/multiview.py`'s exact `0.5.1` check), *we decided for* federated change-coordination checklists in [`ADR-0001`](0001-ecosystem-integration-jcube-atlas-leio-leanbc.md) *and neglected* merging repositories into a monorepo, *to achieve* clean independent releases with zero surprise downstream breakage, *accepting* a pre-release compatibility check against `atlas-brain` before bumping `jcube` minor versions or C ABI symbols.
+
+### `Y-008`
+**`Y-008` (2026-12-14, `Native versioning`)** In the context of Python v0.6.0, facing several consumers of the same stable native interface, we decided to version the Rust crate independently and retain jcube-arrow-ipc 0.3.0 and graph ABI 1. Downstream builds pin the release commit for exact source identity. This preserves compatibility checks at the cost of reporting both package and native versions.

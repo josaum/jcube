@@ -967,7 +967,7 @@ def test_f11_02_charter_matches_verified_repo_metadata(repo_root: Path) -> None:
         [
             ("JCube", r"\bJCube\b"),
             ("package name", re.escape(PACKAGE_NAME)),
-            ("version 0.5.1", re.escape(PACKAGE_VERSION)),
+            ("package version", re.escape(PACKAGE_VERSION)),
             ("MIT license", r"\bMIT\b"),
         ],
     )
@@ -1231,35 +1231,25 @@ def test_f14_01_changelog_has_unreleased_first_and_v051_reverse_chrono(repo_root
     assert versions == sorted(versions, reverse=True), f"Release versions not reverse-chronological: {versions}"
 
 
-def test_f14_02_changelog_unreleased_backfilled_post_v051(repo_root: Path) -> None:
+def test_f14_02_changelog_release_backfilled_post_v051(repo_root: Path) -> None:
     text = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
-    start = text.find("## [Unreleased]")
-    assert start != -1
-    rest = text[start + len("## [Unreleased]") :]
-    next_rel = re.search(r"^## \[", rest, re.MULTILINE)
-    unreleased_body = rest[: next_rel.start()] if next_rel else rest
-    assert re.search(r"^\s*-\s+\S", unreleased_body, re.MULTILINE), (
-        "## [Unreleased] must contain backfilled bullet entries"
-    )
-    assert re.search(r"learning|jcube-fit|native_learning|Antigravity|engineering", unreleased_body, re.IGNORECASE), (
-        "## [Unreleased] should backfill post-v0.5.1 work"
-    )
+    release = text.split("## [0.6.0] - 2026-12-14", 1)[1].split("\n## [", 1)[0]
+    for feature in ("jcube-fit", "stream_scoped", "catalog_stream", "**Breaking:**"):
+        assert feature in release
 
 
-def test_f14_03_changelog_unreleased_uses_canonical_kac_sections_and_compare_links(repo_root: Path) -> None:
+def test_f14_03_changelog_uses_canonical_kac_sections_and_compare_links(repo_root: Path) -> None:
     text = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
-    start = text.find("## [Unreleased]")
-    rest = text[start + len("## [Unreleased]") :]
-    next_rel = re.search(r"^## \[", rest, re.MULTILINE)
-    unreleased_body = rest[: next_rel.start()] if next_rel else rest
-
-    headings = [m.group(1).strip() for m in re.finditer(r"^### (.+)$", unreleased_body, re.MULTILINE)]
-    assert headings, "## [Unreleased] must contain at least one ### <Keep a Changelog Section>"
-    invalid = [h for h in headings if h not in KAC_SECTIONS]
-    assert not invalid, f"Invalid Keep a Changelog headings under [Unreleased]: {invalid}"
-    assert re.search(r"^\[(Unreleased|0\.5\.1)\]:\s*https://github\.com/josaum/jcube", text, re.MULTILINE), (
-        "CHANGELOG.md must preserve GitHub compare reference links"
-    )
+    pending, latest = text.split("## [Unreleased]", 1)[1].split(f"## [{PACKAGE_VERSION}]", 1)
+    sections = [latest.split("\n## [", 1)[0]]
+    if pending.strip():
+        sections.append(pending)
+    for section in sections:
+        headings = re.findall(r"^### (.+)$", section, re.MULTILINE)
+        assert headings and set(headings) <= set(KAC_SECTIONS)
+        assert re.search(r"^\s*-\s+\S", section, re.MULTILINE)
+    assert f"[Unreleased]: {REPO_URL}/compare/v{PACKAGE_VERSION}...HEAD" in text
+    assert f"[0.6.0]: {REPO_URL}/compare/v0.5.1...v0.6.0" in text
 
 
 def test_f14_04_docs_and_changelog_rule_encodes_kac2_and_semver(repo_root: Path) -> None:
@@ -1514,7 +1504,7 @@ def test_f17_04_citation_cff_intact_and_aligned(repo_root: Path) -> None:
             ("given name", r"Dionisio"),
             ("family name", r"Chiuratto\s+Agourakis"),
             ("ORCID", re.escape(AUTHOR_ORCID)),
-            ("version 0.5.1", rf"version:\s*['\"]?{re.escape(PACKAGE_VERSION)}['\"]?"),
+            ("package version", rf"version:\s*['\"]?{re.escape(PACKAGE_VERSION)}['\"]?"),
             ("license MIT", rf"license:\s*{re.escape(LICENSE_ID)}"),
         ],
     )

@@ -710,10 +710,9 @@ def test_scenario_10_documentation_navigation_diataxis_and_changelog_integrity(r
     release_headers = [ln.strip() for ln in cl_text.splitlines() if ln.startswith("## [")]
     assert release_headers and release_headers[0] == "## [Unreleased]"
 
-    start = cl_text.find("## [Unreleased]") + len("## [Unreleased]")
-    next_rel = re.search(r"^## \[", cl_text[start:], re.MULTILINE)
-    unreleased_body = cl_text[start : start + next_rel.start()] if next_rel else cl_text[start:]
-    assert re.search(r"^\s*-\s+\S", unreleased_body, re.MULTILINE), "## [Unreleased] must have backfilled bullets"
+    assert release_headers[1].startswith(f"## [{PACKAGE_VERSION}] - ")
+    latest_body = cl_text.split(release_headers[1], 1)[1].split("\n## [", 1)[0]
+    assert re.search(r"^\s*-\s+\S", latest_body, re.MULTILINE), "Release must have backfilled bullets"
 
     parsed_versions: list[tuple[int, int, int]] = []
     for hdr in release_headers[1:]:

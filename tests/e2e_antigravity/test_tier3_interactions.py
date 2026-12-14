@@ -572,7 +572,7 @@ def test_t3_17_f11_x_f17_charter_identity_and_solo_ai_attribution_sync(repo_root
             ("ORCID", re.escape(AUTHOR_ORCID)),
             ("MIT", re.escape(LICENSE_ID)),
             ("Python 3.11", r"3\.11"),
-            ("v0.5.1", re.escape(PACKAGE_VERSION)),
+            ("package version", re.escape(PACKAGE_VERSION)),
             ("Solo+AI Co-Authored-By", r"Co-Authored-By"),
             ("Small Team CODEOWNERS", r"\bCODEOWNERS\b"),
             ("Small Team DRI", r"\bDRI\b"),

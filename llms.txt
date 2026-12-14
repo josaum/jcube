@@ -2,6 +2,7 @@
 
 > Single-pass heavy-tailed normalizing flows (`TailFlow`), zero-shot schema-agnostic Perceiver hypernetworks (`HyperTailFlow`), Arrow-native-first database connectors with automatic ODBC fallback (`jc.connect`), and Arrow-first Joint-Embedding Predictive Architectures (`Event-JEPA-Cube`) — machine-verified from first principles in Lean 4 (`v4.36.0`, `0 sorry`, standard axioms only).
 
+- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.6.0 (scoped ADBC and schema-qualified catalog streams)
 - **Repository:** https://github.com/josaum/jcube
 - **Flagship Preprint (Zenodo DOI):** https://doi.org/10.5281/zenodo.24993685
 - **Companion Preprint (Zenodo DOI):** https://doi.org/10.5281/zenodo.24989226
