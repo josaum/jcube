@@ -46,6 +46,12 @@ python3 .agents/scripts/validate_customizations.py --strict
 - `docs/` — Guides, benchmarks, postmortems, `docs/engineering/`, `docs/adr/`, and `docs/research/`.
 - `.agents/` — Antigravity OS (`rules/`, `skills/`, `agents/`, `hooks.json`, `scripts/`). `.agents/teamwork/` is gitignored; NEVER place `AGENTS.md` or `GEMINI.md` inside `.agents/teamwork/`.
 
+## Ecosystem Integration (`docs/adr/0001-ecosystem-integration-jcube-atlas-leio-leanbc.md`)
+
+- **Consumed by `josaum/atlas-brain`:** `atlas-discovery` links `jcube-arrow-ipc` (`fit_graph`), and Atlas scripts/Canon v3 consume `event-jepa-cube` (`column_signature`, typed Arrow streams); coordinate before breaking ABI v1 or cutting `v0.6.0` (`Y-007`).
+- **Audited by `josaum/leanbc`:** `leanbc stream`/`audit` independently verifies `lean/TailFlow/*.olean` (`v4.36.0`, `0 sorry`).
+- **Navigated by `josaum/leio-code`:** `leio-code` maps `event_jepa_cube` imports (`src/code_graph.rs`) via local stdio MCP.
+
 ## Progressive Disclosure Index
 
 - **Rules (`.agents/rules/`):** `invariants-and-architecture.md`, `python-standards.md`, `rust-and-lean-standards.md`, `testing-standards.md`, `git-and-evolution.md`, `problem-solving-and-research.md`, `self-critic-and-tech-debt.md`, `docs-and-changelog.md`.
