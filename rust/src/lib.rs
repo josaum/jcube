@@ -34,6 +34,8 @@ pub mod ontology;
 pub mod tail_analytics;
 pub mod tail_flow;
 
+mod composition;
+pub use composition::{RelationEmbedding, RelationEncoder};
 mod graph;
 mod learning;
 pub use learning::{fit_graph, fit_graph_ipc};
