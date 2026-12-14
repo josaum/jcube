@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 ## [Unreleased]
 
 ### Added
+- Arrow-native temporal latent loss with an explicit prediction gradient and sequence-boundary checks; it requires no PyTorch or Rust extension.
 - Mixed-domain latent research study with Cayley–Dickson topologies, a post-hoc real-valued JCube control, downstream language diagnostics and Arrow training checks; no production operator is promoted.
 - Isolated research prototype for Cayley–Dickson latent operators with JCube regularizers and keyed Arrow IPC.
 - **Pure-Rust CPU Graph Learning & Arrow Vector Scoring (`rust/src/learning.rs`, `event_jepa_cube/native_learning.py`, `event_jepa_cube/__init__.py`)**: Exported `GraphFit`, `train_graph`, `predict_sequence`, `project_embeddings`, `representation_health`, and `CalibratedTailFlow` directly from `event_jepa_cube` for reproducible zero-`torch` CPU graph ranking with true non-neighbor negatives, checked Arrow projections, sequence forecasts, spectral/loss diagnostics, and synthetic Student-$t$ calibration (`a1dd264`, `b1f7542`).
@@ -20,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 - **Torchless Packaging & Stricter Rust CI Gates (`pyproject.toml`, `.github/workflows/ci.yml`, `rust/`)**: Removed PyTorch from all published extras (replacing `test-torch` with `legacy-model-reference` installing PyTorch explicitly outside `.[all]`), applied pinned `rustfmt` across Arrow kernels (`a6f2883`), gated `cargo fmt --check` and `cargo clippy --release --all-targets --locked -- -D warnings` in CI, and defaulted `ArrowBatchLoader` to borrowed NumPy buffers and bounded record batches (`a1dd264`, `b1f7542`).
 
 ### Fixed
+- Keep core Arrow APIs importable without NumPy; NumPy-dependent tail analytics now report how to install the optional extra.
 - **Strict Node-ID Embedding Alignment Across Ingestion & Serving (`event_jepa_cube/embedding_artifact.py`, `twin_api.py`, `exploit_twin.py`, `code_ingestion.py`, `jcube_bridge.py`)**: Replaced silent positional truncation with exact `node_id` vocabulary validation and gather, rejecting duplicate, missing, extra, or invalid identities across reordered keyed Arrow artifacts (`b093ea9`).
 - **Arrow C Data Interface Ownership & Ragged Batch Slicing (`rust/src/c_data.rs`, `rust/src/edges.rs`, `event_jepa_cube/arrow_bridge.py`)**: Declared explicit raw-pointer caller contracts ensuring Arrow C arrays move out of callers exactly once on early rejection, and rebased visible ragged list offsets with reader-limit enforcement (`b1f7542`).
 

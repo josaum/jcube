@@ -23,6 +23,14 @@ Copy this 5-field template to the top of **Sessions** below at the close of ever
 
 ## Sessions (Newest First)
 
+### 2026-12-13 local / 2026-12-14 UTC — PyTorch-free temporal latent loss
+
+1. **Goal:** Provide a temporal state-and-change loss and prediction gradient without PyTorch, while retaining explicit sequence boundaries.
+2. **Deliverables:** [`temporal_loss.py`](../../event_jepa_cube/temporal_loss.py), its [Arrow tests](../../tests/test_temporal_loss_arrow.py), [usage and equations](../temporal-latent-loss.md), a [saved-latent smoke check](../../experiments/sedenion_mixed/arrow_temporal_smoke.py), and a guarded optional NumPy tail-analytics import.
+3. **Decisions Made:** Use Arrow compute on CPU with float64 loss and gradients; do not claim a Rust kernel, zero-copy computation, model-parameter gradients, or language improvement. A direct update to 32 saved training latent sequences lowered this objective from 0.05450 to 0.04257; it did not update a model. The earlier PyTorch-only PR remains separate and unmerged. Preserve the zero-PyTorch default runtime (`INV-002`).
+4. **Verification Commands & Outcomes:** In a clean environment without PyTorch, `pytest -q tests/test_temporal_loss_arrow.py tests/test_sequence.py tests/test_registry.py tests/test_embedding_cube.py tests/test_training.py tests/test_evaluation.py tests/test_event_jepa.py tests/test_tail_analytics.py::test_fit_gpd_mle_and_dual_log_transform tests/test_tail_analytics.py::test_upper_tail_dependence_and_angular_archetypes tests/test_tail_analytics.py::test_residualize_against_covariate_orthogonality_and_no_leak tests/e2e_antigravity/test_tier5_adversarial.py::test_t5_codebase_ground_truth_sync_toolchains_version_and_lazy_torch_exports` passed 119 tests with `JCUBE_NO_RUST=1`. A separate environment with only PyArrow and DuckDB imported the package and ran the loss without NumPy. `mypy event_jepa_cube/ --ignore-missing-imports` checked 49 files, `ruff check .`, `ruff format --check .`, and `python3 -B .agents/scripts/validate_customizations.py --strict` passed. The full native Rust suite was not run locally because the Rust toolchain is unavailable.
+5. **Next Concrete Step / Blockers:** Connect the prediction gradient to a PyTorch-free latent operator's parameter update and test it on a newly locked evaluation cohort.
+
 ### 2026-12-13 local / 2026-12-14 UTC — Mixed-domain latent controls
 
 1. **Goal:** Compare latent-only Cayley–Dickson topologies and regularizers on mixed chat and prose, then check downstream language transfer and Arrow training compatibility.

@@ -54,6 +54,7 @@ Living governance, architecture evolution, and empirical research ledgers for th
 | Document | Topic |
 | :--- | :--- |
 | **[Arrow-First Pipeline](arrow-first-pipeline.md)** | Zero-copy DuckDB/Arrow IPC buffers, C++ tokenization, CSR sequence slicing, and memory-mapped `ArrowBatchLoader`. |
+| **[Arrow Temporal Latent Loss](temporal-latent-loss.md)** | PyTorch-free state and sequence-change loss with an explicit prediction gradient. |
 | **[HyperPlatonic Encoder](hyper-platonic-encoder.md)** | Schema-to-weight hypernetwork, Perceiver LoRA adapters, and surprise-gated `FastWeightTemporalMemory`. |
 | **[Fat-Tail Multidimensional Audit](fat-tail-multidimensional-audit.md)** | Taleb SCFT diagnostics, Grimshaw GPD MLE, Empirical-Bayes `ConditionalGPDHead`, and causal rolling EVT calibration. |
 | **[Public Anomaly Benchmark](public-anomaly-benchmark.md)** | SMD (38D) non-point-adjusted and PhysioNet eICU-CRD anomaly detection methodology and results. |
