@@ -18,8 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 - **Federated Four-Repository Ecosystem Contract (`docs/adr/0001-ecosystem-integration-jcube-atlas-leio-leanbc.md`)**: Codified cross-repo Rust/Python/Arrow/Lean/MCP integration contracts and release-coordination checklists (`Y-007`) across `josaum/jcube`, `josaum/atlas-brain`, `josaum/leio-code`, and `josaum/leanbc`.
 
 ### Changed
-- **Native-First `HyperTailFlow` & Preserved PyTorch Reference (`event_jepa_cube/hyper_tail_flow.py`, `event_jepa_cube/reference_hyper_tail_flow.py`, `event_jepa_cube/__init__.py`)**: Promoted `HyperTailFlow` and `HyperTailFlowConfig` to eager zero-`torch` CPU exports backed by Rust Student-$t$ scoring and pickle-free native checkpoints while preserving the historical PyTorch Perceiver implementation byte-for-byte in `event_jepa_cube.reference_hyper_tail_flow` (`a1dd264`).
-- **Torchless Packaging & Stricter Rust CI Gates (`pyproject.toml`, `.github/workflows/ci.yml`, `rust/`)**: Removed PyTorch from all published extras (replacing `test-torch` with `legacy-model-reference` installing PyTorch explicitly outside `.[all]`), applied pinned `rustfmt` across Arrow kernels (`a6f2883`), gated `cargo fmt --check` and `cargo clippy --release --all-targets --locked -- -D warnings` in CI, and defaulted `ArrowBatchLoader` to borrowed NumPy buffers and bounded record batches (`a1dd264`, `b1f7542`).
+- **Breaking:** **Native-First `HyperTailFlow` & Preserved PyTorch Reference (`event_jepa_cube/hyper_tail_flow.py`, `event_jepa_cube/reference_hyper_tail_flow.py`, `event_jepa_cube/__init__.py`)**: Promoted `HyperTailFlow` and `HyperTailFlowConfig` to eager zero-`torch` CPU exports backed by Rust Student-$t$ scoring and pickle-free native checkpoints; migration: import the historical PyTorch Perceiver implementation byte-for-byte from `event_jepa_cube.reference_hyper_tail_flow` (`a1dd264`).
+- **Breaking:** **Torchless Packaging & Stricter Rust CI Gates (`pyproject.toml`, `.github/workflows/ci.yml`, `rust/`)**: Removed PyTorch from all published extras (`pip install "event-jepa-cube[all]"` no longer installs `torch`; migration: install the explicit `legacy-model-reference` extra when PyTorch reference modules are required), applied pinned `rustfmt` across Arrow kernels (`a6f2883`), gated `cargo fmt --check` and `cargo clippy --release --all-targets --locked -- -D warnings` in CI, and defaulted `ArrowBatchLoader` to borrowed NumPy buffers and bounded record batches (`a1dd264`, `b1f7542`, `docs/adr/0001-ecosystem-integration-jcube-atlas-leio-leanbc.md`).
 
 ### Fixed
 - Keep core Arrow APIs importable without NumPy; NumPy-dependent tail analytics now report how to install the optional extra.
@@ -81,6 +81,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 - **Developer Docs Hub & AI Discovery**: Added `docs/README.md`, `docs/database-connectors.md`, `docs/databricks.md`, `docs/tailflow-guide.md`, `docs/formal-verification.md`, `llms.txt`, `llms-full.txt`, `.well-known/llms.txt`, `.well-known/agent-card.json`, and 1280×640 social preview card (`docs/assets/social-preview.png`).
 - **Preprints & Reproducibility Artifacts**: Added flagship `PDF/A-2b:2010` manuscript (`10.5281/zenodo.24993685`) and standalone-verified arXiv LaTeX source bundle under `paper/`.
 - Exported `__version__` from `event_jepa_cube` and added optional packaging extras `db-arrow`, `db-odbc`, `db`, `databricks`, and `databricks-mlflow` in `pyproject.toml`.
+- `SACReg` for backbone spectral anti-collapse regularization and `SubSIGReg`
+  for Gaussian regularization over frozen orthogonal subspaces.
+- `effective_rank` diagnostics and opt-in train/validation rank histories in
+  `BiJEPATrainer`.
+- Reproducible Docker test environment and expanded 2026 research gap analysis.
+- Leakage-aware `temporal_probe_split`, attachable `SharedGraphStore`,
+  `TemporalDifferenceReg`, `CorrelatedSIGReg`, and relation-aware masking.
+- Runnable five-track synthetic experiment: `python -m examples.representation_gap_experiments`.
+- `arrow_bridge.py` for zero-copy DuckDB 2.0 Arrow streams, C++ string list tokenization (`encode_string_list_arrow`), CSR slicing (`list_array_to_csr_torch`), and uncompressed mmap IPC batches (`ArrowBatchLoader`, writable `ArrowIpcSharedTensor.to_numpy()`/`to_torch()`).
+- `hyper_encoder.py` (`HyperPlatonicEncoder`, `SchemaToWeightHypernet`, `PerceiverLoRAHypernet`, `FastWeightTemporalMemory`, and `HyperEncodingResult` via `encode_arrow`) generating per-code weights with orthogonal residual semantic/key projections and schema-normalized rank-8 LoRA adapters from frozen LLM code-card embeddings, plus Angular-Radial & fast-weight surprise telemetry, vocab-level CE / `infonce` / hyperspherical `WeakSIGReg` loss modes.
+- `tail_analytics.py` for Taleb SCFT diagnostics (`tail_profile`, `taleb_kappa`, `equivalent_gaussian_n`, `max_to_sum_ratios`, `hill_estimator`, pure-NumPy Grimshaw `fit_gpd_mle`, `dual_log_transform`), multivariate extremes (`upper_tail_dependence_matrix`, `multivariate_angular_archetypes`), outcome-aware `fit_evt_ensemble`, and decoupled linear James-Stein Empirical-Bayes `ConditionalGPDHead` (`exceed_net` + quantile `tail_net` + internal-CV `gpd_net`).
+- `push_hyper_encodings_to_mycelia` in `jcube_bridge.py` to stream `HyperEncodingResult` vectors, radial energy, surprise, archetype labels, and EVT alert relations to Mycelia over Arrow Flight, wired directly into Arrow-first `examples/hyper_platonic_hospital.py` (`--export-arrow-ipc`, `--push-mycelia`, and `evt_scft_telemetry`).
+- Real warehouse benchmarks and reports (`docs/arrow-first-pipeline.md`, `docs/hyper-platonic-encoder.md`, `docs/fat-tail-multidimensional-audit.md`, `docs/platonic-hospital-jepa.md`, and JSON outputs under `docs/benchmarks/`).
+
+### Changed
+- Added a complete `.[test]` extra and aligned `.[all]`, CI, and contributor
+  setup instructions around it.
+- Made PyArrow and DuckDB required runtime dependencies; Torch remains optional.
+- Raised the minimum Python version to 3.11 because DuckDB 2.0 requires it.
+- Updated project guides, current metrics, probe descriptions, and historical
+  document context.
 
 ### Fixed
 - Dense context supervision now scales linearly with `lambda_coeff`; previously,
@@ -104,29 +125,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 - Enabled strict `mypy` type checking across `numpy_ops`, `predictors`, and
   `regularizers` (removing `ignore_errors = true` overrides) and enabled
   `test_scale_pipeline_v6.py` in Modal-free environments via `_install_modal_stub()`.
-
-### Added
-- `SACReg` for backbone spectral anti-collapse regularization and `SubSIGReg`
-  for Gaussian regularization over frozen orthogonal subspaces.
-- `effective_rank` diagnostics and opt-in train/validation rank histories in
-  `BiJEPATrainer`.
-- Reproducible Docker test environment and expanded 2026 research gap analysis.
-- Leakage-aware `temporal_probe_split`, attachable `SharedGraphStore`,
-  `TemporalDifferenceReg`, `CorrelatedSIGReg`, and relation-aware masking.
-- Runnable five-track synthetic experiment: `python -m examples.representation_gap_experiments`.
-- `arrow_bridge.py` for zero-copy DuckDB 2.0 Arrow streams, C++ string list tokenization (`encode_string_list_arrow`), CSR slicing (`list_array_to_csr_torch`), and uncompressed mmap IPC batches (`ArrowBatchLoader`, writable `ArrowIpcSharedTensor.to_numpy()`/`to_torch()`).
-- `hyper_encoder.py` (`HyperPlatonicEncoder`, `SchemaToWeightHypernet`, `PerceiverLoRAHypernet`, `FastWeightTemporalMemory`, and `HyperEncodingResult` via `encode_arrow`) generating per-code weights with orthogonal residual semantic/key projections and schema-normalized rank-8 LoRA adapters from frozen LLM code-card embeddings, plus Angular-Radial & fast-weight surprise telemetry, vocab-level CE / `infonce` / hyperspherical `WeakSIGReg` loss modes.
-- `tail_analytics.py` for Taleb SCFT diagnostics (`tail_profile`, `taleb_kappa`, `equivalent_gaussian_n`, `max_to_sum_ratios`, `hill_estimator`, pure-NumPy Grimshaw `fit_gpd_mle`, `dual_log_transform`), multivariate extremes (`upper_tail_dependence_matrix`, `multivariate_angular_archetypes`), outcome-aware `fit_evt_ensemble`, and decoupled linear James-Stein Empirical-Bayes `ConditionalGPDHead` (`exceed_net` + quantile `tail_net` + internal-CV `gpd_net`).
-- `push_hyper_encodings_to_mycelia` in `jcube_bridge.py` to stream `HyperEncodingResult` vectors, radial energy, surprise, archetype labels, and EVT alert relations to Mycelia over Arrow Flight, wired directly into Arrow-first `examples/hyper_platonic_hospital.py` (`--export-arrow-ipc`, `--push-mycelia`, and `evt_scft_telemetry`).
-- Real warehouse benchmarks and reports (`docs/arrow-first-pipeline.md`, `docs/hyper-platonic-encoder.md`, `docs/fat-tail-multidimensional-audit.md`, `docs/platonic-hospital-jepa.md`, and JSON outputs under `docs/benchmarks/`).
-
-### Changed
-- Added a complete `.[test]` extra and aligned `.[all]`, CI, and contributor
-  setup instructions around it.
-- Made PyArrow and DuckDB required runtime dependencies; Torch remains optional.
-- Raised the minimum Python version to 3.11 because DuckDB 2.0 requires it.
-- Updated project guides, current metrics, probe descriptions, and historical
-  document context.
 
 ## [0.3.0] - 2026-07-26
 
