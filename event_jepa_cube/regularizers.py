@@ -464,9 +464,13 @@ class SubSIGReg:
 class TemporalDifferenceReg:
     """Motion-aware auxiliary loss for sequential predictions.
 
-    Combines the ordinary next-state MSE with an MSE over embedding
-    differences. The second term prevents a static representation from looking
-    artificially accurate when the target sequence is changing.
+    Combines next-state MSE with an MSE between consecutive changes in the
+    predicted and target sequences. The change term uses two or more predicted
+    positions. For a one-position prediction it contributes zero.
+
+    The ``current`` argument is retained for API compatibility and shape
+    validation. A shared current state cancels when the two changes are
+    subtracted, so it cannot supply an independent one-position motion signal.
     """
 
     def __init__(self, delta_weight: float = 1.0) -> None:
@@ -484,14 +488,14 @@ class TemporalDifferenceReg:
             raise ValueError("predicted_next and target_next must have identical shapes")
         if current.shape[0] != predicted_next.shape[0] or current.shape[2] != predicted_next.shape[2]:
             raise ValueError("current must match prediction batch size and embedding dimension")
+        if any(size == 0 for size in current.shape) or any(size == 0 for size in predicted_next.shape):
+            raise ValueError("current and prediction dimensions must be nonempty")
 
         base_loss = torch.nn.functional.mse_loss(predicted_next, target_next)
-        if current.shape[1] == 1:
-            predicted_delta = predicted_next - current
-            target_delta = target_next - current
-        else:
-            predicted_delta = predicted_next[:, 1:] - current[:, :-1]
-            target_delta = target_next[:, 1:] - current[:, :-1]
+        if predicted_next.shape[1] == 1:
+            return base_loss
+        predicted_delta = predicted_next[:, 1:] - predicted_next[:, :-1]
+        target_delta = target_next[:, 1:] - target_next[:, :-1]
         return base_loss + self.delta_weight * torch.nn.functional.mse_loss(predicted_delta, target_delta)
 
 

@@ -193,6 +193,31 @@ class TestRepresentationHealth:
 
 
 class TestTemporalAndCorrelatedObjectives:
+    def test_temporal_difference_matches_consecutive_changes(self):
+        reg = TemporalDifferenceReg(delta_weight=2.0)
+        predicted = torch.tensor([[[0.0], [1.0], [0.0]]], requires_grad=True)
+        target = torch.zeros_like(predicted)
+        loss = reg.compute_loss(torch.zeros_like(predicted), predicted, target)
+
+        assert loss.item() == pytest.approx(7.0 / 3.0)
+        loss.backward()
+        assert predicted.grad[0, 0, 0].item() < 0.0
+        assert predicted.grad[0, 2, 0].item() < 0.0
+
+    def test_temporal_difference_single_prediction_has_no_change_term(self):
+        reg = TemporalDifferenceReg(delta_weight=7.0)
+        current = torch.tensor([[[12.0]]])
+        predicted = torch.tensor([[[2.0]]])
+        target = torch.tensor([[[0.0]]])
+
+        assert reg.compute_loss(current, predicted, target).item() == pytest.approx(4.0)
+
+    def test_temporal_difference_refuses_empty_sequences(self):
+        reg = TemporalDifferenceReg()
+        empty = torch.empty(2, 0, 3)
+        with pytest.raises(ValueError, match="nonempty"):
+            reg.compute_loss(empty, empty, empty)
+
     def test_temporal_difference_penalizes_static_predictions(self):
         reg = TemporalDifferenceReg(delta_weight=1.0)
         current = torch.tensor([[[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]]])

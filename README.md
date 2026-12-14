@@ -545,6 +545,8 @@ Use `effective_rank(embeddings)` to compare representation geometries on trainin
 
 From [MotionJEPA (arXiv:2609.23881)](https://arxiv.org/abs/2609.23881). Adds an embedding-difference MSE to the usual next-state objective, so static predictions cannot look accurate when the target is changing.
 
+The difference term compares consecutive predictions with consecutive targets. It requires at least two prediction positions. A single-position input uses the ordinary prediction MSE. The `current` argument is retained for API compatibility and shape validation.
+
 ```python
 from event_jepa_cube.regularizers import TemporalDifferenceReg
 
