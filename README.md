@@ -70,6 +70,11 @@ ranking loss, in that order. The Python binding also records the library hash.
 The graph hash covers the sorted set of node names and unique undirected
 non-self edges. It does not attest to the provenance of the input.
 
+For anonymous relational data, the [Rust relation encoder and decision audit](docs/relation-encoders.md)
+learn conditional embeddings over paths and check decision preservation
+independently. The audit returns concrete conflicting origins when a
+projection erases a distinction required downstream.
+
 The saved Arrow IPC file contains node IDs, fixed-size float vectors and a
 training receipt. The twin API, command-line reader, ingestion adapters and
 bridge align these by ID. Reordering the graph leaves the mapping intact.
