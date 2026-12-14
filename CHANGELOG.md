@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 
 ## [Unreleased]
 
+### Added
+- Rust Arrow `RelationEncoder` learns conditional embeddings on disjoint key folds. The independent `decision::DecisionAudit` reports collisions and coverage on finite supports.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added
