@@ -1,0 +1,103 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b9be1a8..e2400cb 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/)
+ - **Antigravity Engineering Operating System & Living Governance Docs (`AGENTS.md`, `.agents/`, `docs/engineering/`, `docs/adr/`, `docs/research/`)**: Adopted a 3-tier progressive-disclosure Engineering OS with modular `.agents/rules/`, progressive-disclosure `.agents/skills/`, read-only specialist subagents, deterministic `.agents/hooks.json` and stdlib-only validator scripts, `.githooks/commit-msg`, `.github/PULL_REQUEST_TEMPLATE.md`, and living Charter, Invariants (`INV-001`–`INV-015`), Roadmap & Milestones, Session Log, Lessons Learned (`LL-001`–`LL-009`), Technical Debt Register (`TD-001`–`TD-010`), MADR 4.0.0 ADRs (`ADR-0000`, `Y-001`–`Y-006`), and Research Lab Notebook / SOTA Literature Hub (`HYP-001`–`HYP-008`).
+ 
+ ### Changed
++- **Breaking:** `TemporalDifferenceReg` compares consecutive prediction and target changes. For a single prediction position it returns the base MSE without a change term.
+ - **Native-First `HyperTailFlow` & Preserved PyTorch Reference (`event_jepa_cube/hyper_tail_flow.py`, `event_jepa_cube/reference_hyper_tail_flow.py`, `event_jepa_cube/__init__.py`)**: Promoted `HyperTailFlow` and `HyperTailFlowConfig` to eager zero-`torch` CPU exports backed by Rust Student-$t$ scoring and pickle-free native checkpoints while preserving the historical PyTorch Perceiver implementation byte-for-byte in `event_jepa_cube.reference_hyper_tail_flow` (`a1dd264`).
+ - **Torchless Packaging & Stricter Rust CI Gates (`pyproject.toml`, `.github/workflows/ci.yml`, `rust/`)**: Removed PyTorch from all published extras (replacing `test-torch` with `legacy-model-reference` installing PyTorch explicitly outside `.[all]`), applied pinned `rustfmt` across Arrow kernels (`a6f2883`), gated `cargo fmt --check` and `cargo clippy --release --all-targets --locked -- -D warnings` in CI, and defaulted `ArrowBatchLoader` to borrowed NumPy buffers and bounded record batches (`a1dd264`, `b1f7542`).
+ 
+diff --git a/README.md b/README.md
+index 3cfbec1..261048d 100644
+--- a/README.md
++++ b/README.md
+@@ -545,6 +545,8 @@ Use `effective_rank(embeddings)` to compare representation geometries on trainin
+ 
+ From [MotionJEPA (arXiv:2609.23881)](https://arxiv.org/abs/2609.23881). Adds an embedding-difference MSE to the usual next-state objective, so static predictions cannot look accurate when the target is changing.
+ 
++The difference term compares consecutive predictions with consecutive targets. It requires at least two prediction positions. A single-position input uses the ordinary prediction MSE. The `current` argument is retained for API compatibility and shape validation.
++
+ ```python
+ from event_jepa_cube.regularizers import TemporalDifferenceReg
+ 
+diff --git a/event_jepa_cube/regularizers.py b/event_jepa_cube/regularizers.py
+index 11e0c3d..7325418 100644
+--- a/event_jepa_cube/regularizers.py
++++ b/event_jepa_cube/regularizers.py
+@@ -464,9 +464,13 @@ class SubSIGReg:
+ class TemporalDifferenceReg:
+     """Motion-aware auxiliary loss for sequential predictions.
+ 
+-    Combines the ordinary next-state MSE with an MSE over embedding
+-    differences. The second term prevents a static representation from looking
+-    artificially accurate when the target sequence is changing.
++    Combines next-state MSE with an MSE between consecutive changes in the
++    predicted and target sequences. The change term uses two or more predicted
++    positions. For a one-position prediction it contributes zero.
++
++    The ``current`` argument is retained for API compatibility and shape
++    validation. A shared current state cancels when the two changes are
++    subtracted, so it cannot supply an independent one-position motion signal.
+     """
+ 
+     def __init__(self, delta_weight: float = 1.0) -> None:
+@@ -484,14 +488,14 @@ class TemporalDifferenceReg:
+             raise ValueError("predicted_next and target_next must have identical shapes")
+         if current.shape[0] != predicted_next.shape[0] or current.shape[2] != predicted_next.shape[2]:
+             raise ValueError("current must match prediction batch size and embedding dimension")
++        if any(size == 0 for size in current.shape) or any(size == 0 for size in predicted_next.shape):
++            raise ValueError("current and prediction dimensions must be nonempty")
+ 
+         base_loss = torch.nn.functional.mse_loss(predicted_next, target_next)
+-        if current.shape[1] == 1:
+-            predicted_delta = predicted_next - current
+-            target_delta = target_next - current
+-        else:
+-            predicted_delta = predicted_next[:, 1:] - current[:, :-1]
+-            target_delta = target_next[:, 1:] - current[:, :-1]
++        if predicted_next.shape[1] == 1:
++            return base_loss
++        predicted_delta = predicted_next[:, 1:] - predicted_next[:, :-1]
++        target_delta = target_next[:, 1:] - target_next[:, :-1]
+         return base_loss + self.delta_weight * torch.nn.functional.mse_loss(predicted_delta, target_delta)
+ 
+ 
+diff --git a/tests/test_regularizers.py b/tests/test_regularizers.py
+index b2bef79..8c068bc 100644
+--- a/tests/test_regularizers.py
++++ b/tests/test_regularizers.py
+@@ -193,6 +193,31 @@ class TestRepresentationHealth:
+ 
+ 
+ class TestTemporalAndCorrelatedObjectives:
++    def test_temporal_difference_matches_consecutive_changes(self):
++        reg = TemporalDifferenceReg(delta_weight=2.0)
++        predicted = torch.tensor([[[0.0], [1.0], [0.0]]], requires_grad=True)
++        target = torch.zeros_like(predicted)
++        loss = reg.compute_loss(torch.zeros_like(predicted), predicted, target)
++
++        assert loss.item() == pytest.approx(7.0 / 3.0)
++        loss.backward()
++        assert predicted.grad[0, 0, 0].item() < 0.0
++        assert predicted.grad[0, 2, 0].item() < 0.0
++
++    def test_temporal_difference_single_prediction_has_no_change_term(self):
++        reg = TemporalDifferenceReg(delta_weight=7.0)
++        current = torch.tensor([[[12.0]]])
++        predicted = torch.tensor([[[2.0]]])
++        target = torch.tensor([[[0.0]]])
++
++        assert reg.compute_loss(current, predicted, target).item() == pytest.approx(4.0)
++
++    def test_temporal_difference_refuses_empty_sequences(self):
++        reg = TemporalDifferenceReg()
++        empty = torch.empty(2, 0, 3)
++        with pytest.raises(ValueError, match="nonempty"):
++            reg.compute_loss(empty, empty, empty)
++
+     def test_temporal_difference_penalizes_static_predictions(self):
+         reg = TemporalDifferenceReg(delta_weight=1.0)
+         current = torch.tensor([[[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]]])

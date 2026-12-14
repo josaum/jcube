@@ -1,0 +1,7 @@
+{
+  "purpose": "Exploratory follow-up after finding that JCube's existing temporal-difference residual cancels its common reference.",
+  "model": "Identical ordered 32D model, initialization, minibatch permutation, optimizer, schedule, eight epochs and FP16 checkpoint selection as the no-regularizer arm.",
+  "loss": "Teacher-relative state error plus 0.1 times the teacher-relative squared difference between successive predicted and teacher state changes. Only pairs within a single 48-position training answer are used. Both predictions remain position-local.",
+  "data": "Reuse the Sed13 fit and development samples. Choose the best epoch per seed by development latent error, then the seed with lowest development error. Compare 3 paired seeds with ordered-none on E and the inspected WikiText set. E is not used for training or selection.",
+  "limits": "This post-protocol comparison is exploratory, uses three seeds and shares the same parent and dataset as the main study. No result establishes general language performance or generalization."
+}
