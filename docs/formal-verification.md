@@ -6,7 +6,7 @@ All core mathematical guarantees of **TailFlow** and **HyperTailFlow** are machi
 
 - **Zero `sorry`**, **zero `admit`**, **zero custom axioms**
 - **Standard Lean axioms only:** `[propext, Classical.choice, Quot.sound]`
-- **Pure constructive causality:** `causal_fold_zero_lookahead` depends on **no axioms at all**
+- **Pure constructive causality & greedy induction:** `causal_fold_zero_lookahead` (`TemporalMemory.lean`) and `greedy_prefix_preserved` (`LatentDistillation.lean`) depend on **no axioms at all**
 
 ---
 
@@ -20,7 +20,7 @@ cd lean
 lake build
 ```
 
-A clean build exits with code `0`, emits zero warnings, and prints the exact axiom set for every headline theorem via [`lean/TailFlow/Theorems.lean`](../lean/TailFlow/Theorems.lean).
+A clean build exits with code `0` and verifies all `TailFlow` modules via [`lean/TailFlow/Theorems.lean`](../lean/TailFlow/Theorems.lean) (`LatentDistillation.lean` embeds live `#print axioms` checks directly during `lake build`; automated CI Lean gating is tracked in [`TD-005`](engineering/TECH_DEBT.md#td-005)).
 
 ---
 
@@ -33,4 +33,5 @@ A clean build exits with code `0`, emits zero warnings, and prints the exact axi
 | [`lean/TailFlow/Bijections.lean`](../lean/TailFlow/Bijections.lean) | **Theorem 1** | `_RQSCouplingLayer`, `_ActNorm`, `_LULinear`, `_HyperHouseholderMix` | Durkan RQS derivative positivity, $C^1$ boundary matching at `±B_tail`, closed-form quadratic inverse, `_ActNorm` & `_LULinear` (`P L U`) exact invertibility, variable-$D$ Householder norm preservation & `log|det| = 0`, block-triangular coupling Jacobian, Stage A residual shift invariance, and post-hoc Bayes temperature calibration invariance of `log p(x)`. |
 | [`lean/TailFlow/RegularVariation.lean`](../lean/TailFlow/RegularVariation.lean) | **Theorem 2** | `GPDMarginalPIT` + RQS + `_StudentTMixtureBase` | Primitive GPD→Student-$t_{\nu_0}$ asymptotic derivative, `LogSumExp` mixture dominance, end-to-end single-coordinate ray exponent `-(1 + (ν_min + D - 1)/(ν_0 ξ))` and diagonal ray exponent `-(D + 1/ξ)`, bi-Lipschitz Gaussian tail collapse, infinite KL divergence ($D_{\mathrm{KL}} = +\infty$ for $\xi \ge 1/2$), and super-exponential $\chi^2$ integrand explosion for every $\xi > 0$. |
 | [`lean/TailFlow/TemporalMemory.lean`](../lean/TailFlow/TemporalMemory.lean) | **Theorem 3** | `FastWeightTemporalMemory` / `IrregularFastWeightContext` | Continuous-time exponential decay semigroup, exact closed-form kernel unrolling, BIBO bounded-entry stability, and **zero-axiom** zero-lookahead causality (`causal_fold_zero_lookahead`). |
-| [`lean/TailFlow/Theorems.lean`](../lean/TailFlow/Theorems.lean) & [`lean/TailFlow.lean`](../lean/TailFlow.lean) | Umbrella Audit | All above | Exports all verified theorems and runs `#print axioms` verification. |
+| [`lean/TailFlow/LatentDistillation.lean`](../lean/TailFlow/LatentDistillation.lean) | **Sedenion Distillation Eq. (8)–(9), Prop. 1–2, Thm. 5–6** | `VocabularyMetric`, `certify_logit_margin`, `apply_margin_trust_region`, `CalibratedLatentAdapter` in [`latent_distillation.py`](../event_jepa_cube/latent_distillation.py) | Exact NLL perturbation identity & shift invariance (`nll_diff_eq_deltaNLL`, `deltaNLL_shift_invariant`), Eq. (8) logit-range bound `\|Δℓ_y\| ≤ b_max - b_min` (`abs_deltaNLL_le_range`), Eq. (9) exact & sufficient top-1 preservation (`argmax_preserved_iff`, `argmax_preserved_of_range_lt_margin`), **zero-axiom** inductive greedy prefix preservation (`greedy_prefix_preserved`), Prop. 1 scalar-path frame invariance & general RMS cancellation (`orthogonal_dot_invariant`, `sqNorm_orthogonal_mulVec`, `static_scalar_rms_cancel`), Prop. 2 orthogonal-basis left-multiplication second-moment scaling & split calibration recovery (`isotropic_left_mul_second_moment`, `isotropic_two_step_block_ratio`, `split16_branch_second_moment`, `calibrated_split_isotropic_scale`), Thm. 5 head-aligned vocabulary-metric Pythagorean equivalence (`vocab_metric_pythagorean`), and Thm. 6 margin trust-region bound (`abs_deltaNLL_trust_region_le`). Includes 15 live `#print axioms` audits. |
+| [`lean/TailFlow/Theorems.lean`](../lean/TailFlow/Theorems.lean) & [`lean/TailFlow.lean`](../lean/TailFlow.lean) | Umbrella Audit | All above | Re-exports all verified theorem modules in a single `lake build` target. |

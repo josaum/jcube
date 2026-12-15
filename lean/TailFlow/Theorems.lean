@@ -3,6 +3,7 @@ import TailFlow.MarginalPIT
 import TailFlow.Bijections
 import TailFlow.RegularVariation
 import TailFlow.TemporalMemory
+import TailFlow.LatentDistillation
 
 /-!
 # Formal First-Principles Lean 4 Verification of TailFlow & HyperTailFlow
@@ -30,4 +31,10 @@ Umbrella module re-exporting all machine-checked, first-principles proofs (zero 
 - `TailFlow.TemporalMemory` (**Theorem 3**): continuous-time `FastWeightTemporalMemory` decay
   semigroup, exact closed-form kernel unrolling, uniform BIBO stability bound under irregular time
   gaps `Δt_n ≥ δ > 0`, and constructive zero-axiom zero-lookahead causality.
+- `TailFlow.LatentDistillation` (**Eq. 8–9, Prop. 1–2, Thm. 5–6**): exact NLL perturbation
+  identity, shift invariance, logit-range bound `|Δℓ_y| ≤ b_max - b_min`, top-1 preservation,
+  zero-axiom inductive greedy prefix preservation, static scalar-path frame invariance & general
+  RMS cancellation, orthogonal-basis left-multiplication second-moment scaling & split calibration
+  recovery, head-aligned vocabulary-metric Pythagorean equivalence, and margin-safe trust-region
+  scaling guarantee.
 -/

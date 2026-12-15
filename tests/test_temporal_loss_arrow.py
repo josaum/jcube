@@ -274,3 +274,87 @@ def test_large_representable_mean_and_weight_do_not_overflow_intermediates():
     result = temporal_difference_loss(small, zero, sequence_offsets=[0, 2], delta_weight=1e308)
     assert result.loss == pytest.approx(1e8)
     np.testing.assert_allclose(result.gradient.to_pylist(), [[-2e158], [2e158]], rtol=1e-15)
+
+
+@pytest.mark.parametrize("width", [1, 4, 9])
+def test_normalize_by_target_matches_eq4_reference_and_finite_differences(width):
+    rng = np.random.default_rng(91 + width)
+    predicted = rng.normal(size=(6, width))
+    target = rng.normal(size=(6, width))
+    target[2] = 0.0  # Exercises eps floor cleanly while staying within float64 FD dynamic range
+    offsets = [0, 2, 3, 6]
+    weight = 0.1
+    eps = 0.25
+
+    def eq4_ref(p, t):
+        e = p - t
+        d = np.maximum(np.sum(t**2, axis=1), eps)
+        state = float(np.mean(np.sum(e**2, axis=1) / d))
+        pair_terms = []
+        for a, b in zip(offsets, offsets[1:], strict=False):
+            for j in range(a, b - 1):
+                de = e[j + 1] - e[j]
+                pair_terms.append(float(np.sum(de**2) / d[j + 1]))
+        change = float(np.mean(pair_terms)) if pair_terms else 0.0
+        return state + weight * change, state, change
+
+    result = temporal_difference_loss(
+        vectors(predicted.tolist(), width),
+        vectors(target.tolist(), width),
+        sequence_offsets=offsets,
+        delta_weight=weight,
+        normalize_by_target=True,
+        eps=eps,
+    )
+    loss, state, change = eq4_ref(predicted, target)
+    assert result.loss == pytest.approx(loss, rel=1e-12, abs=1e-12)
+    assert result.state_loss == pytest.approx(state, rel=1e-12, abs=1e-12)
+    assert result.change_loss == pytest.approx(change, rel=1e-12, abs=1e-12)
+    assert result.pair_count == 3
+
+    fd = np.empty_like(predicted)
+    step = 1e-6
+    for i in range(6):
+        for j in range(width):
+            orig = predicted[i, j]
+            predicted[i, j] = orig + step
+            plus = eq4_ref(predicted, target)[0]
+            predicted[i, j] = orig - step
+            minus = eq4_ref(predicted, target)[0]
+            predicted[i, j] = orig
+            fd[i, j] = (plus - minus) / (2.0 * step)
+    np.testing.assert_allclose(result.gradient.to_pylist(), fd, rtol=1e-7, atol=1e-8)
+
+
+def test_normalize_by_target_rejects_invalid_args():
+    value = vectors([[1.0], [2.0]], 1)
+    with pytest.raises(TypeError, match="normalize_by_target"):
+        temporal_difference_loss(value, value, sequence_offsets=[0, 2], normalize_by_target="yes")  # type: ignore[arg-type]
+    for bad_eps in (0.0, -1e-6, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="eps"):
+            temporal_difference_loss(value, value, sequence_offsets=[0, 2], normalize_by_target=True, eps=bad_eps)
+    with pytest.raises(TypeError, match="eps"):
+        temporal_difference_loss(value, value, sequence_offsets=[0, 2], normalize_by_target=True, eps=True)
+
+
+def test_normalize_by_target_handles_large_norms_and_extreme_delta_weight():
+    large_pred = vectors([[2e155], [0.0]], 1)
+    large_targ = vectors([[1e155], [1e155]], 1)
+    res_large = temporal_difference_loss(
+        large_pred, large_targ, sequence_offsets=[0, 2], delta_weight=1.0, normalize_by_target=True
+    )
+    assert math.isfinite(res_large.loss)
+    assert res_large.state_loss == pytest.approx(1.0, rel=1e-12)
+    assert res_large.change_loss == pytest.approx(4.0, rel=1e-12)
+    assert res_large.loss == pytest.approx(5.0, rel=1e-12)
+
+    tiny_pred = vectors([[1.0, 0.0], [1.0, 1e-150]], 2)
+    unit_targ = vectors([[1.0, 0.0], [1.0, 0.0]], 2)
+    res_wt = temporal_difference_loss(
+        tiny_pred, unit_targ, sequence_offsets=[0, 2], delta_weight=1e308, normalize_by_target=True
+    )
+    assert math.isfinite(res_wt.loss)
+    assert res_wt.loss == pytest.approx(1e8, rel=1e-12)
+    grad = res_wt.gradient.to_pylist()
+    assert all(math.isfinite(val) for row in grad for val in row)
+    np.testing.assert_allclose(grad, [[0.0, -2e158], [0.0, 2e158]], rtol=1e-12)

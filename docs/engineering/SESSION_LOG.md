@@ -23,6 +23,88 @@ Copy this 5-field template to the top of **Sessions** below at the close of ever
 
 ## Sessions (Newest First)
 
+### 2026-12-15 — GitHub PR #24 (`4/4` CI Green) & Preprint v2 PDF/A-2b Manuscript
+
+1. **Goal:** Open GitHub PR #24 (`feat/sedenion-distillation-v2` → `main`), verify all GitHub Actions CI workflows pass cleanly, and author, compile, and visually audit Preprint v2 (*What Do Sedenion Products Add to Latent Distillation?*, Version 2) as a PDF/A-2b manuscript in `paper/`.
+2. **Deliverables (Files / Commits):**
+   - **GitHub PR #24:** `https://github.com/josaum/jcube/pull/24` (`feat/sedenion-distillation-v2` → `main`, `4/4` CI workflows green).
+   - **Preprint v2 Sources & PDF/A-2b:** [`paper/sedenion_latent_distillation_v2.tex`](../../paper/sedenion_latent_distillation_v2.tex), [`paper/sedenion_distill_references.bib`](../../paper/sedenion_distill_references.bib), [`paper/sedenion_latent_distillation_v2.xmpdata`](../../paper/sedenion_latent_distillation_v2.xmpdata), and [`paper/Agourakis_2026_Sedenion_Latent_Distillation_v2_PDFA.pdf`](../../paper/Agourakis_2026_Sedenion_Latent_Distillation_v2_PDFA.pdf) (7 pages, ISO 19005-2 PDF/A-2b:2010, 4 native `pgfplots` figures, 5 `booktabs` tables, Theorems 5–6, Lean 4 15-theorem axiom map, pure-Rust latency benchmarks, 13 verified references; zero LaTeX build byproducts retained per `TD-006`).
+   - [`docs/engineering/SESSION_LOG.md`](SESSION_LOG.md).
+3. **Decisions Made:**
+   - Followed the repository `paper/` convention (`git ls-files paper/`): tracked `.tex`, `.bib`, `.xmpdata`, and the compiled `Agourakis_2026_*_PDFA.pdf` while stripping all `.aux/.bbl/.blg/.log/.out/.xmpi` intermediates (`TD-006`).
+   - Used native `pgfplots` vector figures built directly from audited JSON outputs (`docs/benchmarks/sedenion-distill-v2*.json`) for zero raster blur and reproducible LaTeX builds without requiring `matplotlib`.
+4. **Verification Commands & Outcomes:**
+   - `pdflatex` (3×) + `bibtex` on `paper/sedenion_latent_distillation_v2.tex` → exit `0`, `0` errors, `0` overfull `\hbox`, `0` hyperref/undefined warnings; `pdfinfo` confirmed `7` pages, `PDF/A-2b:2010`; all 7 rendered pages visually audited for layout, legend placement, theorem numbering, and BibTeX casing.
+   - `gh pr checks 24` → `4/4` green (`CI/lint`, `CI/test (3.11)`, `CI/test (3.12)`, `CI/legacy-model-reference`).
+   - `python3 -B .agents/scripts/validate_customizations.py --strict`, `JCUBE_REQUIRE_NATIVE=1 .venv/bin/pytest tests/e2e_antigravity/test_tier5_adversarial.py -q`, and `.agents/scripts/commit_msg_check.py --stdin` verified before commit/push.
+5. **Next Concrete Step / Blockers:** Review and merge PR #24 into `main` once the final Preprint v2 push CI run passes (`0` blockers).
+
+---
+
+### 2026-12-15 — 3-Bit Trust-Region Sweep & Full 12-Arm 5-Seed 4-Bit Controls (`HYP-011`)
+
+1. **Goal:** Push `feat/sedenion-distillation-v2` and close both open scientific questions from v2 with full 5-seed × example Owen–Eckles paired bootstrap CIs on both latent Fisher error and held-out language: (a) 3-bit $\lambda_{\text{tr}} \in \{0.30, 0.75, 1.50, 3.00, 6.00\}$ trust-region sweep (6 arms × 5 seeds), and (b) full 12-arm 5-seed 4-bit (`proj_bits=4, vocab_bits=4`) controlled comparison + 4-bit $\lambda_{\text{tr}}=1.00$ check + 4-bit autoregressive greedy decoding.
+2. **Deliverables (Files / Commits):**
+   - [`experiments/sedenion_distill/run_followup.py`](../../experiments/sedenion_distill/run_followup.py) (`CachedCohortScorer` batched MPS scorer + 5-seed Owen–Eckles paired cross-arm contrasts on Fisher error, NLL, KL, Top-1 Agreement, and Hit Rate).
+   - [`docs/benchmarks/sedenion-distill-v2-followup.json`](../benchmarks/sedenion-distill-v2-followup.json) (42m17s complete audited run, exit `0`).
+   - [`docs/research/sedenion-distillation-v2.md`](../research/sedenion-distillation-v2.md) (Sec. 3b & 4b), [`docs/research/HYPOTHESES_AND_DISCOVERIES.md`](../research/HYPOTHESES_AND_DISCOVERIES.md) (`HYP-011` + updated Negative Result #9), [`CHANGELOG.md`](../../CHANGELOG.md), and [`docs/engineering/SESSION_LOG.md`](SESSION_LOG.md).
+3. **Decisions Made:**
+   - Confirmed Equation (8) bias–variance sweet spot on 3-bit around $\lambda_{\text{tr}} = 0.75$ (boosting every calibrated arm's 5-seed Chat NLL & Agreement and shrinking `split_cal − split_legacy` Chat gap monotonically from `+0.1195 → +0.0003` across `0.30..6.00`, proving `split_legacy`'s `0.30` lead was implicit damping).
+   - Settled 4-bit (`Sed10`-regime) architecture attribution decisively (`HYP-011`): all 12/12 arms pass 5-seed gates and improve 4-bit greedy decoding (`0.56 → 1.50–1.75` chat, `0.94 → 1.62–3.31` prose, all prose CIs `> 0`); `split_cal` beats `rank6` (`-0.00466 / -0.01781` NLL), but matches `random_inner` (`-0.00006 / -0.00043`) and `static` (`+0.00170 / -0.00148`) while dev-winner `mlp_v` leads numerically (`-0.05221 / -0.07642`, `18×` faster). Recommend pairing Fisher+TR with `mlp_v` or pure-Rust `rank6`/`static` for compressed LLM adaptation and reserving calibrated Cayley–Dickson products for genuine bilinear/algebraic composition domains.
+4. **Verification Commands & Outcomes:**
+   - `git push -u origin feat/sedenion-distillation-v2` → pushed commits `8f30dcf..ee8c966` (exit `0`).
+   - `.venv/bin/python -m experiments.sedenion_distill.run_followup` → completed in `2533.7s` (exit `0`), saved `docs/benchmarks/sedenion-distill-v2-followup.json`.
+   - `.venv/bin/ruff format --check .`, `.venv/bin/ruff check experiments/sedenion_distill/`, `python3 -B .agents/scripts/validate_customizations.py --strict`, and `JCUBE_REQUIRE_NATIVE=1 .venv/bin/pytest tests/e2e_antigravity/test_tier5_adversarial.py -q` verified after writing this entry.
+5. **Next Concrete Step / Blockers:** Open PR from `feat/sedenion-distillation-v2` to `main` (or draft Preprint v2 incorporating Theorems 5–6, the 15 Lean 4 theorems, and both audited v2 JSON studies).
+
+---
+
+### 2026-12-15 — Pure-Rust C-ABI & Arrow IPC Promotion of Latent Distillation
+
+1. **Goal:** Promote calibrated latent distillation inference, Theorem 6 margin trust-region enforcement (both $O(D)$ pure-latent and zero-`N×V`-allocation streaming exact-head $O(VD)$), and Eq. (4) temporal-difference loss to pure Rust (`jcube-arrow-ipc`) with zero new Cargo dependencies, preserving `jcube_graph_abi_version() == 1` (`INV-003`, `ADR-0001`).
+2. **Deliverables (Files / Commits):**
+   - **Pure-Rust Crate (`cdylib` + `rlib`):** [`rust/src/latent_distill.rs`](../../rust/src/latent_distill.rs) (`CayleyDicksonTable`, `DistillAdapterPlan`, 8-row micro-tiled SIMD FMA forward kernels, 16-row tiled streaming `apply_head_trust_region`, `apply_latent_trust_region`, overflow-safe `temporal_difference_loss_into`, and 6 additive `jcube_distill_*` `extern "C"` entrypoints with `catch_unwind` + `INV-005`/`INV-013`/`INV-014` guards) and [`rust/src/lib.rs`](../../rust/src/lib.rs).
+   - **Python Zero-`torch` Bindings:** [`event_jepa_cube/native_distill.py`](../../event_jepa_cube/native_distill.py) (`NativeDistillAdapter`, `has_rust_distill`, `bake_fused_matrices_native`, `apply_latent_trust_region_native`, `apply_head_trust_region_native`, `temporal_difference_loss_native`), seamless auto-dispatch + `compile_native()` in [`event_jepa_cube/latent_distillation.py`](../../event_jepa_cube/latent_distillation.py), and NumPy-guarded exports in [`event_jepa_cube/__init__.py`](../../event_jepa_cube/__init__.py) (`INV-002`).
+   - **Tests & Docs:** [`tests/test_native_distill.py`](../../tests/test_native_distill.py) (26 differential parity, `JCUBE_NO_RUST=1` fallback, zero-`torch`, minimal-runtime, in-place mutation cache invalidation, and `node_id` tests), [`docs/research/sedenion-distillation-v2.md`](../research/sedenion-distillation-v2.md) (Sec. 5b latency table), [`docs/temporal-latent-loss.md`](../temporal-latent-loss.md), and [`docs/engineering/INVARIANTS.md`](INVARIANTS.md) (`INV-003`, `INV-010`).
+3. **Decisions Made:**
+   - Avoided opaque Rust heap handles across FFI by baking immutable read-only NumPy-owned `a_mat`/`c_mat` buffers (`NativeDistillAdapter`, `FLAG_PARAMS_VALIDATED`) alongside `IpcBuffer`-returning keyed Arrow IPC (`jcube_distill_arrow_forward_ipc`), guaranteeing zero memory-leak surface across Python GC (`rust-and-lean-standards.md` rule 4) and zero breaking changes to ABI v1 (`Y-007`).
+   - Kept `Cargo.lock` 100% unchanged (zero new dependencies) while achieving `3.7×–5.7×` Batch-1 speedups over PyTorch CPU (`5.0×–5.9×` over NumPy), `7.7×–10.9×` Batch-512 speedups over NumPy, and `0.706 µs/tok` pure-latent Theorem 6 trust-region scaling on SmolLM2-135M dimensions (`dim=576, U=6, d=32, V=49,152`).
+4. **Verification Commands & Outcomes:**
+   - `.venv/bin/ruff format --check .` → `188 files already formatted` (exit `0`).
+   - `.venv/bin/ruff check event_jepa_cube/ experiments/sedenion_distill/ tests/test_native_distill.py tests/test_latent_distillation.py tests/test_temporal_loss_arrow.py tests/test_regularizers.py` → `All checks passed!` (exit `0`).
+   - `.venv/bin/mypy event_jepa_cube/ --ignore-missing-imports` → `Success: no issues found in 51 source files` (exit `0`).
+   - `cargo fmt --manifest-path rust/Cargo.toml -- --check && cargo test --manifest-path rust/Cargo.toml --locked && cargo build --release --manifest-path rust/Cargo.toml --locked && cargo clippy --release --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings` → `27/27` Rust tests passed, `0` warnings (exit `0`).
+   - `JCUBE_REQUIRE_NATIVE=1 .venv/bin/pytest tests/test_native_distill.py tests/test_latent_distillation.py tests/test_temporal_loss_arrow.py tests/test_regularizers.py tests/test_native_learning.py tests/test_native_graph.py tests/test_arrow_ipc.py -q --tb=short` → `199 passed`, `0` warnings (exit `0`).
+   - `python3 -B .agents/scripts/validate_customizations.py --strict` and `JCUBE_REQUIRE_NATIVE=1 .venv/bin/pytest tests/e2e_antigravity/test_tier5_adversarial.py -q --tb=short` verified after writing this entry.
+5. **Next Concrete Step / Blockers:** Commit the Sedenion Distillation v2 + pure-Rust promotion changes in atomic Conventional Commits, then either run the 3-bit $\lambda_{\text{tr}}$ sweep / full 5-seed 4-bit controls or proceed to the `v0.6.0` Release Readiness Gate.
+
+---
+
+### 2026-12-15 — Sedenion Latent Distillation v2 (Working-Paper Feedback Applied)
+
+1. **Goal:** Analyze every mathematical, calibration, experimental-control, Arrow-runtime, and formal-verification critique in `/Users/josaum/Downloads/Sedenion-Latent-Distillation.pdf` (*What Do Sedenion Products Add to Latent Distillation?*, Preprint v1) and apply end-to-end fixes across JCube's zero-`torch` core, Lean 4 proofs, empirical `SmolLM2-135M-Instruct` reproduction harness, and living research/governance docs.
+2. **Deliverables (Files / Commits):**
+   - **Zero-`torch` Core API:** [`event_jepa_cube/latent_distillation.py`](../../event_jepa_cube/latent_distillation.py) (`VocabularyMetric`, `certify_logit_margin`, `apply_margin_trust_region`, `CayleyDicksonAlgebra`, `CalibratedLatentAdapter` with dynamic energy matching `||m_cal|| == ||z||`, balanced gain init, analytical backprop, AdamW, `arrow_forward`, `step_arrow_temporal_loss`), [`event_jepa_cube/temporal_loss.py`](../../event_jepa_cube/temporal_loss.py) (pure-PyArrow Eq. 4 `normalize_by_target=True` with overflow-safe norm division), [`event_jepa_cube/regularizers.py`](../../event_jepa_cube/regularizers.py) (backwards-compatible `TemporalDifferenceReg(consecutive=True)` + finite `delta_weight` guard), and [`event_jepa_cube/__init__.py`](../../event_jepa_cube/__init__.py) (`INV-002` NumPy-guarded exports).
+   - **Lean 4 Proofs (`v4.36.0`, `0 sorry`):** [`lean/TailFlow/LatentDistillation.lean`](../../lean/TailFlow/LatentDistillation.lean) (15 `#print axioms`-audited theorems across Eq. 8–9, Prop. 1–2, Thm. 5–6, including zero-axiom `greedy_prefix_preserved`) and [`lean/TailFlow/Theorems.lean`](../../lean/TailFlow/Theorems.lean).
+   - **Empirical Study & Audited Results:** [`experiments/sedenion_distill/`](../../experiments/sedenion_distill/) (`student.py`, `data.py`, `models.py`, `run_study.py`), [`docs/benchmarks/sedenion-distill-v2.json`](../benchmarks/sedenion-distill-v2.json) (3-bit/4-bit + shared-head + 4-bit Sed10-regime `SmolLM2-135M-Instruct`, zero-`torch` Arrow training, and 5-seed synthetic algebraic composition benchmark).
+   - **Tests & Docs:** [`tests/test_latent_distillation.py`](../../tests/test_latent_distillation.py) (20 tests), [`tests/test_temporal_loss_arrow.py`](../../tests/test_temporal_loss_arrow.py) (41 tests), [`tests/test_regularizers.py`](../../tests/test_regularizers.py) (22 tests), [`docs/research/sedenion-distillation-v2.md`](../research/sedenion-distillation-v2.md), [`docs/research/HYPOTHESES_AND_DISCOVERIES.md`](../research/HYPOTHESES_AND_DISCOVERIES.md) (`HYP-009`, `HYP-010`, Negative Result #9), [`docs/formal-verification.md`](../formal-verification.md), [`docs/temporal-latent-loss.md`](../temporal-latent-loss.md), [`docs/engineering/INVARIANTS.md`](INVARIANTS.md) (`INV-001`), and [`docs/engineering/TECH_DEBT.md`](TECH_DEBT.md) (`TD-005`).
+3. **Decisions Made:**
+   - Replaced unweighted Euclidean MSE with unlabeled Expected-Teacher-Fisher `VocabularyMetric` (Theorem 5) + Eq. (8) Fisher trust-region penalty (`λ_tr = 0.30`), resolving latent-to-language transfer failure (`12/12` controlled arms pass NLL `< +0.001` gate and strictly lower NLL & KL on both domains) without reference token labels.
+   - Replaced one-shot pre-gain scaling with dynamic per-token/unit energy matching (`||m_cal|| == ||z||`, `en = 1.000`) and nonzero balanced gain initialization (`1.0` scalar, `0.25` imag), fixing Table 4 $B_1$ starvation (`0% → 43.6%/48.6%`) and lifting synthetic algebraic recovery from `+3.3%/+0.2%` to `+59.7%/+62.3%`.
+   - Preserved `INV-001`–`INV-015` (zero-`torch` default runtime, strict `node_id` hygiene, pure-Rust C ABI untouched) and documented the honest 3-bit nuance (`split_legacy` implicit logit-range damping achieved the best 3-bit held-out language NLL despite worse dev Fisher ratio; `split_cal` did not beat `rank6`/`random_inner`/`mlp_v` on 3-bit LLM states, while showing an exploratory lead over `rank6` in 4-bit). Re-affirmed [`TD-005`](TECH_DEBT.md#td-005) for automated Lean CI gating in `v0.7.0`.
+4. **Verification Commands & Outcomes:**
+   - `.venv/bin/ruff format --check .` → `186 files already formatted` (exit `0`).
+   - `.venv/bin/ruff check event_jepa_cube/ experiments/sedenion_distill/ tests/test_latent_distillation.py tests/test_temporal_loss_arrow.py tests/test_regularizers.py` → `All checks passed!` (exit `0`; note full `ruff check .` reports 14 pre-existing `I001` hits in untouched `experiments/sedenion_mixed/*.py` locally due to a gitignored `data/` folder at repo root).
+   - `.venv/bin/mypy event_jepa_cube/ --ignore-missing-imports` → `Success: no issues found in 50 source files` (exit `0`).
+   - `cargo fmt --manifest-path rust/Cargo.toml -- --check && cargo test --manifest-path rust/Cargo.toml --locked && cargo build --release --manifest-path rust/Cargo.toml --locked && cargo clippy --release --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings` → `22/22` Rust tests passed, `0` warnings (exit `0`).
+   - `cd lean && lake build` → `Build completed successfully (6386 jobs)`, `0 sorry`, 15 `#print axioms` checks standard-only, zero-axiom `greedy_prefix_preserved` (exit `0`).
+   - `JCUBE_REQUIRE_NATIVE=1 .venv/bin/pytest tests/test_latent_distillation.py tests/test_temporal_loss_arrow.py tests/test_regularizers.py tests/test_native_learning.py -q --tb=short` → `101 passed`, `0` warnings (exit `0`).
+   - Full suite `JCUBE_REQUIRE_NATIVE=1 .venv/bin/pytest tests/ -q --tb=short` (run prior to the 2-line float32 warning cleanup + `SESSION_LOG.md`) → `1,159 passed, 3 skipped` (only pre-existing local-`data/` `test_scenario_09` ruff quirk and the subsequently fixed `unique` regex in `test_latent_distillation_boundary_guards`).
+   - `python3 -B .agents/scripts/validate_customizations.py --strict` and `JCUBE_REQUIRE_NATIVE=1 .venv/bin/pytest tests/e2e_antigravity/test_tier5_adversarial.py -q --tb=short` verified after writing this entry.
+5. **Next Concrete Step / Blockers:** Sweep stronger Fisher trust-region weights (`λ_tr ∈ {0.5, 1.0, 2.0}`) on 3-bit `SmolLM2-135M-Instruct` and run full 5-seed 4-bit controls (`static`, `random_inner`, paired CIs) if promoting `split_cal` over `rank6`/`mlp_v` for 4-bit LLM compression.
+
+---
+
 ### 2026-12-14 — `v0.6.0` Changelog & Release-Readiness Hygiene
 
 1. **Goal:** Bring [`CHANGELOG.md`](../../CHANGELOG.md) into strict Keep a Changelog 2.0.0 compliance ahead of cutting `v0.6.0` after coordinating `atlas-brain` compatibility (`ADR-0001`, `Y-007`).

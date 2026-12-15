@@ -30,12 +30,17 @@ use rayon::prelude::*;
 
 pub mod c_data;
 pub mod edges;
+pub mod latent_distill;
 pub mod ontology;
 pub mod tail_analytics;
 pub mod tail_flow;
 
 mod graph;
 mod learning;
+pub use latent_distill::{
+    apply_head_trust_region, apply_latent_trust_region, temporal_difference_loss_into,
+    CayleyDicksonTable, DistillAdapterPlan, DistillTopology,
+};
 pub use learning::{fit_graph, fit_graph_ipc};
 
 const ARROW_MAGIC: &[u8; 6] = b"ARROW1";
