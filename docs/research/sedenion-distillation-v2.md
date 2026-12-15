@@ -2,7 +2,7 @@
 
 **Summary:** Applying the mathematical, calibration, and control feedback from *What Do Sedenion Products Add to Latent Distillation?* (`Sedenion-Latent-Distillation.pdf`, Preprint v1, 13 December 2026) fixes the latent-to-language transfer failure on compressed `HuggingFaceTB/SmolLM2-135M-Instruct` (`12fd25f`) using **zero reference token labels** and **zero per-step vocabulary projections** during training, while cleanly resolving both the Proposition 2 feature-scale confound and Proposition 1 scalar-bypass starvation.
 
-- **Audited raw results:** [`docs/benchmarks/sedenion-distill-v2.json`](../benchmarks/sedenion-distill-v2.json)
+- **Audited raw results:** [`docs/benchmarks/sedenion-distill-v2.json`](../benchmarks/sedenion-distill-v2.json) & [`docs/benchmarks/sedenion-distill-v2-followup.json`](../benchmarks/sedenion-distill-v2-followup.json)
 - **Zero-torch core API:** [`event_jepa_cube/latent_distillation.py`](../../event_jepa_cube/latent_distillation.py), [`event_jepa_cube/native_distill.py`](../../event_jepa_cube/native_distill.py), [`event_jepa_cube/temporal_loss.py`](../../event_jepa_cube/temporal_loss.py)
 - **Pure-Rust C-ABI & `rlib` kernels (`ABI v1` preserved):** [`rust/src/latent_distill.rs`](../../rust/src/latent_distill.rs)
 - **Lean 4 formal proofs (`0 sorry`, `v4.36.0`):** [`lean/TailFlow/LatentDistillation.lean`](../../lean/TailFlow/LatentDistillation.lean)
@@ -71,9 +71,26 @@ All 12 arms were trained under the same `Fisher-Gram + 0.1 Motion + 0.30 Eq. (8)
 
 ---
 
-## 4. Sed10-Regime 4-Bit Mild Compression Check (`proj_bits=4, vocab_bits=4`, 3 seeds)
+## 3b. Follow-Up Part A — 3-Bit Fisher Trust-Region Sweep ($\lambda_{\text{tr}} \in \{0.30, 0.75, 1.50, 3.00, 6.00\}$, 5-Seed Owen–Eckles CIs)
 
-To test the milder compression regime matching Sed10's scale (`parent_nll = 1.987` chat / `3.747` prose vs `teacher_nll = 1.660` / `3.326`; language evaluated on the 1 dev-selected seed per arm; note that legacy Euclidean dev ratios are measured in Euclidean metric while Fisher+TR0.30 dev ratios are measured in Fisher metric and are only directly comparable within the same metric):
+To test our Equation (8) diagnosis that $\lambda_{\text{tr}} = 0.30$ was still under-regularized on 3-bit states (allowing `12.1–12.8` nat logit ranges vs `split_legacy`'s `10.74` nats), we swept $\lambda_{\text{tr}} \in \{0.30, 0.75, 1.50, 3.00, 6.00\}$ across 6 arms × 5 seeds (`300` checkpoints) in [`experiments/sedenion_distill/run_followup.py`](../../experiments/sedenion_distill/run_followup.py) and evaluated **full 5-seed × example Owen–Eckles paired bootstrap CIs** on held-out Chat and Prose language ([`sedenion-distill-v2-followup.json`](../benchmarks/sedenion-distill-v2-followup.json)):
+
+| $\lambda_{\text{tr}}$ | `rank6` (Chat / Prose $\Delta\text{NLL}$, rng) | `static` (Chat / Prose $\Delta\text{NLL}$, rng) | `split_legacy` (Chat / Prose $\Delta\text{NLL}$, rng) | `split_cal` (Chat / Prose $\Delta\text{NLL}$, rng) | `mlp_v` (Chat / Prose $\Delta\text{NLL}$, rng) | 5-Seed Paired Contrast `split_cal − split_legacy` (Chat / Prose) |
+| ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| **0.30** | -0.1947 / -0.3696 (12.6) | -0.1707 / -0.3618 (12.0) | **-0.2827 / -0.3929** (10.7) | -0.1632 / -0.3418 (12.1) | -0.1513 / -0.3639 (12.8) | `+0.1195 [+0.106, +0.134]` / `+0.0512 [+0.032, +0.070]` |
+| **0.75** | **-0.2315** / -0.3665 (9.2) | -0.2212 / -0.3753 (8.9) | -0.2765 / -0.3671 (8.0) | -0.2200 / -0.3617 (9.0) | -0.2212 / **-0.3892** (9.6) | `+0.0565 [+0.047, +0.066]` / `+0.0054 [-0.009, +0.019]` |
+| **1.50** | -0.2086 / -0.3124 (6.3) | -0.2106 / -0.3269 (6.3) | -0.2339 / -0.3073 (5.7) | -0.2131 / -0.3176 (6.3) | -0.2247 / -0.3352 (6.5) | `+0.0208 [+0.015, +0.027]` / **`-0.0103 [-0.019, -0.002]`** |
+| **3.00** | -0.1507 / -0.2204 (3.8) | -0.1600 / -0.2343 (3.9) | -0.1703 / -0.2265 (3.7) | -0.1659 / -0.2349 (4.0) | -0.1556 / -0.2281 (3.6) | `+0.0044 [+0.001, +0.008]` / **`-0.0084 [-0.013, -0.003]`** |
+| **6.00** | -0.0914 / -0.1308 (2.1) | -0.1053 / -0.1496 (2.2) | -0.1083 / -0.1473 (2.2) | -0.1080 / -0.1503 (2.3) | -0.0916 / -0.1079 (1.6) | `+0.0003 [-0.001, +0.002]` / **`-0.0030 [-0.005, -0.001]`** |
+
+- **Eq. (8) bias–variance sweet spot confirmed:** Raising $\lambda_{\text{tr}}$ from `0.30 → 0.75` cuts mean logit range (`12.1–12.8 → 8.9–9.6` nats) and lifts every calibrated arm's 5-seed Chat NLL (`mlp_v` `-0.151 → -0.221`, `split_cal` `-0.163 → -0.220`, `rank6` `-0.195 → -0.232`) and Chat Top-1 Agreement (`mlp_v` `+0.79 → +2.26 pp`, `split_cal` `+1.25 → +2.47 pp`), with `mlp_v` beating `split_legacy` on Prose (`-0.0221 [-0.040, -0.004]`).
+- **`split_legacy` mystery resolved:** Its `λ_tr = 0.30` chat lead (`+0.1195`) shrinks monotonically to `+0.0565 → +0.0208 → +0.0044 → +0.0003` (statistically indistinguishable on Chat at `6.00`, while `split_cal` beats `split_legacy` on Prose for all $\lambda_{\text{tr}} \ge 1.50$ and beats `rank6` & `mlp_v` on both domains at $\lambda_{\text{tr}} \ge 3.00$). Thus the `λ_tr = 0.30` gap was implicit zero-gain step-size shrinkage rather than a mathematical advantage of uncalibrated split sedenions.
+
+---
+
+## 4. Sed10-Regime 4-Bit Mild Compression — Legacy Ablation & Full 12-Arm 5-Seed Controls (`proj_bits=4, vocab_bits=4`)
+
+First, comparing legacy Euclidean fitting against Fisher+TR0.30 in the milder 4-bit regime (`parent_nll = 1.987` chat / `3.747` prose vs `teacher_nll = 1.660` / `3.326`; 3-seed Part 1 diagnostic, dev-selected checkpoint; note Euclidean vs Fisher dev ratios are only comparable within the same metric):
 
 | Arm (3 seeds, 8 epochs) | Dev Ratio ↓ *(own metric)* | Chat $\Delta\text{NLL}$ [95% CI] ↓ | Chat $\Delta\text{KL}$ ↓ | Chat $\Delta\text{Agr}$ / $\Delta\text{Hit}$ | Prose $\Delta\text{NLL}$ [95% CI] ↓ | Prose $\Delta\text{KL}$ ↓ | Prose $\Delta\text{Agr}$ / $\Delta\text{Hit}$ |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -82,7 +99,37 @@ To test the milder compression regime matching Sed10's scale (`parent_nll = 1.98
 | **`4bit_fisher_tr030_split_cal`** | **0.76681** | **-0.05023 [-0.0582, -0.0422]** | **-0.05527** | **+2.43** / +0.94 pp | **-0.07122 [-0.0813, -0.0613]** | **-0.07135** | **+5.60** / +1.35 pp |
 | `4bit_fisher_tr030_rank6` | 0.81171 | -0.04815 [-0.0548, -0.0414] | -0.04908 | +1.73 / **+1.02** pp | -0.06251 [-0.0719, -0.0531] | -0.06219 | +5.43 / **+1.43** pp |
 
-Our Fisher + Eq. (8) Trust-Region + Dynamic Norm fixes multiplied NLL recovery **`3.9×` on chat / `3.2×` on prose** over `4bit_legacy_split_euclidean` (`5.0×` / `2.7×` over `4bit_legacy_static_euclidean`) and flipped Chat Top-1 Agreement from `-0.25 pp` to `+2.43 pp`. Comparing `split_cal` vs `rank6` in 4-bit is **exploratory**: `split_cal` led on Fisher dev ratio (`0.767` vs `0.812`), NLL, Teacher KL, and Teacher Agreement, while `rank6` edged out top-1 gold hit rate (`+1.02 / +1.43` vs `+0.94 / +1.35 pp`), and we did not run paired cross-arm CIs or 4-bit Fisher `static`/`random_inner` controls.
+Fisher + Eq. (8) Trust-Region + Dynamic Norm multiplied NLL recovery **`3.9×` on chat / `3.2×` on prose** over `4bit_legacy_split_euclidean` (`5.0×` / `2.7×` over `4bit_legacy_static_euclidean`) and flipped Chat Top-1 Agreement from `-0.25 pp` to `+2.43 pp`.
+
+### 4b. Follow-Up Part B — Full 12-Arm 5-Seed 4-Bit Controlled Comparison ($\lambda_{\text{tr}} = 0.30$, Full 5-Seed Owen–Eckles CIs)
+
+To test whether the exploratory 4-bit lead of `split_cal` over `rank6` reflects genuine sedenion-algebra structure or simply higher expressive capacity than rank-6, we ran the **full 12-arm 5-seed protocol** on 4-bit captures ([`sedenion-distill-v2-followup.json`](../benchmarks/sedenion-distill-v2-followup.json)). **All 12/12 arms passed both 5-seed held-out language gates (`gate5s = True`) with strictly negative NLL and KL CIs:**
+
+| Model Arm (4-bit, 5 seeds, $\lambda_{\text{tr}}=0.30$) | Dev Ratio ↓ | 5s Chat $\Delta\text{NLL}$ ↓ | 5s Chat $\Delta\text{KL}$ ↓ | 5s Chat $\Delta\text{Agr}$ / $\Delta\text{Hit}$ | 5s Prose $\Delta\text{NLL}$ ↓ | 5s Prose $\Delta\text{KL}$ ↓ | 5s Prose $\Delta\text{Agr}$ | Table 4 $B_0 / B_1$ Chat |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `rank6` | 0.80979 | -0.04502 | -0.04777 | +1.89 / +0.87 pp | -0.05684 | -0.05757 | +4.72 pp | — |
+| `static` | 0.76708 | -0.05138 | -0.05622 | +2.25 / +1.06 pp | -0.07317 | -0.07347 | **+5.99 pp** | 49.4% / 61.5% |
+| `static_multidepth` | 0.76647 | -0.05172 | -0.05629 | +2.21 / +1.03 pp | -0.07319 | -0.07309 | +5.87 pp | 46.5% / 64.7% |
+| `split_legacy` *(en=0.381)* | 0.76846 | -0.05188 | -0.05749 | +2.33 / +1.06 pp | -0.07521 | -0.07379 | +5.98 pp | 96.5% / -0.7% |
+| `split_cal` *(en=1.000)* | 0.76602 | -0.04968 | -0.05642 | +2.32 / +0.99 pp | -0.07466 | -0.07220 | +5.68 pp | 79.8% / 19.7% |
+| `ordered_cal` *(en=1.000)* | 0.76633 | -0.04977 | -0.05637 | +2.31 / +0.94 pp | -0.07444 | -0.07268 | +5.64 pp | 78.1% / 22.1% |
+| `split_decoupled` *(en=1.000)* | 0.77132 | -0.04861 | -0.05405 | +2.19 / +0.95 pp | -0.07191 | -0.07056 | +5.68 pp | 70.9% / 26.8% |
+| `random_inner` *(en=1.000)* | 0.76612 | -0.04962 | -0.05639 | +2.34 / +0.97 pp | -0.07423 | -0.07187 | +5.84 pp | 74.0% / 25.5% |
+| `random_outer` *(en=1.000)* | 0.76465 | -0.05191 | -0.05737 | +2.28 / +1.01 pp | -0.07403 | -0.07261 | +5.67 pp | 80.2% / 20.8% |
+| `random_both` *(en=1.000)* | 0.76628 | -0.05062 | -0.05624 | +2.20 / +1.00 pp | -0.07410 | -0.07189 | +5.71 pp | 76.8% / 25.0% |
+| **`mlp_v`** *(dev selected)* | **0.76085** | **-0.05221** | **-0.05968** | **+2.48** / +0.98 pp | **-0.07642** | **-0.07453** | +5.80 pp | — |
+| `mlp_multidepth` | 0.80197 | -0.04469 | -0.04895 | +1.99 / +0.94 pp | -0.06325 | -0.06436 | +4.69 pp | — |
+
+**Key 5-Seed Paired Cross-Arm Contrasts on 4-Bit (negative favors first arm):**
+- **`split_cal − rank6`:** Fisher `-3,910.9 [-4,385, -3,493]` chat / `-3,687.4 [-4,149, -3,258]` prose; **5-seed NLL `-0.00466 [-0.0085, -0.0012]` chat / `-0.01781 [-0.0237, -0.0123]` prose** (confirmed decisively; also beat `mlp_multidepth` by `-0.00499 / -0.01141`).
+- **`split_cal − random_inner` / `random_outer` / `random_both` / `static` / `mlp_v`:**
+  - vs `random_inner`: NLL `-0.00006 [-0.0022, +0.0022]` chat / `-0.00043 [-0.0033, +0.0023]` prose (**null language difference**; tiny `-87.6 × 10⁻⁶` prose Fisher edge vanishes to `-16.4 [-71.6, +36.0]` at $\lambda_{\text{tr}} = 1.00$).
+  - vs `random_outer`: NLL `+0.00223 [+0.0003, +0.0044]` chat / `-0.00062 [-0.0052, +0.0037]` prose (`random_outer` edges Chat!).
+  - vs `static`: NLL `+0.00170 [-0.0004, +0.0039]` chat / `-0.00148 [-0.0049, +0.0018]` prose (statistically tied, without depth-10/20 products).
+  - vs `mlp_v` *(dev selected)*: `mlp_v` won dev ratio (`0.76085`), 5-seed Chat NLL (`-0.05221`), Chat KL (`-0.05968`), Chat Agr (`+2.48 pp`), Prose NLL (`-0.07642`), and Prose KL (`-0.07453`), beating `rank6` by `-0.00719 / -0.01958` NLL and leading `split_cal` numerically (`-0.00253 / -0.00177`) at `18×` lower latency.
+  - vs `ordered_cal`: NLL `-0.00009 [-0.0019, +0.0017]` chat / `+0.00022 [-0.0026, +0.0030]` prose (identical once scale-calibrated).
+- **4-Bit Autoregressive Greedy Decoding (16 prompts, 32 tokens):** Every evaluated arm improved exact teacher-prefix match on **both** domains — **Chat nearly tripled** (`0.56 → 1.75` `static`, `1.62` `split_cal` & `random_inner`, `1.50` `mlp_v`, vs `0.62` `rank6`) and **Prose strictly improved with 95% CIs > 0 for all 5 arms** (`0.94 → 1.62 [+0.12, +1.44]` for `mlp_v`/`split_cal`/`static`/`random_inner`, and `0.94 → 3.31 [+0.06, +6.56]` for `rank6`).
+- **4-Bit $\lambda_{\text{tr}} = 1.00$ sensitivity check (5 seeds):** Over-damped overall recovery slightly (`split_cal` `-0.04803 / -0.06488` vs `-0.04968 / -0.07466` at `0.30`), confirming $\lambda_{\text{tr}} = 0.30$ is well-tuned for milder 4-bit compression (logit range already `~4.0` nats), while `split_cal` remained statistically tied with `random_inner` and `static`.
 
 ---
 
@@ -136,4 +183,4 @@ Testing whether calibrated Cayley–Dickson multiplication captures genuine dept
 
 1. **Latent distillation now works reliably without token labels:** Aligning hidden-state distillation to the frozen vocabulary head's Expected-Teacher-Fisher geometry (Theorem 5) and penalizing Eq. (8) logit-contrast displacement (`trust_region_weight = 0.30`) resolves the latent-vs-language divergence across 3-bit, 4-bit, compressed-head, and shared-head SmolLM2-135M-Instruct settings.
 2. **Sedenion calibration & anti-starvation work as designed:** Dynamic energy matching (`||m_cal|| == ||z||`) and balanced gain initialization turn a nearly inert operator (`+3.3% / +0.2%` on algebraic tasks) into a `+59.7% / +62.3%` operator that beats `rank6`, `static`, `random_inner`, `random_outer`, and `mlp_multidepth` by 2×–25× whenever genuine depth-conditioned Cayley–Dickson interactions exist.
-3. **Practical LLM tradeoff:** On real compressed SmolLM2-135M-Instruct hidden states, the optimal architecture depends on latency budget, trust-region regularization strength, and compression regime: under 3-bit heavy quantization, `rank6` (`0.60 µs/tok`) and `mlp_v` (`1.02 µs/tok`) beat `split_cal` (`18.64 µs/tok`) on dev Fisher error at `18×–31×` lower batch-512 CPU latency, while `split_legacy`'s lower logit range (`10.73` vs `12.13–13.13` nats) gave the strongest 3-bit held-out language NLL (`-0.278 / -0.382`) — signaling that sweeping $\lambda_{\text{tr}} > 0.30$ is warranted. Under milder 4-bit quantization (`Sed10` regime), an exploratory 3-seed comparison favored `split_cal` over `rank6` on Fisher dev ratio (`0.767` vs `0.812`), NLL (`-0.0502` vs `-0.0482` chat; `-0.0712` vs `-0.0625` prose), KL, and Agreement, while `rank6` slightly edged `delta_hit_pp` (`+1.02/+1.43` vs `+0.94/+1.35`). These results cover one 135M backbone and two 48-token evaluation cohorts and do not establish general downstream task benchmarks or end-to-end inference speedups.
+3. **Definitive LLM architecture takeaway (both 3-bit and 4-bit settled with 5-seed Owen–Eckles CIs):** Across BOTH 3-bit and 4-bit `SmolLM2-135M-Instruct` hidden states, **no sedenion-algebra-specific advantage emerges over `static`, randomized sign tables (`random_inner`/`random_outer`/`random_both`), or `mlp_v`**: on 4-bit, `split_cal` decisively beats `rank6` (`-0.00466 / -0.01781` NLL), but `mlp_v` wins dev selection (`0.76085`) and matches/beats `split_cal` (`-0.05221 / -0.07642` vs `-0.04968 / -0.07466`) at `18×` lower latency, while `static` and randomized sign tables are statistically indistinguishable from `split_cal`. For practical compressed-LLM adaptation, pair **Expected-Teacher-Fisher + Eq. (8) Trust-Region** ($\lambda_{\text{tr}} \approx 0.30$ for 4-bit, `0.75` for 3-bit) with `mlp_v` or pure-Rust `rank6`/`static` (`13–85 µs/tok` Batch-1 CPU), and reserve calibrated Cayley–Dickson products (`156 µs/tok` in pure Rust) for domains with genuine bilinear/algebraic multi-stream composition. These results cover one 135M backbone and two 48-token evaluation cohorts and do not establish general downstream task benchmarks or end-to-end inference speedups.

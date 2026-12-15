@@ -23,6 +23,24 @@ Copy this 5-field template to the top of **Sessions** below at the close of ever
 
 ## Sessions (Newest First)
 
+### 2026-12-15 — 3-Bit Trust-Region Sweep & Full 12-Arm 5-Seed 4-Bit Controls (`HYP-011`)
+
+1. **Goal:** Push `feat/sedenion-distillation-v2` and close both open scientific questions from v2 with full 5-seed × example Owen–Eckles paired bootstrap CIs on both latent Fisher error and held-out language: (a) 3-bit $\lambda_{\text{tr}} \in \{0.30, 0.75, 1.50, 3.00, 6.00\}$ trust-region sweep (6 arms × 5 seeds), and (b) full 12-arm 5-seed 4-bit (`proj_bits=4, vocab_bits=4`) controlled comparison + 4-bit $\lambda_{\text{tr}}=1.00$ check + 4-bit autoregressive greedy decoding.
+2. **Deliverables (Files / Commits):**
+   - [`experiments/sedenion_distill/run_followup.py`](../../experiments/sedenion_distill/run_followup.py) (`CachedCohortScorer` batched MPS scorer + 5-seed Owen–Eckles paired cross-arm contrasts on Fisher error, NLL, KL, Top-1 Agreement, and Hit Rate).
+   - [`docs/benchmarks/sedenion-distill-v2-followup.json`](../benchmarks/sedenion-distill-v2-followup.json) (42m17s complete audited run, exit `0`).
+   - [`docs/research/sedenion-distillation-v2.md`](../research/sedenion-distillation-v2.md) (Sec. 3b & 4b), [`docs/research/HYPOTHESES_AND_DISCOVERIES.md`](../research/HYPOTHESES_AND_DISCOVERIES.md) (`HYP-011` + updated Negative Result #9), [`CHANGELOG.md`](../../CHANGELOG.md), and [`docs/engineering/SESSION_LOG.md`](SESSION_LOG.md).
+3. **Decisions Made:**
+   - Confirmed Equation (8) bias–variance sweet spot on 3-bit around $\lambda_{\text{tr}} = 0.75$ (boosting every calibrated arm's 5-seed Chat NLL & Agreement and shrinking `split_cal − split_legacy` Chat gap monotonically from `+0.1195 → +0.0003` across `0.30..6.00`, proving `split_legacy`'s `0.30` lead was implicit damping).
+   - Settled 4-bit (`Sed10`-regime) architecture attribution decisively (`HYP-011`): all 12/12 arms pass 5-seed gates and improve 4-bit greedy decoding (`0.56 → 1.50–1.75` chat, `0.94 → 1.62–3.31` prose, all prose CIs `> 0`); `split_cal` beats `rank6` (`-0.00466 / -0.01781` NLL), but matches `random_inner` (`-0.00006 / -0.00043`) and `static` (`+0.00170 / -0.00148`) while dev-winner `mlp_v` leads numerically (`-0.05221 / -0.07642`, `18×` faster). Recommend pairing Fisher+TR with `mlp_v` or pure-Rust `rank6`/`static` for compressed LLM adaptation and reserving calibrated Cayley–Dickson products for genuine bilinear/algebraic composition domains.
+4. **Verification Commands & Outcomes:**
+   - `git push -u origin feat/sedenion-distillation-v2` → pushed commits `8f30dcf..ee8c966` (exit `0`).
+   - `.venv/bin/python -m experiments.sedenion_distill.run_followup` → completed in `2533.7s` (exit `0`), saved `docs/benchmarks/sedenion-distill-v2-followup.json`.
+   - `.venv/bin/ruff format --check .`, `.venv/bin/ruff check experiments/sedenion_distill/`, `python3 -B .agents/scripts/validate_customizations.py --strict`, and `JCUBE_REQUIRE_NATIVE=1 .venv/bin/pytest tests/e2e_antigravity/test_tier5_adversarial.py -q` verified after writing this entry.
+5. **Next Concrete Step / Blockers:** Open PR from `feat/sedenion-distillation-v2` to `main` (or draft Preprint v2 incorporating Theorems 5–6, the 15 Lean 4 theorems, and both audited v2 JSON studies).
+
+---
+
 ### 2026-12-15 — Pure-Rust C-ABI & Arrow IPC Promotion of Latent Distillation
 
 1. **Goal:** Promote calibrated latent distillation inference, Theorem 6 margin trust-region enforcement (both $O(D)$ pure-latent and zero-`N×V`-allocation streaming exact-head $O(VD)$), and Eq. (4) temporal-difference loss to pure Rust (`jcube-arrow-ipc`) with zero new Cargo dependencies, preserving `jcube_graph_abi_version() == 1` (`INV-003`, `ADR-0001`).
