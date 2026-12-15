@@ -97,13 +97,13 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 
 ### `TD-005`
 
-- **ID & Status:** `TD-005` — `Open`
-- **Date & Commit/Ref:** `2026-12-13` · `b1f7542`
+- **ID & Status:** `TD-005` — `Open` (Re-affirmed `2026-12-15` after adding `LatentDistillation.lean` with 15 live `#print axioms` checks verified locally via `cd lean && lake build`)
+- **Date & Commit/Ref:** `2026-12-13` · `b1f7542` (updated `2026-12-15`)
 - **Fowler Quadrant:** Deliberate & Prudent
-- **Context & Rationale:** Building Mathlib `v4.36.0` on GitHub Actions requires dedicated caching (`lake exe cache get`) and adds runner minutes, so [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) currently omits a Lean 4 job and relies on local `cd lean && lake build`. Additionally, `#print axioms` checks are documented in [`docs/formal-verification.md`](../formal-verification.md) (`:16-23`) rather than executed automatically as a build check.
-- **Affected Files / Modules:** [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (lines `1–51`), [`lean/TailFlow/Theorems.lean`](../../lean/TailFlow/Theorems.lean), [`docs/formal-verification.md`](../formal-verification.md) (lines `16–23`).
+- **Context & Rationale:** Building Mathlib `v4.36.0` on GitHub Actions requires dedicated caching (`lake exe cache get`) and adds runner minutes, so [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) currently omits a Lean 4 job and relies on local `cd lean && lake build`. While [`lean/TailFlow/LatentDistillation.lean`](../../lean/TailFlow/LatentDistillation.lean) embeds 15 live `#print axioms` checks directly during `lake build`, the earlier 5 modules still document axiom audits in [`docs/formal-verification.md`](../formal-verification.md) rather than gating them in CI.
+- **Affected Files / Modules:** [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (lines `1–51`), [`lean/TailFlow/Theorems.lean`](../../lean/TailFlow/Theorems.lean), [`lean/TailFlow/LatentDistillation.lean`](../../lean/TailFlow/LatentDistillation.lean), [`docs/formal-verification.md`](../formal-verification.md).
 - **Ongoing Cost ("Interest"):** A PR modifying `lean/` could theoretically introduce a broken proof or `sorry` without automated CI rejection unless the maintainer runs `lake build` locally (`INV-001` currently relies on local Tier 1 discipline).
-- **Repayment Trigger:** Any PR touching `lean/**`, or the `v0.7.0` CI hardening milestone (add a path-filtered `lean/**` GitHub Actions job using `leanprover/lean-action` + Mathlib cache and a mechanized `#print axioms` / zero-`sorry` script).
+- **Repayment Trigger:** Next CI hardening pass (`v0.7.0` milestone: add a path-filtered `lean/**` GitHub Actions job using `leanprover/lean-action` + Mathlib cache and extend live `#print axioms` / zero-`sorry` checks across all `TailFlow` modules).
 - **Owner & Target Milestone:** `@josaum` · `v0.7.0`
 
 ---
