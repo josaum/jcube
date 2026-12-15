@@ -24,7 +24,15 @@ change = sum((r[i,t,d] - r[i,t-1,d])^2) / (D * sum_i (T_i - 1))
 loss   = state + delta_weight * change
 ```
 
-The change sum includes only `t > 0` within a sequence. If every sequence has one position, `change` is zero. These are global element and pair means, so longer sequences contribute more positions or pairs. `result.gradient` contains the derivative of this scalar objective with respect to each predicted vector; the caller must propagate that gradient through its own model.
+The change sum includes only `t > 0` within a sequence. If every sequence has one position, `change` is zero. By default (`normalize_by_target=False`), these are global element and pair means, so longer sequences contribute more positions or pairs. Setting `normalize_by_target=True` (with positive `eps`, default `1e-12`) switches to the teacher-norm-squared normalization matching Eq. (4) of *What Do Sedenion Products Add to Latent Distillation?*:
+
+```text
+state  = mean_j (||r_j||_2^2 / max(||target_j||_2^2, eps))
+change = mean_(j,j+1) (||r_{j+1} - r_j||_2^2 / max(||target_{j+1}||_2^2, eps))
+loss   = state + delta_weight * change
+```
+
+`result.gradient` contains the exact float64 derivative of the selected scalar objective with respect to each predicted vector. To propagate that gradient end-to-end into a PyTorch-free latent operator's parameters (optionally under the head-aligned vocabulary/Fisher metric), use `CalibratedLatentAdapter.step_arrow_temporal_loss` in [`event_jepa_cube/latent_distillation.py`](../event_jepa_cube/latent_distillation.py). For direct contiguous NumPy `float64` callers with the native Rust library loaded, `temporal_difference_loss_native` in [`event_jepa_cube/native_distill.py`](../event_jepa_cube/native_distill.py) (`rust/src/latent_distill.rs`) provides a `≤ 1e-12` parity pure-Rust kernel with the same overflow-safe norm division.
 
 Inputs may be sliced fixed-size lists or chunked arrays of `float32` or `float64`. Calculations and the returned gradient use `float64`. Nulls, non-finite values, invalid boundaries, negative or non-finite weights, and inputs over four million latent elements are rejected. Arithmetic overflow is rejected; ordinary floating-point rounding and underflow still apply. Multiple chunks may be combined, and Arrow compute allocates intermediate and output buffers. This interface makes no end-to-end zero-copy or Rust-kernel claim.
 

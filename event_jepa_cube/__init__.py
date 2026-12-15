@@ -117,6 +117,21 @@ _NUMPY_TAIL_EXPORTS = (
     "upper_tail_dependence_matrix",
 )
 
+_NUMPY_DISTILL_EXPORTS = (
+    "AdapterForwardDiagnostics",
+    "CalibratedLatentAdapter",
+    "CayleyDicksonAlgebra",
+    "LogitMarginCertificate",
+    "NativeDistillAdapter",
+    "NativeTemporalLossResult",
+    "VocabularyMetric",
+    "VocabularyMetricLossResult",
+    "apply_margin_trust_region",
+    "certify_logit_margin",
+    "has_rust_distill",
+    "temporal_difference_loss_native",
+)
+
 
 def __getattr__(name: str) -> object:
     if name in _LAZY_TORCH_EXPORTS:
@@ -129,6 +144,10 @@ def __getattr__(name: str) -> object:
         return val
     if name in _NUMPY_TAIL_EXPORTS:
         raise ImportError("NumPy is required for tail analytics; install it with pip install 'event-jepa-cube[numpy]'")
+    if name in _NUMPY_DISTILL_EXPORTS:
+        raise ImportError(
+            "NumPy is required for latent distillation; install it with pip install 'event-jepa-cube[numpy]'"
+        )
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -331,6 +350,22 @@ __all__ += [
 
 # Taleb SCFT analytics require the optional NumPy extra.
 if HAS_NUMPY:
+    from .latent_distillation import (  # noqa: F401
+        AdapterForwardDiagnostics,
+        CalibratedLatentAdapter,
+        CayleyDicksonAlgebra,
+        LogitMarginCertificate,
+        VocabularyMetric,
+        VocabularyMetricLossResult,
+        apply_margin_trust_region,
+        certify_logit_margin,
+    )
+    from .native_distill import (  # noqa: F401
+        NativeDistillAdapter,
+        NativeTemporalLossResult,
+        has_rust_distill,
+        temporal_difference_loss_native,
+    )
     from .tail_analytics import (  # noqa: F401
         AngularArchetype,
         AngularArchetypeResult,
@@ -363,7 +398,7 @@ if HAS_NUMPY:
         upper_tail_dependence_matrix,
     )
 
-    __all__ += list(_NUMPY_TAIL_EXPORTS)
+    __all__ += list(_NUMPY_TAIL_EXPORTS) + list(_NUMPY_DISTILL_EXPORTS)
 
 # Mycelia Flight bridge helper
 from .jcube_bridge import BridgeConfig, push_hyper_encodings_to_mycelia

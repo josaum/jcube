@@ -465,15 +465,18 @@ class TemporalDifferenceReg:
     """Motion-aware auxiliary loss for sequential predictions.
 
     Combines the ordinary next-state MSE with an MSE over embedding
-    differences. The second term prevents a static representation from looking
-    artificially accurate when the target sequence is changing.
+    differences. Set ``consecutive=True`` to compare consecutive predicted
+    changes ``predicted[:, 1:] - predicted[:, :-1]`` against consecutive target
+    changes ``target[:, 1:] - target[:, :-1]`` (avoiding exact cancellation of a
+    shared ``current`` reference state; single-step predictions return base MSE).
     """
 
-    def __init__(self, delta_weight: float = 1.0) -> None:
+    def __init__(self, delta_weight: float = 1.0, *, consecutive: bool = False) -> None:
         _require_torch()
-        if delta_weight < 0.0:
-            raise ValueError("delta_weight must be non-negative")
+        if not math.isfinite(delta_weight) or delta_weight < 0.0:
+            raise ValueError("delta_weight must be finite and non-negative")
         self.delta_weight = delta_weight
+        self.consecutive = bool(consecutive)
 
     def compute_loss(self, current: Tensor, predicted_next: Tensor, target_next: Tensor) -> Tensor:
         """Compute next-state and temporal-difference losses on ``(N, T, D)`` tensors."""
@@ -484,8 +487,19 @@ class TemporalDifferenceReg:
             raise ValueError("predicted_next and target_next must have identical shapes")
         if current.shape[0] != predicted_next.shape[0] or current.shape[2] != predicted_next.shape[2]:
             raise ValueError("current must match prediction batch size and embedding dimension")
+        if self.consecutive and (
+            any(size == 0 for size in current.shape) or any(size == 0 for size in predicted_next.shape)
+        ):
+            raise ValueError("current and prediction dimensions must be nonempty")
 
         base_loss = torch.nn.functional.mse_loss(predicted_next, target_next)
+        if self.consecutive:
+            if predicted_next.shape[1] == 1:
+                return base_loss
+            predicted_delta = predicted_next[:, 1:] - predicted_next[:, :-1]
+            target_delta = target_next[:, 1:] - target_next[:, :-1]
+            return base_loss + self.delta_weight * torch.nn.functional.mse_loss(predicted_delta, target_delta)
+
         if current.shape[1] == 1:
             predicted_delta = predicted_next - current
             target_delta = target_next - current

@@ -215,6 +215,29 @@ class TestTemporalAndCorrelatedObjectives:
         assert correct.item() == pytest.approx(0.0)
         assert static.item() > 0.0
 
+    def test_temporal_difference_consecutive_mode_avoids_reference_cancellation(self):
+        reg = TemporalDifferenceReg(delta_weight=2.0, consecutive=True)
+        predicted = torch.tensor([[[0.0], [1.0], [0.0]]], requires_grad=True)
+        target = torch.zeros_like(predicted)
+        loss = reg.compute_loss(torch.full_like(predicted, 99.0), predicted, target)
+        assert loss.item() == pytest.approx(7.0 / 3.0)
+        loss.backward()
+        assert predicted.grad is not None
+        assert predicted.grad[0, 0, 0].item() < 0.0
+        assert predicted.grad[0, 2, 0].item() < 0.0
+
+        one_step = reg.compute_loss(torch.tensor([[[12.0]]]), torch.tensor([[[2.0]]]), torch.tensor([[[0.0]]]))
+        assert one_step.item() == pytest.approx(4.0)
+
+        empty = torch.empty(2, 0, 3)
+        with pytest.raises(ValueError, match="nonempty"):
+            reg.compute_loss(empty, empty, empty)
+
+    def test_temporal_difference_rejects_invalid_delta_weight(self):
+        for bad in (-0.1, float("nan"), float("inf"), -float("inf")):
+            with pytest.raises(ValueError, match="delta_weight"):
+                TemporalDifferenceReg(delta_weight=bad)
+
     def test_correlated_target_penalizes_independent_dimensions_more(self):
         independent = torch.eye(4)
         target = torch.full((4, 4), 0.5).fill_diagonal_(1.0)
