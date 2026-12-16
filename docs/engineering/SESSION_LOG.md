@@ -23,6 +23,24 @@ Copy this 5-field template to the top of **Sessions** below at the close of ever
 
 ## Sessions (Newest First)
 
+### 2026-12-16 — Merge `edp-benchmark-induction` (`RelationEncoder` & `DecisionAudit`) onto `main` for Atlas Discovery
+
+1. **Goal:** Integrate `rust/src/composition.rs`, `rust/src/decision.rs`, `rust/src/lib.rs`, and `docs/relation-encoders.md` from `edp-benchmark-induction` (`6e2898e` / `f6dba28`) onto `main` (`v0.7.1`+) so `josaum/atlas-brain` (`atlas-discovery`) can link `jcube-arrow-ipc` directly from `main` / upcoming releases (`ADR-0001`, `Y-007`), and sync all developer/AI docs.
+2. **Deliverables (Files / Commits):**
+   - **Pure-Rust Relational Path Encoder & Decision Audit (`rlib`):** [`rust/src/composition.rs`](../../rust/src/composition.rs) (`RelationEncoder`, `RelationEmbedding`, `MAX_WORK = 32_000_000`, `MAX_OBSERVATIONS = 131_072`, `MAX_ANCHORS = 2_048`, 3 unit tests), [`rust/src/decision.rs`](../../rust/src/decision.rs) (`DecisionAudit`, `Report`, `Finding`, `Witness`, `MAX_ORIGINS = 1 << 20`, 4 unit tests), and [`rust/src/lib.rs`](../../rust/src/lib.rs) (`pub mod decision; pub use composition::{RelationEmbedding, RelationEncoder};`).
+   - **Docs & Indexes:** [`docs/relation-encoders.md`](../relation-encoders.md), [`README.md`](../../README.md), [`docs/README.md`](../README.md), [`docs/ontology-and-rust-kernels.md`](../ontology-and-rust-kernels.md), [`llms.txt`](../../llms.txt), [`llms-full.txt`](../../llms-full.txt), [`CHANGELOG.md`](../../CHANGELOG.md), [`docs/engineering/INVARIANTS.md`](INVARIANTS.md) (`40/40` Rust tests, `INV-014` locus), and [`docs/engineering/SESSION_LOG.md`](SESSION_LOG.md).
+3. **Decisions Made:**
+   - Integrated `6e2898e` / `f6dba28` additively with zero C-ABI symbol changes (`jcube_graph_abi_version() == 1`) and zero `Cargo.lock` changes (`INV-003`, `INV-010`, `INV-014`).
+4. **Verification Commands & Outcomes:**
+   - `cargo fmt --manifest-path rust/Cargo.toml -- --check && cargo test --release --manifest-path rust/Cargo.toml --locked && cargo build --release --manifest-path rust/Cargo.toml --locked && cargo clippy --release --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings && git diff --exit-code rust/Cargo.lock` → `40/40` Rust tests passed, `0` warnings, `Cargo.lock` clean (exit `0`).
+   - `.venv/bin/ruff check . && .venv/bin/ruff format --check .` → `All checks passed!`, `202 files already formatted` (exit `0`).
+   - `.venv/bin/mypy --cache-dir=/dev/null event_jepa_cube/ --ignore-missing-imports` → `Success: no issues found in 60 source files` (exit `0`).
+   - `python3 -B .agents/scripts/validate_customizations.py --strict` → `48/48` passed, `failed=0`, `ok=True` (exit `0`).
+   - `JCUBE_REQUIRE_NATIVE=1 .venv/bin/python -B -m pytest -p no:cacheprovider tests/e2e_antigravity/test_tier5_adversarial.py tests/test_build_wheels.py tests/test_ontology_model.py tests/test_native_graph.py tests/test_native_learning.py -q` → `65/65` Tier-5 E2E + `99/99` native/wheel tests passed (exit `0`).
+5. **Next Concrete Step / Blockers:** Open and merge PR #29 (`feat/edp-decision-composition` → `main`) once GitHub Actions CI + 5-platform wheel checks pass, then verify Atlas `scripts/tests/test_jcube_*.py` end-to-end against merged `main`.
+
+---
+
 ### 2026-12-16 — `HYP-012` Burst-SPOT Streaming EVT, Pure-Rust `jcube_rolling_evt_calibrate` & Smith (1985) GPD Pole Fix
 
 1. **Goal:** Promote `CUR-001` (`HYP-007` plateau contamination limitation) into falsifiable hypothesis `HYP-012`, eliminate the finite-window hard-exclusion SPOT right-tail censoring ratchet, deliver a pure-Rust causal rolling/burst-SPOT EVT kernel (`jcube_rolling_evt_calibrate`) with strict Python differential parity, fix all independent `self-critic` findings, and sync all living research, governance, and developer docs.
