@@ -98,6 +98,7 @@ jobs:
                   "jcube_distill_trust_region_latent_f64",
                   "jcube_distill_trust_region_head_f64",
                   "jcube_distill_temporal_loss_f64",
+                  "jcube_rolling_evt_calibrate",
               ):
                   assert hasattr(lib, sym), f"missing exported symbol {sym}"
               fn = lib.jcube_distill_temporal_loss_f64

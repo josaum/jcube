@@ -1,7 +1,7 @@
 # Engineering Lab Notebook — Hypotheses, Spikes, Discoveries & Negative Results
 
 **Status:** Active Living Lab Notebook
-**Snapshot Anchor:** `2026-12-16` · Post-`v0.7.1`
+**Snapshot Anchor:** `2026-12-16` · Release `v0.7.2`
 **Companion Docs:** [SOTA Literature Hub](SOTA_LITERATURE.md) · [Lessons Learned](../engineering/LESSONS_LEARNED.md) · [Invariants](../engineering/INVARIANTS.md) · [Tech Debt](../engineering/TECH_DEBT.md)
 
 > **Epistemic Hygiene Rule:** Ideas, untested hypotheses, synthetic/proxy results, production measurements, and negative results MUST NEVER be conflated. Every quantitative claim below cites its exact source document and sample scope verbatim.

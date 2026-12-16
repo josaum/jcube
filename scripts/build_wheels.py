@@ -141,7 +141,7 @@ WINDOWS_ALLOWED_SYSTEM_DLLS = frozenset(
 )
 WINDOWS_ALLOWED_DLL_PREFIXES = ("api-ms-win-", "ext-ms-win-")
 
-# Canonical C-ABI exports verified in wheel smoke checks (must match rust/src/latent_distill.rs)
+# Canonical C-ABI exports verified in wheel smoke checks (must match rust/src/{latent_distill,tail_analytics}.rs)
 REQUIRED_DISTILL_C_SYMBOLS = (
     "jcube_distill_bake_fused_f64",
     "jcube_distill_forward_fused_f64",
@@ -149,6 +149,7 @@ REQUIRED_DISTILL_C_SYMBOLS = (
     "jcube_distill_trust_region_latent_f64",
     "jcube_distill_trust_region_head_f64",
     "jcube_distill_temporal_loss_f64",
+    "jcube_rolling_evt_calibrate",
 )
 
 FORBIDDEN_ARCHIVE_PREFIXES = ("reports/", ".agents/", ".git/", "experiments/", "paper/", "rust/target/")

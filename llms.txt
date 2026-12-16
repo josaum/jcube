@@ -2,7 +2,7 @@
 
 > Single-pass heavy-tailed normalizing flows (`TailFlow`), zero-shot schema-agnostic Perceiver hypernetworks (`HyperTailFlow`), Arrow-native-first database connectors with automatic ODBC fallback (`jc.connect`), and Arrow-first Joint-Embedding Predictive Architectures (`Event-JEPA-Cube`) — machine-verified from first principles in Lean 4 (`v4.36.0`, `0 sorry`, standard axioms only).
 
-- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.7.1 (verified glibc-2.17 manylinux_2_17 wheels, ELF/Mach-O/PE ABI & INV-011 audit, automated release pipeline, TD-011 repaid)
+- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.7.2 (Burst-SPOT streaming EVT & pure-Rust `jcube_rolling_evt_calibrate`, `RelationEncoder` & `DecisionAudit` for Atlas Discovery, Arrow `=60.1.0` alignment)
 - **Repository:** https://github.com/josaum/jcube
 - **Flagship Preprint (Zenodo DOI):** https://doi.org/10.5281/zenodo.24993685
 - **Companion Preprint (Zenodo DOI):** https://doi.org/10.5281/zenodo.24989226
@@ -13,7 +13,7 @@
 
 ## Developer Documentation
 
-- [Documentation Hub](https://github.com/josaum/jcube/blob/main/docs/README.md): Curated index of guides, architecture docs, benchmarks, and papers (`v0.7.1`).
+- [Documentation Hub](https://github.com/josaum/jcube/blob/main/docs/README.md): Curated index of guides, architecture docs, benchmarks, and papers (`v0.7.2`).
 - [Pure-Rust Arrow Kernels & Ontology Engine](https://github.com/josaum/jcube/blob/main/docs/ontology-and-rust-kernels.md): Zero-torch Rust Arrow C Data Interface signatures, TBox + ABox `OntologyModel`, pure-Rust tail/EVT/TailFlow scoring, and `v0.5.1` Arrow IPC edge discovery, level-split, placeholder, and inherited-read kernels.
 - [Relational Embeddings & Decision Preservation](https://github.com/josaum/jcube/blob/main/docs/relation-encoders.md): Pure-Rust `jcube_arrow_ipc` `RelationEncoder` conditional path embeddings and independent finite-support `decision::DecisionAudit` collision checks.
 - [Multi-Target Native Wheels & Atlas Integration](https://github.com/josaum/jcube/blob/main/docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md): Prebuilt `py3-none-<platform>` wheels (macOS arm64/x86_64, Linux x86_64/arm64, Windows amd64) bundling `libjcube_arrow_ipc`, strict monotonic tail guards, and Atlas 1P/3P evaluation harness.

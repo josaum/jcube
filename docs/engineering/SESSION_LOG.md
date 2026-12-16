@@ -23,6 +23,23 @@ Copy this 5-field template to the top of **Sessions** below at the close of ever
 
 ## Sessions (Newest First)
 
+### 2026-12-16 — Cut `v0.7.2` Release & Align `atlas-discovery` on Arrow `=60.1.0`
+
+1. **Goal:** Cut and publish `event-jepa-cube` `v0.7.2` shipping Burst-SPOT streaming EVT & pure-Rust `jcube_rolling_evt_calibrate` (`HYP-012`, PR #28), pure-Rust `RelationEncoder` & `decision::DecisionAudit` (`rust/src/composition.rs`, `rust/src/decision.rs`, PR #29), and Arrow `=60.1.0` alignment (`Y-009`, PR #30), so `josaum/atlas-brain` (`atlas-discovery`) can pin a tagged `jcube` release on Arrow `60.1.0`.
+2. **Deliverables (Files / Commits):**
+   - **Manifest & Documentation Sync (`v0.7.2`):** [`pyproject.toml`](../../pyproject.toml), [`event_jepa_cube/__init__.py`](../../event_jepa_cube/__init__.py), [`CITATION.cff`](../../CITATION.cff), [`.well-known/agent-card.json`](../../.well-known/agent-card.json), [`CHANGELOG.md`](../../CHANGELOG.md) (`[0.7.2] - 2026-12-16` + compare links), [`README.md`](../../README.md), [`docs/README.md`](../README.md), [`llms.txt`](../../llms.txt), [`.well-known/llms.txt`](../../.well-known/llms.txt), [`llms-full.txt`](../../llms-full.txt), [`docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md`](../MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md), [`docs/engineering/CHARTER.md`](CHARTER.md), [`docs/engineering/INVARIANTS.md`](INVARIANTS.md), [`docs/engineering/ROADMAP_AND_MILESTONES.md`](ROADMAP_AND_MILESTONES.md), [`docs/engineering/TECH_DEBT.md`](TECH_DEBT.md), [`docs/research/HYPOTHESES_AND_DISCOVERIES.md`](../research/HYPOTHESES_AND_DISCOVERIES.md), and [`tests/e2e_antigravity/helpers.py`](../../tests/e2e_antigravity/helpers.py).
+3. **Decisions Made:**
+   - Kept `jcube-arrow-ipc` at independent crate semver `0.3.0` (`jcube_graph_abi_version() == 1`, `Y-008`) and `.zenodo.json` at companion preprint version `"1.0.0"`.
+   - Reviewed open `TD-NNN` items at the `v0.7.2` patch boundary (`TD-001`, `TD-009`, `TD-010`, `TD-012` remain explicitly targeted for `v0.8.0+`).
+4. **Verification Commands & Outcomes:**
+   - `python3 -B .agents/scripts/validate_customizations.py --strict` (`48/48` passed, 9-manifest sync verified).
+   - `ruff check . && ruff format --check .` & `mypy event_jepa_cube/ --ignore-missing-imports` (exit `0`).
+   - `cargo fmt --manifest-path rust/Cargo.toml -- --check`, `cargo test --release --manifest-path rust/Cargo.toml --locked` (`40/40`), `cargo clippy --release --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings` (`0` warnings).
+   - `python3 scripts/build_wheels.py --extract-release-notes v0.7.2` & full `JCUBE_REQUIRE_NATIVE=1 pytest tests/` suite (exit `0`).
+5. **Next Concrete Step / Blockers:** Push annotated tag `v0.7.2`, verify all 8 GitHub Release wheel/sdist/checksum assets, and bump `atlas-discovery` + operator scripts + CI gate in `atlas-brain` to `v0.7.2` + Arrow `=60.1.0`.
+
+---
+
 ### 2026-12-16 — Merge `edp-benchmark-induction` (`RelationEncoder` & `DecisionAudit`) onto `main` for Atlas Discovery
 
 1. **Goal:** Integrate `rust/src/composition.rs`, `rust/src/decision.rs`, `rust/src/lib.rs`, and `docs/relation-encoders.md` from `edp-benchmark-induction` (`6e2898e` / `f6dba28`) onto `main` (`v0.7.1`+) so `josaum/atlas-brain` (`atlas-discovery`) can link `jcube-arrow-ipc` directly from `main` / upcoming releases (`ADR-0001`, `Y-007`), and sync all developer/AI docs.
