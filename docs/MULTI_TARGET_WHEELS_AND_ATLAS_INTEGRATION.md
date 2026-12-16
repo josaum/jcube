@@ -1,10 +1,10 @@
-# Multi-Target Wheels, Tail Regime Guards & Atlas Integration (`v0.4.1`–`v0.5.1`)
+# Multi-Target Wheels, Tail Regime Guards & Atlas Integration (`v0.4.1`–`v0.7.1`)
 
 > **Navigation:** [Docs Hub](README.md) · [Ontology & Rust Kernels](ontology-and-rust-kernels.md) · [Database Connectors](database-connectors.md) · [Databricks Integration](databricks.md)
 
 ## 1. Multi-Target Python Wheels
 
-`event-jepa-cube` ships precompiled `py3-none-<platform>` wheels carrying all **55 Python modules**, all **13 optional-dependency extras** (with `[all]` covering every optional group), and the compiled Rust C ABI shared library (`libjcube_arrow_ipc.{so,dylib}` / `jcube_arrow_ipc.dll`, ABI v1, `rust-graph-v1`).
+`event-jepa-cube` ships precompiled `py3-none-<platform>` wheels carrying all **63 Python modules**, all **13 optional-dependency extras** (with `[all]` covering every optional group), and the compiled Rust C ABI shared library (`libjcube_arrow_ipc.{so,dylib}` / `jcube_arrow_ipc.dll`, ABI v1, `rust-graph-v1`).
 
 | Target | Wheel Tag | Bundled Native Library |
 | --- | --- | --- |
@@ -16,12 +16,13 @@
 | Pure-Python fallback | `py3-none-any` | None (pure PyArrow fallback) |
 
 ### Building Locally & in CI
-- **Local multi-target build** (requires `rustup` targets + `cargo-zigbuild` for Linux/Windows cross-compilation):
+- **Local multi-target build** (requires `rustup` targets + `cargo-zigbuild` and `zig` or `pip install ziglang` for glibc-2.17 Linux / Windows cross-compilation):
   ```bash
-  python3 scripts/build_wheels.py                   # all 5 native targets + py3-none-any + sdist
-  python3 scripts/build_wheels.py --targets host    # host platform only
+  python3 scripts/build_wheels.py                         # all 5 native targets + py3-none-any + sdist
+  python3 scripts/build_wheels.py --targets host          # host platform only (uses zigbuild on Linux)
+  python3 scripts/build_wheels.py --verify-only dist/*    # pure-Python ELF/Mach-O/PE ABI & INV-011 audit
   ```
-- **CI workflow**: [`.github/workflows/wheels.yml`](../.github/workflows/wheels.yml) builds all 5 native targets (`macos-15` for `arm64`/`x86_64`, `ubuntu-latest`, `ubuntu-24.04-arm`, `windows-latest`) on `v*` tags or manual dispatch.
+- **CI workflow**: [`.github/workflows/wheels.yml`](../.github/workflows/wheels.yml) builds all 5 native targets (`macos-15` for `arm64`/`x86_64`, `ubuntu-latest` + `ubuntu-24.04-arm` via `cargo-zigbuild` glibc 2.17, `windows-latest`), verifies Linux wheels inside CentOS 7 (`quay.io/pypa/manylinux2014_{x86_64,aarch64}`) containers via `ctypes.CDLL`, runs zero-`torch` runtime smoke tests (`--smoke-wheel`), generates `SHA256SUMS.txt`, and publishes GitHub Releases automatically on `v*` tag pushes.
 
 ---
 
@@ -37,9 +38,9 @@
 
 ---
 
-## 3. Zero-Shot Schema-Agnostic Transfer (`HyperTailFlow`)
+## 3. Zero-Torch Native `HyperTailFlow` & Preserved PyTorch Reference
 
-`event_jepa_cube.hyper_tail_flow.HyperTailFlow` is a Perceiver LoRA hypernetwork pretrained purely on synthetic variable-$D$ heavy-tailed tasks on CPU (`meta_fit()`). For any unseen real-world Arrow/tabular schema, `compile_table(..., adapt_steps=0)` compiles weights in a single forward pass (typically **15–50 ms** on CPU, zero gradient steps on real data), and `predict_arrow()` scores every row.
+Since `v0.6.0`, `event_jepa_cube.hyper_tail_flow.HyperTailFlow` is an eager zero-`torch` CPU wrapper backed by pure-Rust Student-$t$ scoring (`CalibratedTailFlow`) and pickle-free native checkpoints (`INV-002`). The historical PyTorch Perceiver LoRA hypernetwork (`meta_fit()` / `compile_table(..., adapt_steps=0)` / `predict_arrow()`) is preserved byte-for-byte behind lazy PEP 562 imports in `event_jepa_cube.reference_hyper_tail_flow`.
 
 ---
 

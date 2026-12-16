@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-16
+
+### Added
+- **Pure-Python Cross-Platform Wheel Binary ABI & `INV-011` Verifier (`scripts/build_wheels.py`, `tests/test_build_wheels.py`)**: Added stdlib-only ELF64 (`SHT_GNU_verneed` `GLIBC <= 2.17`, zero `GLIBC_PRIVATE`, `GCC <= 4.8.5`, PEP 599 `DT_NEEDED` allowlist, `e_machine`), Mach-O64 (`LC_BUILD_VERSION`/`LC_VERSION_MIN_MACOSX` `minos` ceiling, `cputype`, system-only `LC_LOAD_DYLIB`), PE32+ (`AMD64`), PEP 427 `RECORD` completeness, and `INV-011` wheel/sdist boundary verification, plus `--verify-only`, `--write-checksums`, `--smoke-wheel`, and `--extract-release-notes` CLI modes.
+- **CentOS 7 (`glibc 2.17`) Container `dlopen` Smoke Tests & Automated Release Pipeline (`.github/workflows/wheels.yml`)**: Upgraded the 5-platform wheel workflow to run on PRs touching packaging/Rust files, execute real `quay.io/pypa/manylinux2014_{x86_64,aarch64}` CentOS 7 `dlopen` + C-ABI checks on Linux wheels, run isolated zero-`torch` runtime smoke tests on native runners, consolidate & re-audit all 7 distributions with `SHA256SUMS.txt`, and publish GitHub Releases automatically on `v*` tag pushes.
+
+### Fixed
+- **Genuine `manylinux_2_17` Linux Wheel Portability (`scripts/build_wheels.py`, `.github/workflows/wheels.yml`, retiring `TD-011`)**: Fixed `should_use_zigbuild()` so Linux `manylinux_2_17` targets compile via `cargo zigbuild --target ...2.17` (with portable `zig`/`ziglang` wheel resolution and pinned `MACOSX_DEPLOYMENT_TARGET` on macOS) even on native Ubuntu 24.04 runners, eliminating `GLIBC_2.18`–`GLIBC_2.34` symbol requirements from Linux wheels.
+- **Lean Lexer Audit, Anchored Release-Header Sync & Pytest Torch Markers (`scripts/audit_lean_proofs.py`, `.agents/scripts/validate_customizations.py`, `tests/conftest.py`)**: Preserved token boundaries across stripped Lean `/- ... -/` block comments and char literals, anchored `validate_version_sync()` to release headers/anchors (`docs/README.md`, `CHARTER.md`, `llms.txt`), and added the 6 remaining torch-dependent test modules to `tests/conftest.py` (`ddffc09`, PR #26).
+
 ## [0.7.0] - 2026-12-15
 
 ### Added
@@ -219,7 +229,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 - CI/CD via GitHub Actions
 - Comprehensive test suite
 
-[Unreleased]: https://github.com/josaum/jcube/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/josaum/jcube/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/josaum/jcube/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/josaum/jcube/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/josaum/jcube/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/josaum/jcube/compare/v0.5.0...v0.5.1
