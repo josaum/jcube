@@ -44,7 +44,7 @@ pub use latent_distill::{
 pub use learning::{fit_graph, fit_graph_ipc};
 
 const ARROW_MAGIC: &[u8; 6] = b"ARROW1";
-const VERSION_CSTR: &[u8] = b"0.3.0\0";
+const VERSION_CSTR: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes();
 
 /// Buffer returned across the C-ABI boundary.
 ///
@@ -258,11 +258,27 @@ pub fn inspect_ipc_tensor_file(path: &Path) -> Result<TensorFileLayout, String> 
     // Parse message prefix (continuation marker 0xFFFFFFFF + 4-byte metadata size)
     let msg_slice = &mmap[block_offset..block_offset + meta_len];
     let msg_fb_slice = if msg_slice.len() >= 8 && msg_slice[..4] == [0xFF, 0xFF, 0xFF, 0xFF] {
-        let size = i32::from_le_bytes(msg_slice[4..8].try_into().unwrap()) as usize;
-        &msg_slice[8..8 + size]
+        let raw_size = i32::from_le_bytes([msg_slice[4], msg_slice[5], msg_slice[6], msg_slice[7]]);
+        if raw_size < 0 {
+            return Err("Negative Arrow IPC RecordBatch metadata size".to_string());
+        }
+        let end = 8usize
+            .checked_add(raw_size as usize)
+            .ok_or_else(|| "Arrow IPC RecordBatch metadata size overflow".to_string())?;
+        msg_slice
+            .get(8..end)
+            .ok_or_else(|| "Arrow IPC RecordBatch metadata exceeds block bounds".to_string())?
     } else if msg_slice.len() >= 4 {
-        let size = i32::from_le_bytes(msg_slice[..4].try_into().unwrap()) as usize;
-        &msg_slice[4..4 + size]
+        let raw_size = i32::from_le_bytes([msg_slice[0], msg_slice[1], msg_slice[2], msg_slice[3]]);
+        if raw_size < 0 {
+            return Err("Negative Arrow IPC RecordBatch metadata size".to_string());
+        }
+        let end = 4usize
+            .checked_add(raw_size as usize)
+            .ok_or_else(|| "Arrow IPC RecordBatch metadata size overflow".to_string())?;
+        msg_slice
+            .get(4..end)
+            .ok_or_else(|| "Arrow IPC RecordBatch metadata exceeds block bounds".to_string())?
     } else {
         return Err("Arrow IPC RecordBatch metadata header is truncated".to_string());
     };
@@ -1036,18 +1052,21 @@ pub unsafe extern "C" fn jcube_ipc_create_tensor_file(
     ndim: usize,
     dtype_ptr: *const c_char,
 ) -> TensorFileLayout {
-    if path_ptr.is_null() || shape_ptr.is_null() || dtype_ptr.is_null() || ndim == 0 {
-        return TensorFileLayout::err();
-    }
-    let Ok(path_str) = unsafe { CStr::from_ptr(path_ptr) }.to_str() else {
-        return TensorFileLayout::err();
-    };
-    let Ok(dtype_str) = unsafe { CStr::from_ptr(dtype_ptr) }.to_str() else {
-        return TensorFileLayout::err();
-    };
-    let shape = unsafe { slice::from_raw_parts(shape_ptr, ndim) };
-    create_ipc_tensor_file(Path::new(path_str), shape, dtype_str)
-        .unwrap_or_else(|_| TensorFileLayout::err())
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if path_ptr.is_null() || shape_ptr.is_null() || dtype_ptr.is_null() || ndim == 0 {
+            return TensorFileLayout::err();
+        }
+        let Ok(path_str) = unsafe { CStr::from_ptr(path_ptr) }.to_str() else {
+            return TensorFileLayout::err();
+        };
+        let Ok(dtype_str) = unsafe { CStr::from_ptr(dtype_ptr) }.to_str() else {
+            return TensorFileLayout::err();
+        };
+        let shape = unsafe { slice::from_raw_parts(shape_ptr, ndim) };
+        create_ipc_tensor_file(Path::new(path_str), shape, dtype_str)
+            .unwrap_or_else(|_| TensorFileLayout::err())
+    }))
+    .unwrap_or_else(|_| TensorFileLayout::err())
 }
 
 /// C-ABI wrapper around [`inspect_ipc_tensor_file`].
@@ -1058,13 +1077,16 @@ pub unsafe extern "C" fn jcube_ipc_create_tensor_file(
 pub unsafe extern "C" fn jcube_ipc_inspect_tensor_file(
     path_ptr: *const c_char,
 ) -> TensorFileLayout {
-    if path_ptr.is_null() {
-        return TensorFileLayout::err();
-    }
-    let Ok(path_str) = unsafe { CStr::from_ptr(path_ptr) }.to_str() else {
-        return TensorFileLayout::err();
-    };
-    inspect_ipc_tensor_file(Path::new(path_str)).unwrap_or_else(|_| TensorFileLayout::err())
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if path_ptr.is_null() {
+            return TensorFileLayout::err();
+        }
+        let Ok(path_str) = unsafe { CStr::from_ptr(path_ptr) }.to_str() else {
+            return TensorFileLayout::err();
+        };
+        inspect_ipc_tensor_file(Path::new(path_str)).unwrap_or_else(|_| TensorFileLayout::err())
+    }))
+    .unwrap_or_else(|_| TensorFileLayout::err())
 }
 
 /// C-ABI wrapper around [`weighted_aggregate_ipc`].
@@ -1077,18 +1099,21 @@ pub unsafe extern "C" fn jcube_ipc_weighted_aggregate(
     ipc_len: usize,
     alpha: f64,
 ) -> IpcBuffer {
-    if ipc_ptr.is_null() && ipc_len > 0 {
-        return IpcBuffer::err("Null ipc_ptr");
-    }
-    let bytes = if ipc_len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(ipc_ptr, ipc_len) }
-    };
-    match weighted_aggregate_ipc(bytes, alpha) {
-        Ok(out) => IpcBuffer::ok(out),
-        Err(e) => IpcBuffer::err(e),
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ipc_ptr.is_null() && ipc_len > 0 {
+            return IpcBuffer::err("Null ipc_ptr");
+        }
+        let bytes = if ipc_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(ipc_ptr, ipc_len) }
+        };
+        match weighted_aggregate_ipc(bytes, alpha) {
+            Ok(out) => IpcBuffer::ok(out),
+            Err(e) => IpcBuffer::err(e),
+        }
+    }))
+    .unwrap_or_else(|_| IpcBuffer::err("panic in jcube_ipc_weighted_aggregate"))
 }
 
 /// C-ABI wrapper around [`compute_trend_ipc`].
@@ -1101,18 +1126,21 @@ pub unsafe extern "C" fn jcube_ipc_compute_trend(
     ipc_len: usize,
     alpha: f64,
 ) -> IpcBuffer {
-    if ipc_ptr.is_null() && ipc_len > 0 {
-        return IpcBuffer::err("Null ipc_ptr");
-    }
-    let bytes = if ipc_len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(ipc_ptr, ipc_len) }
-    };
-    match compute_trend_ipc(bytes, alpha) {
-        Ok(out) => IpcBuffer::ok(out),
-        Err(e) => IpcBuffer::err(e),
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ipc_ptr.is_null() && ipc_len > 0 {
+            return IpcBuffer::err("Null ipc_ptr");
+        }
+        let bytes = if ipc_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(ipc_ptr, ipc_len) }
+        };
+        match compute_trend_ipc(bytes, alpha) {
+            Ok(out) => IpcBuffer::ok(out),
+            Err(e) => IpcBuffer::err(e),
+        }
+    }))
+    .unwrap_or_else(|_| IpcBuffer::err("panic in jcube_ipc_compute_trend"))
 }
 
 /// C-ABI wrapper around [`streaming_ema_batch_ipc`].
@@ -1130,28 +1158,35 @@ pub unsafe extern "C" fn jcube_ipc_streaming_ema_batch(
     has_last_ts: i32,
     count: u64,
 ) -> StreamingEmaResult {
-    let bytes = if ipc_ptr.is_null() || ipc_len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(ipc_ptr, ipc_len) }
-    };
-    let state_bytes = if state_ptr.is_null() || state_len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(state_ptr, state_len) }
-    };
-    match streaming_ema_batch_ipc(bytes, state_bytes, alpha, last_ts, has_last_ts != 0, count) {
-        Ok((state_ipc, new_ts, new_count)) => StreamingEmaResult {
-            state_ipc: IpcBuffer::ok(state_ipc),
-            last_timestamp: new_ts,
-            count: new_count,
-        },
-        Err(e) => StreamingEmaResult {
-            state_ipc: IpcBuffer::err(e),
-            last_timestamp: last_ts,
-            count,
-        },
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let bytes = if ipc_ptr.is_null() || ipc_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(ipc_ptr, ipc_len) }
+        };
+        let state_bytes = if state_ptr.is_null() || state_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(state_ptr, state_len) }
+        };
+        match streaming_ema_batch_ipc(bytes, state_bytes, alpha, last_ts, has_last_ts != 0, count) {
+            Ok((state_ipc, new_ts, new_count)) => StreamingEmaResult {
+                state_ipc: IpcBuffer::ok(state_ipc),
+                last_timestamp: new_ts,
+                count: new_count,
+            },
+            Err(e) => StreamingEmaResult {
+                state_ipc: IpcBuffer::err(e),
+                last_timestamp: last_ts,
+                count,
+            },
+        }
+    }))
+    .unwrap_or_else(|_| StreamingEmaResult {
+        state_ipc: IpcBuffer::err("panic in jcube_ipc_streaming_ema_batch"),
+        last_timestamp: last_ts,
+        count,
+    })
 }
 
 /// C-ABI wrapper around [`batch_cosine_similarity_ipc`].
@@ -1165,20 +1200,23 @@ pub unsafe extern "C" fn jcube_ipc_batch_cosine_similarity(
     ipc_b_ptr: *const u8,
     ipc_b_len: usize,
 ) -> IpcBuffer {
-    let bytes_a = if ipc_a_ptr.is_null() || ipc_a_len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(ipc_a_ptr, ipc_a_len) }
-    };
-    let bytes_b = if ipc_b_ptr.is_null() || ipc_b_len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(ipc_b_ptr, ipc_b_len) }
-    };
-    match batch_cosine_similarity_ipc(bytes_a, bytes_b) {
-        Ok(out) => IpcBuffer::ok(out),
-        Err(e) => IpcBuffer::err(e),
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let bytes_a = if ipc_a_ptr.is_null() || ipc_a_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(ipc_a_ptr, ipc_a_len) }
+        };
+        let bytes_b = if ipc_b_ptr.is_null() || ipc_b_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(ipc_b_ptr, ipc_b_len) }
+        };
+        match batch_cosine_similarity_ipc(bytes_a, bytes_b) {
+            Ok(out) => IpcBuffer::ok(out),
+            Err(e) => IpcBuffer::err(e),
+        }
+    }))
+    .unwrap_or_else(|_| IpcBuffer::err("panic in jcube_ipc_batch_cosine_similarity"))
 }
 
 /// C-ABI wrapper around [`top_k_cosine_ipc`].
@@ -1194,20 +1232,23 @@ pub unsafe extern "C" fn jcube_ipc_top_k_cosine(
     k: usize,
     exclude_row: isize,
 ) -> IpcBuffer {
-    let mat_bytes = if matrix_ptr.is_null() || matrix_len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(matrix_ptr, matrix_len) }
-    };
-    let q_bytes = if query_ptr.is_null() || query_len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(query_ptr, query_len) }
-    };
-    match top_k_cosine_ipc(mat_bytes, q_bytes, k, exclude_row) {
-        Ok(out) => IpcBuffer::ok(out),
-        Err(e) => IpcBuffer::err(e),
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mat_bytes = if matrix_ptr.is_null() || matrix_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(matrix_ptr, matrix_len) }
+        };
+        let q_bytes = if query_ptr.is_null() || query_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(query_ptr, query_len) }
+        };
+        match top_k_cosine_ipc(mat_bytes, q_bytes, k, exclude_row) {
+            Ok(out) => IpcBuffer::ok(out),
+            Err(e) => IpcBuffer::err(e),
+        }
+    }))
+    .unwrap_or_else(|_| IpcBuffer::err("panic in jcube_ipc_top_k_cosine"))
 }
 
 /// C-ABI wrapper around [`centroid_anomalies_ipc`].
@@ -1222,20 +1263,23 @@ pub unsafe extern "C" fn jcube_ipc_centroid_anomalies(
     indices_len: usize,
     k: usize,
 ) -> IpcBuffer {
-    let mat_bytes = if matrix_ptr.is_null() || matrix_len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(matrix_ptr, matrix_len) }
-    };
-    let idx_bytes = if indices_ptr.is_null() || indices_len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(indices_ptr, indices_len) }
-    };
-    match centroid_anomalies_ipc(mat_bytes, idx_bytes, k) {
-        Ok(out) => IpcBuffer::ok(out),
-        Err(e) => IpcBuffer::err(e),
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mat_bytes = if matrix_ptr.is_null() || matrix_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(matrix_ptr, matrix_len) }
+        };
+        let idx_bytes = if indices_ptr.is_null() || indices_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(indices_ptr, indices_len) }
+        };
+        match centroid_anomalies_ipc(mat_bytes, idx_bytes, k) {
+            Ok(out) => IpcBuffer::ok(out),
+            Err(e) => IpcBuffer::err(e),
+        }
+    }))
+    .unwrap_or_else(|_| IpcBuffer::err("panic in jcube_ipc_centroid_anomalies"))
 }
 
 #[cfg(test)]
