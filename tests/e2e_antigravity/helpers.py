@@ -24,7 +24,7 @@ from typing import Any
 
 REPO_NAME = "josaum/jcube"
 PACKAGE_NAME = "event-jepa-cube"
-PACKAGE_VERSION = "0.6.0"
+PACKAGE_VERSION = "0.7.0"
 PYTHON_REQUIRES = ">=3.11"
 LICENSE_ID = "MIT"
 REPO_URL = "https://github.com/josaum/jcube"
@@ -46,7 +46,7 @@ RUST_TOOLCHAIN = "1.98.1"
 LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0"
 
 RUFF_LINE_LENGTH = 120
-RUFF_TARGET_VERSION = "py39"
+RUFF_TARGET_VERSION = "py311"
 RUFF_SELECT_RULES = ("E", "F", "I", "UP", "B")
 MYPY_PYTHON_VERSION = "3.11"
 CI_JOBS = ("lint", "test", "legacy-model-reference")
@@ -2739,18 +2739,18 @@ def build_synthetic_compliant_repo(
     # Baseline metadata & package manifests
     _write_text(
         root / "pyproject.toml",
-        '[project]\nname = "event-jepa-cube"\nversion = "0.5.1"\nrequires-python = ">=3.11"\n'
+        f'[project]\nname = "event-jepa-cube"\nversion = "{PACKAGE_VERSION}"\nrequires-python = ">=3.11"\n'
         'license = "MIT"\nauthors = [{name = "Dionisio Chiuratto Agourakis", email = "dionisio.ca@gmail.com"}]\n'
         'dependencies = ["pyarrow>=23.0.1", "duckdb>=2.0"]\n\n'
         '[project.optional-dependencies]\ntrain = ["event-jepa-cube[native]"]\ntest = ["pytest>=8.0"]\n'
         'all = ["event-jepa-cube[train,test]"]\n\n'
-        '[tool.ruff]\nline-length = 120\ntarget-version = "py39"\n\n'
+        f'[tool.ruff]\nline-length = 120\ntarget-version = "{RUFF_TARGET_VERSION}"\n\n'
         '[tool.ruff.lint]\nselect = ["E", "F", "I", "UP", "B"]\n',
     )
     _write_text(
         root / "CITATION.cff",
         "cff-version: 1.2.0\ntitle: 'JCube: TailFlow, HyperTailFlow & Event-JEPA-Cube'\n"
-        "version: 0.5.1\ndate-released: '2026-12-11'\nlicense: MIT\n"
+        f"version: {PACKAGE_VERSION}\ndate-released: '2026-12-15'\nlicense: MIT\n"
         "repository-code: https://github.com/josaum/jcube\n"
         "authors:\n  - family-names: Chiuratto Agourakis\n    given-names: Dionisio\n"
         "    alias: josaum\n    orcid: https://orcid.org/0009-0000-4863-9143\n"
@@ -2775,13 +2775,13 @@ def build_synthetic_compliant_repo(
     )
     _write_text(
         root / "README.md",
-        "# JCube (`event-jepa-cube` v0.5.1)\n\n"
+        f"# JCube (`event-jepa-cube` v{PACKAGE_VERSION})\n\n"
         "Repository: https://github.com/josaum/jcube\n"
         "Author: Dionisio Chiuratto Agourakis (ORCID 0009-0000-4863-9143), MIT License.\n",
     )
     _write_text(
         root / "llms.txt",
-        "# JCube (event-jepa-cube v0.5.1)\n"
+        f"# JCube (event-jepa-cube v{PACKAGE_VERSION})\n"
         "Repo: https://github.com/josaum/jcube\n"
         "DOIs: 10.5281/zenodo.24993685, 10.5281/zenodo.24989226\n"
         "ORCID: 0009-0000-4863-9143\n",
@@ -2838,7 +2838,7 @@ def build_synthetic_compliant_repo(
     _write_text(
         root / "event_jepa_cube" / "__init__.py",
         '"""Synthetic package root."""\n\nfrom __future__ import annotations\n\n__all__ = ["__version__"]\n'
-        '__version__ = "0.5.1"\n\n'
+        f'__version__ = "{PACKAGE_VERSION}"\n\n'
         "_LAZY_TORCH_EXPORTS: dict[str, tuple[str, str]] = {\n"
         '    "SIGReg": (".regularizers", "SIGReg"),\n'
         '    "MLPPredictor": (".predictors", "MLPPredictor"),\n'
@@ -2883,6 +2883,7 @@ def build_synthetic_compliant_repo(
     )
     _write_text(
         root / "rust" / "src" / "lib.rs",
+        'pub const VERSION_CSTR: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\\0").as_bytes();\n\n'
         "pub fn abi_version() -> u32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n"
         "    use super::abi_version;\n\n    #[test]\n    fn abi_version_is_one() {\n"
         "        assert_eq!(abi_version(), 1);\n    }\n}\n",
@@ -2895,7 +2896,7 @@ def build_synthetic_compliant_repo(
     # Root AGENTS.md (plain Markdown, no frontmatter, <8000 bytes)
     _write_text(
         root / "AGENTS.md",
-        "# JCube: TailFlow, HyperTailFlow & Event-JEPA-Cube (`event-jepa-cube` v0.5.1)\n\n"
+        f"# JCube: TailFlow, HyperTailFlow & Event-JEPA-Cube (`event-jepa-cube` v{PACKAGE_VERSION})\n\n"
         "Vision: Machine-verified, zero-torch heavy-tailed probabilistic modeling and "
         "Arrow-first temporal graph intelligence.\n"
         "Canonical Charter: [CHARTER.md](docs/engineering/CHARTER.md) | "
@@ -3205,7 +3206,7 @@ def build_synthetic_compliant_repo(
         root / "docs" / "engineering" / "CHARTER.md",
         "# Project Charter — JCube (`event-jepa-cube`)\n\n"
         "## Canonical Title\nJCube: TailFlow, HyperTailFlow & Event-JEPA-Cube "
-        "(`event-jepa-cube`, v0.5.1, MIT, Python `>=3.11`, Rust `1.98.1`, Lean 4 `v4.36.0`).\n"
+        f"(`event-jepa-cube`, v{PACKAGE_VERSION}, MIT, Python `>=3.11`, Rust `1.98.1`, Lean 4 `v4.36.0`).\n"
         "Repository: https://github.com/josaum/jcube\n\n"
         "## North-Star Vision\nMachine-verified, zero-torch heavy-tailed probabilistic modeling "
         "and Arrow-first temporal graph intelligence.\n\n"

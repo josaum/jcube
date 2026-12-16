@@ -3,7 +3,7 @@
 **Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, and Arrow-first Joint-Embedding Predictive Architectures (JEPA) for multidimensional tabular density estimation, classification, probabilistic forecasting, and Extreme Value Theory (EVT) anomaly detection — machine-verified from first principles in Lean 4 (`0 sorry`).**
 
 [![CI](https://github.com/josaum/jcube/actions/workflows/ci.yml/badge.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.6.0-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.6.0)
+[![Release](https://img.shields.io/badge/release-v0.7.0-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.7.0)
 [![Rust ABI](https://img.shields.io/badge/Rust%20Arrow%20IPC-zero--torch%20runtime-f97316.svg)](docs/ontology-and-rust-kernels.md)
 [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24993685.svg)](https://doi.org/10.5281/zenodo.24993685)
 [![Companion DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24989226.svg)](https://doi.org/10.5281/zenodo.24989226)
@@ -11,7 +11,7 @@
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0000--4863--9143-A6CE39.svg?logo=orcid&logoColor=white)](https://orcid.org/0009-0000-4863-9143)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Tests](https://img.shields.io/badge/tests-664%20passed-brightgreen.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-1190+%20passed-brightgreen.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
 
 - **Preprints & Docs:**
   - **Flagship Paper:** [*TailFlow: A Single-Pass Heavy-Tailed Normalizing Flow for Unified Multidimensional Density Estimation, Classification, Forecasting, and Anomaly Detection*](https://doi.org/10.5281/zenodo.24993685) ([PDF/A-2b](paper/Agourakis_2026_TailFlow_Unified_Single_Pass_SOTA_PDFA.pdf) · [arXiv Source](paper/Agourakis_2026_TailFlow_arXiv_source.tar.gz) · [Lean 4 Proofs](docs/formal-verification.md))
@@ -172,7 +172,7 @@ with jc.connect("prod.duckdb") as db:
 - **Strict monotonic sample guard**: exceedances are counted strictly above the requested `gpd_quantile` (never lowered to the median on small $n$); any sample with fewer than `min_tail_exceedances` (default `20`) returns `"insufficient_tail_sample"`.
 - **Hill / GPD shape reconciliation**: negative GPD shape ($\hat{\xi} < 0$, bounded upper tail) can never be classified as `"extremistan_infinite_variance"` or `"extremistan_infinite_mean"`.
 
-### Prebuilt Multi-Target Wheels (All 55 Modules, All 13 Extras)
+### Prebuilt Multi-Target Wheels (All 63 Modules, All 13 Extras)
 Every GitHub Release ships verified `py3-none-<platform>` wheels (working across Python 3.11+) plus `py3-none-any`, `tar.gz`, and `SHA256SUMS.txt`:
 - `macosx_11_0_arm64` (Apple Silicon) · `macosx_10_12_x86_64` (macOS Intel)
 - `manylinux_2_17_x86_64` (Linux x86_64) · `manylinux_2_17_aarch64` (Linux ARM64)
@@ -722,11 +722,11 @@ cube.load_registered_model("graph_attention", input_dim=768, heads=4)
 ```
 jcube/
 ├── event_jepa_cube/
-│   ├── __init__.py          # Public API exports + __version__ ("0.6.0") + PEP 562 lazy torch imports
+│   ├── __init__.py          # Public API exports + __version__ ("0.7.0") + PEP 562 lazy torch imports
 │   ├── ontology.py          # OntologyModel, TBoxContract, PropertyContract, load_tbox, bind_ontology (zero torch)
 │   ├── native_graph.py      # Rust C ABI bindings (Arrow C Data signatures, TBox parser, tail/EVT, edge/walk kernels)
 │   ├── tail_flow.py         # TailFlow: GPDMarginalPIT, RQS stack, Student-t base, .fit/.predict/.transform
-│   ├── hyper_tail_flow.py   # HyperTailFlow: Perceiver LoRA + Householder zero-shot schema compiler
+│   ├── hyper_tail_flow.py   # HyperTailFlow: native zero-torch calibrated flow wrapper (reference PyTorch Perceiver in reference_hyper_tail_flow.py)
 │   ├── db_connectors.py     # Arrow-first DB connectors (ADBC/DuckDB/FlightSQL/ConnectorX) + ODBC fallback
 │   ├── databricks.py        # Ultracompatible Databricks connector (7-tier), Spark mapInArrow, UC, MLflow, Lakebase
 │   ├── tail_analytics.py    # Taleb SCFT diagnostics, Grimshaw GPD MLE, StreamingEVTDetector, ConditionalGPDHead
@@ -808,7 +808,7 @@ mypy event_jepa_cube/ --ignore-missing-imports
 cd lean && lake build
 ```
 
-CI runs `lint` (`ruff check`, `ruff format --check`, `mypy`), Rust native tests + Python 3.11 & 3.12 (`.[test]`), and the complete PyTorch suite (`.[all]`).
+CI runs `lint` (`ruff check`, `ruff format --check`, `mypy`, and `.agents/scripts/validate_customizations.py --strict`), Rust native tests + Python 3.11 & 3.12 torchless suites (`.[test]`, with coverage reporting on 3.11), `legacy-model-reference` (installing optional PyTorch dependencies explicitly outside torchless `.[all]`), and path-filtered Lean 4 formal proof builds + axiom audits (`.github/workflows/lean.yml`).
 
 For a reproducible containerized test environment:
 
@@ -831,7 +831,7 @@ python -m examples.hyper_platonic_hospital --db data/aggregated_fixed_union.db
 python -m examples.hospital_fat_tail_audit --db data/aggregated_fixed_union.db
 ```
 
-See [docs/README.md](docs/README.md) for all guides, [CONTRIBUTING.md](CONTRIBUTING.md) for contributor guidelines, and [CHANGELOG.md](CHANGELOG.md) for the full release history (`v0.6.0`).
+See [docs/README.md](docs/README.md) for all guides, [CONTRIBUTING.md](CONTRIBUTING.md) for contributor guidelines, and [CHANGELOG.md](CHANGELOG.md) for the full release history (`v0.7.0`).
 
 ---
 

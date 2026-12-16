@@ -23,6 +23,25 @@ Copy this 5-field template to the top of **Sessions** below at the close of ever
 
 ## Sessions (Newest First)
 
+### 2026-12-15 — `v0.7.0` Milestone Debt Paydown (`TD-001`–`TD-008`), Self-Critic Remediations & Release Cut
+
+1. **Goal:** Execute the `v0.7.0` Milestone Charter (`TD-001`–`TD-008` debt paydown + CI hardening + Lean 4 CI gate + manifest sync automation), address all independent `self-critic` pre-release audit findings, verify the full Release Readiness Gate, merge via PR, and cut SemVer 2.0.0 annotated tag `v0.7.0`.
+2. **Deliverables (Files / Commits):**
+   - **Static Analysis & Python 3.11 (`TD-001`, `TD-003`, `TD-004`):** Upgraded `[tool.ruff] target-version = "py311"` across all 201 files, promoted 9 actively maintained modules (`exploit_twin.py`, `graph_loader.py`, `jepa_trainer.py`, `lora_encoder.py`, `run_probe*.py`, `scale_pipeline_v6.py`, `verify_v62_epoch1.py`) under strict `ruff` + `mypy` (`60/63` package modules checked; fixed `NameError` in `verify_v62_epoch1.py`), and pruned dead `mypy` overrides (`mycelia.flight.contracts`, `sklearn`) while retaining `lightgbm` for `run_probe_hospital.py`.
+   - **Lean 4 CI Gate & Audit (`TD-005`):** Added [`.github/workflows/lean.yml`](../../.github/workflows/lean.yml) (`lake-package-directory: lean`), [`scripts/audit_lean_proofs.py`](../../scripts/audit_lean_proofs.py) (`lake env lean --stdin`, zero `sorry`/`sorryAx`/`admit`/`axiom`, 18 live `#print axioms` theorems across all 6 `TailFlow` modules + 2 zero-axiom proofs), and unit tests [`tests/test_audit_lean_proofs.py`](../../tests/test_audit_lean_proofs.py).
+   - **Test Infrastructure & Repo Hygiene (`TD-006`, `TD-007`):** Untracked 4 historical LaTeX build byproducts in `reports/`, added [`tests/conftest.py`](../../tests/conftest.py) (shared `native_graph_module` fixture used by `test_native_graph.py` + automatic `unit`/`native`/`torch`/`invariant` marker routing), registered `--strict-markers`, and enabled Python 3.11 CI coverage reporting in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
+   - **Rust FFI Panic Safety & Crate Lockstep (`TD-002`, `INV-003`):** Derived `VERSION_CSTR` from `env!("CARGO_PKG_VERSION")` in [`rust/src/lib.rs`](../../rust/src/lib.rs), replaced unchecked slices/unwrap in `inspect_ipc_tensor_file`, and wrapped all 8 legacy `jcube_ipc_*` `extern "C"` wrappers in `std::panic::catch_unwind`.
+   - **9-Manifest Version Sync & `v0.7.0` Release Metadata (`TD-008`):** Expanded [`.agents/scripts/validate_customizations.py`](../../.agents/scripts/validate_customizations.py) `validate_version_sync()` (word-boundary regex, BOM stripping, failing-path reporting, wired into CI `lint`), synced `0.7.0` across `pyproject.toml`, `event_jepa_cube/__init__.py`, `CITATION.cff`, `.well-known/agent-card.json`, `CHANGELOG.md`, `README.md`, `CLAUDE.md`, `AGENTS.md`, `docs/README.md`, `llms.txt`, `.well-known/llms.txt`, `llms-full.txt`, `event_jepa_cube/databricks.py`, `tests/e2e_antigravity/helpers.py`, and living governance docs (`CHARTER.md`, `INVARIANTS.md`, `ROADMAP_AND_MILESTONES.md`, `TECH_DEBT.md` with `TD-011` logged for `wheels.yml` glibc-2.17 audit).
+3. **Decisions Made:**
+   - Kept `rust/Cargo.toml` at `0.3.0` (`jcube_graph_abi_version() == 1`) per `Y-008` while binding `VERSION_CSTR` via `env!("CARGO_PKG_VERSION")`.
+   - Preserved `.zenodo.json` (`version: "1.0.0"`, `cc-by-4.0`) untouched as companion preprint metadata per `release-checklist.md`.
+   - Logged `TD-011` honestly for `wheels.yml` Linux `--native-only` glibc-2.39 vs `manylinux_2_17` tagging (identified by independent `self-critic` subagent) rather than rushing untested cross-compilation changes before `v0.7.0`.
+4. **Verification Commands & Outcomes:**
+   - Fresh post-final-edit Release Readiness Gate executed across `ruff check/format` (`201` files), `mypy --no-incremental` (`60` files, `0` warnings), `cargo fmt/test/build/clippy` (`27/27`, `0` warnings), `scripts/audit_lean_proofs.py` (`18` live `#print axioms` theorems, `2` zero-axiom), `validate_customizations.py --strict` (`46/46`), full `JCUBE_REQUIRE_NATIVE=1 pytest tests/` (`1,196` passed, `3` skipped, `0` failed), and `uv build --wheel` `INV-011` boundary audit (`bad=[]`) — all exit `0`.
+5. **Next Concrete Step / Blockers:** Merge `chore/v0.7.0-debt-paydown` PR once GitHub Actions (`CI` + `Lean 4 Proofs`) are 100% green, push annotated tag `v0.7.0` (`--follow-tags`), and verify `.github/workflows/wheels.yml` 5-platform release wheel builds.
+
+---
+
 ### 2026-12-15 — GitHub PR #24 (`4/4` CI Green) & Preprint v2 PDF/A-2b Manuscript
 
 1. **Goal:** Open GitHub PR #24 (`feat/sedenion-distillation-v2` → `main`), verify all GitHub Actions CI workflows pass cleanly, and author, compile, and visually audit Preprint v2 (*What Do Sedenion Products Add to Latent Distillation?*, Version 2) as a PDF/A-2b manuscript in `paper/`.

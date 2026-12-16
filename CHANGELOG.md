@@ -6,12 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-15
+
 ### Added
 - **Zero-`torch` Vocabulary-Metric Latent Distillation & Margin Bounds (`event_jepa_cube/latent_distillation.py`, `event_jepa_cube/__init__.py`)**: Added `VocabularyMetric` (Theorem 5 centered head-Gram and unlabeled Expected-Teacher-Fisher alignment), `certify_logit_margin` & `apply_margin_trust_region` (Equations 8–9 & Theorem 6), `CayleyDicksonAlgebra` (with inner/outer XOR-triple sign randomization), and `CalibratedLatentAdapter` (Proposition 1 balanced gain init, Proposition 2 per-block 16D key normalization + dynamic per-token energy matching `||m_cal|| == ||z||`, exact analytical backprop, AdamW, `arrow_forward`, and `step_arrow_temporal_loss`).
 - **Pure-Rust Latent Distillation, Trust-Region & Eq. (4) Loss Kernels (`rust/src/latent_distill.rs`, `event_jepa_cube/native_distill.py`)**: Added zero-dependency pure-Rust `CayleyDicksonTable`, `DistillAdapterPlan`, 8-row micro-tiled SIMD FMA forward inference (`NativeDistillAdapter`, `CalibratedLatentAdapter.compile_native()`), Theorem 6 $O(D)$ latent and 16-row tiled zero-`N×V`-allocation streaming $O(VD)$ head trust-region kernels, overflow-safe `temporal_difference_loss_native`, and 6 additive `jcube_distill_*` C-ABI exports preserving `jcube_graph_abi_version() == 1` (`INV-003`, `ADR-0001`).
 - **Eq. (4) Target-Normalized Arrow Loss & Consecutive Temporal Regularizer (`event_jepa_cube/temporal_loss.py`, `event_jepa_cube/regularizers.py`)**: Added overflow-safe `normalize_by_target=True` to pure-PyArrow `temporal_difference_loss` and backwards-compatible `TemporalDifferenceReg(consecutive=True)` with finite `delta_weight` validation.
 - **Lean 4 Formal Verification of Latent Distillation (`lean/TailFlow/LatentDistillation.lean`, `lean/TailFlow/Theorems.lean`)**: Mechanized 15 `#print axioms`-checked theorems (`0 sorry`, `v4.36.0`) covering Eq. (8)–(9) NLL bounds & argmax preservation, zero-axiom constructive `greedy_prefix_preserved`, Proposition 1 frame invariance & general RMS cancellation, Proposition 2 orthogonal-basis left-mul second-moment scaling, Theorem 5 Pythagorean equivalence, and Theorem 6 trust-region guarantee (`INV-001`).
-- **Sedenion Latent Distillation v2 Study & Follow-Up Controls (`experiments/sedenion_distill/`, `docs/research/sedenion-distillation-v2.md`, `docs/benchmarks/sedenion-distill-v2.json`, `docs/benchmarks/sedenion-distill-v2-followup.json`)**: Self-contained `SmolLM2-135M-Instruct` (`12fd25f`) 12-arm controlled comparisons across 3-bit (with $\lambda_{\text{tr}} \in \{0.30, 0.75, 1.50, 3.00, 6.00\}$ sweep), shared-head ($W_S=W_T$), full 12-arm 5-seed 4-bit Sed10-regime (with full 5-seed × example Owen–Eckles language/latent CIs and greedy decoding), zero-`torch` Arrow training, and 5-seed synthetic algebraic composition benchmarks (`HYP-009`, `HYP-010`, `HYP-011`).
+- **Sedenion Latent Distillation v2 Study, Follow-Up Controls & Preprint v2 (`experiments/sedenion_distill/`, `docs/research/sedenion-distillation-v2.md`, `paper/Agourakis_2026_Sedenion_Latent_Distillation_v2_PDFA.pdf`)**: Self-contained `SmolLM2-135M-Instruct` (`12fd25f`) 12-arm controlled comparisons across 3-bit (with $\lambda_{\text{tr}} \in \{0.30, 0.75, 1.50, 3.00, 6.00\}$ sweep), shared-head ($W_S=W_T$), full 12-arm 5-seed 4-bit Sed10-regime (with full 5-seed × example Owen–Eckles language/latent CIs and greedy decoding), zero-`torch` Arrow training, 5-seed synthetic algebraic composition benchmarks (`HYP-009`–`HYP-011`), and 7-page ISO 19005-2 PDF/A-2b Preprint v2.
+- **Path-Filtered Lean 4 CI & Axiom Audit Gate (`.github/workflows/lean.yml`, `scripts/audit_lean_proofs.py`)**: Added automated GitHub Actions verification for `lean/**` running `lake build` plus live `#print axioms` checks across all 6 `TailFlow` modules (`18` headline theorems, enforcing zero `sorry`/`admit`/custom axioms and zero axioms on `causal_fold_zero_lookahead` and `greedy_prefix_preserved`, retiring `TD-005`).
+- **Shared Pytest Infrastructure & Strict Markers (`tests/conftest.py`, `pyproject.toml`, `.github/workflows/ci.yml`)**: Added shared `native_graph_module` fixture, registered `--strict-markers` (`unit`, `native`, `torch`, `invariant`, `slow`) with automatic test routing, and enabled CI module coverage reporting on Python 3.11 (retiring `TD-007`).
+
+### Changed
+- **Python 3.11 Ruff Modernization & Strict Coverage Expansion (`pyproject.toml`, `event_jepa_cube/`)**: Upgraded `[tool.ruff] target-version` from `"py39"` to `"py311"` with explicit `zip(..., strict=...)` and `enum.StrEnum` / `datetime.UTC` idioms (`TD-003`), and promoted 9 actively maintained modules (`exploit_twin.py`, `graph_loader.py`, `jepa_trainer.py`, `lora_encoder.py`, `run_probe*.py`, `scale_pipeline_v6.py`, `verify_v62_epoch1.py`) into strict `ruff` + `mypy` enforcement (reducing `TD-001` exclusions from 12 → 3 retired V1/V5/Modal runners).
+- **Automated Multi-Manifest Version Sync & Crate Lockstep (`rust/src/lib.rs`, `.agents/scripts/validate_customizations.py`, `.github/workflows/ci.yml`)**: Derived `jcube_ipc_version()` directly from `env!("CARGO_PKG_VERSION")` (`TD-002`, codified under `Y-008`), expanded `validate_customizations.py --strict` to verify synchronization across 9 manifests (`pyproject.toml`, `__init__.py`, `CITATION.cff`, `.well-known/agent-card.json`, `docs/README.md`, `CHARTER.md`, `llms.txt`, `.well-known/llms.txt`, `rust/Cargo.toml`), and wired `--strict` validation into CI `lint` (`TD-008`).
+
+### Fixed
+- **Static Analysis & Repo Hygiene (`pyproject.toml`, `reports/`, `rust/src/lib.rs`, `event_jepa_cube/verify_v62_epoch1.py`, `event_jepa_cube/databricks.py`, `README.md`, `llms-full.txt`)**: Pruned unused `mypy` override patterns (`mycelia.flight.contracts`, `sklearn`; retained `lightgbm` for promoted `run_probe_hospital.py`) for zero config warnings (`TD-004`), untracked 4 legacy LaTeX build byproducts in `reports/` (`TD-006`), added `catch_unwind` and bounds-checked metadata parsing to legacy `jcube_ipc_*` C-ABI entrypoints (`INV-003`), fixed a `NameError` on deleted `diff` in `verify_v62_epoch1.py`, derived `databricks.py` `User-Agent` from `__version__`, and corrected stale torchless CI/install references in `README.md` and `llms-full.txt` (`TD-008`).
 
 ## [0.6.0] - 2026-12-14
 
@@ -208,7 +219,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 - CI/CD via GitHub Actions
 - Comprehensive test suite
 
-[Unreleased]: https://github.com/josaum/jcube/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/josaum/jcube/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/josaum/jcube/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/josaum/jcube/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/josaum/jcube/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/josaum/jcube/compare/v0.4.4...v0.5.0

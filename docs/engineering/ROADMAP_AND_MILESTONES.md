@@ -1,7 +1,7 @@
 # Roadmap, Architecture Evolution & Major Milestones — JCube (`event-jepa-cube`)
 
 **Status:** Living Timeline & Milestone Charter Ledger
-**Snapshot Anchor:** `2026-12-13` · Current Release `v0.5.1` · Git `HEAD` `b1f7542`
+**Snapshot Anchor:** `2026-12-15` · Current Release `v0.7.0`
 **Related Docs:** [Project Charter](CHARTER.md) · [Invariants](INVARIANTS.md) · [Tech Debt](TECH_DEBT.md) · [Changelog](../../CHANGELOG.md)
 
 ---
@@ -25,6 +25,8 @@ Every release date, tag type, and commit SHA below is verified against live git 
 | **`v0.4.4`** | Lightweight tag (`v0.4.4`) | `2026-12-11` | `135396b` | Full Arrow Date, Timestamp, Binary, and Decimal parity in `column_signature` & `table_column_signatures` |
 | **`v0.5.0`** | Lightweight tag (`v0.5.0`) | `2026-12-11` | `86f3cbf` | Pure-Rust TBox+ABox Ontology Engine (`rust/src/ontology.rs`, `event_jepa_cube/ontology.py`) + zero-copy Arrow C Data Interface & Rayon batch signatures (`rust/src/c_data.rs`) |
 | **`v0.5.1`** | **Annotated tag** (`v0.5.1`) | `2026-12-11` | Tag `94cbcac` → `f08b1de` *(CI/docs sync `8710ccc`, `2c8c834`)* | Pure-Rust Arrow IPC edge discovery, `level_split_native`, `detect_placeholders_native`, `inherited_walk_native` (`rust/src/edges.rs`); `macos-15` wheel CI migration |
+| **`v0.6.0`** | **Annotated tag** (`v0.6.0`) | `2026-12-14` | Tag `v0.6.0` (`353805b`) | Pure-Rust CPU graph learning (`train_graph`, `jcube-fit`), native zero-`torch` `HyperTailFlow`, strict `node_id` alignment & pickle-free `.pt` reader, scoped ADBC / catalog streams, ADR-0001 ecosystem contract, and 3-tier Antigravity Engineering OS |
+| **`v0.7.0`** | **Annotated tag** (`v0.7.0`) | `2026-12-15` | PR #24 (`fb0ded3`) + `v0.7.0` debt paydown | Zero-`torch` Vocabulary-Metric latent distillation & Theorem 6 trust-region scaling, pure-Rust `jcube_distill_*` C-ABI kernels (`3.7×–5.7×` Batch-1 speedup), 15 Lean 4 theorems + automated Lean CI (`TD-005`), Preprint v2 PDF/A-2b, and `TD-001`–`TD-008` debt paydown (`py311`, 9 promoted modules, `tests/conftest.py` + strict markers + CI coverage, 9-manifest sync gate) |
 
 > **Transparency Note on `v0.3.0` Dates:** [`CHANGELOG.md`](../../CHANGELOG.md) dates `[0.3.0]` at `2026-07-26` (when sovereign local training was authored) and those commits were merged in `eed8a7a` on `2026-09-26`, whereas the lightweight git tag `v0.3.0` was created retroactively on `2026-12-09` at `efac11c` immediately prior to cutting `v0.4.0`. Starting with `v0.5.1`, all releases use SemVer 2.0.0 **annotated** git tags (`git tag -a vX.Y.Z -m "..."`).
 
@@ -40,14 +42,14 @@ Every release date, tag type, and commit SHA below is verified against live git 
    Standardized on PyArrow + DuckDB 2.0 (`18992c3`, `9476fbd`) and introduced the first pure-Rust Arrow IPC crate (`cc8628f`, `2026-11-03`). In November 2026 (`v7-design.md`, `v7-log.md`, `v7-quality.md`), `V7` tested constant-memory hash-codebook LeJEPA, transparently withdrew the edge-blind alignment+SIGReg objective when link AUC stayed near chance (`0.524–0.527`, `HYP-003`), caught an empty-history shortcut failure on a 20,550-node synthetic graph (`AUC 0.0204`), and pivoted to masked-edge completion with held-out type-matched negatives (`HYP-004`, `LL-005`) plus Rust setup kernels and fused CUDA hash lookups (`dddd42e`–`b5dd621`).
 4. **Era 4 — Heavy-Tailed Flows, Lean 4 Proofs & Pure-Rust Runtime (`v0.4.0` – `v0.5.1`, Dec 8–11, 2026):**
    Broadened into unified heavy-tailed tabular density estimation, classification, forecasting, and EVT anomaly detection via `HyperPlatonicEncoder`, `TailFlow`, and `HyperTailFlow` — machine-verified from first principles in Lean 4 `v4.36.0` (`0 sorry`, `INV-001`). Paired with Arrow-first DB & 7-tier Databricks connectors (`v0.4.0`), precompiled 5-platform `py3-none-<platform>` native wheels (`v0.4.1`), 100% lazy zero-`torch` exports + pure-Rust tail/EVT/TailFlow (`2.61M rows/sec`, `v0.4.2`–`v0.4.4`), pure-Rust TBox+ABox Ontology Engine & Arrow C Data Interface (`v0.5.0`), and Arrow IPC edge discovery/inheritance kernels (`v0.5.1`).
-5. **Era 5 — Pure-Rust CPU Graph Learning & Antigravity Engineering OS (`v0.6.0` Active, Dec 12–13, 2026+):**
-   Post-`v0.5.1` commits (`a1dd264`, `b093ea9`, `b1f7542`) promoted CPU graph embedding training (`train_graph`, standalone `jcube-fit`), native `HyperTailFlow`, strict `node_id` vocabulary alignment (`embedding_artifact.py`), and pickle-free legacy checkpoint loading (`legacy_checkpoint.py`) into the zero-`torch` Rust/Arrow runtime (`INV-002`, `INV-005`, `INV-014`), paired with full adoption of the 3-tier Antigravity Engineering Operating System ([ADR-0000](../adr/0000-use-madr-and-engineering-os.md)).
+5. **Era 5 — Pure-Rust CPU Graph Learning, Latent Distillation v2 & Antigravity Engineering OS (`v0.6.0` – `v0.7.0`, Dec 12–15, 2026+):**
+   `v0.6.0` (`353805b`) promoted CPU graph embedding training (`train_graph`, standalone `jcube-fit`), native `HyperTailFlow`, strict `node_id` vocabulary alignment (`embedding_artifact.py`), pickle-free legacy checkpoint loading (`legacy_checkpoint.py`), and the 3-tier Antigravity Engineering Operating System ([ADR-0000](../adr/0000-use-madr-and-engineering-os.md), [ADR-0001](../adr/0001-ecosystem-integration-jcube-atlas-leio-leanbc.md)). `v0.7.0` added zero-`torch` Vocabulary-Metric latent distillation, pure-Rust `jcube_distill_*` C-ABI kernels, 15 mechanized Lean 4 theorems + automated Lean CI (`TD-005`), Preprint v2 PDF/A-2b, and the `TD-001`–`TD-008` debt paydown.
 
 ---
 
 ## 3. Upcoming Milestone Charters
 
-### Milestone `v0.6.0` — Native Rust CPU Graph Learning & Antigravity Engineering OS *(Active)*
+### Milestone `v0.6.0` — Native Rust CPU Graph Learning & Antigravity Engineering OS *(Shipped `2026-12-14`)*
 
 - **Objective:** Cut a cohesive, verified `v0.6.0` minor release shipping (a) pure-Rust CPU graph learning (`rust/src/learning.rs`, `jcube-fit`, `native_learning.py`, native `HyperTailFlow`), (b) strict `node_id` embedding alignment & pickle-free legacy checkpoint loading (`embedding_artifact.py`, `legacy_checkpoint.py`), (c) bounded Arrow batch loading & C Data Interface ownership hardening, and (d) the complete 3-tier Antigravity Engineering Operating System (`.agents/` + `docs/{engineering,adr,research}/`).
 - **Explicit Non-Goals:**
@@ -61,32 +63,32 @@ Every release date, tag type, and commit SHA below is verified against live git 
   1. *Manifest version drift across 8+ files (`TD-002`, `TD-008`):* Mitigate via explicit Release Readiness Gate audit ([Section 4](#4-release-readiness-gate-mandatory-pre-tag-checklist)) and fixing `README.md:785` before tagging.
   2. *Customization schema/budget regressions across Antigravity surfaces:* Mitigate via `python3 .agents/scripts/validate_customizations.py --strict` and opaque-box E2E tests (`tests/e2e_antigravity/`).
 - **Binary Verifiable Exit Criteria (Definition of Done):**
-  - [ ] `python3 .agents/scripts/validate_customizations.py --strict` exits `0`.
-  - [ ] `ruff check .` and `ruff format --check .` exit `0`.
-  - [ ] `mypy event_jepa_cube/ --ignore-missing-imports` exits `0`.
-  - [ ] `cargo fmt --manifest-path rust/Cargo.toml -- --check`, `cargo test --manifest-path rust/Cargo.toml --locked`, and `cargo clippy --release --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings` all exit `0`.
-  - [ ] `JCUBE_REQUIRE_NATIVE=1 pytest tests/ -v --tb=short` passes 100% (including zero-`torch` guards `INV-002` and alignment tests `INV-005`).
-  - [ ] [`CHANGELOG.md`](../../CHANGELOG.md) `[0.6.0]` finalized, manifests synced (`pyproject.toml`, `__init__.py`, `CITATION.cff`, `.well-known/agent-card.json`, `README.md:785`), and annotated tag `v0.6.0` created.
+  - [x] `python3 .agents/scripts/validate_customizations.py --strict` exits `0`.
+  - [x] `ruff check .` and `ruff format --check .` exit `0`.
+  - [x] `mypy event_jepa_cube/ --ignore-missing-imports` exits `0`.
+  - [x] `cargo fmt --manifest-path rust/Cargo.toml -- --check`, `cargo test --manifest-path rust/Cargo.toml --locked`, and `cargo clippy --release --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings` all exit `0`.
+  - [x] `JCUBE_REQUIRE_NATIVE=1 pytest tests/ -v --tb=short` passes 100% (including zero-`torch` guards `INV-002` and alignment tests `INV-005`).
+  - [x] [`CHANGELOG.md`](../../CHANGELOG.md) `[0.6.0]` finalized, manifests synced (`pyproject.toml`, `__init__.py`, `CITATION.cff`, `.well-known/agent-card.json`), and annotated tag `v0.6.0` created (`353805b`).
 
 ---
 
-### Milestone `v0.7.0` — Technical Debt Paydown, CI Hardening & Lean/Coverage Gates *(Next)*
+### Milestone `v0.7.0` — Latent Distillation v2, Technical Debt Paydown, CI Hardening & Lean/Coverage Gates *(Shipping `2026-12-15`)*
 
-- **Objective:** Systematically retire accumulated engineering debt (`TD-001` through `TD-008`) to tighten mechanical enforcement across Python, Rust, Lean 4, and release automation.
+- **Objective:** Ship Sedenion Latent Distillation v2 (zero-`torch` Expected-Teacher-Fisher & Theorem 6 trust-region, pure-Rust `jcube_distill_*`, 15 Lean 4 theorems, Preprint v2 PDF/A-2b) and systematically retire accumulated engineering debt (`TD-001` through `TD-008`) to tighten mechanical enforcement across Python, Rust, Lean 4, and release automation.
 - **Explicit Non-Goals:**
-  - Do NOT introduce new ML model architectures or launch paid multi-GPU hospital training runs.
+  - Do NOT launch paid multi-GPU hospital training runs (`TD-009`, `TD-010` — scheduled for `v0.8.0+`).
   - Do NOT introduce PyO3 or PyTorch runtime dependencies (`INV-002`, `INV-003`).
-- **Dependencies:** `v0.6.0` tagged and green on all 5 wheel targets.
+- **Dependencies:** `v0.6.0` tagged (`353805b`) and PR #24 (`fb0ded3`) merged with `4/4` green CI.
 - **Top Risks & Mitigations:**
-  1. *Mathlib CI cache misses causing slow Lean jobs (`TD-005`):* Mitigate by path-filtering the Lean workflow to `lean/**` and caching `.lake/` via `leanprover/lean-action`.
-  2. *Breaking historical V5/V6 scripts when paying down `TD-001`:* Mitigate via Expand-and-Contract deprecation notices before relocating or archiving retired probe scripts.
+  1. *Mathlib CI cache misses causing slow Lean jobs (`TD-005`):* Mitigated by path-filtering `.github/workflows/lean.yml` to `lean/**` and caching `.lake/` via `leanprover/lean-action@v1`.
+  2. *Breaking historical V5/V6 scripts when paying down `TD-001`:* Mitigated by promoting 9 actively maintained modules cleanly under `ruff`/`mypy` while retaining the 3 retired V1/V5/Modal runners with explicit `v0.8.0` archival disposition.
 - **Binary Verifiable Exit Criteria (Definition of Done):**
-  - [ ] `TD-003` & `TD-004` closed: `ruff target-version = "py311"`, 0 unused `mypy` override notes.
-  - [ ] `TD-002` & `TD-008` closed: Rust crate version policy codified (lockstep or documented ABI decoupling) and automated release-sync check added.
-  - [ ] `TD-005` closed: Lean 4 `lake build` + zero-`sorry` + `#print axioms` check automated in CI on `lean/**` changes.
-  - [ ] `TD-006` closed: 4 tracked LaTeX build artifacts (`.aux/.log/.out/.toc`) removed from git index.
-  - [ ] `TD-007` closed: `tests/conftest.py` added, `--strict-markers` registered (`unit`, `native`, `torch`, `invariant`, `slow`), and CI coverage reporting enabled.
-  - [ ] `TD-001` reduced or closed with explicit disposition for each of the 12 excluded modules.
+  - [x] `TD-003` & `TD-004` closed: `ruff target-version = "py311"`, 0 unused `mypy` override notes.
+  - [x] `TD-002` & `TD-008` closed: Rust crate version policy codified (`Y-008`, `env!("CARGO_PKG_VERSION")` in `lib.rs`) and automated 9-manifest release-sync check added to `validate_customizations.py --strict` + CI `lint`.
+  - [x] `TD-005` closed: Lean 4 `lake build` + zero-`sorry` + 18-theorem `#print axioms` audit (`scripts/audit_lean_proofs.py`) automated in `.github/workflows/lean.yml`.
+  - [x] `TD-006` closed: 4 tracked LaTeX build artifacts (`.aux/.log/.out/.toc`) removed from git index.
+  - [x] `TD-007` closed: `tests/conftest.py` added, `--strict-markers` registered (`unit`, `native`, `torch`, `invariant`, `slow`), and CI coverage reporting enabled.
+  - [x] `TD-001` reduced 75% (`12 → 3`): 9 active modules promoted under `ruff` + `mypy` (`60/63` package source files checked, fixing a real `NameError` in `verify_v62_epoch1.py`), with explicit `v0.8.0` archival disposition for the 3 retired V1/V5/Modal runners.
 
 ---
 
@@ -120,7 +122,7 @@ Before running `git tag -a vX.Y.Z -m "Release vX.Y.Z"`:
    - If `lean/` changed: `cd lean && lake build` exits `0` with `0 sorry` / `0 admit`
    - `python3 .agents/scripts/validate_customizations.py --strict` exits `0`
 2. **Metadata & Changelog Sync:**
-   - Version updated consistently across `pyproject.toml`, `event_jepa_cube/__init__.py`, `CITATION.cff`, `.well-known/agent-card.json`, `docs/README.md`, and `rust/Cargo.toml` (per `TD-002` policy).
+   - Version updated consistently across all 9 canonical manifests (`pyproject.toml`, `event_jepa_cube/__init__.py`, `CITATION.cff`, `.well-known/agent-card.json`, `docs/README.md`, `docs/engineering/CHARTER.md`, `llms.txt`, `.well-known/llms.txt`, and `rust/Cargo.toml` ↔ `rust/src/lib.rs` per `Y-008`) — enforced automatically via `validate_customizations.py --strict`.
    - [`CHANGELOG.md`](../../CHANGELOG.md) `[Unreleased]` promoted to `## [X.Y.Z] - YYYY-MM-DD` with human-curated Keep a Changelog 2.0.0 bullets and updated bottom comparison links.
 3. **Governance Audit:**
    - [`TECH_DEBT.md`](TECH_DEBT.md) reviewed for triggered repayments.

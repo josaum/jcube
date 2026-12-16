@@ -20,7 +20,7 @@ cd lean
 lake build
 ```
 
-A clean build exits with code `0` and verifies all `TailFlow` modules via [`lean/TailFlow/Theorems.lean`](../lean/TailFlow/Theorems.lean) (`LatentDistillation.lean` embeds live `#print axioms` checks directly during `lake build`; automated CI Lean gating is tracked in [`TD-005`](engineering/TECH_DEBT.md#td-005)).
+A clean build exits with code `0` and verifies all `TailFlow` modules via [`lean/TailFlow/Theorems.lean`](../lean/TailFlow/Theorems.lean). Run `python3 scripts/audit_lean_proofs.py` to enforce zero `sorry`/`admit`/custom axioms and live `#print axioms` checks across all 6 `TailFlow` modules (`18` headline theorems, including zero-axiom `causal_fold_zero_lookahead` and `greedy_prefix_preserved`); this audit runs automatically in CI via [`.github/workflows/lean.yml`](../.github/workflows/lean.yml) whenever `lean/` changes (`TD-005` repaid in `v0.7.0`).
 
 ---
 

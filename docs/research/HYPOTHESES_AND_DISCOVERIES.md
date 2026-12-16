@@ -1,7 +1,7 @@
 # Engineering Lab Notebook — Hypotheses, Spikes, Discoveries & Negative Results
 
 **Status:** Active Living Lab Notebook
-**Snapshot Anchor:** `2026-12-13` · Commit `b1f7542`
+**Snapshot Anchor:** `2026-12-15` · Release `v0.7.0`
 **Companion Docs:** [SOTA Literature Hub](SOTA_LITERATURE.md) · [Lessons Learned](../engineering/LESSONS_LEARNED.md) · [Invariants](../engineering/INVARIANTS.md) · [Tech Debt](../engineering/TECH_DEBT.md)
 
 > **Epistemic Hygiene Rule:** Ideas, untested hypotheses, synthetic/proxy results, production measurements, and negative results MUST NEVER be conflated. Every quantitative claim below cites its exact source document and sample scope verbatim.
@@ -19,7 +19,7 @@ Parking lot for raw questions and curiosities before promotion to a falsifiable 
 
 ---
 
-## 2. Falsifiable Hypotheses (`HYP-001`–`HYP-010`)
+## 2. Falsifiable Hypotheses (`HYP-001`–`HYP-011`)
 
 Every hypothesis follows the strict falsifiable format:
 > **We believe that** `<change / mechanism>` **will result in** `<measurable effect>`. **We will know this is true when** `<predeclared quantitative threshold & scope>`.
