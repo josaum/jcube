@@ -6,12 +6,12 @@ from time import monotonic
 
 import numpy as np
 import torch
+from data import HERE, S, mixed
 from sed11.common import load, lock, put, sha
 from sed11.trial import error, last
 from sed13.fit import BATCH
 from train import SEEDS, pins, score
 
-from data import HERE, S, mixed
 from event_jepa_cube.hyper_encoder import TemporalJEPAPredictor
 from experiments.sedenion_jepa.model import mlp_forward
 from experiments.sedenion_jepa.temporal import normalized_pair_change

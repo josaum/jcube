@@ -2,6 +2,7 @@
 
 import numpy as np
 import torch
+from data import OUT, S, captured
 from evaluate import decision
 from mlp_extra import JOBS, LOSSES, SEEDS, fingerprint, model_from_arrays
 from sed11.common import load, put, sha
@@ -10,7 +11,6 @@ from sed11.stats import compare
 from sed11.trial import error
 from sed13.fit import BATCH
 
-from data import OUT, S, captured
 from experiments.sedenion_jepa.model import mlp_forward
 
 

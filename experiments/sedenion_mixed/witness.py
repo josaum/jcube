@@ -3,10 +3,10 @@
 import json
 
 import numpy as np
+from data import S
 from evaluate import decision
 from sed11.common import ROOT
 
-from data import S
 from experiments.sedenion_jepa.reference import corrected
 
 

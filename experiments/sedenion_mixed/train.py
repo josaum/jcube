@@ -6,12 +6,12 @@ from time import monotonic
 
 import numpy as np
 import torch
+from data import HERE, S, get_covariance, mixed
 from sed11.common import ROOT, load, lock, put, sha
 from sed11.trial import error, last
 from sed13.fit import BASE, BATCH
 from sed13.operator import count
 
-from data import HERE, S, get_covariance, mixed
 from experiments.sedenion_jepa.model import build_regularizer, correction, penalty
 from experiments.sedenion_jepa.temporal import normalized_pair_change
 

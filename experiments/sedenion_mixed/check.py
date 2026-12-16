@@ -6,10 +6,9 @@ import numpy as np
 import pyarrow.parquet as pq
 import torch
 from capture import documents
+from data import S, get_covariance
 from sed11.common import ROOT, SOURCE, digest, load
 from sed13.capture import excluded
-
-from data import S, get_covariance
 
 
 class MixedChecks(unittest.TestCase):

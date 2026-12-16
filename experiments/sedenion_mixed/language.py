@@ -5,11 +5,10 @@ from time import monotonic
 
 import numpy as np
 import torch
+from data import S
 from evaluate import decision
 from sed11.common import load, put, sha
 from sed11.data import student, teacher
-
-from data import S
 
 
 @torch.inference_mode()

@@ -5,12 +5,12 @@ from time import monotonic
 
 import numpy as np
 import torch
+from data import S, captured
 from sed11.common import load, put, sha
 from sed11.trial import error
 from sed13.fit import BATCH
 from train import JOBS, pins
 
-from data import S, captured
 from experiments.sedenion_jepa.model import correction, last
 
 

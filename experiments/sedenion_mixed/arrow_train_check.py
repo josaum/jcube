@@ -6,11 +6,11 @@ from pathlib import Path
 import numpy as np
 import pyarrow as pa
 import torch
+from data import OUT, S, captured
 from evaluate import decision
 from sed11.common import put
 from sed11.trial import error
 
-from data import OUT, S, captured
 from event_jepa_cube.arrow_bridge import ArrowBatchLoader, torch_to_fixed_size_list
 from experiments.sedenion_jepa.model import correction
 
