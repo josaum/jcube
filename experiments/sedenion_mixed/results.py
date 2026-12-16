@@ -3,11 +3,12 @@
 from math import exp
 
 import numpy as np
-from data import OUT, S
 from evaluate import decision
 from sed11.common import put, sha
 from sed11.stats import compare
 from train import LOSSES, SEEDS, TOPOLOGIES
+
+from data import OUT, S
 
 
 def latent(group, d):

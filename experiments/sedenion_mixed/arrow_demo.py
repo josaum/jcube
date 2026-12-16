@@ -3,10 +3,10 @@
 import numpy as np
 import pyarrow as pa
 import torch
-from data import OUT, S
 from evaluate import decision
 from sed11.common import put, sha
 
+from data import OUT, S
 from event_jepa_cube.arrow_bridge import fixed_size_list_to_torch
 from event_jepa_cube.embedding_artifact import load_embedding_matrix, save_embeddings
 from experiments.sedenion_jepa.arrow_adapter import predict_arrow

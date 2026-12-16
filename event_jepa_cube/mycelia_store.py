@@ -955,7 +955,7 @@ class MyceliaStore:
         _require_arrow()
         ids = table.column(id_column).to_pylist()
         embeddings = table.column(embedding_column).to_pylist()
-        vectors = dict(zip(ids, embeddings))
+        vectors = dict(zip(ids, embeddings, strict=False))
         return self.store_vectors(
             collection,
             vectors,

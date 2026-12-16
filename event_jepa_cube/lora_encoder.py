@@ -22,11 +22,10 @@ from __future__ import annotations
 import datetime
 import math
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, cast
 
 import torch
 import torch.nn as nn
-
 
 # ---------------------------------------------------------------------------
 # Row serialization — DB rows → compact text for the LM
@@ -82,7 +81,7 @@ class RowSerializer:
         cls,
         table: str,
         timestamp: Any,
-        columns: Dict[str, Any],
+        columns: dict[str, Any],
     ) -> str:
         """Serialize one event (row) to a compact text line."""
         parts = [f"[{cls.shorten_table(table)}|{cls.format_ts(timestamp)}]"]
@@ -92,7 +91,7 @@ class RowSerializer:
         return " ".join(parts)
 
     @classmethod
-    def serialize_sequence(cls, events: List[str], max_chars: int = 3000) -> str:
+    def serialize_sequence(cls, events: list[str], max_chars: int = 3000) -> str:
         """Join event lines. Keep most recent if over budget."""
         text = "\n".join(events)
         if len(text) > max_chars:
@@ -131,7 +130,7 @@ class HiddenExtractor:
     def __init__(
         self,
         model_name: str = "Qwen/Qwen3.6-0.8B",
-        device: Optional[str] = None,
+        device: str | None = None,
         max_length: int = 512,
     ) -> None:
         from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -139,18 +138,15 @@ class HiddenExtractor:
         self.device_name = device or detect_device()
         self.max_length = max_length
 
-        self.tokenizer = AutoTokenizer.from_pretrained(
-            model_name, trust_remote_code=True
-        )
+        self.tokenizer = AutoTokenizer.from_pretrained(model_name, trust_remote_code=True)
         if self.tokenizer.pad_token is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
 
         # fp32 on MPS/CPU, fp16 on CUDA
         dtype = torch.float16 if self.device_name == "cuda" else torch.float32
-        self.model = AutoModelForCausalLM.from_pretrained(
-            model_name, dtype=dtype, trust_remote_code=True
-        )
-        self.model.to(self.device_name)
+        self.model = AutoModelForCausalLM.from_pretrained(model_name, dtype=dtype, trust_remote_code=True)
+        model_obj: Any = self.model
+        model_obj.to(self.device_name)
         self.model.eval()
 
         # Freeze everything
@@ -160,7 +156,7 @@ class HiddenExtractor:
         self.hidden_dim = self.model.config.hidden_size
 
     @torch.no_grad()
-    def extract(self, texts: List[str]) -> torch.Tensor:
+    def extract(self, texts: list[str]) -> torch.Tensor:
         """Prefill-only: text → mean-pooled hidden states. (B, H)"""
         tokens = self.tokenizer(
             texts,
@@ -180,11 +176,11 @@ class HiddenExtractor:
         hidden = outputs.hidden_states[-1]  # (B, T, H)
         mask = tokens["attention_mask"].unsqueeze(-1).to(hidden.dtype)
         pooled = (hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-8)
-        return pooled.cpu().float()  # always return cpu float32
+        return cast(torch.Tensor, pooled.cpu().float())  # always return cpu float32
 
     def extract_and_cache(
         self,
-        all_texts: List[str],
+        all_texts: list[str],
         cache_path: str,
         batch_size: int = 4,
     ) -> torch.Tensor:
@@ -196,9 +192,9 @@ class HiddenExtractor:
             cached = torch.load(cache_path, weights_only=True)
             if cached.shape[0] == len(all_texts):
                 print(f"  Loaded cached hidden states from {cache_path}")
-                return cached
+                return cast(torch.Tensor, cached)
 
-        all_hidden: List[torch.Tensor] = []
+        all_hidden: list[torch.Tensor] = []
         n = len(all_texts)
 
         for i in range(0, n, batch_size):
@@ -206,7 +202,7 @@ class HiddenExtractor:
             h = self.extract(batch)
             all_hidden.append(h)
             if (i // batch_size) % 10 == 0:
-                print(f"  Extracting: {i}/{n} ({i*100//n}%)", flush=True)
+                print(f"  Extracting: {i}/{n} ({i * 100 // n}%)", flush=True)
 
         result = torch.cat(all_hidden, dim=0)  # (N, H)
         torch.save(result, cache_path)
@@ -238,4 +234,4 @@ class ProjectionHead(nn.Module):
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         """(B, H) → (B, D)"""
-        return self.net(hidden_states)
+        return cast(torch.Tensor, self.net(hidden_states))

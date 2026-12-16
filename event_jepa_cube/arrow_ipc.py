@@ -442,7 +442,7 @@ def weighted_aggregate_arrow_ipc(ipc_bytes: bytes, alpha: float = 0.1) -> bytes:
     weights = [math.exp(-alpha * (max_t - t)) for t in timestamps]
     total_w = sum(weights) or 1.0
     result = [0.0] * dim
-    for emb, w in zip(embeddings, weights):
+    for emb, w in zip(embeddings, weights, strict=False):
         for j in range(dim):
             result[j] += emb[j] * w
     return vector_to_ipc_stream([v / total_w for v in result], field_name="representation")
@@ -468,7 +468,7 @@ def compute_trend_arrow_ipc(ipc_bytes: bytes, alpha: float = 1.0) -> bytes:
     weights = [math.exp(-alpha * (t_max - t)) for t in delta_times]
     total_w = sum(weights) or 1.0
     trend = [0.0] * dim
-    for delta, w in zip(deltas, weights):
+    for delta, w in zip(deltas, weights, strict=False):
         for d in range(dim):
             trend[d] += delta[d] * w
     return vector_to_ipc_stream([v / total_w for v in trend], field_name="trend")
@@ -570,13 +570,13 @@ def streaming_ema_batch_arrow_ipc(
 
     cur_count = count
     prev_ts = last_ts
-    for emb_item, t_val in zip(embeddings, timestamps):
+    for emb_item, t_val in zip(embeddings, timestamps, strict=False):
         if cur_count == 0:
             repr_list = list(emb_item)
         else:
             dt = t_val - prev_ts if prev_ts is not None else 0.0
             decay = math.exp(-alpha * dt)
-            repr_list = [decay * r + (1.0 - decay) * e for r, e in zip(repr_list, emb_item)]
+            repr_list = [decay * r + (1.0 - decay) * e for r, e in zip(repr_list, emb_item, strict=False)]
         cur_count += 1
         prev_ts = t_val
         for d in range(dim):
@@ -613,7 +613,7 @@ def batch_cosine_similarity_arrow_ipc(ipc_a: bytes, ipc_b: bytes) -> bytes:
 
     a_norm = _norm(mat_a)
     b_norm = _norm(mat_b)
-    sims = [[sum(x * y for x, y in zip(ra, rb)) for rb in b_norm] for ra in a_norm]
+    sims = [[sum(x * y for x, y in zip(ra, rb, strict=False)) for rb in b_norm] for ra in a_norm]
     return matrix_to_ipc_stream(sims, field_name="similarity")
 
 
@@ -645,7 +645,7 @@ def top_k_cosine_arrow_ipc(
                 continue
             idxs = batch.column(0).to_pylist()
             scores = batch.column(1).to_pylist()
-            out.extend((int(i), float(s)) for i, s in zip(idxs, scores))
+            out.extend((int(i), float(s)) for i, s in zip(idxs, scores, strict=False))
         return out
 
     rows = matrix_from_ipc_stream(matrix_ipc)
@@ -657,7 +657,7 @@ def top_k_cosine_arrow_ipc(
         if q_norm <= 0.0:
             scored.append((idx, 0.0))
             continue
-        dot = sum(a * b for a, b in zip(row, query))
+        dot = sum(a * b for a, b in zip(row, query, strict=False))
         r_norm = math.sqrt(sum(a * a for a in row))
         denom = max(r_norm * q_norm, 1e-8)
         scored.append((idx, dot / denom))
@@ -692,7 +692,7 @@ def centroid_anomalies_arrow_ipc(
             pos_list = batch.column(0).to_pylist()
             row_list = batch.column(1).to_pylist()
             score_list = batch.column(2).to_pylist()
-            out.extend((int(p), int(r), float(s)) for p, r, s in zip(pos_list, row_list, score_list))
+            out.extend((int(p), int(r), float(s)) for p, r, s in zip(pos_list, row_list, score_list, strict=False))
         return out
 
     rows = matrix_from_ipc_stream(matrix_ipc)
@@ -713,7 +713,7 @@ def centroid_anomalies_arrow_ipc(
     for pos, r in valid:
         row = rows[r]
         r_norm = max(math.sqrt(sum(x * x for x in row)), 1e-8)
-        sim = sum(x * c for x, c in zip(row, centroid)) / r_norm
+        sim = sum(x * c for x, c in zip(row, centroid, strict=False)) / r_norm
         scored.append((pos, r, 1.0 - sim))
     scored.sort(key=lambda item: item[2], reverse=True)
     return scored[:k]
@@ -919,7 +919,7 @@ class ArrowIpcTensorView:
             val_list = list(value)
             if len(val_list) != len(indices):
                 raise ValueError(f"Slice assignment length mismatch: expected {len(indices)}, got {len(val_list)}")
-            for i, v in zip(indices, val_list):
+            for i, v in zip(indices, val_list, strict=False):
                 self[i] = v
             return
 

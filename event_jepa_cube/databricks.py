@@ -414,10 +414,12 @@ class _DatabricksRestArrowClient:
     def _request_json(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         assert self.cfg.host and self.cfg.token
         url = f"{self.cfg.host}{path}"
+        from . import __version__
+
         headers = {
             "Authorization": f"Bearer {self.cfg.token}",
             "Content-Type": "application/json",
-            "User-Agent": "event-jepa-cube/0.5.1",
+            "User-Agent": f"event-jepa-cube/{__version__}",
         }
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(url, data=data, headers=headers, method=method)

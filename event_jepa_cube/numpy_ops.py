@@ -99,7 +99,7 @@ def weighted_aggregate(
     if total_w == 0.0:
         total_w = 1.0
     agg = [0.0] * dim
-    for emb, w in zip(embeddings, weights):
+    for emb, w in zip(embeddings, weights, strict=False):
         for i, v in enumerate(emb):
             agg[i] += v * w
     return [v / total_w for v in agg]
@@ -182,7 +182,7 @@ def dense_context_loss(
     dim = len(context_embeddings[0])
     total_ctx_loss = 0.0
     total_weight = 0.0
-    for i, (pred, target) in enumerate(zip(context_embeddings, target_embeddings)):
+    for i, (pred, target) in enumerate(zip(context_embeddings, target_embeddings, strict=False)):
         d = max(distances[i], distance_floor)
         weight = 1.0 / math.sqrt(d)
         token_loss = sum(abs(pred[d_] - target[d_]) for d_ in range(dim)) / dim
@@ -236,7 +236,7 @@ def compute_trend(
     if total_w == 0.0:
         total_w = 1.0
     trend = [0.0] * dim
-    for delta, w in zip(deltas, weights):
+    for delta, w in zip(deltas, weights, strict=False):
         for d in range(dim):
             trend[d] += delta[d] * w
     return [v / total_w for v in trend]
@@ -304,7 +304,7 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
         return float(np.dot(va, vb) / (na * nb))
     import math
 
-    dot = sum(x * y for x, y in zip(a, b))
+    dot = sum(x * y for x, y in zip(a, b, strict=False))
     norm_a = math.sqrt(sum(x * x for x in a))
     norm_b = math.sqrt(sum(x * x for x in b))
     if norm_a == 0.0 or norm_b == 0.0:
@@ -437,13 +437,13 @@ def streaming_ema_batch(
     current_count = count
     prev_ts = last_timestamp
 
-    for emb_item, t in zip(embeddings, timestamps):
+    for emb_item, t in zip(embeddings, timestamps, strict=False):
         if current_count == 0:
             repr_list = list(emb_item)
         else:
             dt = t - prev_ts if prev_ts is not None else 0.0
             decay = math.exp(-alpha * dt)
-            repr_list = [decay * r + (1.0 - decay) * e for r, e in zip(repr_list, emb_item)]
+            repr_list = [decay * r + (1.0 - decay) * e for r, e in zip(repr_list, emb_item, strict=False)]
 
         current_count += 1
         prev_ts = t
@@ -512,7 +512,7 @@ def apply_offset(
         emb_arr = np.asarray(embeddings, dtype=np.float64)
         off_arr = np.asarray(offset, dtype=np.float64)
         return cast(list[list[float]], (emb_arr + off_arr).tolist())
-    return [[v + o for v, o in zip(emb, offset)] for emb in embeddings]
+    return [[v + o for v, o in zip(emb, offset, strict=False)] for emb in embeddings]
 
 
 # -----------------------------------------------------------------------

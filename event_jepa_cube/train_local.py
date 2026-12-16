@@ -179,7 +179,7 @@ def preflight_device(cfg: Any) -> None:
     caps = [p.major for p in props]
     if cfg.amp_dtype == "bfloat16" and min(caps) < 8:
         names = [p.name for p in props]
-        shown = ", ".join(f"{name} (sm_{major})" for name, major in zip(names, caps))
+        shown = ", ".join(f"{name} (sm_{major})" for name, major in zip(names, caps, strict=False))
         raise SystemExit(
             "PREFLIGHT FAIL: amp_dtype=bfloat16 needs compute capability >= 8.0 "
             f"(Ampere or newer). This node has {shown}.\n"

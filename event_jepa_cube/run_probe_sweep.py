@@ -6,21 +6,21 @@ Fast: LogisticRegression + Ridge only (no LightGBM).
 Usage:
     modal run --detach event_jepa_cube/run_probe_sweep.py
 """
+
+from typing import Any
+
 import modal
 
 scale_app = modal.App("jcube-probe-sweep")
 data_volume = modal.Volume.from_name("jcube-data")
 cache_volume = modal.Volume.from_name("jepa-cache")
 
-probe_image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .pip_install(
-        "torch>=2.6",
-        "numpy>=2.0",
-        "pyarrow>=23.0.1",
-        "scikit-learn>=1.4",
-        "duckdb>=2.0",
-    )
+probe_image = modal.Image.debian_slim(python_version="3.12").pip_install(
+    "torch>=2.6",
+    "numpy>=2.0",
+    "pyarrow>=23.0.1",
+    "scikit-learn>=1.4",
+    "duckdb>=2.0",
 )
 
 
@@ -30,17 +30,18 @@ probe_image = (
     memory=65536,  # 64GB — loading multiple 18GB checkpoints
     timeout=7200,
 )
-def run_sweep():
+def run_sweep() -> None:
     import os
     import time
-    import torch
+
+    import duckdb
     import numpy as np
     import pyarrow as pa
-    import pyarrow.parquet as pq
     import pyarrow.compute as pc
-    import duckdb
+    import pyarrow.parquet as pq
+    import torch
     from sklearn.linear_model import LogisticRegression, Ridge
-    from sklearn.metrics import roc_auc_score, average_precision_score
+    from sklearn.metrics import average_precision_score, roc_auc_score
 
     cache_volume.reload()
     data_volume.reload()
@@ -81,11 +82,11 @@ def run_sweep():
     unique_nodes = pc.unique(all_nodes)
     node_names = unique_nodes.to_numpy(zero_copy_only=False).astype(object)
     del table, all_nodes, unique_nodes
-    print(f"  {len(node_names):,} nodes in {time.time()-t0:.1f}s")
+    print(f"  {len(node_names):,} nodes in {time.time() - t0:.1f}s")
 
     # Build node index
     node_to_idx = {}
-    entity_type_mask = {}
+    entity_type_mask: dict[str, Any] = {}
     for i, name in enumerate(node_names):
         sname = str(name)
         node_to_idx[sname] = i
@@ -130,27 +131,29 @@ def run_sweep():
     con.close()
 
     # Map to indices (once)
-    glosa_idx, glosa_labels = [], []
+    glosa_idx_list: list[int] = []
+    glosa_labels_list: list[float] = []
     for source_db, eid, label in glosa_rows:
         for key in [f"{source_db}/ID_CD_INTERNACAO_{eid}", f"ID_CD_INTERNACAO_{eid}"]:
             if key in node_to_idx:
-                glosa_idx.append(node_to_idx[key])
-                glosa_labels.append(float(label))
+                glosa_idx_list.append(node_to_idx[key])
+                glosa_labels_list.append(float(label))
                 break
-    glosa_idx = np.array(glosa_idx)
-    glosa_labels = np.array(glosa_labels)
+    glosa_idx = np.array(glosa_idx_list)
+    glosa_labels = np.array(glosa_labels_list)
 
-    los_idx, los_labels = [], []
+    los_idx_list: list[int] = []
+    los_labels_list: list[float] = []
     for source_db, eid, los in los_rows:
         for key in [f"{source_db}/ID_CD_INTERNACAO_{eid}", f"ID_CD_INTERNACAO_{eid}"]:
             if key in node_to_idx:
-                los_idx.append(node_to_idx[key])
-                los_labels.append(float(los))
+                los_idx_list.append(node_to_idx[key])
+                los_labels_list.append(float(los))
                 break
-    los_idx = np.array(los_idx)
-    los_labels = np.array(los_labels)
+    los_idx = np.array(los_idx_list)
+    los_labels = np.array(los_labels_list)
 
-    print(f"  Glosa: {len(glosa_idx):,} samples ({glosa_labels.sum():.0f} positive, {100*glosa_labels.mean():.1f}%)")
+    print(f"  Glosa: {len(glosa_idx):,} samples ({glosa_labels.sum():.0f} positive, {100 * glosa_labels.mean():.1f}%)")
     print(f"  LOS:   {len(los_idx):,} samples (median={np.median(los_labels):.0f}d, mean={los_labels.mean():.1f}d)")
 
     # Fixed train/test splits
@@ -163,7 +166,10 @@ def run_sweep():
     # 3. Sweep checkpoints
     # ================================================================
     print("\n" + "=" * 80)
-    print(f"{'Checkpoint':15s} | {'Glosa AUC':>9s} | {'Glosa AP':>8s} | {'LOS R²':>7s} | {'LOS MAE':>7s} | {'MedAE':>6s} | {'Isotropy':>8s} | {'InterDist':>9s} | {'Anom z-max':>10s}")
+    print(
+        f"{'Checkpoint':15s} | {'Glosa AUC':>9s} | {'Glosa AP':>8s} | {'LOS R²':>7s} | "
+        f"{'LOS MAE':>7s} | {'MedAE':>6s} | {'Isotropy':>8s} | {'InterDist':>9s} | {'Anom z-max':>10s}"
+    )
     print("-" * 80)
 
     results = []
@@ -229,9 +235,12 @@ def run_sweep():
                 type_centroids[etype] = vecs.mean(axis=0)
         if len(type_centroids) >= 2:
             from itertools import combinations
+
             centroid_vecs = np.array(list(type_centroids.values()))
-            inter_dists = [np.linalg.norm(centroid_vecs[i] - centroid_vecs[j])
-                           for i, j in combinations(range(len(centroid_vecs)), 2)]
+            inter_dists = [
+                np.linalg.norm(centroid_vecs[i] - centroid_vecs[j])
+                for i, j in combinations(range(len(centroid_vecs)), 2)
+            ]
             inter_dist = np.mean(inter_dists)
         else:
             inter_dist = 0.0
@@ -248,17 +257,28 @@ def run_sweep():
             z_max = 0.0
 
         row = {
-            "name": ckpt_name, "glosa_auc": g_auc, "glosa_ap": g_ap,
-            "los_r2": l_r2, "los_mae": l_mae, "los_medae": l_medae,
-            "isotropy": isotropy, "inter_dist": inter_dist, "z_max": z_max,
+            "name": ckpt_name,
+            "glosa_auc": g_auc,
+            "glosa_ap": g_ap,
+            "los_r2": l_r2,
+            "los_mae": l_mae,
+            "los_medae": l_medae,
+            "isotropy": isotropy,
+            "inter_dist": inter_dist,
+            "z_max": z_max,
         }
         results.append(row)
 
-        print(f"{ckpt_name:15s} | {g_auc:9.4f} | {g_ap:8.4f} | {l_r2:7.4f} | {l_mae:7.2f} | {l_medae:6.2f} | {isotropy:8.4f} | {inter_dist:9.4f} | {z_max:10.2f}  ({load_time:.0f}s)")
+        print(
+            f"{ckpt_name:15s} | {g_auc:9.4f} | {g_ap:8.4f} | {l_r2:7.4f} | {l_mae:7.2f} | "
+            f"{l_medae:6.2f} | {isotropy:8.4f} | {inter_dist:9.4f} | {z_max:10.2f}  ({load_time:.0f}s)"
+        )
 
         # Free memory
         del emb, emb_normed, state
-        import gc; gc.collect()
+        import gc
+
+        gc.collect()
 
     # ================================================================
     # Summary
@@ -283,5 +303,5 @@ def run_sweep():
 
 
 @scale_app.local_entrypoint()
-def main():
+def main() -> None:
     run_sweep.remote()

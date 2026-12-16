@@ -1,28 +1,37 @@
 """Single-hospital probe — runs on filtered subgraph embeddings."""
+
 import os
+
 import modal
 
 scale_app = modal.App("jcube-probe-hospital")
 cache_volume = modal.Volume.from_name("jepa-cache", create_if_missing=True)
 data_volume = modal.Volume.from_name("jcube-data", create_if_missing=True)
 
-image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .pip_install("torch>=2.6", "numpy>=2.0", "pyarrow>=23.0.1", "duckdb>=2.0",
-                 "scikit-learn>=1.4", "lightgbm>=4.0")
+image = modal.Image.debian_slim(python_version="3.12").pip_install(
+    "torch>=2.6", "numpy>=2.0", "pyarrow>=23.0.1", "duckdb>=2.0", "scikit-learn>=1.4", "lightgbm>=4.0"
 )
+
 
 @scale_app.function(
     volumes={"/cache": cache_volume, "/data": data_volume},
-    image=image, memory=16384, cpu=4, timeout=3600,
+    image=image,
+    memory=16384,
+    cpu=4,
+    timeout=3600,
 )
-def run_hospital_probes(hospital: str = "GHO-BRADESCO"):
-    import time, torch, numpy as np
-    import pyarrow as pa, pyarrow.parquet as pq, pyarrow.compute as pc
+def run_hospital_probes(hospital: str = "GHO-BRADESCO") -> None:
+    import time
+
     import duckdb
     import lightgbm as lgb
+    import numpy as np
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+    import torch
+    from sklearn.metrics import mean_absolute_error, r2_score, roc_auc_score
     from sklearn.model_selection import train_test_split
-    from sklearn.metrics import roc_auc_score, classification_report, mean_absolute_error, r2_score
 
     cache_volume.reload()
     data_volume.reload()
@@ -58,7 +67,7 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO"):
 
     print("=" * 60)
     print(f"JCUBE SINGLE-HOSPITAL PROBE: {hospital}")
-    print(f"Weights: {WEIGHTS} ({os.path.getsize(WEIGHTS)/1e9:.1f} GB)")
+    print(f"Weights: {WEIGHTS} ({os.path.getsize(WEIGHTS) / 1e9:.1f} GB)")
     print("=" * 60)
 
     # 1. Load filtered graph vocab
@@ -73,7 +82,7 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO"):
     all_nodes = pa.chunked_array(table.column("subject_id").chunks + table.column("object_id").chunks)
     unique_nodes = pc.unique(all_nodes)
     node_names = unique_nodes.to_numpy(zero_copy_only=False).astype(object)
-    print(f"  {len(node_names):,} nodes in {time.time()-t0:.1f}s")
+    print(f"  {len(node_names):,} nodes in {time.time() - t0:.1f}s")
 
     # 2. Load embeddings
     print("\n[2] Loading embeddings...")
@@ -86,14 +95,13 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO"):
         embeddings = list(state.values())[0].float().numpy()
     print(f"  Shape: {embeddings.shape}")
 
-    assert len(node_names) == embeddings.shape[0], \
-        f"Mismatch: {len(node_names)} names vs {embeddings.shape[0]} vectors"
+    assert len(node_names) == embeddings.shape[0], f"Mismatch: {len(node_names)} names vs {embeddings.shape[0]} vectors"
 
     dim = embeddings.shape[1]
 
     # 3. Entity type index
     print("\n[3] Building entity type index...")
-    type_map = {}
+    type_map: dict[str, list[int]] = {}
     for i, name in enumerate(node_names):
         s = str(name)
         # Parse: GHO-BRADESCO/ID_CD_INTERNACAO_123 -> INTERNACAO
@@ -128,6 +136,7 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO"):
     if len(inter_centroids) > 1:
         centroids = np.array(inter_centroids)
         from scipy.spatial.distance import pdist
+
         inter = pdist(centroids).mean()
         print(f"\n  Avg inter-type centroid distance: {inter:.4f}")
 
@@ -142,7 +151,7 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO"):
         z_scores = (dists - mean_d) / std_d
         top10 = np.argsort(-z_scores)[:10]
         print(f"  {len(idx):,} admissions, mean_dist={mean_d:.4f}, std={std_d:.4f}")
-        for rank, i in enumerate(top10):
+        for _rank, i in enumerate(top10):
             print(f"    {node_names[idx[i]]:50s} z={z_scores[i]:.2f}")
 
     # 6. Glosa prediction
@@ -159,22 +168,23 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO"):
             GROUP BY ID_CD_INTERNACAO
         """).fetchall()
 
-        X, y = [], []
+        x_rows, y_rows = [], []
         for iid, glosa in rows:
             key = f"{hospital}/ID_CD_INTERNACAO_{iid}"
             if key in node_to_idx:
-                X.append(embeddings[node_to_idx[key]])
-                y.append(glosa)
+                x_rows.append(embeddings[node_to_idx[key]])
+                y_rows.append(glosa)
 
-        X, y = np.array(X), np.array(y)
-        print(f"  Dataset: {len(X):,} admissions, {y.sum():,} with glosa ({100*y.mean():.1f}%)")
+        X, y = np.array(x_rows), np.array(y_rows)
+        print(f"  Dataset: {len(X):,} admissions, {y.sum():,} with glosa ({100 * y.mean():.1f}%)")
 
         if len(X) > 100 and y.sum() > 10 and (len(y) - y.sum()) > 10:
             X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, random_state=42)
-            clf = lgb.LGBMClassifier(n_estimators=300, max_depth=6, learning_rate=0.05,
-                                      class_weight="balanced", verbose=-1, n_jobs=-1)
+            clf = lgb.LGBMClassifier(
+                n_estimators=300, max_depth=6, learning_rate=0.05, class_weight="balanced", verbose=-1, n_jobs=-1
+            )
             clf.fit(X_tr, y_tr)
-            probs = clf.predict_proba(X_te)[:, 1]
+            probs = np.asarray(clf.predict_proba(X_te))[:, 1]
             auc = roc_auc_score(y_te, probs)
             print(f"  ROC-AUC: {auc:.4f}")
         else:
@@ -194,20 +204,19 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO"):
               AND DATEDIFF('day', DH_ADMISSAO_HOSP, COALESCE(DH_FINALIZACAO, CURRENT_TIMESTAMP)) BETWEEN 1 AND 365
         """).fetchall()
 
-        X, y = [], []
+        x_rows, y_rows = [], []
         for iid, los in rows:
             key = f"{hospital}/ID_CD_INTERNACAO_{iid}"
             if key in node_to_idx:
-                X.append(embeddings[node_to_idx[key]])
-                y.append(los)
+                x_rows.append(embeddings[node_to_idx[key]])
+                y_rows.append(los)
 
-        X, y = np.array(X), np.array(y)
+        X, y = np.array(x_rows), np.array(y_rows)
         print(f"  Dataset: {len(X):,} admissions, median LOS={np.median(y):.0f}d")
 
         if len(X) > 100:
             X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, random_state=42)
-            reg = lgb.LGBMRegressor(n_estimators=300, max_depth=6, learning_rate=0.05,
-                                     verbose=-1, n_jobs=-1)
+            reg = lgb.LGBMRegressor(n_estimators=300, max_depth=6, learning_rate=0.05, verbose=-1, n_jobs=-1)
             reg.fit(X_tr, np.log1p(y_tr))
             preds = np.expm1(reg.predict(X_te))
             mae = mean_absolute_error(y_te, preds)
@@ -216,11 +225,16 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO"):
             print(f"  MAE = {mae:.1f} days")
 
             # Bucketed
-            for label, lo, hi in [("Short 1-3d", 1, 3), ("Medium 4-14d", 4, 14),
-                                   ("Long 15-60d", 15, 60), ("Extended 60+d", 60, 365)]:
+            for label, lo, hi in [
+                ("Short 1-3d", 1, 3),
+                ("Medium 4-14d", 4, 14),
+                ("Long 15-60d", 15, 60),
+                ("Extended 60+d", 60, 365),
+            ]:
                 mask = (y_te >= lo) & (y_te <= hi)
                 if mask.sum() > 0:
-                    print(f"    {label:15s}: n={mask.sum():>5,}  MAE={mean_absolute_error(y_te[mask], preds[mask]):.1f}d")
+                    bucket_mae = mean_absolute_error(y_te[mask], preds[mask])
+                    print(f"    {label:15s}: n={mask.sum():>5,}  MAE={bucket_mae:.1f}d")
         else:
             print("  Not enough data")
     except Exception as e:
@@ -258,5 +272,5 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO"):
 
 
 @scale_app.local_entrypoint()
-def main():
+def main() -> None:
     run_hospital_probes.remote(hospital="GHO-BRADESCO")

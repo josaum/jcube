@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
-import tomllib
 
 from tests.e2e_antigravity.helpers import (
     AGENTS_MD_MAX_BYTES,

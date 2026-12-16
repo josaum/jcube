@@ -235,7 +235,7 @@ class ForecastCascade:
         """
         self._build()
         results: dict[str, list[dict[str, Any]]] = {}
-        for level, engine in zip(self._levels, self._engines):
+        for level, engine in zip(self._levels, self._engines, strict=False):
             alerts = engine.poll_once()
             results[level.name] = alerts
         return results
@@ -374,7 +374,7 @@ class ForecastCascade:
 
         # All levels
         all_alerts: list[dict[str, Any]] = []
-        for lvl, engine in zip(self._levels, self._engines):
+        for lvl, engine in zip(self._levels, self._engines, strict=False):
             alerts = engine.get_alerts(sequence_id=sequence_id, limit=limit)
             for a in alerts:
                 a["level"] = lvl.name
@@ -393,7 +393,7 @@ class ForecastCascade:
         return self._get_engine(level)
 
     def _get_engine(self, level: str) -> TriggerEngine:
-        for lvl, engine in zip(self._levels, self._engines):
+        for lvl, engine in zip(self._levels, self._engines, strict=False):
             if lvl.name == level:
                 return engine
         raise ValueError(f"Unknown cascade level: {level!r}")

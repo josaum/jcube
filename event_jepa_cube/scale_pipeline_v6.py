@@ -42,6 +42,7 @@ try:
     import modal
 except ImportError:
     from event_jepa_cube.train_local import _install_modal_stub
+
     _install_modal_stub()
     import modal
 
@@ -70,6 +71,7 @@ class TrainResult(TypedDict):
     latent_dim: int
     epochs: int
     gps_layers: int
+
 
 try:
     import duckdb
@@ -216,14 +218,16 @@ class CurriculumPhase:
 CURRICULUM_PHASES_V6: list[CurriculumPhase] = [
     CurriculumPhase(
         name="foundation",
-        epoch_start=0, epoch_end=2,
+        epoch_start=0,
+        epoch_end=2,
         num_neighbors=[15, 10],
         tgn_enabled=False,
         node_sample_frac=1.0,  # V6.1: FULL epochs, no subsampling
     ),
     CurriculumPhase(
         name="temporal",
-        epoch_start=2, epoch_end=5,
+        epoch_start=2,
+        epoch_end=5,
         num_neighbors=[15, 10, 5],
         tgn_enabled=True,
         node_sample_frac=1.0,  # V6.1: FULL epochs, no subsampling
@@ -236,25 +240,81 @@ CURRICULUM_PHASES_V6: list[CurriculumPhase] = [
 # ---------------------------------------------------------------------------
 
 TIMESTAMP_PRIORITY = [
-    "DH_CADASTRO", "DH_REALIZACAO", "DH_INICIO", "DH_FIM",
-    "DH_ATUALIZACAO", "DT_INTER", "DT_ALTA", "DT_NASC",
+    "DH_CADASTRO",
+    "DH_REALIZACAO",
+    "DH_INICIO",
+    "DH_FIM",
+    "DH_ATUALIZACAO",
+    "DT_INTER",
+    "DT_ALTA",
+    "DT_NASC",
 ]
 
 # Instance entity types get source_db prefix to avoid cross-hospital ID collisions.
 # Ontology types (codes, categories, procedures) stay global.
 INSTANCE_TYPES = {
-    'PACIENTE', 'INTERNACAO', 'BENEFICIARIO', 'FATURA', 'PESSOA',
-    'ORCAMENTO', 'HOSPITAL', 'COOPERADO', 'EVOLUCAO', 'COTACAO',
-    'TERCEIRO', 'RELATORIO', 'AUDITORIA', 'LEITO', 'MEDICO',
-    'RH', 'LOGIN', 'ACESSO', 'PERMISSAO', 'TICKETS',
-    'LOG', 'STATUS', 'CONTROLE', 'CAPTA', 'PS', 'ITEM',
-    'AVEXAME', 'AVESP', 'ENVIO', 'NEGOCIACAO', 'OXITERAPIA',
-    'VISITA', 'FEEDBACK', 'PROTOCOLO', 'INTERACAO', 'PRODUTO',
-    'RESPOSTA', 'QUESTIONARIO', 'EQPMULTI', 'CAMPO', 'HISTORICO',
-    'LOCALIZACAO', 'DADO', 'CONTATO', 'ENDERECO', 'TELEFONE',
-    'EMAIL', 'MENSAGEM', 'ARQUIVO', 'ARQ', 'ANEXO', 'EQUIPE',
-    'SOLICITACAO', 'DATA', 'HEMOTERAPIA', 'PREV', 'PRE',
-    'LANCAMENTO', 'PARCELA', 'CONTEXTO', 'AUXILIAR', 'SAIDAPRODS',
+    "PACIENTE",
+    "INTERNACAO",
+    "BENEFICIARIO",
+    "FATURA",
+    "PESSOA",
+    "ORCAMENTO",
+    "HOSPITAL",
+    "COOPERADO",
+    "EVOLUCAO",
+    "COTACAO",
+    "TERCEIRO",
+    "RELATORIO",
+    "AUDITORIA",
+    "LEITO",
+    "MEDICO",
+    "RH",
+    "LOGIN",
+    "ACESSO",
+    "PERMISSAO",
+    "TICKETS",
+    "LOG",
+    "STATUS",
+    "CONTROLE",
+    "CAPTA",
+    "PS",
+    "ITEM",
+    "AVEXAME",
+    "AVESP",
+    "ENVIO",
+    "NEGOCIACAO",
+    "OXITERAPIA",
+    "VISITA",
+    "FEEDBACK",
+    "PROTOCOLO",
+    "INTERACAO",
+    "PRODUTO",
+    "RESPOSTA",
+    "QUESTIONARIO",
+    "EQPMULTI",
+    "CAMPO",
+    "HISTORICO",
+    "LOCALIZACAO",
+    "DADO",
+    "CONTATO",
+    "ENDERECO",
+    "TELEFONE",
+    "EMAIL",
+    "MENSAGEM",
+    "ARQUIVO",
+    "ARQ",
+    "ANEXO",
+    "EQUIPE",
+    "SOLICITACAO",
+    "DATA",
+    "HEMOTERAPIA",
+    "PREV",
+    "PRE",
+    "LANCAMENTO",
+    "PARCELA",
+    "CONTEXTO",
+    "AUXILIAR",
+    "SAIDAPRODS",
 }
 
 _TS_TYPES = {"TIMESTAMP", "TIMESTAMP WITH TIME ZONE", "DATE", "DATETIME", "TIMESTAMPTZ"}
@@ -292,7 +352,7 @@ def _clean_state_dict(state: dict[str, Any]) -> dict[str, Any]:
     for key, value in state.items():
         for prefix in ("module.", "_orig_mod."):
             if key.startswith(prefix):
-                key = key[len(prefix):]
+                key = key[len(prefix) :]
         cleaned[key] = value
     return cleaned
 
@@ -314,16 +374,11 @@ VOLUMES: Any = {
 }
 
 # CPU image for DuckDB materialization (no GPU needed)
-cpu_image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .pip_install("duckdb>=2.0", "pyarrow>=23.0.1")
-)
+cpu_image = modal.Image.debian_slim(python_version="3.12").pip_install("duckdb>=2.0", "pyarrow>=23.0.1")
 
 # V6 GPU image — BGE-M3 via sentence-transformers, PyG
 gpu_image_v6 = (
-    modal.Image.from_registry(
-        "nvidia/cuda:13.0.0-devel-ubuntu24.04", add_python="3.12"
-    )
+    modal.Image.from_registry("nvidia/cuda:13.0.0-devel-ubuntu24.04", add_python="3.12")
     .entrypoint([])
     .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
     .pip_install(
@@ -377,8 +432,14 @@ def materialize_remote(
     tables = catalog.get("tables", [])
 
     ts_priority = [
-        "DH_CADASTRO", "DH_REALIZACAO", "DH_INICIO", "DH_FIM",
-        "DH_ATUALIZACAO", "DT_INTER", "DT_ALTA", "DT_NASC",
+        "DH_CADASTRO",
+        "DH_REALIZACAO",
+        "DH_INICIO",
+        "DH_FIM",
+        "DH_ATUALIZACAO",
+        "DT_INTER",
+        "DT_ALTA",
+        "DT_NASC",
     ]
     ts_types = {"TIMESTAMP", "TIMESTAMP WITH TIME ZONE", "DATE", "DATETIME", "TIMESTAMPTZ"}
 
@@ -387,9 +448,11 @@ def materialize_remote(
         t_name = table["name"]
         cols = table.get("columns", [])
         id_cols = [c["name"] for c in cols if c["name"].startswith("ID_CD_")]
-        ts_cols = [c["name"] for c in cols
-                   if c.get("data_type", "") in ts_types
-                   or c["name"].startswith("DH_") or c["name"].startswith("DT_")]
+        ts_cols = [
+            c["name"]
+            for c in cols
+            if c.get("data_type", "") in ts_types or c["name"].startswith("DH_") or c["name"].startswith("DT_")
+        ]
         if len(id_cols) < 2 or not ts_cols:
             continue
         t_col = ts_cols[0]
@@ -424,12 +487,12 @@ def materialize_remote(
                 f"{subj_expr} AS subject_id, "
                 f"'{pred_name}' AS predicate, "
                 f"{obj_expr} AS object_id, "
-                f"EPOCH(\"{t_col}\") AS t_epoch, "
+                f'EPOCH("{t_col}") AS t_epoch, '
                 f"{numeric_expr} AS numeric_value "
-                f"FROM \"{t_name}\" "
-                f"WHERE \"{subject_col}\" IS NOT NULL "
-                f"AND \"{obj_col}\" IS NOT NULL "
-                f"AND \"{t_col}\" IS NOT NULL"
+                f'FROM "{t_name}" '
+                f'WHERE "{subject_col}" IS NOT NULL '
+                f'AND "{obj_col}" IS NOT NULL '
+                f'AND "{t_col}" IS NOT NULL'
             )
 
     query = " UNION ALL ".join(selects)
@@ -443,6 +506,7 @@ def materialize_remote(
 
     # Materialize edges to Parquet
     import os
+
     edge_time = 0.0
     if os.path.exists(output_path) and os.path.getsize(output_path) > 100_000_000:
         meta = pq_local.read_metadata(output_path)
@@ -464,10 +528,7 @@ def materialize_remote(
     if not has_numeric or meta is None:
         print("Materializing edges to Parquet (ZSTD, out-of-core, V6 with numeric_value)...")
         t0 = time.time()
-        con.execute(
-            f"COPY ({query}) TO '{output_path}' "
-            f"(FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 1000000)"
-        )
+        con.execute(f"COPY ({query}) TO '{output_path}' (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 1000000)")
         edge_time = time.time() - t0
         meta = pq_local.read_metadata(output_path)
         file_mb = os.path.getsize(output_path) / 1e6
@@ -491,8 +552,7 @@ def materialize_remote(
         cols = t.get("columns", [])
         row_count = t.get("row_count", 0)
         id_cols_t = [c["name"] for c in cols if c["name"].startswith("ID_CD_")]
-        name_cols = [c["name"] for c in cols
-                     if c["name"].startswith("NM_") or c["name"].startswith("DS_")]
+        name_cols = [c["name"] for c in cols if c["name"].startswith("NM_") or c["name"].startswith("DS_")]
 
         if len(id_cols_t) != 1 or not name_cols or row_count > 50000:
             continue
@@ -512,8 +572,8 @@ def materialize_remote(
             f"SELECT '{id_cols_t[0]}_' || CAST(\"{id_cols_t[0]}\" AS VARCHAR) AS node_id, "
             f"'{entity_type}' AS entity_type, "
             f"{text_expr} AS text_payload "
-            f"FROM \"{t['name']}\" "
-            f"WHERE \"{id_cols_t[0]}\" IS NOT NULL"
+            f'FROM "{t["name"]}" '
+            f'WHERE "{id_cols_t[0]}" IS NOT NULL'
         )
 
     ontology_path = ontology_output_path
@@ -577,9 +637,14 @@ class BGEM3Encoder:
 
         self.tokenizer = AutoTokenizer.from_pretrained(model_name)
         bge_dtype = torch.bfloat16 if getattr(torch.cuda, "is_bf16_supported", lambda: True)() else torch.float16
-        self.model = AutoModel.from_pretrained(
-            model_name, torch_dtype=bge_dtype,
-        ).to(self.device).eval()
+        self.model = (
+            AutoModel.from_pretrained(
+                model_name,
+                torch_dtype=bge_dtype,
+            )
+            .to(self.device)
+            .eval()
+        )
 
     @modal.method()
     def embed_batch(
@@ -595,12 +660,15 @@ class BGEM3Encoder:
         results = []
         bs = 64
         for i in range(0, len(texts), bs):
-            batch_ids = node_ids[i:i + bs]
-            batch_texts = texts[i:i + bs]
+            batch_ids = node_ids[i : i + bs]
+            batch_texts = texts[i : i + bs]
 
             tokens = self.tokenizer(
-                batch_texts, return_tensors="pt",
-                padding=True, truncation=True, max_length=max_length,
+                batch_texts,
+                return_tensors="pt",
+                padding=True,
+                truncation=True,
+                max_length=max_length,
             ).to(self.device)
 
             with torch.no_grad(), torch.autocast(device_type="cuda", dtype=bge_dtype):
@@ -612,7 +680,7 @@ class BGEM3Encoder:
             # CLS pooling (BGE-M3 is bidirectional — CLS token is index 0)
             cls_emb = outputs.last_hidden_state[:, 0, :]  # (B, 1024)
 
-            for nid, emb in zip(batch_ids, cls_emb.cpu().float().tolist()):
+            for nid, emb in zip(batch_ids, cls_emb.cpu().float().tolist(), strict=False):
                 results.append((nid, emb))
 
         return results
@@ -695,7 +763,7 @@ def _build_nn_modules() -> dict[str, Any]:
             # Fourier phases with learnable frequencies
             phases = x_norm.unsqueeze(-1) * self.freqs  # (E, n_freq)
             fourier = torch.cat([phases.sin(), phases.cos()], dim=-1)  # (E, n_freq*2)
-            return self.proj(fourier)  # (E, out_dim)
+            return cast("torch.Tensor", self.proj(fourier))  # (E, out_dim)
 
     # ------------------------------------------------------------------
     # GraphNorm (lightweight, per-graph normalization) — from V5
@@ -724,6 +792,7 @@ def _build_nn_modules() -> dict[str, Any]:
 
             # Per-graph normalization
             from torch_geometric.utils import scatter
+
             graph_mean = scatter(x, batch, dim=0, reduce="mean")
             node_mean = graph_mean[batch]
             x = x - self.mean_scale * node_mean
@@ -780,6 +849,7 @@ def _build_nn_modules() -> dict[str, Any]:
             messages = sigma * Bh[src]
 
             from torch_geometric.utils import scatter
+
             gate_sum = scatter(sigma, dst, dim=0, dim_size=x.size(0), reduce="sum").clamp(min=1e-6)
             msg_sum = scatter(messages, dst, dim=0, dim_size=x.size(0), reduce="sum")
 
@@ -822,7 +892,10 @@ def _build_nn_modules() -> dict[str, Any]:
 
             self.global_norm = GraphNorm(dim)
             self.global_attn = nn.MultiheadAttention(
-                embed_dim=dim, num_heads=heads, dropout=dropout, batch_first=True,
+                embed_dim=dim,
+                num_heads=heads,
+                dropout=dropout,
+                batch_first=True,
             )
 
             self.ffn_norm = GraphNorm(dim)
@@ -853,6 +926,7 @@ def _build_nn_modules() -> dict[str, Any]:
 
             if batch is not None:
                 from torch_geometric.utils import unbatch
+
                 graphs = unbatch(h_global, batch)
                 attn_out_parts = []
                 for g in graphs:
@@ -886,8 +960,15 @@ def _build_nn_modules() -> dict[str, Any]:
         Falls back to CPU mode for smaller GPUs.
         """
 
-        def __init__(self, num_nodes: int, mem_dim: int, msg_dim: int, edge_feat_dim: int,
-                     gpu_resident: bool = False, device: torch.device | None = None):
+        def __init__(
+            self,
+            num_nodes: int,
+            mem_dim: int,
+            msg_dim: int,
+            edge_feat_dim: int,
+            gpu_resident: bool = False,
+            device: torch.device | None = None,
+        ):
             super().__init__()
             self.num_nodes = num_nodes
             self.mem_dim = mem_dim
@@ -897,12 +978,8 @@ def _build_nn_modules() -> dict[str, Any]:
 
             self.memory: torch.Tensor
             self.last_update: torch.Tensor
-            self.register_buffer(
-                "memory", torch.zeros(num_nodes, mem_dim), persistent=False
-            )
-            self.register_buffer(
-                "last_update", torch.zeros(num_nodes, dtype=torch.int64), persistent=False
-            )
+            self.register_buffer("memory", torch.zeros(num_nodes, mem_dim), persistent=False)
+            self.register_buffer("last_update", torch.zeros(num_nodes, dtype=torch.int64), persistent=False)
 
             # Message function: cat[mem_src, mem_dst, edge_feat] -> msg_dim
             self.msg_fn = nn.Linear(2 * mem_dim + edge_feat_dim, msg_dim)
@@ -952,9 +1029,7 @@ def _build_nn_modules() -> dict[str, Any]:
                 updated memory for those rows (commit after the optimizer step
                 via commit_batch).
             """
-            msg_input = torch.cat(
-                [batch_memory[local_src], batch_memory[local_dst], edge_feat], dim=-1
-            )
+            msg_input = torch.cat([batch_memory[local_src], batch_memory[local_dst], edge_feat], dim=-1)
             messages = self.msg_fn(msg_input)
 
             all_local = torch.cat([local_src, local_dst])
@@ -962,8 +1037,10 @@ def _build_nn_modules() -> dict[str, Any]:
             unique_local, inverse = torch.unique(all_local, return_inverse=True)
 
             agg = torch.zeros(
-                unique_local.size(0), self.msg_dim,
-                device=all_msgs.device, dtype=all_msgs.dtype,
+                unique_local.size(0),
+                self.msg_dim,
+                device=all_msgs.device,
+                dtype=all_msgs.dtype,
             )
             agg.scatter_reduce_(
                 0,
@@ -1052,17 +1129,19 @@ def _build_nn_modules() -> dict[str, Any]:
             self.rwse_proj = nn.Linear(cfg.rwse_dim, dim) if cfg.rwse_dim > 0 else None
 
             # GPS layers
-            self.gps_layers = nn.ModuleList([
-                GPSLayer(
-                    dim=dim,
-                    edge_dim=cfg.edge_feat_dim,
-                    heads=cfg.gps_heads,
-                    ffn_mult=cfg.gps_ffn_mult,
-                    dropout=cfg.gps_dropout,
-                    use_bn=cfg.gcn_bn,
-                )
-                for _ in range(cfg.gps_layers)
-            ])
+            self.gps_layers = nn.ModuleList(
+                [
+                    GPSLayer(
+                        dim=dim,
+                        edge_dim=cfg.edge_feat_dim,
+                        heads=cfg.gps_heads,
+                        ffn_mult=cfg.gps_ffn_mult,
+                        dropout=cfg.gps_dropout,
+                        use_bn=cfg.gcn_bn,
+                    )
+                    for _ in range(cfg.gps_layers)
+                ]
+            )
 
             # Final norm
             self.final_norm = nn.LayerNorm(dim)
@@ -1121,17 +1200,13 @@ def _build_nn_modules() -> dict[str, Any]:
 
                 phi_t = self.time_encoder(delta_t)  # (E, time_dim=16)
             else:
-                phi_t = torch.zeros(
-                    e.shape[0], self.cfg.time_dim, device=e.device, dtype=e.dtype
-                )
+                phi_t = torch.zeros(e.shape[0], self.cfg.time_dim, device=e.device, dtype=e.dtype)
 
             # Numeric encoding
             if edge_numeric is not None:
                 num_e = self.numeric_encoder(edge_numeric)  # (E, numeric_dim=32)
             else:
-                num_e = torch.zeros(
-                    e.shape[0], self.cfg.numeric_dim, device=e.device, dtype=e.dtype
-                )
+                num_e = torch.zeros(e.shape[0], self.cfg.numeric_dim, device=e.device, dtype=e.dtype)
 
             # Concatenate: pred(64) + time(16) + numeric(32) = 112
             e = torch.cat([e, phi_t, num_e], dim=-1)
@@ -1147,7 +1222,7 @@ def _build_nn_modules() -> dict[str, Any]:
             for gps in self.gps_layers:
                 x, e = gps(x, edge_index, e, batch=batch)
 
-            return self.final_norm(x)
+            return cast("torch.Tensor", self.final_norm(x))
 
     # ------------------------------------------------------------------
     # DenseTemporalPredictor — NEW: replaces GraphPredictor + MultiTaskHead
@@ -1204,7 +1279,7 @@ def _build_nn_modules() -> dict[str, Any]:
             """
             q = self.query_encoder(delta_t)  # (B, time_dim)
             h = torch.cat([z_context, q], dim=-1)  # (B, dim + time_dim)
-            return self.net(h)  # (B, dim)
+            return cast("torch.Tensor", self.net(h))  # (B, dim)
 
     # ------------------------------------------------------------------
     # WeakSIGRegLoss — off-diagonal covariance penalty only
@@ -1350,7 +1425,7 @@ class _FullGraphLoader:
         start = 0
         total = int(seeds.numel())
         while start < total:
-            seed = seeds[start:start + self.batch_size]
+            seed = seeds[start : start + self.batch_size]
             start += self.batch_size
             seed_list = [int(i) for i in seed.tolist()]
             seed_set = set(seed_list)
@@ -1530,10 +1605,13 @@ class V6Trainer:
 
         self.num_predicates = len(self.pred_list)
 
-        self.edge_index = torch.stack([
-            torch.from_numpy(src_idx).to(torch.int64),
-            torch.from_numpy(dst_idx).to(torch.int64),
-        ], dim=0)
+        self.edge_index = torch.stack(
+            [
+                torch.from_numpy(src_idx).to(torch.int64),
+                torch.from_numpy(dst_idx).to(torch.int64),
+            ],
+            dim=0,
+        )
         self.edge_attr = torch.from_numpy(attr_idx).to(torch.int64)
         self.edge_time = torch.from_numpy(time_np).to(torch.int64)
         self.edge_numeric = torch.from_numpy(numeric_np).to(torch.float32)
@@ -1543,18 +1621,21 @@ class V6Trainer:
 
         del table, subj, obj, src_idx, dst_idx, attr_idx, time_np, numeric_np
         import gc
+
         gc.collect()
 
     def _barrier_main(self) -> None:
         """Barrier reached by rank 0 AFTER doing shared cache work."""
         if self.world_size > 1 and self.is_main:
             import torch.distributed as dist
+
             dist.barrier()
 
     def _barrier_non_main(self) -> None:
         """Barrier where non-main ranks wait for rank 0's shared cache work."""
         if self.world_size > 1 and not self.is_main:
             import torch.distributed as dist
+
             dist.barrier()
 
     def _build_vocab_cached(self) -> None:
@@ -1603,7 +1684,7 @@ class V6Trainer:
         n_onto = len(ontology_node_ids)
 
         # Match ontology nodes to graph
-        for nid, txt in zip(ontology_node_ids, ontology_texts):
+        for nid, txt in zip(ontology_node_ids, ontology_texts, strict=False):
             if nid in self.node_vocab:
                 self.onto_indices.append(self.node_vocab[nid])
                 self.onto_texts_matched.append(txt)
@@ -1628,20 +1709,29 @@ class V6Trainer:
         print(f"  Encoding {n_matched:,} ontology texts with BGE-M3...")
         from transformers import AutoModel, AutoTokenizer
 
-        bge_dtype = torch.bfloat16 if (self.cfg.amp_dtype == "bfloat16" and getattr(torch.cuda, "is_bf16_supported", lambda: True)()) else torch.float16
+        bf16_ok = self.cfg.amp_dtype == "bfloat16" and getattr(torch.cuda, "is_bf16_supported", lambda: True)()
+        bge_dtype = torch.bfloat16 if bf16_ok else torch.float16
         tokenizer = AutoTokenizer.from_pretrained(self.cfg.bge_model)
-        model = AutoModel.from_pretrained(
-            self.cfg.bge_model, torch_dtype=bge_dtype,
-        ).to(self.device).eval()
+        model = (
+            AutoModel.from_pretrained(
+                self.cfg.bge_model,
+                torch_dtype=bge_dtype,
+            )
+            .to(self.device)
+            .eval()
+        )
 
         all_onto_embs = []
         bs = self.cfg.bge_batch_size
         t0 = time.time()
         for i in range(0, n_matched, bs):
-            batch_texts = self.onto_texts_matched[i:i + bs]
+            batch_texts = self.onto_texts_matched[i : i + bs]
             tokens = tokenizer(
-                batch_texts, return_tensors="pt",
-                padding=True, truncation=True, max_length=self.cfg.bge_max_length,
+                batch_texts,
+                return_tensors="pt",
+                padding=True,
+                truncation=True,
+                max_length=self.cfg.bge_max_length,
             ).to(self.device)
 
             with torch.no_grad(), torch.autocast(device_type="cuda", dtype=bge_dtype):
@@ -1666,6 +1756,7 @@ class V6Trainer:
         # Free BGE-M3
         del model, tokenizer
         import gc
+
         gc.collect()
         torch.cuda.empty_cache()
         print("  BGE-M3 freed from VRAM")
@@ -1717,7 +1808,7 @@ class V6Trainer:
                 print("  Warm-start disabled by config")
         elif self.cfg.hospital_filter:
             if self.is_main:
-                print(f"  Single-hospital mode — skipping warm-start (different node vocab)")
+                print("  Single-hospital mode — skipping warm-start (different node vocab)")
         elif warm_path is not None and os.path.exists(warm_path):
             if self.is_main:
                 print(f"  Loading warm-start embeddings from {warm_path}...")
@@ -1752,10 +1843,13 @@ class V6Trainer:
                                 if chunk_mask.any():
                                     v5_chunk = v5_emb[start:end][chunk_mask].to(self.device)
                                     # Zero-pad: cat[v5_emb, zeros]
-                                    padded = torch.cat([
-                                        v5_chunk,
-                                        torch.zeros(v5_chunk.shape[0], dim - v5_dim, device=self.device),
-                                    ], dim=1)
+                                    padded = torch.cat(
+                                        [
+                                            v5_chunk,
+                                            torch.zeros(v5_chunk.shape[0], dim - v5_dim, device=self.device),
+                                        ],
+                                        dim=1,
+                                    )
                                     indices = torch.arange(start, end, device=self.device)[chunk_mask]
                                     self.node_emb.weight[indices] = padded.float()
 
@@ -1803,18 +1897,13 @@ class V6Trainer:
         # device). Write the storage via .data.index_copy_.
         self.n_frozen = 0
         if self.onto_raw_embeddings is not None and len(self.onto_indices) > 0:
-            onto_idx_tensor = torch.tensor(
-                self.onto_indices, dtype=torch.long, device=self.device
-            )
+            onto_idx_tensor = torch.tensor(self.onto_indices, dtype=torch.long, device=self.device)
             with torch.no_grad():
-                projected = self.onto_projection(
-                    self.onto_raw_embeddings.to(self.device)
-                ).float()
+                projected = self.onto_projection(self.onto_raw_embeddings.to(self.device)).float()
                 self.node_emb.weight.data.index_copy_(0, onto_idx_tensor, projected)
             self.n_frozen = len(self.onto_indices)
             print(
-                f"  {self.n_frozen:,} ontology nodes -> frozen BGE-M3 embeddings "
-                f"({self.cfg.bge_hidden_dim} -> {dim})"
+                f"  {self.n_frozen:,} ontology nodes -> frozen BGE-M3 embeddings ({self.cfg.bge_hidden_dim} -> {dim})"
             )
             print(f"  {self.num_nodes - self.n_frozen:,} instance nodes -> learnable")
             del self.onto_raw_embeddings
@@ -1940,24 +2029,26 @@ class V6Trainer:
         # that; embedding deltas were summed across ranks under 4 different
         # encoders).
         import torch
+
         self.encoder_fwd: Any = self.online_encoder
         self.predictor_fwd: Any = self.predictor
         self.target_fwd: Any = self.target_encoder
 
         if self.world_size > 1:
             from torch.nn.parallel import DistributedDataParallel as DDP
+
             # find_unused_parameters: rwse_proj exists but rwse is never fed,
             # so the encoder has genuinely unused params each step.
             # The predictor is NOT DDP-wrapped: the legacy lookahead loop runs
             # several predictor forwards before one backward, which DDP's
             # reducer does not support — its (small) grads are all-reduced
             # manually in _train_step, alongside the TGN's.
-            self.encoder_fwd = DDP(
-                self.online_encoder, device_ids=[self.rank], find_unused_parameters=True
-            )
+            self.encoder_fwd = DDP(self.online_encoder, device_ids=[self.rank], find_unused_parameters=True)
             if self.is_main:
-                print(f"\n  DDP wrapper active: encoder grads sync across {self.world_size} ranks "
-                      "(predictor/TGN grads all-reduced manually)")
+                print(
+                    f"\n  DDP wrapper active: encoder grads sync across {self.world_size} ranks "
+                    "(predictor/TGN grads all-reduced manually)"
+                )
 
         # torch.compile AFTER DDP (Dynamo's DDPOptimizer splits graphs at
         # bucket boundaries only when compiling the DDP-wrapped module).
@@ -1995,9 +2086,7 @@ class V6Trainer:
         self.trainable = self.emb_trainable + self.net_trainable
 
         if cfg.emb_momentum != 0.0 or cfg.emb_weight_decay != 0.0:
-            raise ValueError(
-                "node_emb uses sparse gradients; SGD requires emb_momentum=0 and emb_weight_decay=0"
-            )
+            raise ValueError("node_emb uses sparse gradients; SGD requires emb_momentum=0 and emb_weight_decay=0")
         self.optimizer_emb = torch.optim.SGD(
             self.emb_trainable,
             lr=cfg.lr * cfg.emb_lr_mult,
@@ -2168,10 +2257,10 @@ class V6Trainer:
 
             # Target: EMA embeddings shifted by k positions
             shifted_target = ema_B[shift:]  # (B - shift, dim)
-            context = ctx_B[:B - shift]  # (B - shift, dim)
+            context = ctx_B[: B - shift]  # (B - shift, dim)
 
             # Delta-t: time difference between context and shifted target
-            dt = (times_B[shift:] - times_B[:B - shift]).clamp(min=1.0)  # (B - shift,)
+            dt = (times_B[shift:] - times_B[: B - shift]).clamp(min=1.0)  # (B - shift,)
 
             # Predict
             z_pred = self.predictor_fwd(context, dt)  # (B - shift, dim)
@@ -2185,7 +2274,7 @@ class V6Trainer:
             weights = torch.exp(-decay_rate * dt)  # (B - shift,)
 
             # Per-node weighted MSE (unreduced then weighted)
-            step_loss = F.mse_loss(z_pred, shifted_target.detach(), reduction='none').mean(dim=-1)
+            step_loss = F.mse_loss(z_pred, shifted_target.detach(), reduction="none").mean(dim=-1)
             weighted_loss = (weights * step_loss).mean()
             total_loss = total_loss + weighted_loss
             n_terms += 1
@@ -2269,12 +2358,12 @@ class V6Trainer:
             x = self.node_emb(batch.x.to(device))  # (N_batch, 128)
 
             # Temporal and numeric info
-            batch_node_time = batch.node_time.to(device) if hasattr(batch, 'node_time') else None
-            batch_edge_time = batch.edge_time.to(device) if hasattr(batch, 'edge_time') else None
-            batch_edge_numeric = batch.edge_numeric.to(device) if hasattr(batch, 'edge_numeric') else None
+            batch_node_time = batch.node_time.to(device) if hasattr(batch, "node_time") else None
+            batch_edge_time = batch.edge_time.to(device) if hasattr(batch, "edge_time") else None
+            batch_edge_numeric = batch.edge_numeric.to(device) if hasattr(batch, "edge_numeric") else None
             batch_vec = (
                 batch.batch.to(device)
-                if getattr(batch, 'batch', None) is not None
+                if getattr(batch, "batch", None) is not None
                 else torch.zeros(x.shape[0], dtype=torch.long, device=device)
             )
             edge_index_dev = batch.edge_index.to(device)
@@ -2304,9 +2393,7 @@ class V6Trainer:
                             num_e = self.online_encoder.numeric_encoder(batch_edge_numeric)
                         else:
                             num_e = torch.zeros(pred_e.size(0), cfg.numeric_dim, device=device)
-                        edge_feat = self.online_encoder.edge_proj(
-                            torch.cat([pred_e, phi_t, num_e], dim=-1)
-                        )
+                        edge_feat = self.online_encoder.edge_proj(torch.cat([pred_e, phi_t, num_e], dim=-1))
                     tgn_mem, unique_local, new_mem = self.tgn.integrate_batch(
                         tgn_mem, edge_index_dev[0], edge_index_dev[1], edge_feat
                     )
@@ -2314,15 +2401,18 @@ class V6Trainer:
                 # Additive fusion: TGN 64-dim fills the tail "temporal slots"
                 # of the 128-dim latent
                 if tgn_mem.shape[1] < cfg.latent_dim:
-                    tgn_mem_full = torch.cat([
-                        torch.zeros(
-                            tgn_mem.shape[0],
-                            cfg.latent_dim - cfg.tgn_dim,
-                            device=device,
-                            dtype=tgn_mem.dtype,
-                        ),
-                        tgn_mem,
-                    ], dim=-1)
+                    tgn_mem_full = torch.cat(
+                        [
+                            torch.zeros(
+                                tgn_mem.shape[0],
+                                cfg.latent_dim - cfg.tgn_dim,
+                                device=device,
+                                dtype=tgn_mem.dtype,
+                            ),
+                            tgn_mem,
+                        ],
+                        dim=-1,
+                    )
                 else:
                     tgn_mem_full = tgn_mem
                 x = x + tgn_mem_full
@@ -2345,7 +2435,9 @@ class V6Trainer:
                 )
 
                 ctx_repr = self.encoder_fwd(
-                    x, edge_index_dev[:, ctx_mask], edge_attr_dev[ctx_mask],
+                    x,
+                    edge_index_dev[:, ctx_mask],
+                    edge_attr_dev[ctx_mask],
                     node_time=batch_node_time,
                     edge_time=batch_edge_time[ctx_mask] if batch_edge_time is not None else None,
                     edge_numeric=batch_edge_numeric[ctx_mask] if batch_edge_numeric is not None else None,
@@ -2356,8 +2448,11 @@ class V6Trainer:
                     if phase.tgn_enabled:
                         x_target = x_target + tgn_mem_full.detach()
                     tgt_repr = self.target_fwd(
-                        x_target, edge_index_dev, edge_attr_dev,
-                        node_time=batch_node_time, edge_time=batch_edge_time,
+                        x_target,
+                        edge_index_dev,
+                        edge_attr_dev,
+                        node_time=batch_node_time,
+                        edge_time=batch_edge_time,
                         edge_numeric=batch_edge_numeric,
                         batch=batch_vec,
                     )
@@ -2370,16 +2465,17 @@ class V6Trainer:
                 dt = (seed_time - t_c).clamp(min=1.0)
                 valid = (seed_time > t_c).float()
                 z_pred = self.predictor_fwd(ctx_repr[:B], dt)
-                per_seed = torch.nn.functional.mse_loss(
-                    z_pred, tgt_repr[:B].detach(), reduction="none"
-                ).mean(dim=-1)
+                per_seed = torch.nn.functional.mse_loss(z_pred, tgt_repr[:B].detach(), reduction="none").mean(dim=-1)
                 dense_loss = (valid * per_seed).sum() / valid.sum().clamp(min=1.0)
             else:
                 # Legacy cross-entity objective (V6.2): batch seeds sorted by
                 # time; seed i predicts seed i+k's EMA representation.
                 ctx_repr = self.encoder_fwd(
-                    x, edge_index_dev, edge_attr_dev,
-                    node_time=batch_node_time, edge_time=batch_edge_time,
+                    x,
+                    edge_index_dev,
+                    edge_attr_dev,
+                    node_time=batch_node_time,
+                    edge_time=batch_edge_time,
                     edge_numeric=batch_edge_numeric,
                     batch=batch_vec,
                 )
@@ -2388,14 +2484,16 @@ class V6Trainer:
                     if phase.tgn_enabled:
                         x_target = x_target + tgn_mem_full.detach()
                     tgt_repr = self.target_fwd(
-                        x_target, edge_index_dev, edge_attr_dev,
-                        node_time=batch_node_time, edge_time=batch_edge_time,
+                        x_target,
+                        edge_index_dev,
+                        edge_attr_dev,
+                        node_time=batch_node_time,
+                        edge_time=batch_edge_time,
                         edge_numeric=batch_edge_numeric,
                         batch=batch_vec,
                     )
-                dense_loss = self._compute_dense_lookahead_loss(
-                    ctx_repr, tgt_repr.detach(), batch_node_time, B
-                )
+                assert batch_node_time is not None
+                dense_loss = self._compute_dense_lookahead_loss(ctx_repr, tgt_repr.detach(), batch_node_time, B)
 
             # LOSS 2: Weak-SIGReg (off-diagonal covariance only)
             sigreg_loss = self.sigreg(ctx_repr[:B])
@@ -2420,18 +2518,23 @@ class V6Trainer:
                 print(f"  [DIAG] step={self.total_steps} emb_grad=None (NO GRADIENT!)")
             elif g.is_sparse:
                 gc_ = g.coalesce()
-                print(f"  [DIAG] step={self.total_steps} emb_grad_norm={gc_.values().norm().item():.6f} "
-                      f"sparse_rows={gc_.indices().shape[1]:,}")
+                print(
+                    f"  [DIAG] step={self.total_steps} emb_grad_norm={gc_.values().norm().item():.6f} "
+                    f"sparse_rows={gc_.indices().shape[1]:,}"
+                )
             else:
                 g_norm = g.norm().item()
                 g_nnz_sample = (g[:1000] != 0).any(dim=1).sum().item()
-                print(f"  [DIAG] step={self.total_steps} emb_grad_norm={g_norm:.6f} "
-                      f"nonzero_rows(sample 1K)={g_nnz_sample}/1000")
+                print(
+                    f"  [DIAG] step={self.total_steps} emb_grad_norm={g_norm:.6f} "
+                    f"nonzero_rows(sample 1K)={g_nnz_sample}/1000"
+                )
 
         # DDP: encoder grads sync via the DDP wrapper; predictor and TGN
         # msg_fn/GRU run outside it — reduce their grads manually.
         if self.world_size > 1:
             import torch.distributed as dist
+
             manual_sync = list(self.predictor.parameters())
             if phase.tgn_enabled:
                 manual_sync += list(self.tgn.msg_fn.parameters()) + list(self.tgn.gru.parameters())
@@ -2455,7 +2558,7 @@ class V6Trainer:
         progress = total_steps / max(total_expected_steps, 1)
         tau = cfg.ema_tau_start + (cfg.ema_tau_end - cfg.ema_tau_start) * progress
         with torch.no_grad():
-            for pe, po in zip(self.target_encoder.parameters(), self.online_encoder.parameters()):
+            for pe, po in zip(self.target_encoder.parameters(), self.online_encoder.parameters(), strict=False):
                 pe.data.mul_(tau).add_(po.data, alpha=1 - tau)
 
         # TGN memory commit (integration happened in the gradient path above)
@@ -2554,10 +2657,7 @@ class V6Trainer:
             expected_shape = tuple(self.node_emb.weight.shape)
             actual_shape = tuple(node_emb_weight.shape)
             if actual_shape != expected_shape:
-                print(
-                    "  Checkpoint shape mismatch "
-                    f"({actual_shape} vs {expected_shape}) — skipping checkpoint resume"
-                )
+                print(f"  Checkpoint shape mismatch ({actual_shape} vs {expected_shape}) — skipping checkpoint resume")
                 return
 
         self.start_epoch = ckpt["epoch"] + 1
@@ -2634,14 +2734,14 @@ class V6Trainer:
 
             # Step 1: W = W - S (delta, in chunks)
             for i in range(0, N, CHUNK):
-                W[i:i+CHUNK].sub_(S[i:i+CHUNK].to(self.device))
+                W[i : i + CHUNK].sub_(S[i : i + CHUNK].to(self.device))
 
             # Step 2: SUM deltas across ranks
             dist.all_reduce(W, op=dist.ReduceOp.SUM)
 
             # Step 3: W = S + W (base + summed deltas, in chunks)
             for i in range(0, N, CHUNK):
-                W[i:i+CHUNK].add_(S[i:i+CHUNK].to(self.device))
+                W[i : i + CHUNK].add_(S[i : i + CHUNK].to(self.device))
 
             # Free the CPU snapshot
             del self._epoch_start_emb
@@ -2679,7 +2779,12 @@ class V6Trainer:
 
         if self.is_main:
             print(f"\n{'=' * 60}")
-            print("V6.1 Dense Temporal JEPA Training (DDP)" if self.world_size > 1 else "V6.1 Dense Temporal JEPA Training")
+            header = (
+                "V6.1 Dense Temporal JEPA Training (DDP)"
+                if self.world_size > 1
+                else "V6.1 Dense Temporal JEPA Training"
+            )
+            print(header)
             print(f"{'=' * 60}")
             print(f"  Nodes:          {self.num_nodes:,}")
             print(f"  Edges:          {self.n_edges:,}")
@@ -2691,7 +2796,8 @@ class V6Trainer:
             )
             print(f"  GPS layers:     {cfg.gps_layers}")
             print(f"  GPS heads:      {cfg.gps_heads}")
-            print(f"  Batch size:     {cfg.batch_size} × {self.world_size} GPUs = {cfg.batch_size * self.world_size} effective")
+            eff_bs = cfg.batch_size * self.world_size
+            print(f"  Batch size:     {cfg.batch_size} × {self.world_size} GPUs = {eff_bs} effective")
             print(f"  Epochs:         {cfg.epochs} (starting from {self.start_epoch})")
             print(f"  Est. steps/ep:  {steps_per_rank:,} per rank ({steps_per_epoch:,} total)")
             print(f"  Est. total:     {total_expected_steps:,} per rank")
@@ -2703,7 +2809,10 @@ class V6Trainer:
             print(f"  TGN on GPU:     {cfg.tgn_on_gpu}")
             ep_foundation = CURRICULUM_PHASES_V6[0].epoch_end
             ep_temporal = CURRICULUM_PHASES_V6[1].epoch_end
-            print(f"  Curriculum:     foundation (ep 0-{ep_foundation-1}, no TGN) -> temporal (ep {ep_foundation}-{ep_temporal-1}, TGN on)")
+            print(
+                f"  Curriculum:     foundation (ep 0-{ep_foundation - 1}, no TGN) "
+                f"-> temporal (ep {ep_foundation}-{ep_temporal - 1}, TGN on)"
+            )
 
         t_train = time.time()
         current_phase_name = None
@@ -2733,9 +2842,7 @@ class V6Trainer:
             epoch_t0 = time.time()
 
             for batch in loader:
-                metrics = self._train_step(
-                    batch, phase, self.total_steps, total_expected_steps
-                )
+                metrics = self._train_step(batch, phase, self.total_steps, total_expected_steps)
 
                 self.total_steps += 1
                 epoch_batches += 1
@@ -2790,6 +2897,7 @@ class V6Trainer:
             # DDP barrier before checkpoint
             if self.world_size > 1:
                 import torch.distributed as dist
+
                 dist.barrier()
 
             # Checkpoint (rank 0 only)
@@ -2799,6 +2907,7 @@ class V6Trainer:
             # DDP barrier after checkpoint
             if self.world_size > 1:
                 import torch.distributed as dist
+
                 dist.barrier()
 
         train_time = time.time() - t_train
@@ -2857,27 +2966,31 @@ class V6Trainer:
 
         # Training summary
         with open(os.path.join(artifact_dir, "summary.json"), "w") as f:
-            json.dump({
-                "version": self.cfg.version,
-                "architecture": "Dense Temporal JEPA",
-                "graph_mode": self.cfg.graph_mode,
-                "num_nodes": self.num_nodes,
-                "num_predicates": self.num_predicates,
-                "latent_dim": self.cfg.latent_dim,
-                "edge_feat_dim": self.cfg.edge_feat_dim,
-                "n_edges": self.n_edges,
-                "n_ontology_frozen": self.n_frozen,
-                "n_instance_learnable": self.num_nodes - self.n_frozen,
-                "epochs": self.cfg.epochs,
-                "total_steps": self.total_steps,
-                "train_time_s": train_time,
-                "gps_layers": self.cfg.gps_layers,
-                "losses": ["dense_lookahead", "weak_sigreg"],
-                "sigreg_lambda": self.cfg.sigreg_lambda,
-                "curriculum_phases": [p.name for p in CURRICULUM_PHASES_V6],
-                "numeric_encoding": True,
-                "warm_start": None if self.cfg.disable_warm_start else "v5_epoch1_zeropad",
-            }, f, indent=2)
+            json.dump(
+                {
+                    "version": self.cfg.version,
+                    "architecture": "Dense Temporal JEPA",
+                    "graph_mode": self.cfg.graph_mode,
+                    "num_nodes": self.num_nodes,
+                    "num_predicates": self.num_predicates,
+                    "latent_dim": self.cfg.latent_dim,
+                    "edge_feat_dim": self.cfg.edge_feat_dim,
+                    "n_edges": self.n_edges,
+                    "n_ontology_frozen": self.n_frozen,
+                    "n_instance_learnable": self.num_nodes - self.n_frozen,
+                    "epochs": self.cfg.epochs,
+                    "total_steps": self.total_steps,
+                    "train_time_s": train_time,
+                    "gps_layers": self.cfg.gps_layers,
+                    "losses": ["dense_lookahead", "weak_sigreg"],
+                    "sigreg_lambda": self.cfg.sigreg_lambda,
+                    "curriculum_phases": [p.name for p in CURRICULUM_PHASES_V6],
+                    "numeric_encoding": True,
+                    "warm_start": None if self.cfg.disable_warm_start else "v5_epoch1_zeropad",
+                },
+                f,
+                indent=2,
+            )
 
         # Node vocabulary for downstream
         vocab_path = os.path.join(artifact_dir, "node_vocab_sample.json")
@@ -2917,6 +3030,7 @@ def smoke_check_image() -> dict[str, Any]:
     }
     try:
         import torch_geometric
+
         result["torch_geometric"] = torch_geometric.__version__
         result["with_pyg_lib"] = bool(torch_geometric.typing.WITH_PYG_LIB)
         result["with_torch_sparse"] = bool(getattr(torch_geometric.typing, "WITH_TORCH_SPARSE", False))
@@ -3043,8 +3157,10 @@ def _train_tkg_jepa_v6_impl(
     print(f"Config: {cfg.to_json()}")
     print(f"GPUs available: {num_gpus}")
     for i in range(num_gpus):
-        print(f"  GPU {i}: {torch.cuda.get_device_name(i)} "
-              f"({torch.cuda.get_device_properties(i).total_memory / 1e9:.0f} GB)")
+        print(
+            f"  GPU {i}: {torch.cuda.get_device_name(i)} "
+            f"({torch.cuda.get_device_properties(i).total_memory / 1e9:.0f} GB)"
+        )
 
     # Build nn modules (deferred import pattern for Modal serialization)
     nn_modules = _build_nn_modules()
@@ -3144,7 +3260,9 @@ def main(
         modal run --detach event_jepa_cube/scale_pipeline_v6.py --action train
         modal run event_jepa_cube/scale_pipeline_v6.py --action train --config '{"epochs":1,"gps_layers":2}'
         modal run event_jepa_cube/scale_pipeline_v6.py --action train --train-profile codebase
-        modal run event_jepa_cube/scale_pipeline_v6.py --action train --parquet-path /data/leio-code/jcube_graph_v1.parquet --ontology-path /data/leio-code/ontology_nodes_v1.parquet
+        modal run event_jepa_cube/scale_pipeline_v6.py --action train \
+            --parquet-path /data/leio-code/jcube_graph_v1.parquet \
+            --ontology-path /data/leio-code/ontology_nodes_v1.parquet
         modal run event_jepa_cube/scale_pipeline_v6.py --action materialize
 
     Prerequisites:
@@ -3261,6 +3379,7 @@ if __name__ == "__main__":
 
     if args.action == "materialize":
         from event_jepa_cube.scale_pipeline import materialize
+
         materialize(catalog_path=args.catalog)
     else:
         print(

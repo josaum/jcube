@@ -2,10 +2,11 @@
 
 import numpy as np
 import torch
-from data import S
 from generate import attach
 from sed11.common import load
 from sed11.data import batches, student
+
+from data import S
 
 
 @torch.inference_mode()
@@ -19,7 +20,6 @@ def main():
     ix, ids, pos = next(batches(seq, ids=list(range(4)), bs=4))
     got = net.model(ids, use_cache=False).last_hidden_state[pos]
     from data import captured
-
     from experiments.sedenion_jepa.model import correction
 
     data = captured("wiki_dev")

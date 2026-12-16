@@ -5,13 +5,13 @@ from time import monotonic
 
 import numpy as np
 import torch
-from data import S
 from evaluate import decision
 from sed11.common import load, put, sha
 from sed11.data import batches, student, teacher
 from sed11.generate import free
 from sed13.operator import operands
 
+from data import S
 from experiments.sedenion_jepa.model import correction
 
 
