@@ -145,7 +145,7 @@ def bench_streaming_throughput(dims: list[int], n: int) -> None:
 
         def run(sj=sj, embs=embs, ts=ts):
             sj.reset()
-            for e, t in zip(embs, ts):
+            for e, t in zip(embs, ts, strict=False):
                 sj.update(e, t)
 
         r = _bench(f"dim={dim}", run, 5)
@@ -166,7 +166,7 @@ def bench_streaming_batch_vs_sequential(dim: int, n: int) -> None:
 
     def sequential():
         sj.reset()
-        for e, t in zip(embs, ts):
+        for e, t in zip(embs, ts, strict=False):
             sj.update(e, t)
 
     def batch():
@@ -191,12 +191,12 @@ def bench_streaming_convergence(dim: int) -> None:
 
     sj = StreamingJEPA(embedding_dim=dim)
     checkpoints = [10, 25, 50, 100, 200, 500]
-    for i, (emb, ts) in enumerate(zip(seq.embeddings, seq.timestamps)):
+    for i, (emb, ts) in enumerate(zip(seq.embeddings, seq.timestamps, strict=False)):
         sj.update(emb, ts)
         if (i + 1) in checkpoints:
             sr = sj.get_representation()
             # cosine similarity
-            dot = sum(a * b for a, b in zip(sr, batch_repr))
+            dot = sum(a * b for a, b in zip(sr, batch_repr, strict=False))
             norm_a = math.sqrt(sum(a * a for a in sr))
             norm_b = math.sqrt(sum(b * b for b in batch_repr))
             cos = dot / (norm_a * norm_b) if norm_a > 0 and norm_b > 0 else 0.0
@@ -303,7 +303,7 @@ def bench_mmap_store(dim: int) -> None:
 
     def write_sequential():
         store = MmapEmbeddingStore(dim)
-        for emb, t in zip(embs, ts):
+        for emb, t in zip(embs, ts, strict=False):
             store.append(emb, t)
         store.close()
 

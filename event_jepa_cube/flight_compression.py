@@ -13,7 +13,7 @@ import os
 import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from types import TracebackType
 from typing import Any, Literal
 
@@ -42,10 +42,8 @@ _MISSING = object()
 _LOGGER = logging.getLogger(__name__)
 
 
-class _StringEnum(str, Enum):
-    """Python 3.10-compatible equivalent of enum.StrEnum."""
-
-    __str__ = str.__str__
+class _StringEnum(StrEnum):
+    """Python 3.11+ StrEnum base for Flight IPC policy enums."""
 
 
 class FlightIpcCompression(_StringEnum):
@@ -295,7 +293,7 @@ class FlightIpcObservation:
             FlightRpcAction,
             FlightIpcOutcome,
         )
-        for value, expected in zip(enum_values, enum_types):
+        for value, expected in zip(enum_values, enum_types, strict=False):
             if not isinstance(value, expected):
                 raise FlightObservationError("invalid Flight IPC observation")
         if (

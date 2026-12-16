@@ -1,6 +1,6 @@
 # JCube: TailFlow, HyperTailFlow & Event-JEPA-Cube
 
-Canonical project index and always-on Antigravity rules for `josaum/jcube` (`event-jepa-cube` v0.6.0+, MIT).
+Canonical project index and always-on Antigravity rules for `josaum/jcube` (`event-jepa-cube` v0.7.0+, MIT).
 
 ## Project Identity (SSoT: `docs/engineering/CHARTER.md`)
 

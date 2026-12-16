@@ -3,21 +3,21 @@
 Usage:
     modal run event_jepa_cube/run_probe.py
 """
+
+from typing import Any
+
 import modal
 
 scale_app = modal.App("jcube-probe")
 data_volume = modal.Volume.from_name("jcube-data")
 cache_volume = modal.Volume.from_name("jepa-cache")
 
-probe_image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .pip_install(
-        "torch>=2.6",
-        "numpy>=2.0",
-        "pyarrow>=23.0.1",
-        "scikit-learn>=1.4",
-        "duckdb>=2.0",
-    )
+probe_image = modal.Image.debian_slim(python_version="3.12").pip_install(
+    "torch>=2.6",
+    "numpy>=2.0",
+    "pyarrow>=23.0.1",
+    "scikit-learn>=1.4",
+    "duckdb>=2.0",
 )
 
 
@@ -27,15 +27,15 @@ probe_image = (
     memory=32768,
     timeout=3600,
 )
-def run_probes():
+def run_probes() -> None:
     import os
-    import sys
     import time
-    import torch
+
     import numpy as np
     import pyarrow as pa
-    import pyarrow.parquet as pq
     import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+    import torch
 
     # Force volume refresh to get latest checkpoints
     cache_volume.reload()
@@ -69,7 +69,7 @@ def run_probes():
     unique_nodes = pc.unique(all_nodes)
     node_names = unique_nodes.to_numpy(zero_copy_only=False).astype(object)
     del table, all_nodes, unique_nodes
-    print(f"  {len(node_names):,} nodes in {time.time()-t0:.1f}s")
+    print(f"  {len(node_names):,} nodes in {time.time() - t0:.1f}s")
 
     # 2. Load embeddings
     print("\n[2] Loading epoch 2 embeddings...")
@@ -81,10 +81,9 @@ def run_probes():
         embeddings = state.float().numpy()
     else:
         embeddings = list(state.values())[0].float().numpy()
-    print(f"  {embeddings.shape} in {time.time()-t1:.1f}s")
+    print(f"  {embeddings.shape} in {time.time() - t1:.1f}s")
 
-    assert len(node_names) == embeddings.shape[0], \
-        f"Mismatch: {len(node_names)} names vs {embeddings.shape[0]} vectors"
+    assert len(node_names) == embeddings.shape[0], f"Mismatch: {len(node_names)} names vs {embeddings.shape[0]} vectors"
 
     # L2-normalize for linear probes (embeddings have very small norms ~0.05)
     norms = np.linalg.norm(embeddings, axis=1, keepdims=True).clip(min=1e-8)
@@ -94,7 +93,7 @@ def run_probes():
     # 3. Build type masks
     print("\n[3] Building entity type index...")
     node_to_idx = {}
-    entity_type_mask = {}
+    entity_type_mask: dict[str, Any] = {}
     for i, name in enumerate(node_names):
         sname = str(name)
         node_to_idx[sname] = i
@@ -138,8 +137,8 @@ def run_probes():
 
     if len(type_centroids) >= 2:
         centroid_vecs = np.array(list(type_centroids.values()))
-        centroid_names = list(type_centroids.keys())
         from itertools import combinations
+
         inter_dists = []
         for i, j in combinations(range(len(centroid_vecs)), 2):
             inter_dists.append(np.linalg.norm(centroid_vecs[i] - centroid_vecs[j]))
@@ -172,7 +171,7 @@ def run_probes():
     print("=" * 60)
     import duckdb
     from sklearn.linear_model import LogisticRegression
-    from sklearn.metrics import roc_auc_score, classification_report, average_precision_score
+    from sklearn.metrics import average_precision_score, classification_report, roc_auc_score
 
     try:
         con = duckdb.connect(DB, read_only=True)
@@ -199,7 +198,7 @@ def run_probes():
             X = np.array(X_list)
             y = np.array(y_list)
             n_pos = int(y.sum())
-            print(f"  Dataset: {len(y):,} admissions, {n_pos:,} with glosa ({100*n_pos/len(y):.1f}%)")
+            print(f"  Dataset: {len(y):,} admissions, {n_pos:,} with glosa ({100 * n_pos / len(y):.1f}%)")
 
             perm = np.random.RandomState(42).permutation(len(y))
             split = int(len(y) * 0.8)
@@ -213,7 +212,7 @@ def run_probes():
             auc = roc_auc_score(y_test, probs)
             ap = average_precision_score(y_test, probs)
 
-            print(f"\n  === TEST SET RESULTS ===")
+            print("\n  === TEST SET RESULTS ===")
             print(f"  ROC-AUC: {auc:.4f}")
             print(f"  Average Precision: {ap:.4f}")
             print(classification_report(y_test, preds, target_names=["No Glosa", "Glosa"]))
@@ -221,13 +220,14 @@ def run_probes():
             # Top weight dimensions
             w = np.abs(clf.coef_[0])
             top_dims = np.argsort(-w)[:10]
-            print(f"  Top 10 embedding dimensions (by |weight|):")
+            print("  Top 10 embedding dimensions (by |weight|):")
             for d in top_dims:
                 print(f"    dim[{d:>3}]: |w|={w[d]:.4f}")
         else:
             print(f"  Only {len(X_list)} matched — not enough")
     except Exception as e:
         import traceback
+
         print(f"  SKIP: {e}")
         traceback.print_exc()
 
@@ -273,6 +273,7 @@ def run_probes():
 
             # Log-transform target (LOS is right-skewed)
             from sklearn.linear_model import Ridge
+
             reg = Ridge(alpha=1.0)
             reg.fit(X_train, np.log1p(y_train))
             preds = np.expm1(reg.predict(X_test))
@@ -285,13 +286,18 @@ def run_probes():
             mape = np.mean(np.abs(actuals - preds) / actuals.clip(min=1)) * 100
             median_ae = np.median(np.abs(actuals - preds))
 
-            print(f"\n  === TEST SET RESULTS ===")
+            print("\n  === TEST SET RESULTS ===")
             print(f"  R²   = {r2:.4f}")
             print(f"  MAE  = {mae:.2f} days")
             print(f"  MedAE = {median_ae:.2f} days")
             print(f"  MAPE = {mape:.1f}%")
 
-            for bucket_name, lo, hi in [("Short (1-3d)", 1, 3), ("Medium (4-14d)", 4, 14), ("Long (15-60d)", 15, 60), ("Extended (60+d)", 60, 365)]:
+            for bucket_name, lo, hi in [
+                ("Short (1-3d)", 1, 3),
+                ("Medium (4-14d)", 4, 14),
+                ("Long (15-60d)", 15, 60),
+                ("Extended (60+d)", 60, 365),
+            ]:
                 mask_b = (actuals >= lo) & (actuals <= hi)
                 if mask_b.sum() > 0:
                     bucket_mae = np.mean(np.abs(actuals[mask_b] - preds[mask_b]))
@@ -299,13 +305,14 @@ def run_probes():
 
             w = np.abs(reg.coef_)
             top_dims = np.argsort(-w)[:10]
-            print(f"\n  Top 10 embedding dimensions (by |weight|):")
+            print("\n  Top 10 embedding dimensions (by |weight|):")
             for d in top_dims:
                 print(f"    dim[{d:>3}]: |w|={w[d]:.4f}")
         else:
             print(f"  Only {len(X_list)} matched — not enough")
     except Exception as e:
         import traceback
+
         print(f"  SKIP: {e}")
         traceback.print_exc()
 
@@ -332,7 +339,7 @@ def run_probes():
             top = np.argsort(-sims)[1:6]
 
             print(f"  Query: {sample_name}")
-            print(f"  Top 5 similar admissions:")
+            print("  Top 5 similar admissions:")
             for i in top:
                 print(f"    {adm_names[i]:45s}  sim={sims[i]:.4f}")
 
@@ -367,8 +374,10 @@ def run_probes():
 
 
 @scale_app.local_entrypoint()
-def main():
+def main() -> None:
     run_probes.remote()
+
+
 # V4 probe - 1774247977
 # epoch2-1774305118
 # v6ep5 1774373537

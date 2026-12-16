@@ -96,9 +96,9 @@ def test_rust_vs_pyarrow_ipc_kernel_parity(monkeypatch: pytest.MonkeyPatch):
     assert trend_rust == pytest.approx(trend_py, rel=1e-12, abs=1e-12)
     assert count_r == count_p == 6
     assert last_ts_r == pytest.approx(last_ts_p)
-    for vec_r, vec_p in zip(ema_r, ema_p):
+    for vec_r, vec_p in zip(ema_r, ema_p, strict=False):
         assert vec_r == pytest.approx(vec_p, rel=1e-12, abs=1e-12)
-    for row_r, row_p in zip(sim_rust, sim_py):
+    for row_r, row_p in zip(sim_rust, sim_py, strict=False):
         assert row_r == pytest.approx(row_p, rel=1e-12, abs=1e-12)
     assert [idx for idx, _ in topk_rust] == [idx for idx, _ in topk_py]
     assert [s for _, s in topk_rust] == pytest.approx([s for _, s in topk_py], rel=1e-12, abs=1e-12)

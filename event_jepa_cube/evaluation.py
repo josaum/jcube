@@ -21,7 +21,7 @@ def truncate_sequence_at_time(sequence: EventSequence, cutoff: float, *, inclusi
     """
     embeddings: list[list[float]] = []
     timestamps: list[float] = []
-    for embedding, timestamp in zip(sequence.embeddings, sequence.timestamps):
+    for embedding, timestamp in zip(sequence.embeddings, sequence.timestamps, strict=False):
         if (inclusive and timestamp <= cutoff) or (not inclusive and timestamp < cutoff):
             embeddings.append(list(embedding))
             timestamps.append(timestamp)

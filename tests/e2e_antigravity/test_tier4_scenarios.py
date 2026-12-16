@@ -7,10 +7,10 @@ import os
 import re
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
-import tomllib
 
 from tests.e2e_antigravity.helpers import (
     AGENTS_MD_MAX_BYTES,

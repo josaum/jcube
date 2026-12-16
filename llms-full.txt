@@ -3,7 +3,7 @@
 > Single-pass heavy-tailed normalizing flows (`TailFlow`), zero-shot schema-agnostic Perceiver hypernetworks (`HyperTailFlow`), Arrow-native-first database connectors with automatic ODBC fallback (`jc.connect`), and Arrow-first Joint-Embedding Predictive Architectures (`Event-JEPA-Cube`) — machine-verified from first principles in Lean 4 (`v4.36.0`, `0 sorry`, standard axioms only).
 
 - **Canonical Repository:** https://github.com/josaum/jcube
-- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.6.0
+- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.7.0
 - **Flagship Paper DOI:** https://doi.org/10.5281/zenodo.24993685
 - **Companion Paper DOI:** https://doi.org/10.5281/zenodo.24989226
 - **Author:** Dionisio Chiuratto Agourakis (`dionisio.ca@gmail.com`, ORCID: `0009-0000-4863-9143`)
@@ -14,7 +14,7 @@
 ## 1. Installation
 
 ```bash
-pip install -e ".[torch,numpy]"   # TailFlow, HyperTailFlow, DuckDB-Arrow, PyArrow
+pip install -e ".[native]"        # Zero-torch pure-Rust Arrow/TailFlow/HyperTailFlow + NumPy/SciPy
 pip install -e ".[db-arrow]"      # Optional ADBC drivers (PostgreSQL, SQLite, FlightSQL)
 pip install -e ".[db-odbc]"       # Optional plain ODBC fallback (pyodbc)
 pip install -e ".[db]"            # Both Arrow ADBC and plain ODBC fallback
@@ -107,13 +107,11 @@ One-liner from URI:
 model = jc.TailFlow.from_db("postgresql://user:pass@host/prod", "SELECT * FROM telemetry", target="fault")
 ```
 
-Zero-shot schema-agnostic compilation (`HyperTailFlow`):
+Native zero-`torch` calibrated flows (`HyperTailFlow`, or legacy PyTorch Perceiver via `event_jepa_cube.reference_hyper_tail_flow`):
 ```python
-hyper = jc.HyperTailFlow(num_blocks=3, hidden_dim=64)
-hyper.meta_fit_synthetic(num_steps=120, dim_range=(2, 24))
-compiled = hyper.compile_table(db.table("new_schema_train"), target="status", adapt_steps=0)
-preds = compiled.predict(db.table("new_schema_live"))
-latent = compiled.transform(db.table("new_schema_live"))
+hyper = jc.HyperTailFlow(jc.HyperTailFlowConfig(dim=8, epochs=12))
+hyper.fit(db.table("new_schema_train"))
+scores = hyper.score_samples(db.table("new_schema_live"))
 ```
 
 Zero-leakage `TabularArrowAdapter` automatically selects numeric columns, aligns test/live columns by name, imputes missing values strictly from training-set medians, and persists inside `model.save(path)` / `TailFlow.load(path)`.
@@ -135,13 +133,14 @@ Zero-leakage `TabularArrowAdapter` automatically selects numeric columns, aligns
 
 ## 5. First-Principles Formal Verification in Lean 4 (`v4.36.0`, `0 sorry`)
 
-Run `cd lean && lake build` to audit all 7 modules (zero `sorry`, zero `admit`, standard axioms `[propext, Classical.choice, Quot.sound]` only; `causal_fold_zero_lookahead` uses no axioms):
+Run `cd lean && lake build && cd .. && python3 scripts/audit_lean_proofs.py` to audit all 8 Lean files (`0 sorry`, `0 admit`, standard axioms `[propext, Classical.choice, Quot.sound]` only; `causal_fold_zero_lookahead` and `greedy_prefix_preserved` use zero axioms):
 
 - `lean/TailFlow/Calculus.lean`: `HasDeriv1`, Carathéodory chain rule, `exp`/`log`/`rpow` derivatives.
 - `lean/TailFlow/MarginalPIT.lean`: **Proposition 1** — GPD PDF/CDF & limit `1`, exponential fallback, 3-piece continuity, global `StrictMono`, global bijection.
 - `lean/TailFlow/Bijections.lean`: **Theorem 1** — Durkan RQS $C^1$ matching & quadratic inverse, `_ActNorm`, `_LULinear`, Householder $\log|\det|=0$, block-triangular coupling det, Stage A shift invariance, Bayes temperature calibration invariance.
 - `lean/TailFlow/RegularVariation.lean`: **Theorem 2** — Exact single-coordinate ray (`-(1 + (ν_min + D - 1)/(ν_0 ξ))`) and diagonal ray (`-(D + 1/ξ)`) tail exponents, bi-Lipschitz Gaussian collapse, $D_{\mathrm{KL}} = +\infty$ ($\xi \ge 1/2$), super-exponential $\chi^2$ explosion ($\forall \xi > 0$).
 - `lean/TailFlow/TemporalMemory.lean`: **Theorem 3** — Decay semigroup, exact closed-form `FastWeightTemporalMemory` kernel, BIBO stability, zero-axiom `causal_fold_zero_lookahead`.
+- `lean/TailFlow/LatentDistillation.lean`: **Eq. (8)–(9), Prop. 1–2, Thm. 5–6** — Exact NLL perturbation identity & logit-range bound, zero-axiom `greedy_prefix_preserved`, frame invariance & general RMS cancellation, orthogonal-basis second-moment scaling, vocabulary-metric Pythagorean equivalence, and margin-safe trust-region guarantee.
 
 ---
 

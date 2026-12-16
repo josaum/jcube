@@ -323,7 +323,7 @@ class EventJEPA:
             raise ValueError("level_weights must have the same length as level_embeddings")
 
         total_reg = 0.0
-        for level_embs, w in zip(level_embeddings, level_weights):
+        for level_embs, w in zip(level_embeddings, level_weights, strict=False):
             if level_embs:
                 total_reg += w * self.regularizer(level_embs)
 

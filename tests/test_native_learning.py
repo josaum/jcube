@@ -2,12 +2,12 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
 import pytest
-import tomllib
 
 import event_jepa_cube as jc
 from event_jepa_cube.native_graph import _graph_lib, tailflow_score_table

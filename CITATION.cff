@@ -53,8 +53,8 @@ keywords:
   - POT-JEPA
   - Apache Arrow
 license: MIT
-version: 0.6.0
-date-released: '2026-12-14'
+version: 0.7.0
+date-released: '2026-12-15'
 preferred-citation:
   type: article
   authors:

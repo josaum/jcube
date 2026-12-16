@@ -309,7 +309,7 @@ class TriggerEngine:
             for idx in range(1, len(embs)):
                 prev_e = embs[idx - 1]
                 cur_e = embs[idx]
-                dist = _math.sqrt(sum((float(a) - float(b)) ** 2 for a, b in zip(cur_e, prev_e)))
+                dist = _math.sqrt(sum((float(a) - float(b)) ** 2 for a, b in zip(cur_e, prev_e, strict=False)))
                 if dist >= max_step_surprise:
                     max_step_surprise = dist
                     spike_step = idx
@@ -563,7 +563,7 @@ class TriggerEngine:
                 [limit],
             ).fetchall()
         cols = ["alert_id", "sequence_id", "rule_name", "severity", "message", "fired_at", "pipeline_result"]
-        return [dict(zip(cols, row)) for row in rows]
+        return [dict(zip(cols, row, strict=False)) for row in rows]
 
     def get_live_predictions(self, sequence_id: str) -> list[list[float]]:
         """Get the latest pre-filled predictions for a sequence.

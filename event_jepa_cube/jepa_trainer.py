@@ -22,8 +22,8 @@ import copy
 import os
 import random
 import time
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import Any, cast
 
 import torch
 import torch.nn as nn
@@ -35,7 +35,6 @@ from .lora_encoder import (
     detect_device,
 )
 from .training import CooldownSchedule
-
 
 # ---------------------------------------------------------------------------
 # Predictor
@@ -58,7 +57,7 @@ class Predictor(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.net(x)
+        return cast(torch.Tensor, self.net(x))
 
 
 # ---------------------------------------------------------------------------
@@ -78,14 +77,12 @@ class EMAProjection:
 
     @torch.no_grad()
     def update(self, online: ProjectionHead) -> None:
-        for p_ema, p_online in zip(
-            self.projection.parameters(), online.parameters()
-        ):
+        for p_ema, p_online in zip(self.projection.parameters(), online.parameters(), strict=False):
             p_ema.data.mul_(self.tau).add_(p_online.data, alpha=1 - self.tau)
 
     @torch.no_grad()
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.projection(x)
+        return cast(torch.Tensor, self.projection(x))
 
 
 # ---------------------------------------------------------------------------
@@ -120,7 +117,7 @@ def load_raw_events(
     entity_type: str,
     limit_entities: int = 100,
     limit_events: int = 500,
-) -> Dict[str, List[Tuple[float, str]]]:
+) -> dict[str, list[tuple[float, str]]]:
     """Load raw events as (timestamp, serialized_text) per entity."""
     from .materializer import Materializer, _to_epoch
 
@@ -146,30 +143,21 @@ def load_raw_events(
             f'GROUP BY "{tt.entity_column}"'
         )
     union = " UNION ALL ".join(count_parts)
-    top_sql = (
-        f"SELECT eid, SUM(cnt) AS total FROM ({union}) "
-        f"GROUP BY eid ORDER BY total DESC LIMIT {limit_entities}"
-    )
+    top_sql = f"SELECT eid, SUM(cnt) AS total FROM ({union}) GROUP BY eid ORDER BY total DESC LIMIT {limit_entities}"
     rows = con.execute(top_sql).fetchall()
     target_ids = {str(r[0]) for r in rows}
 
     # Phase 2: load + serialize
-    entity_events: Dict[str, List[Tuple[float, str]]] = {}
+    entity_events: dict[str, list[tuple[float, str]]] = {}
     id_list = ", ".join(f"'{eid}'" for eid in target_ids)
 
     for tt in typed:
-        where = (
-            f'WHERE CAST("{tt.entity_column}" AS VARCHAR) IN ({id_list}) '
-            f'AND "{tt.timestamp_column}" IS NOT NULL'
-        )
+        where = f'WHERE CAST("{tt.entity_column}" AS VARCHAR) IN ({id_list}) AND "{tt.timestamp_column}" IS NOT NULL'
         try:
-            arrow = con.execute(
-                f'SELECT * FROM "{tt.name}" {where} '
-                f'ORDER BY "{tt.timestamp_column}"'
-            ).to_arrow_table()
+            arrow = con.execute(f'SELECT * FROM "{tt.name}" {where} ORDER BY "{tt.timestamp_column}"').to_arrow_table()
         except Exception:
             continue
-        if len(arrow) == 0:
+        if arrow is None or len(arrow) == 0:
             continue
 
         rows_py = arrow.to_pydict()
@@ -215,7 +203,7 @@ class CurriculumPhase:
     description: str = ""
 
 
-CURRICULUM: List[CurriculumPhase] = [
+CURRICULUM: list[CurriculumPhase] = [
     CurriculumPhase("easy", 0.7, 0.9, 1, "Lots of context, predict 1 step"),
     CurriculumPhase("medium", 0.5, 0.7, 3, "Moderate context, 3 steps"),
     CurriculumPhase("hard", 0.3, 0.5, 5, "Sparse context, 5 steps"),
@@ -230,8 +218,8 @@ CURRICULUM: List[CurriculumPhase] = [
 @dataclass
 class TrainSample:
     entity_id: str
-    ctx_indices: List[int]  # indices into the flat event list
-    tgt_indices: List[int]
+    ctx_indices: list[int]  # indices into the flat event list
+    tgt_indices: list[int]
 
 
 class JEPATrainer:
@@ -254,7 +242,7 @@ class JEPATrainer:
         embedding_dim: int = 64,
         predictor_hidden: int = 256,
         ema_tau: float = 0.996,
-        device: Optional[str] = None,
+        device: str | None = None,
         max_length: int = 512,
         cache_dir: str = ".cache/jepa",
     ) -> None:
@@ -288,7 +276,7 @@ class JEPATrainer:
         extract_batch_size: int = 4,
         log_every: int = 20,
         seed: int = 42,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         random.seed(seed)
         torch.manual_seed(seed)
 
@@ -297,17 +285,16 @@ class JEPATrainer:
         t0 = time.time()
         raw = load_raw_events(self.db_path, entity_type, limit_entities, limit_events)
         n_events = sum(len(v) for v in raw.values())
-        print(f"  {len(raw)} entities, {n_events:,} events ({time.time()-t0:.1f}s)")
+        print(f"  {len(raw)} entities, {n_events:,} events ({time.time() - t0:.1f}s)")
 
         if n_events < 10:
             return {"error": "not enough events"}
 
         # ---- Flatten events for batch extraction ----
-        flat_texts: List[str] = []
-        flat_ts: List[float] = []
-        entity_ranges: Dict[str, Tuple[int, int]] = {}  # eid → (start, end)
+        flat_texts: list[str] = []
+        flat_ts: list[float] = []
+        entity_ranges: dict[str, tuple[int, int]] = {}  # eid → (start, end)
 
-        serializer = RowSerializer()
         for eid, events in raw.items():
             start = len(flat_texts)
             for epoch, text in events:
@@ -318,10 +305,8 @@ class JEPATrainer:
         print(f"  Flat event count: {len(flat_texts)}")
 
         # ---- Phase A: Extract hidden states (cached) ----
-        cache_path = os.path.join(
-            self.cache_dir, f"{entity_type}_{len(flat_texts)}.pt"
-        )
-        print(f"[2/4] Extracting hidden states (Qwen prefill-only)...")
+        cache_path = os.path.join(self.cache_dir, f"{entity_type}_{len(flat_texts)}.pt")
+        print("[2/4] Extracting hidden states (Qwen prefill-only)...")
 
         extractor = HiddenExtractor(
             model_name=self.model_name,
@@ -329,9 +314,7 @@ class JEPATrainer:
             max_length=self.max_length,
         )
         hidden_dim = extractor.hidden_dim
-        all_hidden = extractor.extract_and_cache(
-            flat_texts, cache_path, batch_size=extract_batch_size
-        )
+        all_hidden = extractor.extract_and_cache(flat_texts, cache_path, batch_size=extract_batch_size)
         # Free the base model from memory
         del extractor
         if torch.cuda.is_available():
@@ -339,7 +322,7 @@ class JEPATrainer:
         print(f"  Hidden states: {all_hidden.shape} (H={hidden_dim})")
 
         # ---- Phase B: Train projection + predictor ----
-        print(f"[3/4] Training projection + predictor...")
+        print("[3/4] Training projection + predictor...")
 
         projection = ProjectionHead(hidden_dim, self.embedding_dim).to(self.device)
         ema_proj = EMAProjection(projection, tau=self.ema_tau)
@@ -355,7 +338,7 @@ class JEPATrainer:
         print(f"  Device: {self.device}")
         print()
 
-        losses_log: List[float] = []
+        losses_log: list[float] = []
         global_step = 0
 
         for phase_idx, phase in enumerate(CURRICULUM):
@@ -395,15 +378,11 @@ class JEPATrainer:
                     pg["lr"] = base_lr * lr_mult
 
                 # Gather context hidden states → aggregate → project
-                ctx_embs = self._aggregate_and_project(
-                    batch, "ctx_indices", all_hidden, projection
-                )
+                ctx_embs = self._aggregate_and_project(batch, "ctx_indices", all_hidden, projection)
 
                 # Gather target hidden states → aggregate → EMA project
                 with torch.no_grad():
-                    tgt_embs = self._aggregate_and_project(
-                        batch, "tgt_indices", all_hidden, ema_proj.projection
-                    )
+                    tgt_embs = self._aggregate_and_project(batch, "tgt_indices", all_hidden, ema_proj.projection)
 
                 # Predict
                 pred_embs = predictor(ctx_embs)
@@ -436,11 +415,7 @@ class JEPATrainer:
                     lr = optimizer.param_groups[0]["lr"]
                     elapsed = time.time() - t_phase
                     steps_s = phase_steps / max(elapsed, 0.01)
-                    print(
-                        f"    step {global_step:5d} | "
-                        f"loss={avg:.6f} | lr={lr:.2e} | "
-                        f"{steps_s:.0f} steps/s"
-                    )
+                    print(f"    step {global_step:5d} | loss={avg:.6f} | lr={lr:.2e} | {steps_s:.0f} steps/s")
 
             if phase_steps > 0:
                 print(f"    Phase avg loss: {phase_loss / phase_steps:.6f}")
@@ -471,10 +446,10 @@ class JEPATrainer:
 
     def _build_samples(
         self,
-        entity_ranges: Dict[str, Tuple[int, int]],
+        entity_ranges: dict[str, tuple[int, int]],
         total_events: int,
         phase: CurriculumPhase,
-    ) -> List[TrainSample]:
+    ) -> list[TrainSample]:
         """Build context/target pairs using temporal masking."""
         samples = []
         for eid, (start, end) in entity_ranges.items():
@@ -491,16 +466,18 @@ class JEPATrainer:
             if not tgt_idx:
                 continue
 
-            samples.append(TrainSample(
-                entity_id=eid,
-                ctx_indices=ctx_idx,
-                tgt_indices=tgt_idx,
-            ))
+            samples.append(
+                TrainSample(
+                    entity_id=eid,
+                    ctx_indices=ctx_idx,
+                    tgt_indices=tgt_idx,
+                )
+            )
         return samples
 
     def _aggregate_and_project(
         self,
-        batch: List[TrainSample],
+        batch: list[TrainSample],
         idx_field: str,
         all_hidden: torch.Tensor,
         projection: nn.Module,
@@ -514,9 +491,9 @@ class JEPATrainer:
             pooled.append(h.mean(dim=0))  # (H,)
 
         stacked = torch.stack(pooled).to(self.device)  # (B, H)
-        return projection(stacked)  # (B, D)
+        return cast(torch.Tensor, projection(stacked))  # (B, D)
 
-    def encode_entity(self, entity_id: str) -> Optional[torch.Tensor]:
+    def encode_entity(self, entity_id: str) -> torch.Tensor | None:
         """Encode an entity using the trained projection on cached hiddens."""
         if not hasattr(self, "_projection"):
             return None
@@ -527,7 +504,7 @@ class JEPATrainer:
         start, end = rng
         h = self._all_hidden[start:end].mean(dim=0, keepdim=True).to(self.device)
         with torch.no_grad():
-            return self._projection(h).cpu()
+            return cast(torch.Tensor, self._projection(h).cpu())
 
     def save(self, path: str) -> None:
         os.makedirs(path, exist_ok=True)

@@ -1,0 +1,32 @@
+name: Lean 4 Proofs
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - "lean/**"
+      - "scripts/audit_lean_proofs.py"
+      - ".github/workflows/lean.yml"
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "lean/**"
+      - "scripts/audit_lean_proofs.py"
+      - ".github/workflows/lean.yml"
+
+jobs:
+  lean-build-and-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
+          use-github-cache: true
+          auto-config: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Audit zero sorry, zero admit, and standard axioms (INV-001)
+        run: python3 scripts/audit_lean_proofs.py --lean-dir lean

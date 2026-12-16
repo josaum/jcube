@@ -892,7 +892,7 @@ def load_graph(cfg: V7Config, parquet_path: str, ontology_path: str, *, build_cs
                 hit_ids = pc.take(sorted_nodes, pa.array(hit_indices, type=pa.int64())).to_pylist()
                 onto_lookup = {str(nid): int(pos) for nid, pos in zip(hit_ids, hit_indices, strict=True)}
         matched: dict[str, str] = {}
-        for nid, text in zip(ids, texts):
+        for nid, text in zip(ids, texts, strict=False):
             if nid in onto_lookup:
                 payload = "" if text is None else str(text)
                 if nid in matched and matched[nid] != payload:

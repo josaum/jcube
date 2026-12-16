@@ -13,7 +13,7 @@ Validates Interface Contracts #1-#4 from PROJECT.md:
 - Live dry-run verification of .agents/scripts/pre_tool_guard.py
 - Living governance docs, ID conventions (INV/TD/HYP), and MADR 4.0.0 ADR frontmatter
 - CHANGELOG.md Keep a Changelog structure
-- pyproject.toml <-> CITATION.cff version sync
+- Multi-manifest version sync (pyproject.toml, CITATION.cff, __init__.py, agent-card, docs, llms, Rust crate)
 """
 
 from __future__ import annotations
@@ -25,12 +25,11 @@ import re
 import shlex
 import subprocess
 import sys
+import tomllib
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
-
-import tomllib
 
 SCHEMA_VERSION = "1.0"
 
@@ -2441,12 +2440,87 @@ class CustomizationsValidator:
                 "pyproject.toml, CITATION.cff",
                 f"Version mismatch: pyproject.toml={py_ver!r} vs CITATION.cff={cit_ver!r}.",
             )
+            return
+
+        expected_ver = py_ver.strip()
+        ver_boundary_re = re.compile(rf"(?:^|[^0-9.]){re.escape(expected_ver)}(?:$|[^0-9.])")
+        sync_errors: list[str] = []
+        failed_paths: list[str] = []
+        synced_paths = ["pyproject.toml", "CITATION.cff"]
+
+        init_path = self.root / "event_jepa_cube" / "__init__.py"
+        if init_path.is_file():
+            init_text = init_path.read_text(encoding="utf-8").removeprefix("\ufeff")
+            m_init = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', init_text, re.MULTILINE)
+            if m_init is None:
+                sync_errors.append("event_jepa_cube/__init__.py missing __version__")
+                failed_paths.append("event_jepa_cube/__init__.py")
+            elif m_init.group(1).strip() != expected_ver:
+                sync_errors.append(f"event_jepa_cube/__init__.py __version__={m_init.group(1)!r} != {expected_ver!r}")
+                failed_paths.append("event_jepa_cube/__init__.py")
+            else:
+                synced_paths.append("event_jepa_cube/__init__.py")
+
+        card_path = self.root / ".well-known" / "agent-card.json"
+        if card_path.is_file():
+            try:
+                card_data = json.loads(card_path.read_text(encoding="utf-8").removeprefix("\ufeff"))
+                card_ver = str(card_data.get("version", "")).strip()
+                if card_ver != expected_ver:
+                    sync_errors.append(f".well-known/agent-card.json version={card_ver!r} != {expected_ver!r}")
+                    failed_paths.append(".well-known/agent-card.json")
+                else:
+                    synced_paths.append(".well-known/agent-card.json")
+            except (OSError, json.JSONDecodeError) as exc:
+                sync_errors.append(f".well-known/agent-card.json parse error: {exc}")
+                failed_paths.append(".well-known/agent-card.json")
+
+        for rel_doc in ("docs/README.md", "docs/engineering/CHARTER.md", "llms.txt", ".well-known/llms.txt"):
+            doc_path = self.root / rel_doc
+            if doc_path.is_file():
+                doc_text = doc_path.read_text(encoding="utf-8").removeprefix("\ufeff")
+                if ver_boundary_re.search(doc_text) is None:
+                    sync_errors.append(f"{rel_doc} does not reference version {expected_ver!r}")
+                    failed_paths.append(rel_doc)
+                else:
+                    synced_paths.append(rel_doc)
+
+        cargo_path = self.root / "rust" / "Cargo.toml"
+        lib_rs_path = self.root / "rust" / "src" / "lib.rs"
+        if cargo_path.is_file() and lib_rs_path.is_file():
+            try:
+                cargo_data = tomllib.loads(cargo_path.read_text(encoding="utf-8").removeprefix("\ufeff"))
+                crate_ver = str(cargo_data.get("package", {}).get("version", "")).strip()
+                lib_rs = lib_rs_path.read_text(encoding="utf-8").removeprefix("\ufeff")
+                m_ver_cstr = re.search(r"^\s*(?:pub\s+)?const\s+VERSION_CSTR\b[^=]*=\s*(.+);", lib_rs, re.MULTILINE)
+                if m_ver_cstr is not None:
+                    rhs = m_ver_cstr.group(1)
+                    uses_env_ver = 'env!("CARGO_PKG_VERSION")' in rhs
+                    uses_lit_ver = f'b"{crate_ver}\\0"' in rhs
+                    if not crate_ver or not (uses_env_ver or uses_lit_ver):
+                        sync_errors.append(
+                            f"rust/src/lib.rs VERSION_CSTR out of sync with rust/Cargo.toml ({crate_ver!r})"
+                        )
+                        failed_paths.append("rust/src/lib.rs")
+                    else:
+                        synced_paths.append(f"rust/Cargo.toml ({crate_ver})")
+            except (OSError, tomllib.TOMLDecodeError) as exc:
+                sync_errors.append(f"rust/Cargo.toml parse error: {exc}")
+                failed_paths.append("rust/Cargo.toml")
+
+        if sync_errors:
+            self._fail(
+                "version_sync",
+                "match",
+                ", ".join(failed_paths),
+                "; ".join(sync_errors),
+            )
         else:
             self._pass(
                 "version_sync",
                 "match",
-                "pyproject.toml, CITATION.cff",
-                f"Version synchronized ({py_ver.strip()}).",
+                ", ".join(synced_paths),
+                f"Version synchronized ({expected_ver}) across {len(synced_paths)} manifests.",
             )
 
 

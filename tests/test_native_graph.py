@@ -2,7 +2,6 @@
 
 import gc
 import math
-import os
 
 import numpy as np
 import pyarrow as pa
@@ -13,13 +12,8 @@ from event_jepa_cube.identity import stable_node_key
 
 
 @pytest.fixture
-def native(monkeypatch):
-    monkeypatch.delenv("JCUBE_NO_RUST", raising=False)
-    if native_graph._graph_lib() is None:
-        if os.environ.get("JCUBE_REQUIRE_NATIVE") == "1":
-            pytest.fail("required Rust graph kernels were not built")
-        pytest.skip("build the pinned Rust library to exercise native graph kernels")
-    return native_graph
+def native(native_graph_module):
+    return native_graph_module
 
 
 @pytest.mark.parametrize("large", [False, True])

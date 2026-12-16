@@ -99,7 +99,7 @@ class TestCurriculum:
         cfg = V6Config()
         bounds = [(p.epoch_start, p.epoch_end) for p in CURRICULUM_PHASES_V6]
         assert bounds[0][0] == 0
-        for (_, prev_end), (start, _) in zip(bounds, bounds[1:]):
+        for (_, prev_end), (start, _) in zip(bounds, bounds[1:], strict=False):
             assert start == prev_end
         assert bounds[-1][1] == cfg.epochs
 

@@ -1,6 +1,6 @@
 # Technical Debt Register — JCube (`event-jepa-cube`)
 
-**Point-in-Time Snapshot:** `As of 2026-12-13` · Git `HEAD` `b1f7542` (`b1f754234a1217b9bbadeee19cfffb11d82be62c`, `2026-12-12`)
+**Point-in-Time Snapshot:** `As of 2026-12-15` · Release `v0.7.0` Milestone Paydown (`TD-002`–`TD-008` Repaid, `TD-001` Reduced 75%)
 **Status:** Living Register — Reviewed at Every Milestone Boundary
 
 ---
@@ -24,20 +24,21 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 
 ---
 
-## 2. Active Technical Debt Summary (`TD-001`–`TD-010`)
+## 2. Active Technical Debt Summary (`TD-001`–`TD-011`)
 
 | ID | Status | Fowler Quadrant | Summary | Target Milestone |
 | :--- | :--- | :--- | :--- | :--- |
-| [`TD-001`](#td-001) | Open | Deliberate & Prudent | 12 legacy/GPU/Modal Python modules excluded from both `ruff` and `mypy` | `v0.7.0` |
-| [`TD-002`](#td-002) | Open | Deliberate & Prudent | Rust crate version `0.3.0` desynchronized from Python package & git tags `0.5.1` | `v0.6.0` / `v0.7.0` |
-| [`TD-003`](#td-003) | Open | Inadvertent & Prudent | `ruff` `target-version = "py39"` mismatches `requires-python = ">=3.11"` | `v0.7.0` |
-| [`TD-004`](#td-004) | Open | Inadvertent & Prudent | 4 unused `mypy` override patterns emit config note on every run | `v0.7.0` |
-| [`TD-005`](#td-005) | Open | Deliberate & Prudent | Lean 4 formal proofs (`lean/`) are not gated in `.github/workflows/ci.yml` | `v0.7.0` |
-| [`TD-006`](#td-006) | Open (Accepted Historical) | Inadvertent & Reckless → Accepted Historical | 4 tracked LaTeX build artifacts & 3 PDFs committed in `reports/` despite `.gitignore` | `v0.7.0` |
-| [`TD-007`](#td-007) | Open | Deliberate & Prudent | Missing `tests/conftest.py`, pytest markers, and CI coverage enforcement | `v0.7.0` |
-| [`TD-008`](#td-008) | Open | Deliberate & Prudent | Manual multi-manifest release version sync & stale doc drift (`README.md:785`) | `v0.6.0` / `v0.7.0` |
+| [`TD-001`](#td-001) | Open (Reduced `12 → 3`) | Deliberate & Prudent | 9 active modules promoted under `ruff`+`mypy`; 3 retired V1/V5/Modal GPU runners remain excluded | `v0.8.0` |
+| [`TD-002`](#td-002) | **Repaid (`v0.7.0`)** | Deliberate & Prudent | Rust crate `0.3.0` independent ABI v1 versioning codified via `Y-008` + `env!("CARGO_PKG_VERSION")` | `v0.7.0` (Done) |
+| [`TD-003`](#td-003) | **Repaid (`v0.7.0`)** | Inadvertent & Prudent | `ruff` upgraded from `py39` to `target-version = "py311"` across all 201 formatted files | `v0.7.0` (Done) |
+| [`TD-004`](#td-004) | **Repaid (`v0.7.0`)** | Inadvertent & Prudent | Pruned unused `mypy` override patterns (`mycelia.flight.contracts`, `sklearn`; retained `lightgbm` for promoted `run_probe_hospital.py`) | `v0.7.0` (Done) |
+| [`TD-005`](#td-005) | **Repaid (`v0.7.0`)** | Deliberate & Prudent | Lean 4 `lake build` + 18-theorem axiom audit automated in `.github/workflows/lean.yml` | `v0.7.0` (Done) |
+| [`TD-006`](#td-006) | **Repaid (`v0.7.0`)** | Inadvertent & Reckless → Repaid | 4 tracked LaTeX build byproducts (`.aux/.log/.out/.toc`) removed from git index in `reports/` | `v0.7.0` (Done) |
+| [`TD-007`](#td-007) | **Repaid (`v0.7.0`)** | Deliberate & Prudent | Added `tests/conftest.py`, `--strict-markers`, automatic marker routing, and CI coverage reporting | `v0.7.0` (Done) |
+| [`TD-008`](#td-008) | **Repaid (`v0.7.0`)** | Deliberate & Prudent | Automated 9-manifest version sync in `validate_customizations.py --strict` + CI `lint` & fixed stale docs | `v0.7.0` (Done) |
 | [`TD-009`](#td-009) | Open | Deliberate & Prudent | Production hospital probes still need admission-time truncated graph embeddings | `v0.8.0+` |
 | [`TD-010`](#td-010) | Open | Deliberate & Prudent | Full 165M-edge DDP loader has not yet adopted `SharedGraphStore` | `v0.8.0+` |
+| [`TD-011`](#td-011) | Open | Deliberate & Prudent | Linux wheels in `wheels.yml` use `--native-only` on Ubuntu 24.04 (glibc 2.39) while stamping `manylinux_2_17` | `v0.7.1` / `v0.8.0` |
 
 ---
 
@@ -45,105 +46,105 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 
 ### `TD-001`
 
-- **ID & Status:** `TD-001` — `Open`
-- **Date & Commit/Ref:** `2026-12-13` · `b1f7542`
+- **ID & Status:** `TD-001` — `Open (Reduced 12 → 3 in v0.7.0)`
+- **Date & Commit/Ref:** `2026-12-13` · `b1f7542` (reduced `2026-12-15` in `v0.7.0`)
 - **Fowler Quadrant:** Deliberate & Prudent
-- **Context & Rationale:** Twelve legacy GPU, Modal, and ad-hoc probe scripts remain inside `event_jepa_cube/` for historical reproducibility while active development shifted to pure-Rust CPU kernels and Arrow-first APIs. Excluding them allowed strict `ruff` and `mypy` (`disallow_untyped_defs = true`) to pass cleanly on the 48 active modules without stalling releases.
-- **Affected Files / Modules:** [`pyproject.toml`](../../pyproject.toml) (lines `98–112`, `126–136`) and the 12 excluded modules: `event_jepa_cube/exploit_twin.py`, `event_jepa_cube/graph_loader.py`, `event_jepa_cube/jepa_trainer.py`, `event_jepa_cube/lora_encoder.py`, `event_jepa_cube/modal_gpu.py`, `event_jepa_cube/run_probe.py`, `event_jepa_cube/run_probe_hospital.py`, `event_jepa_cube/run_probe_sweep.py`, `event_jepa_cube/scale_pipeline.py`, `event_jepa_cube/scale_pipeline_v5.py`, `event_jepa_cube/scale_pipeline_v6.py`, `event_jepa_cube/verify_v62_epoch1.py`.
-- **Ongoing Cost ("Interest"):** Static-analysis blind spot inside the distributed Python package; bugs in `scale_pipeline_v6.py` or `exploit_twin.py` bypass `ruff`/`mypy` CI gates (`INV-009`), and every wheel ships these legacy files (`INV-011`).
-- **Repayment Trigger:** Any new feature edit to one of the 12 files, or the `v0.7.0` maintenance window (bring actively maintained modules under `ruff`/`mypy`, and archive retired V5/probe runners cleanly via Expand-and-Contract).
-- **Owner & Target Milestone:** `@josaum` · `v0.7.0`
+- **Context & Rationale:** Originally 12 legacy GPU, Modal, and probe scripts were excluded from `ruff` and `mypy`. In `v0.7.0`, **9 actively maintained modules** (`exploit_twin.py`, `graph_loader.py`, `jepa_trainer.py`, `lora_encoder.py`, `run_probe.py`, `run_probe_hospital.py`, `run_probe_sweep.py`, `scale_pipeline_v6.py`, `verify_v62_epoch1.py`) were promoted cleanly into full `ruff` (`py311`) + `mypy` enforcement (uncovering and fixing a real `NameError` in `verify_v62_epoch1.py`). Only the **3 retired historical V1/V5/Modal GPU runners** remain excluded pending Expand-and-Contract archival after extracting `scale_pipeline.materialize`.
+- **Affected Files / Modules:** [`pyproject.toml`](../../pyproject.toml) (`extend-exclude` & `mypy.exclude`) and the 3 remaining retired runners: `event_jepa_cube/modal_gpu.py`, `event_jepa_cube/scale_pipeline.py`, `event_jepa_cube/scale_pipeline_v5.py`.
+- **Ongoing Cost ("Interest"):** Minor wheel-size footprint for 3 retired historical runners excluded from static analysis (`INV-011`).
+- **Repayment Trigger:** `v0.8.0` cleanup: move `materialize` helper out of `scale_pipeline.py` and archive/remove the 3 retired Modal/V1/V5 runners via Expand-and-Contract.
+- **Owner & Target Milestone:** `@josaum` · `v0.8.0`
 
 ---
 
 ### `TD-002`
 
-- **ID & Status:** `TD-002` — `Open`
-- **Date & Commit/Ref:** `2026-12-13` · `b1f7542`
+- **ID & Status:** `TD-002` — `Repaid (2026-12-15, v0.7.0)`
+- **Date & Commit/Ref:** `2026-12-13` · `b1f7542` (repaid `2026-12-15` via [`Y-008`](../adr/DECISION_LOG.md#y-008) + `v0.7.0`)
 - **Fowler Quadrant:** Deliberate & Prudent
-- **Context & Rationale:** The Rust crate `jcube-arrow-ipc` stayed pinned at `0.3.0` across `v0.4.0`–`v0.5.1` because its C ABI contract remained backwards-compatible (`jcube_graph_abi_version() == 1`) and `tests/test_arrow_ipc.py:30` asserts `info["rust_version"] == "0.3.0"`.
-- **Affected Files / Modules:** [`rust/Cargo.toml`](../../rust/Cargo.toml) (line `3`), `rust/Cargo.lock` (line `392`), [`rust/src/lib.rs`](../../rust/src/lib.rs) (`VERSION_CSTR = b"0.3.0\0"` at line `42`, `jcube_ipc_version()` at line `1008`), `tests/test_arrow_ipc.py` (line `30`).
-- **Ongoing Cost ("Interest"):** Confusing version skew when diagnosing installed wheel provenance (`event_jepa_cube.__version__ == "0.5.1"` vs `backend_info()["rust_version"] == "0.3.0"`); breaks mental model of lockstep release artifacts.
-- **Repayment Trigger:** Next minor release (`v0.6.0` or `v0.7.0`): decide via ADR or Y-Statement whether to synchronize crate version lockstep with `pyproject.toml` (deriving `VERSION_CSTR` from `env!("CARGO_PKG_VERSION")`) or formally decouple ABI/crate versioning.
-- **Owner & Target Milestone:** `@josaum` · `v0.6.0` / `v0.7.0`
+- **Context & Rationale:** The Rust crate `jcube-arrow-ipc` stayed pinned at `0.3.0` while Python moved through `v0.4.0`–`v0.7.0` because its C ABI contract remained backwards-compatible (`jcube_graph_abi_version() == 1`) and `tests/test_arrow_ipc.py:30` asserts `info["rust_version"] == "0.3.0"`. Formally codified independent crate versioning in [`Y-008`](../adr/DECISION_LOG.md#y-008), derived `VERSION_CSTR` directly from `env!("CARGO_PKG_VERSION")` in `rust/src/lib.rs`, and enforced `Cargo.toml` ↔ `lib.rs` consistency in `.agents/scripts/validate_customizations.py`.
+- **Affected Files / Modules:** [`rust/Cargo.toml`](../../rust/Cargo.toml), [`rust/src/lib.rs`](../../rust/src/lib.rs), [`docs/adr/DECISION_LOG.md`](../adr/DECISION_LOG.md) (`Y-008`), [`.agents/scripts/validate_customizations.py`](../../.agents/scripts/validate_customizations.py), `tests/test_arrow_ipc.py`.
+- **Ongoing Cost ("Interest"):** Zero — independent crate semver (`0.3.0`, ABI `1`) is now documented, intentional, and mechanically checked in CI.
+- **Repayment Trigger:** Satisfied in `v0.7.0`.
+- **Owner & Target Milestone:** `@josaum` · `v0.7.0` (Repaid)
 
 ---
 
 ### `TD-003`
 
-- **ID & Status:** `TD-003` — `Open`
-- **Date & Commit/Ref:** `2026-12-13` · `b1f7542`
+- **ID & Status:** `TD-003` — `Repaid (2026-12-15, v0.7.0)`
+- **Date & Commit/Ref:** `2026-12-13` · `b1f7542` (repaid `2026-12-15` in `v0.7.0`)
 - **Fowler Quadrant:** Inadvertent & Prudent
-- **Context & Rationale:** Minimum Python was raised to `>=3.11` in `v0.4.0` (`pyproject.toml:11`, `mypy` `python_version = "3.11"`, CI matrix `["3.11", "3.12"]`), but `[tool.ruff] target-version = "py39"` was inadvertently left behind from the earlier Python 3.9/3.10 era.
-- **Affected Files / Modules:** [`pyproject.toml`](../../pyproject.toml) (line `97`).
-- **Ongoing Cost ("Interest"):** `ruff`'s `UP` (pyupgrade) rule set cannot enforce Python 3.11+ idioms (e.g., `StrEnum`, `Self`, modern `typing` syntax), quietly permitting pre-3.11 compatibility shims to linger.
-- **Repayment Trigger:** `v0.7.0` lint modernization pass: bump `target-version = "py311"`, run `ruff check --fix .`, and verify `mypy` + full test suite on Python 3.11 & 3.12.
-- **Owner & Target Milestone:** `@josaum` · `v0.7.0`
+- **Context & Rationale:** Minimum Python was raised to `>=3.11` in `v0.4.0`, but `[tool.ruff] target-version = "py39"` lingered. Repaid in `v0.7.0` by bumping `target-version = "py311"`, adopting `enum.StrEnum`, `datetime.UTC`, stdlib `tomllib` import ordering, and explicit `zip(..., strict=...)` across the entire repository.
+- **Affected Files / Modules:** [`pyproject.toml`](../../pyproject.toml), `event_jepa_cube/`, `tests/`, `.agents/`.
+- **Ongoing Cost ("Interest"):** Zero — `ruff` enforces Python 3.11+ idioms cleanly across all 201 formatted files.
+- **Repayment Trigger:** Satisfied in `v0.7.0`.
+- **Owner & Target Milestone:** `@josaum` · `v0.7.0` (Repaid)
 
 ---
 
 ### `TD-004`
 
-- **ID & Status:** `TD-004` — `Open`
-- **Date & Commit/Ref:** `2026-12-13` · `b1f7542`
+- **ID & Status:** `TD-004` — `Repaid (2026-12-15, v0.7.0)`
+- **Date & Commit/Ref:** `2026-12-13` · `b1f7542` (repaid `2026-12-15` in `v0.7.0`)
 - **Fowler Quadrant:** Inadvertent & Prudent
-- **Context & Rationale:** After removing or isolating optional ML imports during the torchless refactor, four entries in `[[tool.mypy.overrides]]` no longer match any checked module, while `warn_unused_configs = true` (`pyproject.toml:123`) remains enabled.
-- **Affected Files / Modules:** [`pyproject.toml`](../../pyproject.toml) (lines `138–153`: `'mycelia.flight.contracts'` at `:141`, `'sklearn'` at `:145`, `'sklearn.*'` at `:146`, `'lightgbm'` at `:147`).
-- **Ongoing Cost ("Interest"):** Emits `pyproject.toml: note: unused section(s): module = ['lightgbm', 'mycelia.flight.contracts', 'sklearn', 'sklearn.*']` on every `mypy` invocation, creating log noise that can mask real static-analysis diagnostics.
-- **Repayment Trigger:** `v0.7.0` static-analysis cleanup: prune the 4 dead override patterns and confirm zero notes on both torchless and legacy-reference `mypy` runs.
-- **Owner & Target Milestone:** `@josaum` · `v0.7.0`
+- **Context & Rationale:** Unused `[[tool.mypy.overrides]]` entries (`mycelia.flight.contracts`, `sklearn`, and previously `lightgbm`) emitted config warnings under `warn_unused_configs = true`. Repaid in `v0.7.0` by pruning `mycelia.flight.contracts` and redundant `sklearn` while retaining `lightgbm` (now actively used by promoted `run_probe_hospital.py` under `TD-001`); `mypy event_jepa_cube/ --ignore-missing-imports --no-incremental` reports zero warnings across all 60 checked source files.
+- **Affected Files / Modules:** [`pyproject.toml`](../../pyproject.toml).
+- **Ongoing Cost ("Interest"):** Zero.
+- **Repayment Trigger:** Satisfied in `v0.7.0`.
+- **Owner & Target Milestone:** `@josaum` · `v0.7.0` (Repaid)
 
 ---
 
 ### `TD-005`
 
-- **ID & Status:** `TD-005` — `Open` (Re-affirmed `2026-12-15` after adding `LatentDistillation.lean` with 15 live `#print axioms` checks verified locally via `cd lean && lake build`)
-- **Date & Commit/Ref:** `2026-12-13` · `b1f7542` (updated `2026-12-15`)
+- **ID & Status:** `TD-005` — `Repaid (2026-12-15, v0.7.0)`
+- **Date & Commit/Ref:** `2026-12-13` · `b1f7542` (repaid `2026-12-15` in `v0.7.0`)
 - **Fowler Quadrant:** Deliberate & Prudent
-- **Context & Rationale:** Building Mathlib `v4.36.0` on GitHub Actions requires dedicated caching (`lake exe cache get`) and adds runner minutes, so [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) currently omits a Lean 4 job and relies on local `cd lean && lake build`. While [`lean/TailFlow/LatentDistillation.lean`](../../lean/TailFlow/LatentDistillation.lean) embeds 15 live `#print axioms` checks directly during `lake build`, the earlier 5 modules still document axiom audits in [`docs/formal-verification.md`](../formal-verification.md) rather than gating them in CI.
-- **Affected Files / Modules:** [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (lines `1–51`), [`lean/TailFlow/Theorems.lean`](../../lean/TailFlow/Theorems.lean), [`lean/TailFlow/LatentDistillation.lean`](../../lean/TailFlow/LatentDistillation.lean), [`docs/formal-verification.md`](../formal-verification.md).
-- **Ongoing Cost ("Interest"):** A PR modifying `lean/` could theoretically introduce a broken proof or `sorry` without automated CI rejection unless the maintainer runs `lake build` locally (`INV-001` currently relies on local Tier 1 discipline).
-- **Repayment Trigger:** Next CI hardening pass (`v0.7.0` milestone: add a path-filtered `lean/**` GitHub Actions job using `leanprover/lean-action` + Mathlib cache and extend live `#print axioms` / zero-`sorry` checks across all `TailFlow` modules).
-- **Owner & Target Milestone:** `@josaum` · `v0.7.0`
+- **Context & Rationale:** Lean 4 formal proofs (`lean/`) previously lacked automated CI gating. Repaid in `v0.7.0` by adding path-filtered [`.github/workflows/lean.yml`](../../.github/workflows/lean.yml) (`leanprover/lean-action@v1` with Mathlib cache + `lake build`) paired with [`scripts/audit_lean_proofs.py`](../../scripts/audit_lean_proofs.py), which enforces zero `sorry`/`admit`/custom axioms and runs live `#print axioms` verification across 18 headline theorems spanning all 6 `TailFlow` modules (including zero-axiom `causal_fold_zero_lookahead` and `greedy_prefix_preserved`).
+- **Affected Files / Modules:** [`.github/workflows/lean.yml`](../../.github/workflows/lean.yml), [`scripts/audit_lean_proofs.py`](../../scripts/audit_lean_proofs.py), [`lean/TailFlow/Theorems.lean`](../../lean/TailFlow/Theorems.lean), [`lean/TailFlow/LatentDistillation.lean`](../../lean/TailFlow/LatentDistillation.lean), [`docs/formal-verification.md`](../formal-verification.md).
+- **Ongoing Cost ("Interest"):** Zero — `lean/**` PRs are now automatically verified by GitHub Actions with cached Mathlib builds.
+- **Repayment Trigger:** Satisfied in `v0.7.0`.
+- **Owner & Target Milestone:** `@josaum` · `v0.7.0` (Repaid)
 
 ---
 
 ### `TD-006`
 
-- **ID & Status:** `TD-006` — `Open (Accepted Historical)`
-- **Date & Commit/Ref:** `2026-12-13` · `b1f7542`
-- **Fowler Quadrant:** Inadvertent & Reckless → Accepted Historical
-- **Context & Rationale:** Early March 2026 hospital anomaly report runs committed LaTeX build byproducts and compiled PDFs into `reports/` before `.gitignore` rules (`lines 54–59`) were tightened to ignore `*.pdf`, `*.aux`, `*.log`, `*.out`, and `*.toc`.
-- **Affected Files / Modules:** `reports/anomaly_report_2026_03.aux`, `reports/anomaly_report_2026_03.log`, `reports/anomaly_report_2026_03.out`, `reports/anomaly_report_2026_03.toc`, `reports/anomaly_report_2026_03.pdf`, `reports/anomaly_report_v4_2026_03.pdf`, `reports/anomaly_report_v4_explained_2026_03.pdf`, and [`.gitignore`](../../.gitignore) (lines `54–59`).
-- **Ongoing Cost ("Interest"):** Clutters `git grep`, repository clone size, and file listings with non-source LaTeX build artifacts (`reports/` is already excluded from wheel packaging per `INV-011`).
-- **Repayment Trigger:** `v0.7.0` repository hygiene pass: untrack the 4 `.aux/.log/.out/.toc` artifacts (`git rm --cached`) and decide whether to retain or archive the 3 historical report PDFs outside git.
-- **Owner & Target Milestone:** `@josaum` · `v0.7.0`
+- **ID & Status:** `TD-006` — `Repaid (2026-12-15, v0.7.0)`
+- **Date & Commit/Ref:** `2026-12-13` · `b1f7542` (repaid `2026-12-15` in `v0.7.0`)
+- **Fowler Quadrant:** Inadvertent & Reckless → Repaid
+- **Context & Rationale:** Early March 2026 hospital anomaly report runs had committed 4 LaTeX build byproducts (`reports/anomaly_report_2026_03.{aux,log,out,toc}`) before `.gitignore` rules were tightened. Repaid in `v0.7.0` via `git rm --cached` on all 4 build artifacts while explicitly retaining the 3 historical report PDFs outside wheels (`INV-011`).
+- **Affected Files / Modules:** `reports/anomaly_report_2026_03.{aux,log,out,toc}` (untracked), [`.gitignore`](../../.gitignore).
+- **Ongoing Cost ("Interest"):** Zero — no `.aux/.log/.out/.toc` LaTeX build artifacts remain tracked anywhere in git.
+- **Repayment Trigger:** Satisfied in `v0.7.0`.
+- **Owner & Target Milestone:** `@josaum` · `v0.7.0` (Repaid)
 
 ---
 
 ### `TD-007`
 
-- **ID & Status:** `TD-007` — `Open`
-- **Date & Commit/Ref:** `2026-12-13` · `b1f7542`
+- **ID & Status:** `TD-007` — `Repaid (2026-12-15, v0.7.0)`
+- **Date & Commit/Ref:** `2026-12-13` · `b1f7542` (repaid `2026-12-15` in `v0.7.0`)
 - **Fowler Quadrant:** Deliberate & Prudent
-- **Context & Rationale:** Rapid test expansion (53 files, 616 `def test_` functions) kept tests self-contained per module without introducing a shared `tests/conftest.py`, registered pytest markers in `[tool.pytest.ini_options]`, or CI coverage thresholds (`pytest-cov` is declared in `pyproject.toml:67` `[dev]` extra but not executed in CI).
-- **Affected Files / Modules:** `tests/` (`tests/test_native_graph.py:15-22`, `tests/test_native_learning.py:15-17`), [`pyproject.toml`](../../pyproject.toml) (lines `67, 91–93`), [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (lines `39, 51`).
-- **Ongoing Cost ("Interest"):** Duplicated `JCUBE_REQUIRE_NATIVE` fixture boilerplate across native test modules; cannot selectively run `pytest -m "unit"`, `-m "native"`, `-m "invariant"`, or `-m "slow"`; no automated diff-coverage visibility in CI.
-- **Repayment Trigger:** `v0.7.0` test-infrastructure pass: introduce `tests/conftest.py` for shared native/Arrow fixtures, register strict pytest markers (`--strict-markers`), and enable informational `--cov=event_jepa_cube` reporting in CI.
-- **Owner & Target Milestone:** `@josaum` · `v0.7.0`
+- **Context & Rationale:** The test suite previously lacked a shared `tests/conftest.py`, registered pytest markers, and CI coverage visibility. Repaid in `v0.7.0` by adding [`tests/conftest.py`](../../tests/conftest.py) (shared `native_graph_module` fixture + automatic `unit`/`native`/`torch`/`invariant` marker routing across all 1,190+ tests), enabling `--strict-markers` in [`pyproject.toml`](../../pyproject.toml), and adding `--cov=event_jepa_cube --cov-report=term-missing:skip-covered` to CI `test (3.11)`.
+- **Affected Files / Modules:** [`tests/conftest.py`](../../tests/conftest.py), [`pyproject.toml`](../../pyproject.toml), [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
+- **Ongoing Cost ("Interest"):** Zero.
+- **Repayment Trigger:** Satisfied in `v0.7.0`.
+- **Owner & Target Milestone:** `@josaum` · `v0.7.0` (Repaid)
 
 ---
 
 ### `TD-008`
 
-- **ID & Status:** `TD-008` — `Open`
-- **Date & Commit/Ref:** `2026-12-13` · `b1f7542`
+- **ID & Status:** `TD-008` — `Repaid (2026-12-15, v0.7.0)`
+- **Date & Commit/Ref:** `2026-12-13` · `b1f7542` (repaid `2026-12-15` in `v0.7.0`)
 - **Fowler Quadrant:** Deliberate & Prudent
-- **Context & Rationale:** Version numbers, CI job descriptions, and manifest metadata are maintained manually across 8+ files (`pyproject.toml`, `__init__.py`, `rust/Cargo.toml`, `CITATION.cff`, `.well-known/agent-card.json`, `docs/README.md`, `README.md`, `CHANGELOG.md`). Without an automated release-sync check, minor drift slips in — e.g., [`README.md`](../../README.md) line `785` still states CI runs *"the complete PyTorch suite (`.[all]`)"* even though [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (`lines 41–51`) replaced that with `legacy-model-reference` installing PyTorch explicitly outside `.[all]` (`INV-002`).
-- **Affected Files / Modules:** [`README.md`](../../README.md) (line `785`), [`pyproject.toml`](../../pyproject.toml) (`:7`), [`event_jepa_cube/__init__.py`](../../event_jepa_cube/__init__.py) (`:3`), [`rust/Cargo.toml`](../../rust/Cargo.toml) (`:3`), [`CITATION.cff`](../../CITATION.cff) (`:56`), [`.well-known/agent-card.json`](../../.well-known/agent-card.json) (`:5`), [`docs/README.md`](../README.md) (`:1`), [`CHANGELOG.md`](../../CHANGELOG.md).
-- **Ongoing Cost ("Interest"):** Every release requires manual multi-file edits; inaccurate CI/packaging prose misleads contributors and external users about `.[all]` being torchless.
-- **Repayment Trigger:** `v0.6.0` release cut (fix `README.md:785` immediately at release) and `v0.7.0` (add automated version-consistency check to release script / `.agents/scripts/validate_customizations.py`).
-- **Owner & Target Milestone:** `@josaum` · `v0.6.0` / `v0.7.0`
+- **Context & Rationale:** Version numbers and CI/install prose previously drifted across manifests (e.g., stale PyTorch-in-`.[all]` prose in `README.md` and `llms-full.txt`). Repaid in `v0.7.0` by fixing `README.md` and `llms-full.txt`, expanding `.agents/scripts/validate_customizations.py` `validate_version_sync()` to check 9 canonical manifests (`pyproject.toml`, `CITATION.cff`, `__init__.py`, `.well-known/agent-card.json`, `docs/README.md`, `CHARTER.md`, `llms.txt`, `.well-known/llms.txt`, and `rust/Cargo.toml` ↔ `rust/src/lib.rs`), and wiring `validate_customizations.py --strict` directly into CI `lint`.
+- **Affected Files / Modules:** [`README.md`](../../README.md), [`llms-full.txt`](../../llms-full.txt), [`.agents/scripts/validate_customizations.py`](../../.agents/scripts/validate_customizations.py), [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
+- **Ongoing Cost ("Interest"):** Zero — multi-manifest version drift now fails CI `lint` automatically.
+- **Repayment Trigger:** Satisfied in `v0.7.0`.
+- **Owner & Target Milestone:** `@josaum` · `v0.7.0` (Repaid)
 
 ---
 
@@ -170,3 +171,16 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 - **Ongoing Cost ("Interest"):** Multi-GPU PyTorch TKG runs consume ~`R×` host RAM across `R` DDP ranks, limiting host-memory headroom if graph size grows beyond 165M edges or moves to smaller RAM nodes.
 - **Repayment Trigger:** Only if full-scale multi-rank PyTorch TKG training resumes beyond the 200 GB container ceiling (otherwise retired if pure-Rust `jcube-fit` supersedes the legacy PyTorch DDP pipeline in `v0.8.0+`).
 - **Owner & Target Milestone:** `@josaum` · `v0.8.0+`
+
+---
+
+### `TD-011`
+
+- **ID & Status:** `TD-011` — `Open`
+- **Date & Commit/Ref:** `2026-12-15` · `v0.7.0` pre-release self-critic audit
+- **Fowler Quadrant:** Deliberate & Prudent
+- **Context & Rationale:** [`.github/workflows/wheels.yml`](../../.github/workflows/wheels.yml) passes `--native-only` on `ubuntu-latest` / `ubuntu-24.04-arm` (glibc 2.39), which bypasses `cargo-zigbuild` glibc-2.17 targeting while [`scripts/build_wheels.py`](../../scripts/build_wheels.py) (`repack_platform_wheel`) still stamps `py3-none-manylinux_2_17_x86_64` / `manylinux_2_17_aarch64`. Logged honestly during the `v0.7.0` pre-release self-critic audit so Linux wheel builds are migrated to `cargo-zigbuild` (`.2.17`) or `manylinux2014` containers with `readelf` max-GLIBC symbol verification.
+- **Affected Files / Modules:** [`.github/workflows/wheels.yml`](../../.github/workflows/wheels.yml) (lines `23–28, 40`), [`scripts/build_wheels.py`](../../scripts/build_wheels.py) (`verify_wheel`, `repack_platform_wheel`).
+- **Ongoing Cost ("Interest"):** Linux prebuilt wheels from GitHub Releases may require glibc 2.38+ on older Linux/Databricks Runtime hosts (which gracefully fall back to pure-Python / `py3-none-any` or source builds).
+- **Repayment Trigger:** `v0.7.1` / `v0.8.0` wheel CI hardening: build Linux native wheels via `cargo-zigbuild` (`--target ...2.17`) or `manylinux2014` Docker and enforce max imported `GLIBC_* <= 2.17` inside `verify_wheel()`.
+- **Owner & Target Milestone:** `@josaum` · `v0.7.1` / `v0.8.0`

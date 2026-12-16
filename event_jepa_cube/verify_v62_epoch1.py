@@ -8,29 +8,33 @@ Executes the 3-step verification protocol:
 Usage:
     modal run event_jepa_cube/verify_v62_epoch1.py
 """
+
+from typing import Any
+
 import modal
 
 app = modal.App("jcube-verify-v62")
 data_volume = modal.Volume.from_name("jcube-data")
 cache_volume = modal.Volume.from_name("jepa-cache")
 
-image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .pip_install("torch>=2.6", "numpy>=2.0", "pyarrow>=23.0.1", "scikit-learn>=1.4", "duckdb>=2.0")
+image = modal.Image.debian_slim(python_version="3.12").pip_install(
+    "torch>=2.6", "numpy>=2.0", "pyarrow>=23.0.1", "scikit-learn>=1.4", "duckdb>=2.0"
 )
 
 
 @app.function(image=image, volumes={"/data": data_volume, "/cache": cache_volume}, memory=65536, timeout=3600)
-def verify():
-    import os, time
-    import torch
+def verify() -> None:
+    import os
+    import time
+
+    import duckdb
     import numpy as np
     import pyarrow as pa
-    import pyarrow.parquet as pq
     import pyarrow.compute as pc
-    import duckdb
+    import pyarrow.parquet as pq
+    import torch
     from sklearn.linear_model import LogisticRegression, Ridge
-    from sklearn.metrics import roc_auc_score, average_precision_score
+    from sklearn.metrics import average_precision_score, roc_auc_score
 
     cache_volume.reload()
     data_volume.reload()
@@ -49,7 +53,14 @@ def verify():
     print("=" * 70)
 
     # Check what's available
-    for label, path in [("Warm-start (V6 ep3)", WARM_START), ("V6.2 epoch 1", V62_EP1), ("V6.2 epoch 2", V62_EP2), ("V6.2 epoch 3 (TGN)", V62_EP3), ("V6.2 epoch 4 (TGN)", V62_EP4), ("V6.2 epoch 5 (TGN)", V62_EP5)]:
+    for label, path in [
+        ("Warm-start (V6 ep3)", WARM_START),
+        ("V6.2 epoch 1", V62_EP1),
+        ("V6.2 epoch 2", V62_EP2),
+        ("V6.2 epoch 3 (TGN)", V62_EP3),
+        ("V6.2 epoch 4 (TGN)", V62_EP4),
+        ("V6.2 epoch 5 (TGN)", V62_EP5),
+    ]:
         if os.path.exists(path):
             sz = os.path.getsize(path) / 1e9
             print(f"  {label:25s}  {path}  ({sz:.1f} GB)")
@@ -106,7 +117,7 @@ def verify():
     row_movement = diff.mean(dim=1)
     moved_nodes = (row_movement > 1e-6).sum().item()
     total_nodes = row_movement.shape[0]
-    print(f"  Nodes that moved:  {moved_nodes:,} / {total_nodes:,} ({100*moved_nodes/total_nodes:.1f}%)")
+    print(f"  Nodes that moved:  {moved_nodes:,} / {total_nodes:,} ({100 * moved_nodes / total_nodes:.1f}%)")
 
     if diff.max().item() < 1e-8:
         print("\n  FAIL: Embeddings did NOT move. Delta sync or gradient flow broken.")
@@ -114,6 +125,7 @@ def verify():
     else:
         print(f"\n  PASS: Embeddings moved! Max delta = {diff.max().item():.6f}")
 
+    delta_moved = bool(diff.max().item() >= 1e-8)
     del ws, diff  # free memory
 
     # ================================================================
@@ -133,13 +145,13 @@ def verify():
     unique_nodes = pc.unique(all_nodes)
     node_names = unique_nodes.to_numpy(zero_copy_only=False).astype(object)
     del table, all_nodes, unique_nodes
-    print(f"  Vocab: {len(node_names):,} nodes in {time.time()-t0:.1f}s")
+    print(f"  Vocab: {len(node_names):,} nodes in {time.time() - t0:.1f}s")
 
     assert len(node_names) == emb.shape[0]
 
     # Build type masks
     node_to_idx = {}
-    entity_type_mask = {}
+    entity_type_mask: dict[str, Any] = {}
     for i, name in enumerate(node_names):
         sname = str(name)
         node_to_idx[sname] = i
@@ -171,15 +183,18 @@ def verify():
             type_centroids[etype] = vecs.mean(axis=0)
     if len(type_centroids) >= 2:
         from itertools import combinations
+
         centroid_vecs = np.array(list(type_centroids.values()))
-        inter_dists = [np.linalg.norm(centroid_vecs[i] - centroid_vecs[j])
-                       for i, j in combinations(range(len(centroid_vecs)), 2)]
+        inter_dists = [
+            np.linalg.norm(centroid_vecs[i] - centroid_vecs[j]) for i, j in combinations(range(len(centroid_vecs)), 2)
+        ]
         inter_dist = np.mean(inter_dists)
     else:
         inter_dist = 0.0
     print(f"  Inter-type dist:  {inter_dist:.4f}")
 
     # Anomaly z-max
+    z_max = 0.0
     if "INTERNACAO" in entity_type_mask:
         mask = entity_type_mask["INTERNACAO"]
         vecs = emb[mask]
@@ -271,7 +286,7 @@ def verify():
     print("\n" + "=" * 70)
     print("V6.2 EPOCH 1 VERIFICATION SUMMARY")
     print("=" * 70)
-    print(f"  Delta moved:      {'YES' if diff.max().item() > 1e-8 else 'NO'}" if 'diff' in dir() else "  Delta:            checked above")
+    print(f"  Delta moved:      {'YES' if delta_moved else 'NO'}")
     print(f"  Isotropy:         {isotropy:.4f}  (target > 0.050)")
     print(f"  Glosa AUC:        {g_auc:.4f}  (target > 0.510)")
     print(f"  LOS MAE:          {l_mae:.2f}d  (target < 7.17)")
@@ -280,5 +295,5 @@ def verify():
 
 
 @app.local_entrypoint()
-def main():
+def main() -> None:
     verify.remote()

@@ -66,7 +66,7 @@ class TestStreamingJEPAUpdateBatch:
         embs = [[1.0, 0.0], [0.5, 0.5], [0.0, 1.0]]
         ts = [1.0, 2.0, 3.0]
 
-        for e, t in zip(embs, ts):
+        for e, t in zip(embs, ts, strict=False):
             sj1.update(e, t)
         sj2.update_batch(embs, ts)
 
@@ -97,7 +97,7 @@ class TestStreamingJEPAConvergence:
         batch_repr = batch_jepa.process(seq)
 
         sj = StreamingJEPA(embedding_dim=dim, alpha=1.0)
-        for e, t in zip(embeddings, timestamps):
+        for e, t in zip(embeddings, timestamps, strict=False):
             sj.update(e, t)
         stream_repr = sj.get_representation()
 

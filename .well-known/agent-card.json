@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "name": "JCube (event-jepa-cube)",
   "short_name": "jcube",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "TailFlow & HyperTailFlow (JCube): Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, Arrow-first database connectors with automatic ODBC fallback, and Event-JEPA-Cube — machine-verified in Lean 4 (zero sorry).",
   "homepage": "https://doi.org/10.5281/zenodo.24993685",
   "repository": "https://github.com/josaum/jcube",
@@ -37,6 +37,11 @@
       "title": "HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams",
       "doi": "10.5281/zenodo.24989226",
       "url": "https://doi.org/10.5281/zenodo.24989226"
+    },
+    {
+      "role": "working_paper",
+      "title": "What Do Sedenion Products Add to Latent Distillation? Resolving Metric Misalignment, Calibration Confounds, Formal Verification, and Pure-Rust Serving in Compressed Language Models (v2)",
+      "pdfa": "https://github.com/josaum/jcube/blob/main/paper/Agourakis_2026_Sedenion_Latent_Distillation_v2_PDFA.pdf"
     }
   ],
   "formal_verification": {
@@ -57,6 +62,7 @@
     "databricks-unity-catalog-spark-arrow-mlflow-lakebase",
     "pure-rust-arrow-c-data-ontology-tbox-abox-engine",
     "pure-rust-edge-discovery-level-split-placeholder-inherited-walk",
+    "pure-rust-latent-distillation-and-margin-trust-region",
     "multi-target-native-wheels-zero-torch-runtime",
     "scikit-learn-fit-predict-transform-api"
   ],

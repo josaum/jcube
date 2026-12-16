@@ -70,7 +70,7 @@ class GEPAError(Exception):
 
 def _dot(a: list[float], b: list[float]) -> float:
     """Dot product of two vectors."""
-    return sum(x * y for x, y in zip(a, b))
+    return sum(x * y for x, y in zip(a, b, strict=False))
 
 
 def _norm(v: list[float]) -> float:
@@ -97,7 +97,7 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
 
 def _euclidean_distance(a: list[float], b: list[float]) -> float:
     """Euclidean distance between two vectors."""
-    return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+    return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b, strict=False)))
 
 
 def _mutate(v: list[float], mutation_rate: float, rng: random.Random) -> list[float]:
@@ -115,7 +115,7 @@ def _weighted_centroid(
     total_weight = sum(weights)
     if total_weight == 0.0:
         return list(vectors[0])
-    for vec, w in zip(vectors, weights):
+    for vec, w in zip(vectors, weights, strict=False):
         for i in range(dim):
             result[i] += w * vec[i]
     return [x / total_weight for x in result]
@@ -343,7 +343,7 @@ class GEPASearch:
             # c. Combined fitness
             fitness = [
                 (1.0 - diversity_weight) * sim + diversity_weight * div
-                for sim, div in zip(candidate_scores, diversity_scores)
+                for sim, div in zip(candidate_scores, diversity_scores, strict=False)
             ]
 
             # d. Select top candidates (keep top half, at least 1)
@@ -364,7 +364,7 @@ class GEPASearch:
 
         # 3. Find top-k nearest vectors to the best query ever evaluated.
         scored_vectors = []
-        for vid, vec in zip(vec_ids, vec_matrix):
+        for vid, vec in zip(vec_ids, vec_matrix, strict=False):
             sim = _cosine_similarity(best_query, vec)
             dist = _euclidean_distance(best_query, vec)
             scored_vectors.append({"id": vid, "distance": dist, "score": sim})

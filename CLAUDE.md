@@ -27,7 +27,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Formal proofs (Lean 4 v4.36.0): `cd lean && lake build`
 - Customization & governance validator: `python3 .agents/scripts/validate_customizations.py --strict`
 - Build multi-target native wheels: `python3 scripts/build_wheels.py` (or `--targets host`)
-- CI: `lint` (torchless `.[test]`) + Python 3.11/3.12 (`test`: `.[test]` + Rust native `JCUBE_REQUIRE_NATIVE=1`) + `legacy-model-reference` (`.[all]` + explicit CPU PyTorch stack + Rust native), plus `.github/workflows/wheels.yml` (`macos-15`, `ubuntu-latest`, `ubuntu-24.04-arm`, `windows-latest`)
+- CI: `lint` (torchless `.[test]` + `.agents/scripts/validate_customizations.py --strict`) + Python 3.11/3.12 (`test`: `.[test]` + Rust native `JCUBE_REQUIRE_NATIVE=1` + coverage on 3.11) + `legacy-model-reference` (`.[all]` + explicit CPU PyTorch stack + Rust native), plus `.github/workflows/lean.yml` (path-filtered Lean 4 build + `scripts/audit_lean_proofs.py`) and `.github/workflows/wheels.yml` (`macos-15`, `ubuntu-latest`, `ubuntu-24.04-arm`, `windows-latest`)
 - Run digital twin API: `digital-twin --db /path/to/db.duckdb --port 8000`
 - GPU training (Modal): `modal run event_jepa_cube/scale_pipeline_v6.py --action full`
 - Pre-flight before ANY paid training run: `--action smoke`, then the gated order in `docs/V63_PREFLIGHT.md`
@@ -82,7 +82,7 @@ The package has a layered dependency structure — PyArrow (`>=23.0.1`) and Duck
 - `hyper_encoder.py` — `HyperPlatonicEncoder` (LLM-to-weight schema compiler + Perceiver LoRA + surprise-gated fast-weight memory + `encode_arrow` Angular-Radial/surprise telemetry)
 
 ### Formal Verification Layer (`lean/`, Lean 4 v4.36.0 + Mathlib)
-- `lean/TailFlow.lean` & `lean/TailFlow/{Calculus,MarginalPIT,Bijections,RegularVariation,TemporalMemory,Theorems}.lean` — First-principles machine-checked proofs (`0 sorry`, `0 admit`, standard axioms only) for Proposition 1 and Theorems 1–3; audit via `cd lean && lake build`.
+- `lean/TailFlow.lean` & `lean/TailFlow/{Calculus,MarginalPIT,Bijections,RegularVariation,TemporalMemory,LatentDistillation,Theorems}.lean` — First-principles machine-checked proofs (`0 sorry`, `0 admit`, standard axioms only) for Proposition 1, Theorems 1–3, and Sedenion Latent Distillation (Eq. 8–9, Prop. 1–2, Thm. 5–6); audit via `cd lean && lake build && cd .. && python3 scripts/audit_lean_proofs.py`.
 
 ### Training Layer (requires explicit `torch` + `transformers` + `duckdb` + `pyarrow`)
 - `lora_encoder.py` — Qwen backbone with LoRA; Phase A: extract/cache hidden states, Phase B: train projection
@@ -131,7 +131,7 @@ DuckDB query_arrow → arrow_bridge CSR → HyperPlatonicEncoder.encode_arrow()
 - Type annotations on all public functions
 - PyArrow and DuckDB are required — torch remains optional with graceful ImportError fallback
 - All public API exported from `__init__.py`
-- Ruff config: line-length=120, target Python 3.9 (`requires-python >= 3.11`), rules E/F/I/UP/B
+- Ruff config: line-length=120, target Python 3.11 (`requires-python >= 3.11`), rules E/F/I/UP/B
 - Tests in `tests/` mirror module names (`test_<module>.py`)
 - Use `LEIO Code` first when the task is cross-cutting across `jcube`, `mycelia`, deploy targets, or operational topology; prefer semantic lookup before raw grep.
 - Retroaliment `LEIO Code` when a real drift is discovered around code ingestion, Mycelia sync, Flight transport, or Modal artifacts by adding a focused doctor, test, or canonical evidence path.

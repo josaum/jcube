@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Audit Lean 4 formal proofs for zero sorry/admit/custom axioms (INV-001, TD-005).
+
+Checks:
+1. No `sorry`, `sorryAx`, `admit`, or `axiom` token outside Lean comments/strings across `lean/**/*.lean`.
+2. Live `#print axioms` verification via `lake env lean --stdin` across all 6 `TailFlow` modules,
+   asserting only standard axioms (`propext`, `Classical.choice`, `Quot.sound`) appear and
+   `TailFlow.causal_fold_zero_lookahead` + `TailFlow.greedy_prefix_preserved` depend on
+   zero axioms at all.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ALLOWED_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
+
+STANDARD_THEOREMS: tuple[str, ...] = (
+    "TailFlow.hasDeriv1_rpow",
+    "TailFlow.MarginalPITSpec.marginal_inv_left",
+    "TailFlow.MarginalPITSpec.marginal_inv_right",
+    "TailFlow.marginal_likelihood_temp_invariant",
+    "TailFlow.theorem2_tailflow_dominates_bilipschitz_gaussian",
+    "TailFlow.theorem2_pareto_gaussian_kl_diverges",
+    "TailFlow.theorem2_pareto_gaussian_chi2_explodes",
+    "TailFlow.fastWeightState_closed_form",
+    "TailFlow.fastWeightState_bibo_bounded",
+    "TailFlow.nll_diff_eq_deltaNLL",
+    "TailFlow.abs_deltaNLL_le_range",
+    "TailFlow.argmax_preserved_of_range_lt_margin",
+    "TailFlow.static_scalar_rms_cancel",
+    "TailFlow.split16_branch_second_moment",
+    "TailFlow.vocab_metric_pythagorean",
+    "TailFlow.abs_deltaNLL_trust_region_le",
+)
+
+ZERO_AXIOM_THEOREMS: tuple[str, ...] = (
+    "TailFlow.causal_fold_zero_lookahead",
+    "TailFlow.greedy_prefix_preserved",
+)
+
+_FORBIDDEN_RE = re.compile(r"\b(?:sorry|sorryAx|admit|axiom)\b")
+_DEPENDS_RE = re.compile(r"^'([^']+)' depends on axioms: \[([^\]]*)\]\s*$")
+_NO_AXIOMS_RE = re.compile(r"^'([^']+)' does not depend on any axioms\s*$")
+
+
+def _strip_lean_comments_and_strings(source: str) -> str:
+    """Strip Lean `--` line comments, nested `/- ... -/` block comments, and strings while preserving line numbers."""
+    out: list[str] = []
+    i = 0
+    n = len(source)
+    block_depth = 0
+    in_string = False
+
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+
+        if in_string:
+            if ch == "\\" and i + 1 < n:
+                if source[i + 1] == "\n":
+                    out.append("\n")
+                i += 2
+                continue
+            if ch == "\n":
+                out.append("\n")
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+
+        if block_depth > 0:
+            if ch == "/" and nxt == "-":
+                block_depth += 1
+                i += 2
+            elif ch == "-" and nxt == "/":
+                block_depth -= 1
+                i += 2
+            else:
+                if ch == "\n":
+                    out.append("\n")
+                i += 1
+            continue
+
+        if ch == "/" and nxt == "-":
+            block_depth = 1
+            i += 2
+            continue
+        if ch == "-" and nxt == "-":
+            while i < n and source[i] != "\n":
+                i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def audit_source_tokens(lean_dir: Path) -> list[str]:
+    """Return list of forbidden token violations across `lean/**/*.lean`."""
+    errors: list[str] = []
+    lean_files = sorted(p for p in lean_dir.rglob("*.lean") if ".lake" not in p.parts)
+    if not lean_files:
+        return [f"No .lean files found under {lean_dir}"]
+
+    for path in lean_files:
+        stripped = _strip_lean_comments_and_strings(path.read_text(encoding="utf-8"))
+        for match in _FORBIDDEN_RE.finditer(stripped):
+            line_no = stripped.count("\n", 0, match.start()) + 1
+            errors.append(f"{path.relative_to(lean_dir)}:{line_no}: forbidden token {match.group(0).strip()!r}")
+    return errors
+
+
+def parse_axiom_output(output: str, expected_theorems: tuple[str, ...] | None = None) -> list[str]:
+    """Validate `#print axioms` stdout/stderr against `ALLOWED_AXIOMS` and `ZERO_AXIOM_THEOREMS`."""
+    all_theorems = expected_theorems if expected_theorems is not None else (STANDARD_THEOREMS + ZERO_AXIOM_THEOREMS)
+    observed: dict[str, set[str]] = {}
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        m_dep = _DEPENDS_RE.match(line)
+        if m_dep:
+            thm = m_dep.group(1)
+            axioms = {a.strip() for a in m_dep.group(2).split(",") if a.strip()}
+            observed[thm] = axioms
+            continue
+        m_zero = _NO_AXIOMS_RE.match(line)
+        if m_zero:
+            observed[m_zero.group(1)] = set()
+
+    errors: list[str] = []
+    for thm in all_theorems:
+        if thm not in observed:
+            errors.append(f"Missing #print axioms output for {thm}")
+            continue
+        axioms = observed[thm]
+        if thm in ZERO_AXIOM_THEOREMS:
+            if axioms:
+                errors.append(f"{thm} expected 0 axioms, got {sorted(axioms)}")
+        else:
+            extra = sorted(axioms - ALLOWED_AXIOMS)
+            if extra:
+                errors.append(f"{thm} depends on non-standard axiom(s): {extra}")
+    return errors
+
+
+def audit_axioms(lean_dir: Path) -> list[str]:
+    """Run live `lake env lean --stdin` `#print axioms` check on headline theorems across all 6 modules."""
+    all_theorems = STANDARD_THEOREMS + ZERO_AXIOM_THEOREMS
+    probe_src = "\n".join(["import TailFlow", "", *(f"#print axioms {thm}" for thm in all_theorems)]) + "\n"
+
+    try:
+        proc = subprocess.run(
+            ["lake", "env", "lean", "--stdin"],
+            cwd=lean_dir,
+            input=probe_src,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return ["`lake` executable not found on PATH; install elan / Lean v4.36.0 to run axiom audit."]
+
+    if proc.returncode != 0:
+        return [f"lake env lean --stdin axiom probe failed (exit {proc.returncode}):\n{proc.stdout}\n{proc.stderr}"]
+
+    return parse_axiom_output(proc.stdout + "\n" + proc.stderr, expected_theorems=all_theorems)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Audit JCube Lean 4 proofs for INV-001 compliance.")
+    parser.add_argument(
+        "--lean-dir",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "lean",
+        help="Path to the lean/ Lake workspace.",
+    )
+    parser.add_argument(
+        "--tokens-only",
+        action="store_true",
+        help="Only check source files for sorry/sorryAx/admit/axiom tokens without invoking `lake env lean`.",
+    )
+    args = parser.parse_args(argv)
+
+    errors = audit_source_tokens(args.lean_dir)
+    if not args.tokens_only:
+        errors.extend(audit_axioms(args.lean_dir))
+
+    if errors:
+        for err in errors:
+            print(f"[FAIL] {err}", file=sys.stderr)
+        return 1
+
+    checked = len(STANDARD_THEOREMS) + len(ZERO_AXIOM_THEOREMS)
+    mode = "tokens-only" if args.tokens_only else f"tokens + {checked} live #print axioms theorems (2 zero-axiom)"
+    print(f"[OK] Lean 4 INV-001 audit passed ({mode}; 0 sorry, 0 admit, standard axioms only).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

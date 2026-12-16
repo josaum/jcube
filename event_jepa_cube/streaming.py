@@ -76,10 +76,12 @@ class StreamingJEPA:
             surprise = math.sqrt(sum(e * e for e in embedding))
             self._representation = list(embedding)
         else:
-            surprise = math.sqrt(sum((e - r) * (e - r) for e, r in zip(embedding, self._representation)))
+            surprise = math.sqrt(sum((e - r) * (e - r) for e, r in zip(embedding, self._representation, strict=False)))
             dt = timestamp - self._last_timestamp if self._last_timestamp is not None else 0.0
             decay = math.exp(-self.alpha * dt)
-            self._representation = [decay * r + (1.0 - decay) * e for r, e in zip(self._representation, embedding)]
+            self._representation = [
+                decay * r + (1.0 - decay) * e for r, e in zip(self._representation, embedding, strict=False)
+            ]
 
         self._last_surprise = float(surprise)
         self._count += 1
@@ -116,7 +118,7 @@ class StreamingJEPA:
             return []
 
         previous_timestamp = self._last_timestamp
-        for embedding, timestamp in zip(embeddings, timestamps):
+        for embedding, timestamp in zip(embeddings, timestamps, strict=False):
             self._validate_event(embedding, timestamp)
             if previous_timestamp is not None and timestamp < previous_timestamp:
                 raise ValueError("Streaming timestamps must be non-decreasing")
@@ -126,15 +128,15 @@ class StreamingJEPA:
             rep_state = list(self._representation)
             cnt_state = self._count
             last_ts_state = self._last_timestamp
-            for idx, (emb, ts) in enumerate(zip(embeddings, timestamps)):
+            for idx, (emb, ts) in enumerate(zip(embeddings, timestamps, strict=False)):
                 if cnt_state == 0:
                     surp = math.sqrt(sum(e * e for e in emb))
                     rep_state = list(emb)
                 else:
-                    surp = math.sqrt(sum((e - r) * (e - r) for e, r in zip(emb, rep_state)))
+                    surp = math.sqrt(sum((e - r) * (e - r) for e, r in zip(emb, rep_state, strict=False)))
                     dt = ts - last_ts_state if last_ts_state is not None else 0.0
                     decay = math.exp(-self.alpha * dt)
-                    rep_state = [decay * r + (1.0 - decay) * e for r, e in zip(rep_state, emb)]
+                    rep_state = [decay * r + (1.0 - decay) * e for r, e in zip(rep_state, emb, strict=False)]
                 self._last_surprise = float(surp)
                 self._last_evt_alert = self._evt_detector.update(
                     surp,
@@ -146,7 +148,7 @@ class StreamingJEPA:
         elif self._count > 0 or len(embeddings) > 1:
             last_emb = embeddings[-1]
             ref = embeddings[-2] if len(embeddings) > 1 else self._representation
-            self._last_surprise = math.sqrt(sum((e - r) * (e - r) for e, r in zip(last_emb, ref)))
+            self._last_surprise = math.sqrt(sum((e - r) * (e - r) for e, r in zip(last_emb, ref, strict=False)))
         else:
             self._last_surprise = math.sqrt(sum(e * e for e in embeddings[-1]))
 
@@ -168,7 +170,7 @@ class StreamingJEPA:
         self._running_m2 = new_m2
 
         # Update sliding window
-        for emb, ts in zip(embeddings, timestamps):
+        for emb, ts in zip(embeddings, timestamps, strict=False):
             self._recent_embeddings.append(list(emb))
             self._recent_timestamps.append(ts)
 

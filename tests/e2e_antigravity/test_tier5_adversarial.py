@@ -18,11 +18,11 @@ import os
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
-import tomllib
 
 from tests.e2e_antigravity.helpers import (
     DEFAULT_REPO_ROOT,

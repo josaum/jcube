@@ -108,7 +108,7 @@ class EmbeddingCube:
                 self._array_cache[(id_b, modality)] = arr_b
             dot = float(np.dot(arr_a, arr_b))
         else:
-            dot = sum(x * y for x, y in zip(emb_a, emb_b))
+            dot = sum(x * y for x, y in zip(emb_a, emb_b, strict=False))
 
         return dot / (norm_a * norm_b)
 
@@ -223,7 +223,7 @@ class EmbeddingCube:
                 # Batch cosine: (1, N) result
                 sim_row = npo.batch_cosine_similarity([vec_a], batch_vecs)[0]
 
-                for id_b, sim in zip(batch_ids, sim_row):
+                for id_b, sim in zip(batch_ids, sim_row, strict=False):
                     if id_b not in per_entity_sims:
                         per_entity_sims[id_b] = []
                         per_entity_counts[id_b] = 0

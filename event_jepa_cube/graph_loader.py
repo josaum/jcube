@@ -15,15 +15,14 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Any
 
 try:
     import duckdb
 except ImportError:
     duckdb = None  # type: ignore
 
-from .materializer import ENTITY_HIERARCHY, TIMESTAMP_PRIORITY, _to_epoch
 from .lora_encoder import RowSerializer
+from .materializer import TIMESTAMP_PRIORITY, _to_epoch
 
 # Core entity types for graph resolution (top of hierarchy)
 CORE_ENTITIES = [
@@ -43,6 +42,7 @@ _TS_TYPES = {"TIMESTAMP", "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE", "DATE", "DA
 @dataclass
 class GraphEvent:
     """A single event with its entity graph context."""
+
     epoch: float
     text: str
     entity_type: str  # which entity column this came from
@@ -52,6 +52,7 @@ class GraphEvent:
 @dataclass
 class EntityContext:
     """Full graph context for a single entity."""
+
     entity_type: str
     entity_id: str
     events: list[GraphEvent] = field(default_factory=list)
@@ -120,9 +121,11 @@ class EntityGraph:
 
         self._discovered = True
         n_bridges = sum(len(v) for v in self._bridges.values())
-        print(f"  Graph discovered: {len(self._table_meta)} temporal tables, "
-              f"{len(self._bridges)} relationship types, {n_bridges} bridge tables "
-              f"({time.time() - t0:.1f}s)")
+        print(
+            f"  Graph discovered: {len(self._table_meta)} temporal tables, "
+            f"{len(self._bridges)} relationship types, {n_bridges} bridge tables "
+            f"({time.time() - t0:.1f}s)"
+        )
 
     def resolve_related(
         self,
@@ -141,7 +144,8 @@ class EntityGraph:
             if other_type == entity_type:
                 continue
 
-            key = tuple(sorted([entity_type, other_type]))
+            sorted_pair = sorted([entity_type, other_type])
+            key: tuple[str, str] = (sorted_pair[0], sorted_pair[1])
             bridge_tables = self._bridges.get(key, [])
             if not bridge_tables:
                 continue
@@ -154,7 +158,7 @@ class EntityGraph:
                         f'FROM "{bt}" '
                         f'WHERE CAST("{entity_type}" AS VARCHAR) = ? '
                         f'AND "{other_type}" IS NOT NULL '
-                        f'LIMIT {max_related}',
+                        f"LIMIT {max_related}",
                         [entity_id],
                     ).fetchall()
                     ids.update(str(r[0]) for r in rows)
@@ -208,12 +212,12 @@ class EntityGraph:
                         f'WHERE CAST("{etype}" AS VARCHAR) IN ({id_list}) '
                         f'AND "{ts_col}" IS NOT NULL '
                         f'ORDER BY "{ts_col}" '
-                        f'LIMIT {max_events_per_type}'
+                        f"LIMIT {max_events_per_type}"
                     ).to_arrow_table()
                 except Exception:
                     continue
 
-                if len(arrow) == 0:
+                if arrow is None or len(arrow) == 0:
                     continue
 
                 tables_used.add(tname)
@@ -233,12 +237,14 @@ class EntityGraph:
                     text = f"<{etype.replace('ID_CD_', '')}> " + self.serializer.serialize_event(
                         tname, ts_val, col_vals
                     )
-                    events_for_type.append(GraphEvent(
-                        epoch=epoch,
-                        text=text,
-                        entity_type=etype,
-                        table=tname,
-                    ))
+                    events_for_type.append(
+                        GraphEvent(
+                            epoch=epoch,
+                            text=text,
+                            entity_type=etype,
+                            table=tname,
+                        )
+                    )
 
             ctx.events.extend(events_for_type)
 
@@ -264,10 +270,7 @@ class EntityGraph:
             self.discover()
 
         # Find richest entities
-        tables_for_type = [
-            tname for tname, meta in self._table_meta.items()
-            if entity_type in meta["entity_cols"]
-        ]
+        tables_for_type = [tname for tname, meta in self._table_meta.items() if entity_type in meta["entity_cols"]]
         if not tables_for_type:
             return []
 
@@ -283,8 +286,7 @@ class EntityGraph:
 
         union = " UNION ALL ".join(count_parts)
         top_sql = (
-            f"SELECT eid, SUM(cnt) AS total FROM ({union}) "
-            f"GROUP BY eid ORDER BY total DESC LIMIT {limit_entities}"
+            f"SELECT eid, SUM(cnt) AS total FROM ({union}) GROUP BY eid ORDER BY total DESC LIMIT {limit_entities}"
         )
         rows = self.con.execute(top_sql).fetchall()
         target_ids = [str(r[0]) for r in rows]
@@ -303,8 +305,7 @@ class EntityGraph:
         elapsed = time.time() - t0
         total_events = sum(len(c.events) for c in contexts)
         total_relations = sum(len(c.related_ids) for c in contexts)
-        print(f"  Loaded {total_events:,} events across {total_relations} relationships "
-              f"({elapsed:.1f}s)")
+        print(f"  Loaded {total_events:,} events across {total_relations} relationships ({elapsed:.1f}s)")
 
         return contexts
 
