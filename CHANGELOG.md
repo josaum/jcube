@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 
 ## [Unreleased]
 
+### Added
+- **Burst-Gated + Winsorized Streaming SPOT EVT (`event_jepa_cube/tail_analytics.py`, `event_jepa_cube/tail_flow.py`, `HYP-012`)**: Added backwards-compatible `min_consecutive_to_exclude` and `winsorize_alpha` controls plus validated `StreamingEVTDetector.burst_spot(...)` and `MultiChannelEVTDetector.burst_spot(...)` opt-in presets (keeping `exclude_anomalies=False` as the default on `StreamingEVTDetector`, `MultiChannelEVTDetector`, and `rolling_evt_calibrate_*`; legacy `TailFlow` defaults are tracked for `v0.8.0` under `TD-012`). Eliminates the finite-window hard-exclusion right-tail censoring ratchet (`63.3% → 5.1%` stationary false alarms), preserves 400-step plateau recall (`100%` vs `10%` baseline) and permanent shift recovery (`5.0%`), and lifts locked 22-server held-out SMD (`556,450` events, [`docs/benchmarks/hyp012-burst-spot-smd28.json`](docs/benchmarks/hyp012-burst-spot-smd28.json)) ROC-AUC `0.7189 → 0.8129`, PR-AUC `0.1018 → 0.1512`, and F1 `0.1390 → 0.1995` (with an explicit `6.68% → 16.32%` flag-rate trade-off on autocorrelated drifting servers).
+- **Pure-Rust Causal Rolling / Burst-SPOT EVT Kernel (`rust/src/tail_analytics.rs`, `event_jepa_cube/native_graph.py`, `event_jepa_cube/__init__.py`)**: Added zero-dependency `RollingEvtConfig`, `rolling_evt_calibrate_rs`, additive C-ABI `jcube_rolling_evt_calibrate` (preserving `jcube_graph_abi_version() == 1` and per-batch `MAX_ROLLING_EVT_ELEMENTS = 32_000_000` per `INV-003`/`INV-014`), and zero-`torch`/zero-NumPy `rolling_evt_calibrate_native` (`823k ev/s`, `45.8×` faster than Python `StreamingEVTDetector.burst_spot` with `100.0%` alarm agreement and `max|Δp| = 3.90e-03` on SMD `machine-2-2`), plus `use_native` support in `rolling_evt_calibrate_scores`.
+
+### Fixed
+- **Smith (1985) GPD Boundary-Pole Guard & Tie-Preserving Quantiles in Pure-Rust EVT (`rust/src/tail_analytics.rs`, `INV-004`)**: Guarded `fit_gpd_mle_rs` against the unbounded $\xi \le -0.95$ boundary pole as $\theta \to 1 / y_{\max}$ (which previously returned inflated `sigma` before clamping `xi` to `-0.5`), aligned its profile-likelihood grid with Python `fit_gpd_mle`, and fixed `quantile_sorted` IEEE-754 1-ULP tie drift (`v_lo + frac * (v_hi - v_lo)` with exact-tie short-circuit), achieving `< 1e-6` unit-test differential parity and `100.0%` alarm agreement on SMD `machine-2-2`.
+
 ## [0.7.1] - 2026-12-16
 
 ### Added

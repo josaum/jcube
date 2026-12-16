@@ -105,7 +105,7 @@ Every release date, tag type, and commit SHA below is verified against live git 
 - **Binary Verifiable Exit Criteria (Definition of Done):**
   - [ ] Admission-time truncated hospital probe benchmark executed and recorded with confidence intervals (`TD-009` closed).
   - [ ] `TD-010` disposition finalized (either `SharedGraphStore` wired into multi-rank loader or legacy DDP loader retired in favor of `jcube-fit`).
-  - [ ] SPOT anomaly-exclusion spike recorded in [`HYPOTHESES_AND_DISCOVERIES.md`](../research/HYPOTHESES_AND_DISCOVERIES.md) with SMD 6-machine metrics.
+  - [x] SPOT anomaly-exclusion spike recorded in [`HYPOTHESES_AND_DISCOVERIES.md`](../research/HYPOTHESES_AND_DISCOVERIES.md#hyp-012) with synthetic 4-regime stress, SMD 6-machine dev + 22-machine held-out (`556,450` events) metrics ([`docs/benchmarks/hyp012-burst-spot-smd28.json`](../benchmarks/hyp012-burst-spot-smd28.json)), opt-in `burst_spot` Python presets, and pure-Rust `jcube_rolling_evt_calibrate` (`823k ev/s`, `45.8×` faster than Python).
 
 ---
 

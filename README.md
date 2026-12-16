@@ -11,7 +11,7 @@
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0000--4863--9143-A6CE39.svg?logo=orcid&logoColor=white)](https://orcid.org/0009-0000-4863-9143)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Tests](https://img.shields.io/badge/tests-1190+%20passed-brightgreen.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-1210+%20passed-brightgreen.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
 
 - **Preprints & Docs:**
   - **Flagship Paper:** [*TailFlow: A Single-Pass Heavy-Tailed Normalizing Flow for Unified Multidimensional Density Estimation, Classification, Forecasting, and Anomaly Detection*](https://doi.org/10.5281/zenodo.24993685) ([PDF/A-2b](paper/Agourakis_2026_TailFlow_Unified_Single_Pass_SOTA_PDFA.pdf) · [arXiv Source](paper/Agourakis_2026_TailFlow_arXiv_source.tar.gz) · [Lean 4 Proofs](docs/formal-verification.md))
@@ -143,6 +143,7 @@ Every core production kernel — entity identity hashing, SCFT/GPD tail diagnost
 | `table_column_signatures` (Rayon batch) | `100 cols × 10,000 rows` | **33.82 ms** | **0.34 ms/col** (all 100 cols in parallel, full Arrow Date/Timestamp/Binary/Decimal parity) |
 | `column_signature` (Arrow C Data zero-copy) | `1 col × 10,000 rows` | **1.46 ms** | Zero IPC serialization (`FFI_ArrowArray` pointer handoff) |
 | `tail_profile_native` (`jcube_tail_profile`) | `1,000` / `10,000` / `100,000` rows | **0.81 / 1.34 / 10.47 ms** | **1.5–5.3× faster** than Python/NumPy |
+| `rolling_evt_calibrate_native` (`jcube_rolling_evt_calibrate`) | `23,700` SMD events (`W=500`, burst-SPOT) | **28.80 ms** | **823k ev/s** (**45.8× faster** than Python, `100.0%` alarm agreement, zero-`torch`/zero-NumPy) |
 | `tailflow_score_table` (zero-shot) | `10,000` / `100,000` rows × 16 cols | **4.65 / 38.37 ms** | **2.61M rows/sec** (shrinkage Cholesky Student-$t_\nu$, `adapt_steps=0`) |
 | `identity_keys` (`jcube_graph_identity_keys`) | `100,000` string IDs | **6.04 ms** | **16.5M keys/sec** (SHA-256 + collision check) |
 | `parse_tbox_native` (`jcube_parse_tbox`) | `.ttl` / `.jsonld` / `.nq` / `.nt` | **Pure Rust** | Zero RDF/JSON crate deps → Arrow quad table `(s, p, o, g)` |
@@ -167,10 +168,11 @@ with jc.connect("prod.duckdb") as db:
     # freshness skews, missing (UNOBSERVED != 0) periods, sentinel (-1) conservation & tail anomalies
 ```
 
-### Monotonic Tail Regime Guards
-`tail_profile()` and `tail_profile_native()` enforce two statistical invariants before assigning a regime label:
+### Monotonic Tail Regime Guards & Burst-SPOT Streaming EVT (`HYP-012`)
+`tail_profile()`, `tail_profile_native()`, and `rolling_evt_calibrate_native()` enforce statistical invariants across Python and Rust (`INV-004`, `INV-007`):
 - **Strict monotonic sample guard**: exceedances are counted strictly above the requested `gpd_quantile` (never lowered to the median on small $n$); any sample with fewer than `min_tail_exceedances` (default `20`) returns `"insufficient_tail_sample"`.
-- **Hill / GPD shape reconciliation**: negative GPD shape ($\hat{\xi} < 0$, bounded upper tail) can never be classified as `"extremistan_infinite_variance"` or `"extremistan_infinite_mean"`.
+- **Hill / GPD shape reconciliation & Smith (1985) pole guard**: negative GPD shape ($\hat{\xi} < 0$, bounded upper tail) can never be classified as `"extremistan_infinite_variance"` or `"extremistan_infinite_mean"`, and GPD MLE guards the unbounded $\xi \le -0.95$ boundary pole with tie-preserving quantiles.
+- **Burst-gated + winsorized streaming SPOT (`StreamingEVTDetector.burst_spot()`, `MultiChannelEVTDetector.burst_spot()`, `jc.rolling_evt_calibrate_native(...)`)**: single-step hard SPOT exclusion on a finite ring buffer triggers a right-tail censoring ratchet (`63.3%` stationary false alarms, `91.32%` SMD-28 flags). Opt-in `burst_spot` (`min_consecutive_to_exclude=3`, `exclude_alpha=0.02`, `winsorize_alpha=0.01`, `max_consecutive_exclusions=W`) stays calibrated on stationary $\mathcal{N}(0,1)$ / $t_3$ streams (`5.1% / 5.0%`), preserves 400-step plateau recall (`100%`) and permanent shift recovery (`5.0%`), and lifts locked 22-server held-out SMD (`556,450` events) ROC-AUC `0.7189 → 0.8129`, PR-AUC `0.1018 → 0.1512`, and F1 `0.1390 → 0.1995` ([`docs/benchmarks/hyp012-burst-spot-smd28.json`](docs/benchmarks/hyp012-burst-spot-smd28.json)); `exclude_anomalies=False` remains the default on `StreamingEVTDetector` / `MultiChannelEVTDetector` / `rolling_evt_calibrate_*` for strict `<10%` alarm budgets.
 
 ### Prebuilt Multi-Target Wheels (All 63 Modules, All 13 Extras)
 Every GitHub Release ships verified `py3-none-<platform>` wheels (working across Python 3.11+) plus `py3-none-any`, `tar.gz`, and `SHA256SUMS.txt`:

@@ -136,6 +136,50 @@ def test_pure_rust_evt_calibrate_native() -> None:
     assert res["alarm_thresholds"][0.001] >= res["alarm_thresholds"][0.05]
 
 
+def test_pure_rust_rolling_evt_calibrate_native() -> None:
+    rng = np.random.default_rng(19)
+    warm = pa.array(rng.normal(0.0, 1.0, size=250), type=pa.float64())
+    stream = pa.array(
+        np.concatenate(
+            (
+                rng.normal(0.0, 1.0, size=100),
+                np.array([float("nan"), float("inf")]),
+                rng.normal(5.5, 0.6, size=220),
+            )
+        ),
+        type=pa.float64(),
+    )
+    res = jc.rolling_evt_calibrate_native(
+        warm,
+        stream,
+        threshold_quantile=0.95,
+        window_size=250,
+        refit_stride=32,
+        exclude_anomalies=True,
+        exclude_alpha=0.02,
+        min_consecutive_to_exclude=3,
+        winsorize_alpha=0.01,
+        max_consecutive_exclusions=250,
+    )
+    assert res is not None
+    assert len(res["exceedance_probs"]) == len(stream)
+    assert len(res["surprise_bits"]) == len(stream)
+    assert res["exceedance_probs"][100] == 1.0
+    assert res["surprise_bits"][100] == 0.0
+    assert res["exceedance_probs"][101] == 1.0
+    assert res["surprise_bits"][101] == 0.0
+    # Late plateau recall stays >= 0.95 under burst-SPOT
+    late_flags = [p <= 0.05 for p in res["exceedance_probs"][-120:]]
+    assert sum(late_flags) / len(late_flags) >= 0.95
+    assert res["alarm_thresholds"][0.001] >= res["alarm_thresholds"][0.05]
+
+    # Empty stream returns valid fitted thresholds and empty arrays
+    empty_res = jc.rolling_evt_calibrate_native(warm, pa.array([], type=pa.float64()), window_size=250)
+    assert empty_res is not None
+    assert empty_res["exceedance_probs"] == []
+    assert empty_res["surprise_bits"] == []
+
+
 def test_ontology_model_enforces_all_traps_on_duckdb_abox() -> None:
     con = duckdb.connect(":memory:")
     con.execute(
@@ -197,6 +241,9 @@ def test_full_ontology_and_rust_pipeline_never_loads_torch() -> None:
         "m = jc.bind_ontology(t, {'t': tbl}); "
         "m.profile_table('t'); m.bind_columns('t'); m.verify_invariants('t'); "
         "jc.evt_calibrate_native([float(i) for i in range(1, 200)], [10.0, 500.0]); "
+        "jc.rolling_evt_calibrate_native([float(i) for i in range(1, 200)], [10.0, 500.0], "
+        "window_size=150, refit_stride=32, exclude_anomalies=True, exclude_alpha=0.02, "
+        "min_consecutive_to_exclude=3, winsorize_alpha=0.01, max_consecutive_exclusions=150); "
         "print('torch' in sys.modules)"
     )
     proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)

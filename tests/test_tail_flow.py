@@ -275,10 +275,21 @@ def test_tail_flow_unified_four_pillars_and_roundtrip_save(tmp_path: Path) -> No
     assert np.all(q50 <= q90 + 1e-4)
     mae = float(np.mean(np.abs(out_ts.forecast_mean.numpy() - xf_te)))
     assert mae < 0.45, f"Forecast MAE unexpectedly high: {mae:.4f}"
-    # Verify sequence anomaly scoring causally
+    # Verify sequence anomaly scoring causally (default & HYP-012 burst-SPOT kwargs)
     seq_res = ts_model.score_sequence_anomalies(series[600:], history_seed=series[500:600])
     assert seq_res["evt_bits"].shape == (200,)
     assert np.all(np.isfinite(seq_res["raw_nll"]))
+    seq_burst = ts_model.score_sequence_anomalies(
+        series[600:],
+        history_seed=series[500:600],
+        exclude_anomalies=True,
+        exclude_alpha=0.02,
+        min_consecutive_to_exclude=3,
+        winsorize_alpha=0.01,
+        max_consecutive_exclusions=200,
+    )
+    assert seq_burst["evt_bits"].shape == (200,)
+    assert np.all(np.isfinite(seq_burst["evt_p_value"]))
 
     # Conditional temporal importance sampling normalization: int p(x_t | X_{<t}) dx_t == 1.0
     n_tis = 15000
