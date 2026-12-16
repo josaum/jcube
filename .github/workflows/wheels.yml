@@ -65,10 +65,10 @@ jobs:
       - name: Install pinned cargo-zigbuild and ziglang for glibc-2.17 Linux builds
         if: matrix.use_zigbuild
         run: python -m pip install "cargo-zigbuild==0.25.0" "ziglang==0.17.1"
-      - name: Install Rust toolchain and compilation target
+      - name: Install stable Rust toolchain and compilation target
         run: |
-          rustup toolchain install 1.98.1 --profile minimal --component cargo
-          rustup target add ${{ matrix.rust_target }}
+          rustup toolchain install stable --profile minimal --component cargo
+          rustup target add --toolchain stable ${{ matrix.rust_target }}
       - name: Build and audit wheel (ELF GLIBC<=2.17 / Mach-O / PE32+ / INV-011)
         run: python scripts/build_wheels.py --targets ${{ matrix.target }}
       - name: Verify RTLD_NOW dlopen and C ABI execution inside CentOS 7 (glibc 2.17) container

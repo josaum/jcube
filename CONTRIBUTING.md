@@ -1,6 +1,6 @@
 # Contributing to JCube (`event-jepa-cube`)
 
-JCube (`event-jepa-cube`) supports **Python 3.11–3.12** and **Rust `1.98.1`**. Both `.[test]` and
+JCube (`event-jepa-cube`) supports **Python 3.11–3.12** and **always `stable` Rust** (`rust-toolchain.toml` `channel = "stable"`, `INV-010`). Both `.[test]` and
 `.[all]` resolve completely **without PyTorch** (zero-`torch` default runtime). Use `.[test]` for
 standard local development, `.[all]` for the full zero-torch ecosystem (`numpy`, `native`, `mycelia-arrow`,
 `db`, `databricks-mlflow`, `twin`, `train`, `test`), or install the explicit legacy PyTorch

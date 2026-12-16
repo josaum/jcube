@@ -42,7 +42,7 @@ RUST_CRATE_NAME = "jcube-arrow-ipc"
 RUST_LIB_NAME = "jcube_arrow_ipc"
 RUST_CRATE_VERSION = "0.3.0"
 RUST_EDITION = "2021"
-RUST_TOOLCHAIN = "1.98.1"
+RUST_TOOLCHAIN = "stable"
 LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0"
 
 RUFF_LINE_LENGTH = 120
@@ -2790,7 +2790,7 @@ def build_synthetic_compliant_repo(
         root / "CLAUDE.md",
         "# CLAUDE.md — JCube (`event-jepa-cube`)\n\n"
         'Install torchless dev environment: `pip install -e ".[test]"`.\n'
-        "Toolchains: Rust `1.98.1`, Lean 4 `v4.36.0`.\n"
+        f"Toolchains: Rust `{RUST_TOOLCHAIN}`, Lean 4 `v4.36.0`.\n"
         "CI jobs: `lint`, `test` (`JCUBE_REQUIRE_NATIVE=1 pytest`), `legacy-model-reference`.\n"
         "Run `ruff check .`, `mypy event_jepa_cube/`, `cargo test`, and `pytest tests/`.\n",
     )
@@ -2798,7 +2798,7 @@ def build_synthetic_compliant_repo(
         root / "CONTRIBUTING.md",
         "# Contributing to JCube\n\n"
         'Use `pip install -e ".[test]"` and `JCUBE_REQUIRE_NATIVE=1 pytest tests/`.\n'
-        "Rust toolchain: `1.98.1`. Activate commit-msg hook via `git config core.hooksPath .githooks`.\n"
+        f"Rust toolchain: `{RUST_TOOLCHAIN}`. Activate commit-msg hook via `git config core.hooksPath .githooks`.\n"
         "Lazy PyTorch modules (`_LAZY_TORCH_EXPORTS`): `tail_flow`, `reference_hyper_tail_flow`, "
         "`hyper_encoder`, `regularizers`, `predictors`, `bijepa`.\n"
         "See [Charter](docs/engineering/CHARTER.md) and [Invariants](docs/engineering/INVARIANTS.md).\n",
@@ -2901,7 +2901,7 @@ def build_synthetic_compliant_repo(
         "Arrow-first temporal graph intelligence.\n"
         "Canonical Charter: [CHARTER.md](docs/engineering/CHARTER.md) | "
         "Author: Dionisio Chiuratto Agourakis (`josaum`, ORCID `0009-0000-4863-9143`, MIT, "
-        "Python `>=3.11`, Rust `1.98.1`, Lean 4 `v4.36.0`).\n\n"
+        f"Python `>=3.11`, Rust `{RUST_TOOLCHAIN}`, Lean 4 `v4.36.0`).\n\n"
         "## Hard Invariants (`docs/engineering/INVARIANTS.md`, `INV-001`–`INV-012`)\n"
         "- Zero-`torch` runtime & PEP 562 lazy exports (`INV-001`, `_LAZY_TORCH_EXPORTS`: `tail_flow`, "
         "`reference_hyper_tail_flow`, `hyper_encoder`, `regularizers`, `predictors`, `bijepa`).\n"
@@ -2958,7 +2958,7 @@ def build_synthetic_compliant_repo(
             'description: "Enforce pure-Rust C ABI, Arrow C Data Interface, clippy, and Lean 4 zero-sorry proofs."\n'
             'globs: "rust/**/*.rs, rust/Cargo.toml, lean/**/*.lean"\n---\n\n'
             "# Rust and Lean Standards\n\n"
-            "- Pure-Rust `1.98.1` C ABI & Arrow C Data Interface only (no PyO3); "
+            f"- Pure-Rust `{RUST_TOOLCHAIN}` C ABI & Arrow C Data Interface only (no PyO3); "
             "run `cargo fmt`, `cargo clippy`, `cargo test`.\n"
             "- Lean 4 `v4.36.0` proofs MUST build via `lake build` with `0 sorry` and `0 admit`.\n"
         ),
@@ -3206,7 +3206,7 @@ def build_synthetic_compliant_repo(
         root / "docs" / "engineering" / "CHARTER.md",
         "# Project Charter — JCube (`event-jepa-cube`)\n\n"
         "## Canonical Title\nJCube: TailFlow, HyperTailFlow & Event-JEPA-Cube "
-        f"(`event-jepa-cube`, v{PACKAGE_VERSION}, MIT, Python `>=3.11`, Rust `1.98.1`, Lean 4 `v4.36.0`).\n"
+        f"(`event-jepa-cube`, v{PACKAGE_VERSION}, MIT, Python `>=3.11`, Rust `{RUST_TOOLCHAIN}`, Lean 4 `v4.36.0`).\n"
         "Repository: https://github.com/josaum/jcube\n\n"
         "## North-Star Vision\nMachine-verified, zero-torch heavy-tailed probabilistic modeling "
         "and Arrow-first temporal graph intelligence.\n\n"
@@ -3233,7 +3233,7 @@ def build_synthetic_compliant_repo(
             "Keep core lightweight | Tier 4 Fitness: `pyproject.toml`, `event_jepa_cube/__init__.py` |"
         ),
         (
-            "| INV-002 | FFI | Pure-Rust `1.98.1` C ABI (`no PyO3`, Arrow C Data Interface) | "
+            f"| INV-002 | FFI | Pure-Rust `{RUST_TOOLCHAIN}` C ABI (`no PyO3`, Arrow C Data Interface) | "
             "Zero ABI lock-in | Tier 1/4: `rust/Cargo.toml`, `event_jepa_cube/native_graph.py` |"
         ),
         (
@@ -3296,7 +3296,7 @@ def build_synthetic_compliant_repo(
         "## Upcoming Milestone: `v0.6.0` — Engineering OS & Native Parity\n"
         "- **Objective**: Consolidate Antigravity Engineering OS and full native graph parity.\n"
         "- **Explicit Non-Goals**: Multi-team RBAC platform or PyTorch runtime dependency.\n"
-        "- **Dependencies**: Rust 1.98.1 toolchain and torchless CI.\n"
+        f"- **Dependencies**: Rust `{RUST_TOOLCHAIN}` toolchain and torchless CI.\n"
         "- **Risks**: Drift between Python and Rust versions (`TD-004`).\n"
         "- **Definition of Done (DoD / Exit Criteria)**: 100% pass on "
         "`validate_customizations.py --strict`, `ruff`, `cargo test`, `JCUBE_REQUIRE_NATIVE=1 pytest`.\n\n"

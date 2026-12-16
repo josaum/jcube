@@ -10,7 +10,7 @@ This rule activates automatically whenever editing Rust crate sources/manifests 
 
 ## 1. Rust Toolchain, Crate & Packaging Contract (`rust/Cargo.toml`)
 
-- **Pinned Toolchain & Quality Gate (`INV-010`):** Rust `1.98.1` with `rustfmt`, lockfile-reproducible tests (`--locked`), and zero-warning release `clippy` (`rust-toolchain.toml`).
+- **Always `stable` Rust Toolchain & Quality Gate (`INV-010`, `ADR-0002`):** Always target Rust `stable` (`channel = "stable"` in `rust-toolchain.toml` — NEVER `nightly`, `beta`, or hardcoded point-version pins) with `rustfmt`, lockfile-reproducible tests (`--locked`), and zero-warning release `clippy`.
 - **Crate Layout:** `jcube-arrow-ipc` (`libjcube_arrow_ipc`, `crate-type = ["cdylib", "rlib"]`, `edition = "2021"`, MIT) plus standalone CLI binary `rust/src/bin/jcube-fit.rs`.
 - **Pure C ABI Only (`INV-003`):** NEVER add `pyo3`, `numpy`, or CUDA crates to `rust/Cargo.toml`. Keep Apache Arrow crates (`arrow-array` with `ffi`, `arrow-buffer`, `arrow-ipc` with `lz4`/`zstd`, `arrow-schema`) lockstep-pinned (`=58.3.0`), and always build, clippy, and test with `--locked`.
 - **Intentional Visibility:** Keep internal modules private unless needed (e.g., `mod graph; mod learning;` with curated `pub use` re-exports in `rust/src/lib.rs`).

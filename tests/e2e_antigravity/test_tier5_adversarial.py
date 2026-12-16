@@ -859,9 +859,10 @@ def test_t5_tech_debt_summary_detail_and_adr_index_bijections(repo_root: Path) -
 
 def test_t5_codebase_ground_truth_sync_toolchains_version_and_lazy_torch_exports(repo_root: Path) -> None:
     """GAP-C2-03 (#5): toolchains, package version, and _LAZY_TORCH_EXPORTS stay synced across manifests & docs."""
-    # 1. Rust toolchain sync
+    # 1. Rust toolchain sync (INV-010 / ADR-0002: always stable Rust)
     rust_tc_data = tomllib.loads((repo_root / "rust-toolchain.toml").read_text(encoding="utf-8"))
     rust_ver = str(rust_tc_data["toolchain"]["channel"])
+    assert rust_ver == "stable", f"INV-010 requires rust-toolchain.toml channel == 'stable', got {rust_ver!r}"
     for rel in (
         "AGENTS.md",
         "CLAUDE.md",
@@ -970,3 +971,30 @@ def test_t5_validator_rejects_stale_release_headers_despite_body_mentions(repo_r
     assert "docs/README.md" in msg
     assert "docs/engineering/CHARTER.md" in msg
     assert "llms.txt" in msg
+
+
+def test_t5_validator_enforces_always_stable_rust_invariant(repo_root: Path, tmp_path: Path) -> None:
+    """INV-010 / ADR-0002: validator rejects nightly, beta, or point-pinned Rust channels in manifest or CI."""
+    clone = clone_repo_for_mutation(repo_root, tmp_path / "non_stable_rust")
+    tc_path = clone / "rust-toolchain.toml"
+    for bad_channel in ("nightly", "beta", "1.98.1"):
+        tc_path.write_text(f'[toolchain]\nchannel = "{bad_channel}"\n', encoding="utf-8")
+        res = run_validate_customizations(clone, strict=True, as_json=True)
+        assert res.returncode == 1, f"Expected failure for Rust channel={bad_channel!r}"
+        payload = json.loads(res.stdout)
+        fails = [f for f in payload["failures"] if f["category"] == "rust_toolchain"]
+        assert fails and bad_channel in fails[0]["message"]
+
+    tc_path.write_text('[toolchain]\nchannel = "stable"\ncomponents = ["rustfmt", "clippy"]\n', encoding="utf-8")
+    wf_dir = clone / ".github" / "workflows"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    (wf_dir / "bad_rust.yml").write_text(
+        "name: Bad\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: rustup toolchain install nightly --profile minimal\n",
+        encoding="utf-8",
+    )
+    res_wf = run_validate_customizations(clone, strict=True, as_json=True)
+    assert res_wf.returncode == 1
+    payload_wf = json.loads(res_wf.stdout)
+    wf_fails = [f for f in payload_wf["failures"] if f["category"] == "rust_toolchain"]
+    assert wf_fails and "bad_rust.yml" in wf_fails[0]["message"]

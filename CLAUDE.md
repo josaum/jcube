@@ -12,7 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Install all zero-torch extras (`numpy`, `native`, `mycelia-arrow`, `db`, `databricks-mlflow`, `twin`, `train`, `test`): `pip install -e ".[all]"`
 - Install legacy PyTorch reference / GPU neural training stack (explicit outside extras, matches CI `legacy-model-reference`):
   `pip install -e ".[all]" torch transformers peft accelerate torch-geometric --extra-index-url https://download.pytorch.org/whl/cpu`
-- Rust native build, lint & unit tests (toolchain `1.98.1`):
+- Rust native build, lint & unit tests (always `stable` Rust per `INV-010` / `ADR-0002`):
   - `cargo fmt --manifest-path rust/Cargo.toml -- --check`
   - `cargo clippy --release --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings`
   - `cargo test --manifest-path rust/Cargo.toml --locked`

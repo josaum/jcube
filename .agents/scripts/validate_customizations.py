@@ -1430,6 +1430,7 @@ class CustomizationsValidator:
         self.validate_governance_docs()
         self.validate_changelog()
         self.validate_version_sync()
+        self.validate_rust_stable_invariant()
 
         passed = sum(1 for c in self.checks if c.status == "pass")
         failed = sum(1 for c in self.checks if c.status == "fail")
@@ -2554,6 +2555,49 @@ class CustomizationsValidator:
                 "match",
                 ", ".join(synced_paths),
                 f"Version synchronized ({expected_ver}) across {len(synced_paths)} manifests.",
+            )
+
+    def validate_rust_stable_invariant(self) -> None:
+        """Enforce INV-010 / ADR-0002: Rust toolchain MUST always track channel = 'stable'."""
+        tc_path = self.root / "rust-toolchain.toml"
+        if not tc_path.is_file():
+            self._pending("rust_toolchain", "stable_channel", "rust-toolchain.toml", "rust-toolchain.toml not found.")
+            return
+
+        errors: list[str] = []
+        failed_paths: list[str] = []
+        try:
+            tc_data = tomllib.loads(tc_path.read_text(encoding="utf-8").removeprefix("\ufeff"))
+            channel = str(tc_data.get("toolchain", {}).get("channel", "")).strip()
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+            self._fail("rust_toolchain", "stable_channel", "rust-toolchain.toml", f"Parse error: {exc}")
+            return
+
+        if channel != "stable":
+            errors.append(f"rust-toolchain.toml channel={channel!r} != 'stable' (INV-010 requires always stable Rust)")
+            failed_paths.append("rust-toolchain.toml")
+
+        wf_dir = self.root / ".github" / "workflows"
+        if wf_dir.is_dir():
+            install_re = re.compile(r"\brustup\s+toolchain\s+install\s+([^\s]+)")
+            for wf in sorted(wf_dir.glob("*.yml")):
+                rel_wf = wf.relative_to(self.root).as_posix()
+                wf_text = wf.read_text(encoding="utf-8")
+                for m in install_re.finditer(wf_text):
+                    tok = m.group(1).strip("\"'")
+                    if tok != "stable":
+                        errors.append(f"{rel_wf} installs Rust toolchain {tok!r} instead of 'stable'")
+                        if rel_wf not in failed_paths:
+                            failed_paths.append(rel_wf)
+
+        if errors:
+            self._fail("rust_toolchain", "stable_channel", ", ".join(failed_paths), "; ".join(errors))
+        else:
+            self._pass(
+                "rust_toolchain",
+                "stable_channel",
+                "rust-toolchain.toml",
+                "INV-010 satisfied: Rust toolchain channel is strictly 'stable' across manifest and CI workflows.",
             )
 
 

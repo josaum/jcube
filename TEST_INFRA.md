@@ -21,7 +21,7 @@ Authoritative documentation for the opaque-box, requirement-driven End-to-End te
 - **External CLI Tools (Exercised by Tier 1 / Tier 4 Scenario 9)**:
   - `git` (live `git check-ignore` isolation verification).
   - `ruff` (`ruff check` and `ruff format --check`).
-  - `cargo` with `rustfmt` and `clippy` (Rust `1.98.1` via `rust-toolchain.toml`).
+  - `cargo` with `rustfmt` and `clippy` (always `stable` Rust via `rust-toolchain.toml`).
 - **Environment Variables**:
   - `JCUBE_E2E_ROOT` *(optional, primary)* / `JCUBE_E2E_REPO_ROOT` *(optional, fallback)*: Overrides the repository root under test (defaults to the repository root `Path(__file__).resolve().parents[2]`).
   - `JCUBE_E2E_CARGO_TARGET_DIR` *(optional)*: Overrides the external `CARGO_TARGET_DIR` used by Tier 4 Scenario 9 (defaults to `/tmp/jcube_e2e_cargo_target_<uid>/<repo_hash>`, guaranteeing `rust/target` inside the repo is never created or polluted).
