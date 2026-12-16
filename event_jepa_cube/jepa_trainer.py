@@ -154,7 +154,9 @@ def load_raw_events(
     for tt in typed:
         where = f'WHERE CAST("{tt.entity_column}" AS VARCHAR) IN ({id_list}) AND "{tt.timestamp_column}" IS NOT NULL'
         try:
-            arrow = con.execute(f'SELECT * FROM "{tt.name}" {where} ORDER BY "{tt.timestamp_column}"').to_arrow_table()
+            arrow = (
+                con.cursor().sql(f'SELECT * FROM "{tt.name}" {where} ORDER BY "{tt.timestamp_column}"').to_arrow_table()
+            )
         except Exception:
             continue
         if arrow is None or len(arrow) == 0:

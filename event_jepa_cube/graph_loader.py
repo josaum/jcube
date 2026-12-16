@@ -207,13 +207,17 @@ class EntityGraph:
                 ctx_cols = meta["ctx_cols"]
 
                 try:
-                    arrow = self.con.execute(
-                        f'SELECT * FROM "{tname}" '
-                        f'WHERE CAST("{etype}" AS VARCHAR) IN ({id_list}) '
-                        f'AND "{ts_col}" IS NOT NULL '
-                        f'ORDER BY "{ts_col}" '
-                        f"LIMIT {max_events_per_type}"
-                    ).to_arrow_table()
+                    arrow = (
+                        self.con.cursor()
+                        .sql(
+                            f'SELECT * FROM "{tname}" '
+                            f'WHERE CAST("{etype}" AS VARCHAR) IN ({id_list}) '
+                            f'AND "{ts_col}" IS NOT NULL '
+                            f'ORDER BY "{ts_col}" '
+                            f"LIMIT {max_events_per_type}"
+                        )
+                        .to_arrow_table()
+                    )
                 except Exception:
                     continue
 

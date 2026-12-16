@@ -376,12 +376,16 @@ class Materializer:
         con = self._con()
 
         # Get all columns
-        arrow = con.execute(
-            "SELECT table_name, column_name, data_type "
-            "FROM information_schema.columns "
-            "WHERE table_schema = 'main' "
-            "ORDER BY table_name, ordinal_position"
-        ).to_arrow_table()
+        arrow = (
+            con.cursor()
+            .sql(
+                "SELECT table_name, column_name, data_type "
+                "FROM information_schema.columns "
+                "WHERE table_schema = 'main' "
+                "ORDER BY table_name, ordinal_position"
+            )
+            .to_arrow_table()
+        )
         assert arrow is not None
 
         table_cols: dict[str, list[tuple[str, str]]] = {}
@@ -597,7 +601,7 @@ class Materializer:
             where = "WHERE " + " AND ".join(where_parts)
 
             try:
-                arrow_table = con.execute(f"SELECT * FROM {safe_tbl} {where} ORDER BY {safe_ts}").to_arrow_table()
+                arrow_table = con.cursor().sql(f"SELECT * FROM {safe_tbl} {where} ORDER BY {safe_ts}").to_arrow_table()
             except Exception:
                 continue
 
