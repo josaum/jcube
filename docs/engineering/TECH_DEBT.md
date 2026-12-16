@@ -1,6 +1,6 @@
 # Technical Debt Register — JCube (`event-jepa-cube`)
 
-**Point-in-Time Snapshot:** `As of 2026-12-15` · Release `v0.7.0` Milestone Paydown (`TD-002`–`TD-008` Repaid, `TD-001` Reduced 75%)
+**Point-in-Time Snapshot:** `As of 2026-12-16` · Release `v0.7.1` Wheel Portability Hardening (`TD-002`–`TD-008`, `TD-011` Repaid; `TD-001` Reduced 75%)
 **Status:** Living Register — Reviewed at Every Milestone Boundary
 
 ---
@@ -38,7 +38,7 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 | [`TD-008`](#td-008) | **Repaid (`v0.7.0`)** | Deliberate & Prudent | Automated 9-manifest version sync in `validate_customizations.py --strict` + CI `lint` & fixed stale docs | `v0.7.0` (Done) |
 | [`TD-009`](#td-009) | Open | Deliberate & Prudent | Production hospital probes still need admission-time truncated graph embeddings | `v0.8.0+` |
 | [`TD-010`](#td-010) | Open | Deliberate & Prudent | Full 165M-edge DDP loader has not yet adopted `SharedGraphStore` | `v0.8.0+` |
-| [`TD-011`](#td-011) | Open | Deliberate & Prudent | Linux wheels in `wheels.yml` use `--native-only` on Ubuntu 24.04 (glibc 2.39) while stamping `manylinux_2_17` | `v0.7.1` / `v0.8.0` |
+| [`TD-011`](#td-011) | **Repaid (`v0.7.1`)** | Deliberate & Prudent | Linux wheels now compile via `cargo-zigbuild` (`.2.17`), verified by pure-Python ELF `GLIBC<=2.17` audit & CentOS 7 container `dlopen` smoke tests | `v0.7.1` (Done) |
 
 ---
 
@@ -176,11 +176,11 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 
 ### `TD-011`
 
-- **ID & Status:** `TD-011` — `Open`
-- **Date & Commit/Ref:** `2026-12-15` · `v0.7.0` pre-release self-critic audit
+- **ID & Status:** `TD-011` — `Repaid (2026-12-16, v0.7.1)`
+- **Date & Commit/Ref:** `2026-12-15` · `v0.7.0` pre-release self-critic audit (repaid `2026-12-16` in `v0.7.1`)
 - **Fowler Quadrant:** Deliberate & Prudent
-- **Context & Rationale:** [`.github/workflows/wheels.yml`](../../.github/workflows/wheels.yml) passes `--native-only` on `ubuntu-latest` / `ubuntu-24.04-arm` (glibc 2.39), which bypasses `cargo-zigbuild` glibc-2.17 targeting while [`scripts/build_wheels.py`](../../scripts/build_wheels.py) (`repack_platform_wheel`) still stamps `py3-none-manylinux_2_17_x86_64` / `manylinux_2_17_aarch64`. Logged honestly during the `v0.7.0` pre-release self-critic audit so Linux wheel builds are migrated to `cargo-zigbuild` (`.2.17`) or `manylinux2014` containers with `readelf` max-GLIBC symbol verification.
-- **Affected Files / Modules:** [`.github/workflows/wheels.yml`](../../.github/workflows/wheels.yml) (lines `23–28, 40`), [`scripts/build_wheels.py`](../../scripts/build_wheels.py) (`verify_wheel`, `repack_platform_wheel`).
-- **Ongoing Cost ("Interest"):** Linux prebuilt wheels from GitHub Releases may require glibc 2.38+ on older Linux/Databricks Runtime hosts (which gracefully fall back to pure-Python / `py3-none-any` or source builds).
-- **Repayment Trigger:** `v0.7.1` / `v0.8.0` wheel CI hardening: build Linux native wheels via `cargo-zigbuild` (`--target ...2.17`) or `manylinux2014` Docker and enforce max imported `GLIBC_* <= 2.17` inside `verify_wheel()`.
-- **Owner & Target Milestone:** `@josaum` · `v0.7.1` / `v0.8.0`
+- **Context & Rationale:** Previously [`.github/workflows/wheels.yml`](../../.github/workflows/wheels.yml) passed `--native-only` on `ubuntu-latest` / `ubuntu-24.04-arm` (glibc 2.39) and `scripts/build_wheels.py` disabled `cargo-zigbuild` when `is_host=True`, producing Linux wheels requiring `GLIBC_2.34` while stamped `manylinux_2_17`. Repaid in `v0.7.1` by updating `should_use_zigbuild()` to always build Linux `manylinux_2_17` targets via `cargo zigbuild --target ...2.17` (resolving `zig` from `PATH` or `ziglang`), enforcing stdlib ELF64 (`GLIBC <= 2.17`, zero `GLIBC_PRIVATE`, PEP 599 `DT_NEEDED`), Mach-O64 (`minos` + system dylibs), PE32+, and `INV-011` verification in [`scripts/build_wheels.py`](../../scripts/build_wheels.py) + [`tests/test_build_wheels.py`](../../tests/test_build_wheels.py), and running real CentOS 7 (`quay.io/pypa/manylinux2014_{x86_64,aarch64}`) `dlopen` smoke tests plus automated GitHub Release publishing in `.github/workflows/wheels.yml`.
+- **Affected Files / Modules:** [`.github/workflows/wheels.yml`](../../.github/workflows/wheels.yml), [`scripts/build_wheels.py`](../../scripts/build_wheels.py), [`tests/test_build_wheels.py`](../../tests/test_build_wheels.py).
+- **Ongoing Cost ("Interest"):** Zero — Linux wheels are mechanically verified against `GLIBC <= 2.17` both statically and inside CentOS 7 containers on every packaging PR and release tag.
+- **Repayment Trigger:** Satisfied in `v0.7.1`.
+- **Owner & Target Milestone:** `@josaum` · `v0.7.1` (Repaid)

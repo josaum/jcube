@@ -44,7 +44,7 @@ Guarantee high-signal automated verification across Python, Rust, and Lean 4, ma
 Load [JCube Verification Matrix, Git & Attribution Reference](references/verification-matrix.md) and execute **every** required command for touched layers:
 
 - **Python lint, format & torchless typecheck**: `ruff check .`, `ruff format --check .`, `mypy event_jepa_cube/ --ignore-missing-imports`.
-- **Rust native crate (`1.98.1`)**: `cargo fmt --manifest-path rust/Cargo.toml -- --check`, `cargo clippy --release --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings`, `cargo test --manifest-path rust/Cargo.toml --locked && cargo build --release --manifest-path rust/Cargo.toml --locked`.
+- **Rust native crate (always `stable`, `INV-010`)**: `cargo fmt --manifest-path rust/Cargo.toml -- --check`, `cargo clippy --release --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings`, `cargo test --manifest-path rust/Cargo.toml --locked && cargo build --release --manifest-path rust/Cargo.toml --locked`.
 - **Python tests with native Rust enforced**: `JCUBE_REQUIRE_NATIVE=1 pytest tests/ -v --tb=short` (add `legacy-model-reference` CPU-torch install ONLY when touching lazy PyTorch reference modules).
 - **Lean 4 formal proofs (local)**: `cd lean && lake build` (`0 sorry`, `0 admit`, standard axioms only).
 - **Antigravity customizations**: `python3 .agents/scripts/validate_customizations.py --strict`.

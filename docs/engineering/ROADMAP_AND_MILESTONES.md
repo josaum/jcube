@@ -1,7 +1,7 @@
 # Roadmap, Architecture Evolution & Major Milestones — JCube (`event-jepa-cube`)
 
 **Status:** Living Timeline & Milestone Charter Ledger
-**Snapshot Anchor:** `2026-12-15` · Current Release `v0.7.0`
+**Snapshot Anchor:** `2026-12-16` · Current Release `v0.7.1`
 **Related Docs:** [Project Charter](CHARTER.md) · [Invariants](INVARIANTS.md) · [Tech Debt](TECH_DEBT.md) · [Changelog](../../CHANGELOG.md)
 
 ---
@@ -26,7 +26,8 @@ Every release date, tag type, and commit SHA below is verified against live git 
 | **`v0.5.0`** | Lightweight tag (`v0.5.0`) | `2026-12-11` | `86f3cbf` | Pure-Rust TBox+ABox Ontology Engine (`rust/src/ontology.rs`, `event_jepa_cube/ontology.py`) + zero-copy Arrow C Data Interface & Rayon batch signatures (`rust/src/c_data.rs`) |
 | **`v0.5.1`** | **Annotated tag** (`v0.5.1`) | `2026-12-11` | Tag `94cbcac` → `f08b1de` *(CI/docs sync `8710ccc`, `2c8c834`)* | Pure-Rust Arrow IPC edge discovery, `level_split_native`, `detect_placeholders_native`, `inherited_walk_native` (`rust/src/edges.rs`); `macos-15` wheel CI migration |
 | **`v0.6.0`** | **Annotated tag** (`v0.6.0`) | `2026-12-14` | Tag `v0.6.0` (`353805b`) | Pure-Rust CPU graph learning (`train_graph`, `jcube-fit`), native zero-`torch` `HyperTailFlow`, strict `node_id` alignment & pickle-free `.pt` reader, scoped ADBC / catalog streams, ADR-0001 ecosystem contract, and 3-tier Antigravity Engineering OS |
-| **`v0.7.0`** | **Annotated tag** (`v0.7.0`) | `2026-12-15` | PR #24 (`fb0ded3`) + `v0.7.0` debt paydown | Zero-`torch` Vocabulary-Metric latent distillation & Theorem 6 trust-region scaling, pure-Rust `jcube_distill_*` C-ABI kernels (`3.7×–5.7×` Batch-1 speedup), 15 Lean 4 theorems + automated Lean CI (`TD-005`), Preprint v2 PDF/A-2b, and `TD-001`–`TD-008` debt paydown (`py311`, 9 promoted modules, `tests/conftest.py` + strict markers + CI coverage, 9-manifest sync gate) |
+| **`v0.7.0`** | **Annotated tag** (`v0.7.0`) | `2026-12-15` | `a7ebe38` (PR #24 `fb0ded3` + PR #25) | Zero-`torch` Vocabulary-Metric latent distillation & Theorem 6 trust-region scaling, pure-Rust `jcube_distill_*` C-ABI kernels (`3.7×–5.7×` Batch-1 speedup), 15 Lean 4 theorems + automated Lean CI (`TD-005`), Preprint v2 PDF/A-2b, and `TD-001`–`TD-008` debt paydown (`py311`, 9 promoted modules, `tests/conftest.py` + strict markers + CI coverage, 9-manifest sync gate) |
+| **`v0.7.1`** | **Annotated tag** (`v0.7.1`) | `2026-12-16` | PR #26 (`ddffc09`) + `TD-011` wheel hardening | Genuine `manylinux_2_17` Linux wheels via `cargo-zigbuild` (`.2.17`), pure-Python ELF64 (`GLIBC <= 2.17` & PEP 599 `DT_NEEDED`) / Mach-O64 / PE32+ / `INV-011` wheel & sdist verifier (`scripts/build_wheels.py`, `tests/test_build_wheels.py`), CentOS 7 `manylinux2014` container `dlopen` smoke tests, automated GitHub Release workflow, and PR #26 Lean lexer / version-anchor / torch-marker hardenings |
 
 > **Transparency Note on `v0.3.0` Dates:** [`CHANGELOG.md`](../../CHANGELOG.md) dates `[0.3.0]` at `2026-07-26` (when sovereign local training was authored) and those commits were merged in `eed8a7a` on `2026-09-26`, whereas the lightweight git tag `v0.3.0` was created retroactively on `2026-12-09` at `efac11c` immediately prior to cutting `v0.4.0`. Starting with `v0.5.1`, all releases use SemVer 2.0.0 **annotated** git tags (`git tag -a vX.Y.Z -m "..."`).
 
@@ -72,7 +73,7 @@ Every release date, tag type, and commit SHA below is verified against live git 
 
 ---
 
-### Milestone `v0.7.0` — Latent Distillation v2, Technical Debt Paydown, CI Hardening & Lean/Coverage Gates *(Shipping `2026-12-15`)*
+### Milestone `v0.7.0` — Latent Distillation v2, Technical Debt Paydown, CI Hardening & Lean/Coverage Gates *(Shipped `2026-12-15`; Patch `v0.7.1` `2026-12-16`)*
 
 - **Objective:** Ship Sedenion Latent Distillation v2 (zero-`torch` Expected-Teacher-Fisher & Theorem 6 trust-region, pure-Rust `jcube_distill_*`, 15 Lean 4 theorems, Preprint v2 PDF/A-2b) and systematically retire accumulated engineering debt (`TD-001` through `TD-008`) to tighten mechanical enforcement across Python, Rust, Lean 4, and release automation.
 - **Explicit Non-Goals:**

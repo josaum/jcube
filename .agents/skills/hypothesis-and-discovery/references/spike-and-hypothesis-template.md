@@ -22,7 +22,7 @@ Copy-paste templates for `docs/research/HYPOTHESES_AND_DISCOVERIES.md` covering 
   - Commit SHA: `<short-sha>`
   - Seeds: `<e.g., 5 seeds: 0, 1, 2, 3, 4>`
   - Dataset / Fixture: `<exact fixture size, graph node/edge count, or synthetic distribution>`
-  - Environment: `<Python 3.12, Rust 1.98.1, CPU/GPU model, torchless or legacy-model-reference>`
+  - Environment: `<Python 3.12, Rust stable, CPU/GPU model, torchless or legacy-model-reference>`
 - **Observed Results**:
   | Metric | Baseline | Variant | Delta | Notes |
   | :--- | ---: | ---: | ---: | :--- |

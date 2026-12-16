@@ -468,18 +468,18 @@ def test_t5_validator_rejects_tech_debt_ghost_summary_row(t5_mutated_repo: Path)
 def test_t5_validator_and_helpers_catch_multi_id_headings_while_skipping_ranges(t5_mutated_repo: Path) -> None:
     """GAP-C1-06: multi-ID entry headings must be validated, while range headings still return None."""
     # Direct helper parity assertions
-    assert _match_td_entry_heading("### `TD-011` — Related to TD-001") is not None
+    assert _match_td_entry_heading("### `TD-098` — Related to TD-001") is not None
     assert _match_inv_entry_heading("### `INV-016` — Related to INV-001") is not None
     for range_td in ("## TD-001–TD-008", "## `TD-001`–`TD-008`", "## TD-001 - TD-010", "## TD-001 to TD-010"):
         assert _match_td_entry_heading(range_td) is None, f"Range heading falsely matched: {range_td!r}"
     for range_inv in ("## INV-001 - INV-015", "## `INV-001`–`INV-015`", "## INV-001..INV-015", "## INV-001 to INV-015"):
         assert _match_inv_entry_heading(range_inv) is None, f"Range heading falsely matched: {range_inv!r}"
 
-    # Mutate TECH_DEBT.md with incomplete TD-011 referencing TD-001
+    # Mutate TECH_DEBT.md with incomplete TD-098 referencing TD-001
     td_path = t5_mutated_repo / "docs" / "engineering" / "TECH_DEBT.md"
     orig_td = td_path.read_text(encoding="utf-8")
-    td_path.write_text(orig_td + "\n### `TD-011` — Related to TD-001\n- **Status**: Open\n", encoding="utf-8")
-    _assert_real_validator_rejects(t5_mutated_repo, "incomplete multi-ID heading TD-011", expect_substring="TD-011")
+    td_path.write_text(orig_td + "\n### `TD-098` — Related to TD-001\n- **Status**: Open\n", encoding="utf-8")
+    _assert_real_validator_rejects(t5_mutated_repo, "incomplete multi-ID heading TD-098", expect_substring="TD-098")
     td_path.write_text(orig_td, encoding="utf-8")
 
     # Mutate INVARIANTS.md with unenforced INV-016 referencing INV-001
@@ -859,9 +859,10 @@ def test_t5_tech_debt_summary_detail_and_adr_index_bijections(repo_root: Path) -
 
 def test_t5_codebase_ground_truth_sync_toolchains_version_and_lazy_torch_exports(repo_root: Path) -> None:
     """GAP-C2-03 (#5): toolchains, package version, and _LAZY_TORCH_EXPORTS stay synced across manifests & docs."""
-    # 1. Rust toolchain sync
+    # 1. Rust toolchain sync (INV-010 / ADR-0002: always stable Rust)
     rust_tc_data = tomllib.loads((repo_root / "rust-toolchain.toml").read_text(encoding="utf-8"))
     rust_ver = str(rust_tc_data["toolchain"]["channel"])
+    assert rust_ver == "stable", f"INV-010 requires rust-toolchain.toml channel == 'stable', got {rust_ver!r}"
     for rel in (
         "AGENTS.md",
         "CLAUDE.md",
@@ -940,19 +941,24 @@ def test_t5_githook_activation_command_consistent_across_docs_and_customizations
 def test_t5_validator_rejects_stale_release_headers_despite_body_mentions(repo_root: Path, tmp_path: Path) -> None:
     """Anchored version sync catches stale docs/README heading, CHARTER snapshot, and llms Latest Release URL."""
     clone = clone_repo_for_mutation(repo_root, tmp_path / "stale_headers")
+    current_ver = tomllib.loads((clone / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    stale_ver = "0.6.0" if current_ver != "0.6.0" else "0.5.1"
 
     readme = clone / "docs" / "README.md"
-    readme.write_text("# JCube Documentation (`v0.6.0`)\n\nSee v0.7.0 release notes.\n", encoding="utf-8")
+    readme.write_text(
+        f"# JCube Documentation (`v{stale_ver}`)\n\nSee v{current_ver} release notes.\n", encoding="utf-8"
+    )
 
     charter = clone / "docs" / "engineering" / "CHARTER.md"
     charter.write_text(
-        charter.read_text(encoding="utf-8").replace("v0.7.0", "v0.6.0", 1),
+        charter.read_text(encoding="utf-8").replace(f"v{current_ver}", f"v{stale_ver}", 1),
         encoding="utf-8",
     )
 
     llms = clone / "llms.txt"
     llms.write_text(
-        "# JCube\n- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.6.0\nNotes: v0.7.0\n",
+        f"# JCube\n- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v{stale_ver}\n"
+        f"Notes: v{current_ver}\n",
         encoding="utf-8",
     )
 
@@ -965,3 +971,30 @@ def test_t5_validator_rejects_stale_release_headers_despite_body_mentions(repo_r
     assert "docs/README.md" in msg
     assert "docs/engineering/CHARTER.md" in msg
     assert "llms.txt" in msg
+
+
+def test_t5_validator_enforces_always_stable_rust_invariant(repo_root: Path, tmp_path: Path) -> None:
+    """INV-010 / ADR-0002: validator rejects nightly, beta, or point-pinned Rust channels in manifest or CI."""
+    clone = clone_repo_for_mutation(repo_root, tmp_path / "non_stable_rust")
+    tc_path = clone / "rust-toolchain.toml"
+    for bad_channel in ("nightly", "beta", "1.98.1"):
+        tc_path.write_text(f'[toolchain]\nchannel = "{bad_channel}"\n', encoding="utf-8")
+        res = run_validate_customizations(clone, strict=True, as_json=True)
+        assert res.returncode == 1, f"Expected failure for Rust channel={bad_channel!r}"
+        payload = json.loads(res.stdout)
+        fails = [f for f in payload["failures"] if f["category"] == "rust_toolchain"]
+        assert fails and bad_channel in fails[0]["message"]
+
+    tc_path.write_text('[toolchain]\nchannel = "stable"\ncomponents = ["rustfmt", "clippy"]\n', encoding="utf-8")
+    wf_dir = clone / ".github" / "workflows"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    (wf_dir / "bad_rust.yml").write_text(
+        "name: Bad\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: rustup toolchain install nightly --profile minimal\n",
+        encoding="utf-8",
+    )
+    res_wf = run_validate_customizations(clone, strict=True, as_json=True)
+    assert res_wf.returncode == 1
+    payload_wf = json.loads(res_wf.stdout)
+    wf_fails = [f for f in payload_wf["failures"] if f["category"] == "rust_toolchain"]
+    assert wf_fails and "bad_rust.yml" in wf_fails[0]["message"]

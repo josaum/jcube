@@ -10,7 +10,7 @@ Copy-paste worksheets, `git bisect` recipes, Delta Debugging (`ddmin`) steps, an
 ### Bug Isolation Log: <Short Bug Title>
 
 - **Observed Symptom**: <Exact traceback, wrong numerical output, or invariant failure>
-- **Commit / Env**: `<git rev-parse --short HEAD>`, Python `<ver>`, Rust `1.98.1`, `JCUBE_REQUIRE_NATIVE=1`
+- **Commit / Env**: `<git rev-parse --short HEAD>`, Python `<ver>`, Rust `stable`, `JCUBE_REQUIRE_NATIVE=1`
 - **Minimal Reproducible Example (MRE)**:
   - Command: `<exact single-line command with pinned seed>`
   - Baseline Result: `<exact failing exit code / assertion error>`

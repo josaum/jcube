@@ -1,7 +1,7 @@
 # Project Charter — JCube (`event-jepa-cube`)
 
 **Status:** Active (Living Single Source of Truth)
-**Snapshot Anchor:** `2026-12-15` · Package and Git tag `v0.7.0`
+**Snapshot Anchor:** `2026-12-16` · Package and Git tag `v0.7.1`
 **Governance Meta-ADR:** [ADR-0000: Adopt MADR 4.0.0 and 3-Tier Antigravity Engineering OS](../adr/0000-use-madr-and-engineering-os.md)
 
 ---
@@ -42,16 +42,16 @@ JCube explicitly **will NOT**:
 
 All release and identity metadata MUST stay synchronized across the following authoritative repository manifests (mechanically enforced in CI via `.agents/scripts/validate_customizations.py --strict`; [`TD-002`](TECH_DEBT.md#td-002) and [`TD-008`](TECH_DEBT.md#td-008) repaid in `v0.7.0`):
 
-| Manifest | Exact Verified Value (Snapshot `2026-12-15`, `v0.7.0`) | Role |
+| Manifest | Exact Verified Value (Snapshot `2026-12-16`, `v0.7.1`) | Role |
 | :--- | :--- | :--- |
 | [`README.md`](../../README.md) | Title `JCube: TailFlow, HyperTailFlow & Event-JEPA-Cube`; Flagship DOI `10.5281/zenodo.24993685`; Companion DOI `10.5281/zenodo.24989226` | Public landing page & quickstart |
-| [`pyproject.toml`](../../pyproject.toml) | `name = "event-jepa-cube"`, `version = "0.7.0"`, `requires-python = ">=3.11"`, `dependencies = ["pyarrow>=23.0.1", "duckdb>=2.0"]`, CLI `digital-twin = "event_jepa_cube.twin_api:main"` | Python packaging, extras & tool config |
-| [`event_jepa_cube/__init__.py`](../../event_jepa_cube/__init__.py) | `__version__ = "0.7.0"`, PEP 562 `_LAZY_TORCH_EXPORTS` | Runtime version & public API surface |
+| [`pyproject.toml`](../../pyproject.toml) | `name = "event-jepa-cube"`, `version = "0.7.1"`, `requires-python = ">=3.11"`, `dependencies = ["pyarrow>=23.0.1", "duckdb>=2.0"]`, CLI `digital-twin = "event_jepa_cube.twin_api:main"` | Python packaging, extras & tool config |
+| [`event_jepa_cube/__init__.py`](../../event_jepa_cube/__init__.py) | `__version__ = "0.7.1"`, PEP 562 `_LAZY_TORCH_EXPORTS` | Runtime version & public API surface |
 | [`rust/Cargo.toml`](../../rust/Cargo.toml) | `name = "jcube-arrow-ipc"`, `lib.name = "jcube_arrow_ipc"`, `version = "0.3.0"` (independent ABI v1 semver per [`Y-008`](../adr/DECISION_LOG.md#y-008), synced to `lib.rs` via `env!("CARGO_PKG_VERSION")`), `edition = "2021"`, `crate-type = ["cdylib", "rlib"]`, binary `jcube-fit` | Native Arrow C Data / IPC / learning / distillation crate |
 | [`lean/lakefile.toml`](../../lean/lakefile.toml) & [`lean/lean-toolchain`](../../lean/lean-toolchain) | `name = "tailflow-proofs"`, `defaultTargets = ["TailFlow"]`, `leanprover/lean4:v4.36.0`, `mathlib` `v4.36.0` | Machine-checked formal proof package |
-| [`CITATION.cff`](../../CITATION.cff) | Version `0.7.0`, date `2026-12-15`, MIT, author `Dionisio Chiuratto Agourakis` (ORCID `0009-0000-4863-9143`), both Zenodo DOIs | Academic citation metadata |
+| [`CITATION.cff`](../../CITATION.cff) | Version `0.7.1`, date `2026-12-16`, MIT, author `Dionisio Chiuratto Agourakis` (ORCID `0009-0000-4863-9143`), both Zenodo DOIs | Academic citation metadata |
 | [`.zenodo.json`](../../.zenodo.json) | Companion preprint metadata (`HyperPlatonic POT-JEPA`, `v1.0.0`, `2026-12-08`, `cc-by-4.0`, ORCID `0009-0000-4863-9143`) | Zenodo archive descriptor |
-| [`.well-known/agent-card.json`](../../.well-known/agent-card.json) | `name = "JCube (event-jepa-cube)"`, `version = "0.7.0"`, MIT, author metadata, DOIs | A2A / agent discovery card |
+| [`.well-known/agent-card.json`](../../.well-known/agent-card.json) | `name = "JCube (event-jepa-cube)"`, `version = "0.7.1"`, MIT, author metadata, DOIs | A2A / agent discovery card |
 | [`llms.txt`](../../llms.txt) & [`llms-full.txt`](../../llms-full.txt) | Canonical title, repo URL, author, API & docs summary | LLM retrieval index |
 | `AGENTS.md` | Always-on Antigravity root instruction anchor (≤8,000 bytes, target <6 KB, plain Markdown) | Agent engineering entry point |
 
@@ -83,7 +83,7 @@ Per [Y-003](../adr/DECISION_LOG.md#y-003), JCube deliberately avoids artificial 
 
 ## 4. Repository Organization & Module Architecture
 
-### Verified Directory & File Layout (Snapshot `2026-12-15`, `v0.7.0`)
+### Verified Directory & File Layout (Snapshot `2026-12-16`, `v0.7.1`)
 
 JCube enforces clean domain boundaries, explicit public exports (`__all__` / `pub`), and bans catch-all dumping grounds (`utils/`, `misc/`, `helpers/`).
 

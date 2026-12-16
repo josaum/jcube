@@ -4,7 +4,7 @@ Canonical project index and always-on Antigravity rules for `josaum/jcube` (`eve
 
 ## Project Identity (SSoT: `docs/engineering/CHARTER.md`)
 
-- **Title:** JCube: TailFlow, HyperTailFlow & Event-JEPA-Cube (`event-jepa-cube`, Python `>=3.11`, Rust `1.98.1`, Lean 4 `v4.36.0`).
+- **Title:** JCube: TailFlow, HyperTailFlow & Event-JEPA-Cube (`event-jepa-cube`, Python `>=3.11`, Rust `stable`, Lean 4 `v4.36.0`).
 - **Vision:** Machine-verified, zero-bloat heavy-tailed probabilistic modeling and Arrow-first temporal graph intelligence running deterministically from CPU to multi-GPU cluster.
 - **Description:** Single-pass heavy-tailed normalizing flows (`TailFlow`), native zero-torch calibrated flows (`HyperTailFlow`), pure-Rust Arrow IPC/C-Data kernels (`jcube-arrow-ipc`, `jcube-fit`), Event-JEPA-Cube temporal embeddings, and Lean 4 proofs (`0 sorry`).
 - **Non-Goals:** No PyTorch-mandatory runtime; no PyO3/NumPy-ABI; no unpickled `.pt` pipelines; no multi-team bureaucracy while solo.
@@ -18,7 +18,7 @@ Canonical project index and always-on Antigravity rules for `josaum/jcube` (`eve
 - **`INV-004` & `INV-007` (EVT & causal eval):** Guard small-sample & negative-$\xi$ GPD bounds in Python/Rust (`INV-004`); enforce zero-lookahead splits, rolling EVT, and residualization (`INV-007`); run `docs/V63_PREFLIGHT.md` before paid GPU runs.
 - **`INV-005`, `INV-013`–`INV-015` (Artifacts, identity, memory & determinism):** Keyed Arrow embeddings enforce `node_id` alignment & exclusive `"xb"`/`create_new` writes, and legacy `.pt` files use `pickletools.genops` only (`INV-005`); external IDs use `stable_node_key` (`external-sha256-v1`) & `entity_scope` (`INV-013`); Rust learning caps batch elements (`32_000_000`) & rejects `NaN`/`Inf` (`INV-014`); columns use `NUMERIC_PRIORITY` & UC SQL uses `quote_uc_identifier()` (`INV-015`).
 - **`INV-006` (Flight-first Mycelia):** Bulk vectors stream via Arrow Flight `do_exchange("vectors:{collection}")` preserving scope (`tenant_id`, `repo`, `rev`), `filter_tag`, and `metadata`; HTTP/JSON serves search/lifecycle.
-- **`INV-008`–`INV-012` (CI, wheels & workspace hygiene):** Enforce `JCUBE_REQUIRE_NATIVE=1` (`INV-008`), zero-warning Python `ruff`/`mypy` (`INV-009`), Rust `1.98.1` `fmt`/`--locked test`/`clippy -D warnings` (`INV-010`), clean `event_jepa_cube*` wheels (`INV-011`), and gitignored `.agents/teamwork/` with valid `.agents/` customizations (`INV-012`).
+- **`INV-008`–`INV-012` (CI, wheels & workspace hygiene):** Enforce `JCUBE_REQUIRE_NATIVE=1` (`INV-008`), zero-warning Python `ruff`/`mypy` (`INV-009`), always-`stable` Rust (`channel = "stable"`, never nightly/beta/point pins) `fmt`/`--locked test`/`clippy -D warnings` (`INV-010`), clean ABI-verified `event_jepa_cube*` wheels (`INV-011`), and gitignored `.agents/teamwork/` with valid `.agents/` customizations (`INV-012`).
 - **Verification & Debt (Tier-5 Gate):** Run fresh post-edit verification with exact exit codes; every `TODO`/`FIXME`/`HACK` or skipped test MUST cite `TD-NNN` in `docs/engineering/TECH_DEBT.md`.
 
 ## Verified Commands

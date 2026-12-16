@@ -1,4 +1,4 @@
-# JCube Documentation (`v0.7.0`)
+# JCube Documentation (`v0.7.1`)
 
 Welcome to the documentation hub for **JCube (`event-jepa-cube`)** — uniting **Pure-Rust Arrow Kernels & Ontology Engine (TBox + ABox)**, **TailFlow**, **HyperTailFlow**, **Arrow-First Database Connectors**, **Ultracompatible Databricks Integration**, **Lean 4 Formal Proofs (`0 sorry`)**, and **Event-JEPA-Cube**.
 
@@ -15,11 +15,11 @@ Living governance, architecture evolution, and empirical research ledgers for th
 | :--- | :--- |
 | **[Project Charter](engineering/CHARTER.md)** | Canonical project title, North-Star vision, description, explicit non-goals, metadata sync table, Solo + AI-Provenance attribution (with conditional team scaling), and folder/Diátaxis layout. |
 | **[Living Invariant Registry](engineering/INVARIANTS.md)** | Canonical invariants (`INV-001`–`INV-015`) across formal proofs, zero-`torch` runtime, Rust C ABI, EVT guards, node-ID alignment, and CI gates under the 5-Tier Enforcement Hierarchy. |
-| **[Roadmap & Major Milestones](engineering/ROADMAP_AND_MILESTONES.md)** | Verified historical releases (`V0`–`v0.7.0`), 5-era architecture evolution, Milestone Charters (`v0.6.0`, `v0.7.0`, `v0.8.0+`), and Release Readiness Gate. |
+| **[Roadmap & Major Milestones](engineering/ROADMAP_AND_MILESTONES.md)** | Verified historical releases (`V0`–`v0.7.1`), 5-era architecture evolution, Milestone Charters (`v0.6.0`, `v0.7.0`, `v0.8.0+`), and Release Readiness Gate. |
 | **[Session Deliverables Log](engineering/SESSION_LOG.md)** | Standardized 5-field reverse-chronological engineering session handoff ledger. |
 | **[Lessons Learned & Postmortems](engineering/LESSONS_LEARNED.md)** | Compounding evergreen lessons (`LL-001`–`LL-009`), graduation pipeline to mechanical guardrails, Blameless Postmortem Index, and Google SRE template. |
-| **[Technical Debt Register](engineering/TECH_DEBT.md)** | Point-in-time (`2026-12-15`, `v0.7.0`) register (`TD-001`–`TD-011`) classified on Martin Fowler's Quadrant with all 8 mandatory fields and `TODO(TD-NNN)` policy. |
-| **[ADR Index & Policy](adr/README.md)** · **[ADR-0000](adr/0000-use-madr-and-engineering-os.md)** · **[ADR-0001](adr/0001-ecosystem-integration-jcube-atlas-leio-leanbc.md)** · **[Decision Log](adr/DECISION_LOG.md)** | MADR 4.0.0 Minimal immutable Architecture Decision Records (Nygard immutability) and Olaf Zimmermann Y-Statements (`Y-001`–`Y-008`). |
+| **[Technical Debt Register](engineering/TECH_DEBT.md)** | Point-in-time (`2026-12-16`, `v0.7.1`) register (`TD-001`–`TD-011`) classified on Martin Fowler's Quadrant with all 8 mandatory fields and `TODO(TD-NNN)` policy. |
+| **[ADR Index & Policy](adr/README.md)** · **[ADR-0000](adr/0000-use-madr-and-engineering-os.md)** · **[ADR-0001](adr/0001-ecosystem-integration-jcube-atlas-leio-leanbc.md)** · **[ADR-0002](adr/0002-always-stable-rust-toolchain.md)** · **[Decision Log](adr/DECISION_LOG.md)** | MADR 4.0.0 Minimal immutable Architecture Decision Records (Nygard immutability) and Olaf Zimmermann Y-Statements (`Y-001`–`Y-008`). |
 | **[Hypotheses & Discoveries](research/HYPOTHESES_AND_DISCOVERIES.md)** | Engineering Lab Notebook separating Ideas Inbox, falsifiable hypotheses (`HYP-001`–`HYP-011`), timeboxed spikes, validated discoveries, and explicit Negative Results Ledger. |
 | **[SOTA Literature Hub](research/SOTA_LITERATURE.md)** | Keshav 3-Pass + Five Cs protocol, JCube Verbatim-vs-Summary provenance standard, Paper Critique Cards, Paper-to-Benchmark Spike Gate, and `paper/*.bib` hygiene audit. |
 | **[Cayley–Dickson Latent Spike](research/sedenion-jepa-spike.md)** | CPU tests of latent products, JEPA regularizers, keyed Arrow exchange and downstream token loss. |
