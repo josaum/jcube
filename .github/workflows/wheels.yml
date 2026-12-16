@@ -129,7 +129,7 @@ jobs:
       - name: Smoke-test installed wheel (zero-torch + bundled Rust C ABI)
         if: matrix.smoke_host
         run: python -c "import glob, subprocess, sys; whls = [w for w in sorted(glob.glob('dist/*.whl')) if not w.endswith('-any.whl')]; assert len(whls) == 1, whls; subprocess.run([sys.executable, 'scripts/build_wheels.py', '--smoke-wheel', whls[0]], check=True)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.target }}
           path: dist/*
@@ -145,7 +145,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: dist-*
           path: all-dists
@@ -198,7 +198,7 @@ jobs:
             "${expected_args[@]}" \
             --write-checksums release-dist/SHA256SUMS.txt
           cat release-dist/SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-bundle
           path: release-dist/*
@@ -217,7 +217,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release-bundle
           path: release-dist

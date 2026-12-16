@@ -244,10 +244,14 @@ class FlightTransfer:
             Number of vectors streamed.
         """
         conn = connector._ensure_open()
-        result = conn.execute(query)
 
-        # DuckDB exposes Arrow transfer directly without the deprecated fetch API.
-        arrow_table = result.to_arrow_table()
+        # Real DuckDB 2.0 connections stream zero-copy Arrow via an isolated cursor relation
+        # without DB-API extra-copy warnings or unfinished-cursor collisions; custom/mock DB-API
+        # connections retain their legacy execute().to_arrow_table() path.
+        if "duckdb" in type(conn).__module__:
+            arrow_table = conn.cursor().sql(query).to_arrow_table()
+        else:
+            arrow_table = conn.execute(query).to_arrow_table()
 
         # Rename columns to canonical names if needed
         if id_column != "id" or embedding_column != "embedding":

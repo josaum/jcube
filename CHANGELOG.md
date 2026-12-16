@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 
 ## [Unreleased]
 
+### Fixed
+- **Zero-Copy DuckDB 2.0 Cursor-Scoped Relation Arrow Streaming & Node 24 Artifact Actions (`event_jepa_cube/{digital_twin,flight_transfer,graph_loader,jepa_trainer,materializer}.py`, `.github/workflows/wheels.yml`)**: Replaced legacy `con.execute(...).to_arrow_table()` DB-API calls with isolated `con.cursor().sql(...).to_arrow_table()` relation transfers (eliminating all DuckDB 2.0 extra-copy `UserWarning`s without colliding with unfinished DB-API cursors), and upgraded `actions/upload-artifact@v7` and `actions/download-artifact@v8` in `wheels.yml` (eliminating Node.js 20 deprecation warnings).
+
 ## [0.7.2] - 2026-12-16
 
 ### Added

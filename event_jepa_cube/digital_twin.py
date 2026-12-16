@@ -235,7 +235,8 @@ class DigitalTwin:
     def _list_tables(self) -> list[str]:
         arrow = (
             self._con()
-            .execute("SELECT table_name FROM information_schema.tables WHERE table_schema = 'main' ORDER BY table_name")
+            .cursor()
+            .sql("SELECT table_name FROM information_schema.tables WHERE table_schema = 'main' ORDER BY table_name")
             .to_arrow_table()
         )
         assert arrow is not None
@@ -244,7 +245,8 @@ class DigitalTwin:
     def _describe_table(self, table: str) -> list[dict[str, Any]]:
         arrow = (
             self._con()
-            .execute(
+            .cursor()
+            .sql(
                 "SELECT column_name, data_type, is_nullable "
                 f"FROM information_schema.columns WHERE table_name = '{table}' "
                 "ORDER BY ordinal_position"
@@ -308,9 +310,11 @@ class DigitalTwin:
 
         # Sample values (via Arrow)
         try:
-            arrow = con.execute(
-                f"SELECT DISTINCT {safe_col} FROM {safe_tbl} WHERE {safe_col} IS NOT NULL LIMIT 5"
-            ).to_arrow_table()
+            arrow = (
+                con.cursor()
+                .sql(f"SELECT DISTINCT {safe_col} FROM {safe_tbl} WHERE {safe_col} IS NOT NULL LIMIT 5")
+                .to_arrow_table()
+            )
             assert arrow is not None
             stats["sample_values"] = [_serialize(v) for v in arrow.column(0).to_pylist()]
         except Exception:
@@ -326,9 +330,11 @@ class DigitalTwin:
         sources: set[str] = set()
         for t in tables:
             try:
-                arrow = con.execute(
-                    f'SELECT DISTINCT source_db FROM "{t}" WHERE source_db IS NOT NULL LIMIT 100'
-                ).to_arrow_table()
+                arrow = (
+                    con.cursor()
+                    .sql(f'SELECT DISTINCT source_db FROM "{t}" WHERE source_db IS NOT NULL LIMIT 100')
+                    .to_arrow_table()
+                )
                 assert arrow is not None
                 sources.update(arrow.column(0).to_pylist())
             except Exception:
@@ -500,7 +506,8 @@ class DigitalTwin:
             try:
                 arrow = (
                     self._con()
-                    .execute(f'SELECT DISTINCT source_db FROM "{tname}" WHERE source_db IS NOT NULL LIMIT 100')
+                    .cursor()
+                    .sql(f'SELECT DISTINCT source_db FROM "{tname}" WHERE source_db IS NOT NULL LIMIT 100')
                     .to_arrow_table()
                 )
                 assert arrow is not None
@@ -559,11 +566,11 @@ class DigitalTwin:
         """Execute arbitrary SQL and return an Arrow table."""
         if validate_read_only_query:
             sql = validate_read_only_sql(sql)
-        return self._con().execute(sql).to_arrow_table()
+        return self._con().cursor().sql(sql).to_arrow_table()
 
     def table_sample(self, table: str, limit: int = 10) -> list[dict[str, Any]]:
         """Return sample rows from a table as list of dicts."""
-        arrow = self._con().execute(f'SELECT * FROM "{table}" LIMIT {limit}').to_arrow_table()
+        arrow = self._con().cursor().sql(f'SELECT * FROM "{table}" LIMIT {limit}').to_arrow_table()
         assert arrow is not None
         return cast(list[dict[str, Any]], arrow.to_pylist())
 
@@ -572,7 +579,7 @@ class DigitalTwin:
         sql = f'SELECT * FROM "{table}"'
         if limit:
             sql += f" LIMIT {limit}"
-        return self._con().execute(sql).to_arrow_table()
+        return self._con().cursor().sql(sql).to_arrow_table()
 
 
 # ---------------------------------------------------------------------------
