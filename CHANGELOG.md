@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 ### Fixed
 - **Smith (1985) GPD Boundary-Pole Guard & Tie-Preserving Quantiles in Pure-Rust EVT (`rust/src/tail_analytics.rs`, `INV-004`)**: Guarded `fit_gpd_mle_rs` against the unbounded $\xi \le -0.95$ boundary pole as $\theta \to 1 / y_{\max}$ (which previously returned inflated `sigma` before clamping `xi` to `-0.5`), aligned its profile-likelihood grid with Python `fit_gpd_mle`, and fixed `quantile_sorted` IEEE-754 1-ULP tie drift (`v_lo + frac * (v_hi - v_lo)` with exact-tie short-circuit), achieving `< 1e-6` unit-test differential parity and `100.0%` alarm agreement on SMD `machine-2-2`.
 
+### Changed
+- Rust Arrow crates move from `=58.3.0` to `=60.1.0` (`Y-009`). jcube-arrow-ipc stays 0.3.0 and graph ABI 1; the lock also moves the `zstd` and `lz4_flex` crates to 0.14, which Arrow 60 requires; the bundled zstd library stays 1.5.7. Rust consumers move their Arrow pins in the same change; `leio-code` and `leanbc` moved to the same line.
+
 ## [0.7.1] - 2026-12-16
 
 ### Added

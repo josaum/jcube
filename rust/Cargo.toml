@@ -10,10 +10,10 @@ name = "jcube_arrow_ipc"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-arrow-array = { version = "=58.3.0", features = ["ffi"] }
-arrow-buffer = "=58.3.0"
-arrow-ipc = { version = "=58.3.0", features = ["lz4", "zstd"] }
-arrow-schema = "=58.3.0"
+arrow-array = { version = "=60.1.0", features = ["ffi"] }
+arrow-buffer = "=60.1.0"
+arrow-ipc = { version = "=60.1.0", features = ["lz4", "zstd"] }
+arrow-schema = "=60.1.0"
 memmap2 = "0.9"
 rayon = "1.10"
 sha2 = "=0.10.9"
