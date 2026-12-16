@@ -5,6 +5,16 @@ on:
   push:
     tags:
       - "v*"
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "scripts/build_wheels.py"
+      - ".github/workflows/wheels.yml"
+      - "rust/**"
+      - "pyproject.toml"
+
+permissions:
+  contents: read
 
 jobs:
   build-wheels:
@@ -17,28 +27,235 @@ jobs:
           - os: macos-15
             target: macos-arm64
             rust_target: aarch64-apple-darwin
+            use_zigbuild: false
+            manylinux_image: ""
+            smoke_host: true
           - os: macos-15
             target: macos-x86_64
             rust_target: x86_64-apple-darwin
+            use_zigbuild: false
+            manylinux_image: ""
+            smoke_host: false
           - os: ubuntu-latest
             target: linux-x86_64
             rust_target: x86_64-unknown-linux-gnu
+            use_zigbuild: true
+            manylinux_image: quay.io/pypa/manylinux2014_x86_64
+            smoke_host: true
           - os: ubuntu-24.04-arm
             target: linux-arm64
             rust_target: aarch64-unknown-linux-gnu
+            use_zigbuild: true
+            manylinux_image: quay.io/pypa/manylinux2014_aarch64
+            smoke_host: true
           - os: windows-latest
             target: win-amd64
             rust_target: x86_64-pc-windows-gnu
+            use_zigbuild: false
+            manylinux_image: ""
+            smoke_host: true
 
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - run: python -m pip install --upgrade pip build
-      - run: rustup target add ${{ matrix.rust_target }}
-      - run: python scripts/build_wheels.py --targets ${{ matrix.target }} --native-only
+      - name: Install Python build tooling
+        run: python -m pip install --upgrade pip build
+      - name: Install pinned cargo-zigbuild and ziglang for glibc-2.17 Linux builds
+        if: matrix.use_zigbuild
+        run: python -m pip install "cargo-zigbuild==0.25.0" "ziglang==0.17.1"
+      - name: Add Rust compilation target
+        run: rustup target add ${{ matrix.rust_target }}
+      - name: Build and audit wheel (ELF GLIBC<=2.17 / Mach-O / PE32+ / INV-011)
+        run: python scripts/build_wheels.py --targets ${{ matrix.target }}
+      - name: Verify RTLD_NOW dlopen and C ABI execution inside CentOS 7 (glibc 2.17) container
+        if: matrix.manylinux_image != ''
+        shell: bash
+        run: |
+          docker run --rm -v "${{ github.workspace }}/dist:/dist:ro" "${{ matrix.manylinux_image }}" \
+            /opt/python/cp311-cp311/bin/python -c '
+          import ctypes, glob, math, os, pathlib, tempfile, zipfile
+          whls = sorted(glob.glob("/dist/event_jepa_cube-*-manylinux_2_17_*.whl"))
+          assert len(whls) == 1, whls
+          with tempfile.TemporaryDirectory() as td:
+              with zipfile.ZipFile(whls[0]) as zf:
+                  so_path = pathlib.Path(td) / "libjcube_arrow_ipc.so"
+                  so_path.write_bytes(zf.read("event_jepa_cube/libjcube_arrow_ipc.so"))
+              lib = ctypes.CDLL(str(so_path), mode=os.RTLD_NOW)
+              lib.jcube_graph_abi_version.restype = ctypes.c_uint32
+              lib.jcube_ipc_version.restype = ctypes.c_char_p
+              abi = lib.jcube_graph_abi_version()
+              ver = lib.jcube_ipc_version().decode("utf-8")
+              assert abi == 1, f"unexpected ABI {abi}"
+              assert ver == "0.3.0", f"unexpected rust version {ver}"
+              for sym in (
+                  "jcube_distill_bake_fused_f64",
+                  "jcube_distill_forward_fused_f64",
+                  "jcube_distill_arrow_forward_ipc",
+                  "jcube_distill_trust_region_latent_f64",
+                  "jcube_distill_trust_region_head_f64",
+                  "jcube_distill_temporal_loss_f64",
+              ):
+                  assert hasattr(lib, sym), f"missing exported symbol {sym}"
+              fn = lib.jcube_distill_temporal_loss_f64
+              fn.argtypes = [
+                  ctypes.POINTER(ctypes.c_double),
+                  ctypes.POINTER(ctypes.c_double),
+                  ctypes.c_size_t,
+                  ctypes.c_size_t,
+                  ctypes.POINTER(ctypes.c_size_t),
+                  ctypes.c_size_t,
+                  ctypes.c_double,
+                  ctypes.c_uint32,
+                  ctypes.c_double,
+                  ctypes.POINTER(ctypes.c_double),
+                  ctypes.POINTER(ctypes.c_double),
+              ]
+              fn.restype = ctypes.c_int32
+              pred = (ctypes.c_double * 4)(1.0, 2.0, 3.0, 4.0)
+              targ = (ctypes.c_double * 4)(1.0, 2.0, 3.0, 5.0)
+              offs = (ctypes.c_size_t * 2)(0, 2)
+              grad = (ctypes.c_double * 4)()
+              metrics = (ctypes.c_double * 4)()
+              rc = fn(pred, targ, 2, 2, offs, 2, 0.5, 1, 1e-12, grad, metrics)
+              assert rc == 0, f"jcube_distill_temporal_loss_f64 failed with rc={rc}"
+              assert math.isfinite(metrics[0]) and metrics[0] > 0.0 and metrics[3] == 1.0, list(metrics)
+              print(f"CentOS 7 glibc-2.17 RTLD_NOW OK: {whls[0]} -> ABI={abi}, rust={ver}, loss={metrics[0]:.6f}")
+          '
+      - name: Smoke-test installed wheel (zero-torch + bundled Rust C ABI)
+        if: matrix.smoke_host
+        run: python -c "import glob, subprocess, sys; whls = [w for w in sorted(glob.glob('dist/*.whl')) if not w.endswith('-any.whl')]; assert len(whls) == 1, whls; subprocess.run([sys.executable, 'scripts/build_wheels.py', '--smoke-wheel', whls[0]], check=True)"
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.target }}
           path: dist/*
+
+  assemble-and-audit:
+    name: Assemble & Audit Release Bundle
+    needs: build-wheels
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: all-dists
+          merge-multiple: false
+      - name: Consolidate all 5 unique platform wheels + pure wheel + sdist and audit
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, shutil
+
+          src_root = pathlib.Path("all-dists")
+          out_dir = pathlib.Path("release-dist")
+          out_dir.mkdir(parents=True, exist_ok=True)
+
+          expected_platforms = {
+              "macosx_11_0_arm64",
+              "macosx_10_12_x86_64",
+              "manylinux_2_17_x86_64",
+              "manylinux_2_17_aarch64",
+              "win_amd64",
+          }
+          platform_wheels = sorted(
+              p for p in src_root.glob("dist-*/*.whl") if not p.name.endswith("-py3-none-any.whl")
+          )
+          seen_platforms: set[str] = set()
+          for whl in platform_wheels:
+              plat = whl.stem.rsplit("-py3-none-", 1)[-1]
+              assert plat not in seen_platforms, f"Duplicate platform wheel for {plat}: {whl.name}"
+              seen_platforms.add(plat)
+              shutil.copy2(whl, out_dir / whl.name)
+          assert seen_platforms == expected_platforms, (
+              f"Platform wheel mismatch: got {sorted(seen_platforms)}, expected {sorted(expected_platforms)}"
+          )
+
+          canonical_dir = src_root / "dist-linux-x86_64"
+          pure_wheels = sorted(canonical_dir.glob("*-py3-none-any.whl"))
+          sdists = sorted(canonical_dir.glob("*.tar.gz"))
+          assert len(pure_wheels) == 1, f"Expected 1 pure wheel, found {pure_wheels}"
+          assert len(sdists) == 1, f"Expected 1 sdist, found {sdists}"
+          shutil.copy2(pure_wheels[0], out_dir / pure_wheels[0].name)
+          shutil.copy2(sdists[0], out_dir / sdists[0].name)
+          print("Consolidated 7 release distributions:", sorted(p.name for p in out_dir.iterdir()))
+          PY
+          expected_args=()
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
+            expected_args=(--expected-version "${GITHUB_REF_NAME}")
+          fi
+          python3 scripts/build_wheels.py \
+            --verify-only release-dist/* \
+            "${expected_args[@]}" \
+            --write-checksums release-dist/SHA256SUMS.txt
+          cat release-dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: release-dist/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: assemble-and-audit
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: release-dist
+      - name: Re-audit downloaded release bundle and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          python3 scripts/build_wheels.py \
+            --verify-only release-dist/*.whl release-dist/*.tar.gz \
+            --expected-version "${TAG}"
+          (cd release-dist && sha256sum -c SHA256SUMS.txt)
+          python3 scripts/build_wheels.py --extract-release-notes "${TAG}" --notes-out release-notes.md
+
+          FLAG=$(python3 - "${TAG}" <<'PY'
+          import re, subprocess, sys
+
+          tag = sys.argv[1]
+          if "-" in tag:
+              print("--prerelease")
+              sys.exit(0)
+          semver_re = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+          m = semver_re.match(tag)
+          if m is None:
+              print("--latest=false")
+              sys.exit(0)
+          cur = tuple(int(x) for x in m.groups())
+          all_tags = subprocess.check_output(["git", "tag", "-l", "v*"], text=True).splitlines()
+          stable = [tuple(int(x) for x in mm.groups()) for t in all_tags if (mm := semver_re.match(t))]
+          print("--latest" if not stable or cur >= max(stable) else "--latest=false")
+          PY
+          )
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-dist/* --clobber
+            gh release edit "${TAG}" --notes-file release-notes.md "${FLAG}"
+          else
+            gh release create "${TAG}" release-dist/* \
+              --title "${TAG}" \
+              --notes-file release-notes.md \
+              --verify-tag \
+              "${FLAG}"
+          fi
