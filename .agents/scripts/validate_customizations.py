@@ -2477,13 +2477,46 @@ class CustomizationsValidator:
 
         for rel_doc in ("docs/README.md", "docs/engineering/CHARTER.md", "llms.txt", ".well-known/llms.txt"):
             doc_path = self.root / rel_doc
-            if doc_path.is_file():
-                doc_text = doc_path.read_text(encoding="utf-8").removeprefix("\ufeff")
-                if ver_boundary_re.search(doc_text) is None:
-                    sync_errors.append(f"{rel_doc} does not reference version {expected_ver!r}")
+            if not doc_path.is_file():
+                continue
+            doc_text = doc_path.read_text(encoding="utf-8").removeprefix("\ufeff")
+            lines = doc_text.splitlines()
+            if rel_doc == "docs/README.md":
+                heading = next((ln for ln in lines if ln.lstrip().startswith("#")), "")
+                if ver_boundary_re.search(heading) is None:
+                    sync_errors.append(f"{rel_doc} top heading does not match version {expected_ver!r}")
                     failed_paths.append(rel_doc)
                 else:
                     synced_paths.append(rel_doc)
+            elif rel_doc == "docs/engineering/CHARTER.md":
+                anchor_line = next((ln for ln in lines[:15] if "snapshot anchor" in ln.lower()), None)
+                target_block = anchor_line if anchor_line is not None else "\n".join(lines[:15])
+                if ver_boundary_re.search(target_block) is None:
+                    sync_errors.append(f"{rel_doc} snapshot anchor/header does not match version {expected_ver!r}")
+                    failed_paths.append(rel_doc)
+                else:
+                    synced_paths.append(rel_doc)
+            else:
+                release_line = next((ln for ln in lines if "latest release" in ln.lower()), None)
+                if release_line is not None:
+                    expected_tag = f"releases/tag/v{expected_ver}"
+                    if expected_tag not in release_line and ver_boundary_re.search(release_line) is None:
+                        sync_errors.append(f"{rel_doc} Latest Release line does not match version {expected_ver!r}")
+                        failed_paths.append(rel_doc)
+                    elif "releases/tag/" in release_line and expected_tag not in release_line:
+                        sync_errors.append(f"{rel_doc} Latest Release URL does not point to {expected_tag!r}")
+                        failed_paths.append(rel_doc)
+                    else:
+                        synced_paths.append(rel_doc)
+                else:
+                    heading = next((ln for ln in lines if ln.lstrip().startswith("#")), "")
+                    if ver_boundary_re.search(heading) is None:
+                        sync_errors.append(
+                            f"{rel_doc} heading/release metadata does not match version {expected_ver!r}"
+                        )
+                        failed_paths.append(rel_doc)
+                    else:
+                        synced_paths.append(rel_doc)
 
         cargo_path = self.root / "rust" / "Cargo.toml"
         lib_rs_path = self.root / "rust" / "src" / "lib.rs"

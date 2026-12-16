@@ -24,15 +24,20 @@ _TORCH_MODULES = frozenset(
         "test_arrow_bridge",
         "test_bijepa",
         "test_fused_hash_embedding",
+        "test_hospital_next_token",
         "test_hyper_encoder",
         "test_hyper_tail_flow",
+        "test_identity_and_cache",
+        "test_jcube_bridge",
         "test_platonic_hospital_jepa",
         "test_predictors",
         "test_regularizers",
         "test_scale_pipeline_v6",
         "test_scale_pipeline_v7",
         "test_tail_flow",
-        "test_tail_flow_forecast",
+        "test_train_local",
+        "test_v7_benchmark",
+        "test_v7_quality",
     }
 )
 

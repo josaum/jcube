@@ -44,12 +44,13 @@ ZERO_AXIOM_THEOREMS: tuple[str, ...] = (
 )
 
 _FORBIDDEN_RE = re.compile(r"\b(?:sorry|sorryAx|admit|axiom)\b")
+_CHAR_LIT_RE = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^'\\\n])'")
 _DEPENDS_RE = re.compile(r"^'([^']+)' depends on axioms: \[([^\]]*)\]\s*$")
 _NO_AXIOMS_RE = re.compile(r"^'([^']+)' does not depend on any axioms\s*$")
 
 
 def _strip_lean_comments_and_strings(source: str) -> str:
-    """Strip Lean `--` line comments, nested `/- ... -/` block comments, and strings while preserving line numbers."""
+    """Strip Lean comments, char literals, and strings while preserving line numbers and token boundaries."""
     out: list[str] = []
     i = 0
     n = len(source)
@@ -70,6 +71,7 @@ def _strip_lean_comments_and_strings(source: str) -> str:
                 out.append("\n")
             elif ch == '"':
                 in_string = False
+                out.append(" ")
             i += 1
             continue
 
@@ -80,6 +82,8 @@ def _strip_lean_comments_and_strings(source: str) -> str:
             elif ch == "-" and nxt == "/":
                 block_depth -= 1
                 i += 2
+                if block_depth == 0:
+                    out.append(" ")
             else:
                 if ch == "\n":
                     out.append("\n")
@@ -91,9 +95,16 @@ def _strip_lean_comments_and_strings(source: str) -> str:
             i += 2
             continue
         if ch == "-" and nxt == "-":
+            out.append(" ")
             while i < n and source[i] != "\n":
                 i += 1
             continue
+        if ch == "'" and (i == 0 or not (source[i - 1].isalnum() or source[i - 1] in "_'?!")):
+            char_match = _CHAR_LIT_RE.match(source, i)
+            if char_match is not None:
+                out.append(" ")
+                i = char_match.end()
+                continue
         if ch == '"':
             in_string = True
             i += 1

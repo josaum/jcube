@@ -935,3 +935,33 @@ def test_t5_githook_activation_command_consistent_across_docs_and_customizations
     ):
         content = (repo_root / rel).read_text(encoding="utf-8")
         assert expected_cmd in content, f"{rel} missing exact git hook activation command {expected_cmd!r}"
+
+
+def test_t5_validator_rejects_stale_release_headers_despite_body_mentions(repo_root: Path, tmp_path: Path) -> None:
+    """Anchored version sync catches stale docs/README heading, CHARTER snapshot, and llms Latest Release URL."""
+    clone = clone_repo_for_mutation(repo_root, tmp_path / "stale_headers")
+
+    readme = clone / "docs" / "README.md"
+    readme.write_text("# JCube Documentation (`v0.6.0`)\n\nSee v0.7.0 release notes.\n", encoding="utf-8")
+
+    charter = clone / "docs" / "engineering" / "CHARTER.md"
+    charter.write_text(
+        charter.read_text(encoding="utf-8").replace("v0.7.0", "v0.6.0", 1),
+        encoding="utf-8",
+    )
+
+    llms = clone / "llms.txt"
+    llms.write_text(
+        "# JCube\n- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.6.0\nNotes: v0.7.0\n",
+        encoding="utf-8",
+    )
+
+    res = run_validate_customizations(clone, strict=True, as_json=True)
+    assert res.returncode == 1
+    payload = json.loads(res.stdout)
+    vs_fails = [f for f in payload["failures"] if f["category"] == "version_sync"]
+    assert vs_fails, f"Expected version_sync failure, got {payload['failures']}"
+    msg = vs_fails[0]["message"]
+    assert "docs/README.md" in msg
+    assert "docs/engineering/CHARTER.md" in msg
+    assert "llms.txt" in msg
