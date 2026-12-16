@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 ### Added
 - Rust Arrow `RelationEncoder` learns conditional embeddings on disjoint key folds. The independent `decision::DecisionAudit` reports collisions and coverage on finite supports.
 
+### Changed
+- Rust Arrow crates move from `=58.3.0` to `=60.1.0` (`Y-009`). jcube-arrow-ipc stays 0.3.0 and graph ABI 1; the lock also moves the `zstd` and `lz4_flex` crates to 0.14, which Arrow 60 requires; the bundled zstd library stays 1.5.7. Rust consumers move their Arrow pins in the same change; `leio-code` and `leanbc` moved to the same line.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added

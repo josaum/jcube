@@ -25,7 +25,7 @@ Use this template for every major milestone in `docs/engineering/ROADMAP_AND_MIL
 ### 3. Dependencies
 | Dependency | Type (Upstream Milestone / Toolchain / Data / External) | Status | Fallback / Mitigation |
 | :--- | :--- | :--- | :--- |
-| `<e.g., Rust 1.98.1 + Arrow 58.3.0>` | Toolchain | Ready | Pinned via `rust-toolchain.toml` & `rust/Cargo.lock` |
+| `<e.g., Rust 1.98.1 + Arrow 60.1.0>` | Toolchain | Ready | Pinned via `rust-toolchain.toml` & `rust/Cargo.lock` |
 | `<e.g., Validated HYP-NNN spike>` | Upstream Research | Pending | Defer feature behind timebox if falsified |
 
 ### 4. Risk Register (Seeded via Gary Klein 7-Step Pre-Mortem)

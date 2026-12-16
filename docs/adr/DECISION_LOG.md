@@ -9,7 +9,7 @@ Use **Olaf Zimmermann's Y-Statement** format here for localized, reversible, or 
 
 ---
 
-## Recorded Y-Statements (`Y-001`–`Y-008`)
+## Recorded Y-Statements (`Y-001`–`Y-009`)
 
 ### `Y-001`
 **`Y-001` (2026-12-13, `Antigravity Skills`):** *In the context of* packaging reusable engineering workflows (problem structuring, scientific debugging, SOTA paper review, release ops, self-critic), *facing* Antigravity's official deprecation of `.agents/workflows/*.md` (and its 12,000-character monolithic file cap), *we decided for* open-standard progressive-disclosure `.agents/skills/<name>/SKILL.md` directories with companion `references/` files (zero `.agents/workflows/`) *and neglected* legacy `.agents/workflows/*.md` files, *to achieve* automatic `/<name>` slash-command exposure across App, CLI, and IDE with lean upfront metadata budget, *accepting* a slightly deeper directory structure per skill.
@@ -34,3 +34,6 @@ Use **Olaf Zimmermann's Y-Statement** format here for localized, reversible, or 
 
 ### `Y-008`
 **`Y-008` (2026-12-14, `Native versioning`)** In the context of Python v0.6.0, facing several consumers of the same stable native interface, we decided to version the Rust crate independently and retain jcube-arrow-ipc 0.3.0 and graph ABI 1. Downstream builds pin the release commit for exact source identity. This preserves compatibility checks at the cost of reporting both package and native versions.
+
+### `Y-009`
+**`Y-009` (2026-12-16, `Arrow version line`)** In the context of `atlas-brain`, whose Rust workspaces pin Arrow 60.1.0 while `atlas-discovery` stayed on 58.3.0 only because it links `jcube-arrow-ipc`, facing two Arrow lines inside one consumer, we decided to move the four Arrow pins in [`rust/Cargo.toml`](../../rust/Cargo.toml) to `=60.1.0` and to keep jcube-arrow-ipc 0.3.0 and graph ABI 1 (`Y-008`). The C ABI and the Arrow IPC wire format are unchanged. A Rust consumer must move its own Arrow pins in the same change as this revision. `leio-code` and `leanbc` stayed on 58.3.0 at this revision and moved to 60.1.0 in the same train (their own `Y-004`).
