@@ -67,6 +67,23 @@ def _graph_lib() -> ctypes.CDLL | None:
                 ctypes.c_double,
             ]
             lib.jcube_evt_calibrate.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_rolling_evt_calibrate"):
+            lib.jcube_rolling_evt_calibrate.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_double,
+                ctypes.c_size_t,
+                ctypes.c_size_t,
+                ctypes.c_double,
+                ctypes.c_uint32,
+                ctypes.c_double,
+                ctypes.c_size_t,
+                ctypes.c_double,
+                ctypes.c_size_t,
+            ]
+            lib.jcube_rolling_evt_calibrate.restype = arrow_ipc._IpcBuffer
         if hasattr(lib, "jcube_parse_tbox"):
             lib.jcube_parse_tbox.argtypes = [
                 ctypes.c_void_p,
@@ -358,6 +375,89 @@ def evt_calibrate_native(
             test_buf.address,
             test_buf.size,
             float(threshold_quantile),
+        ),
+    )
+    v = [float(x) for x in raw.to_pylist()]
+    m = int(v[7])
+    return {
+        "threshold": v[0],
+        "xi": v[1],
+        "sigma": v[2],
+        "alarm_thresholds": {0.10: v[3], 0.05: v[4], 0.01: v[5], 0.001: v[6]},
+        "exceedance_probs": v[8 : 8 + m],
+        "surprise_bits": v[8 + m : 8 + 2 * m],
+    }
+
+
+def rolling_evt_calibrate_native(
+    warmup_scores: Sequence[float] | pa.Array | pa.ChunkedArray,
+    stream_scores: Sequence[float] | pa.Array | pa.ChunkedArray,
+    *,
+    threshold_quantile: float = 0.95,
+    window_size: int = 500,
+    refit_stride: int = 64,
+    alarm_alpha: float = 0.05,
+    exclude_anomalies: bool = False,
+    exclude_alpha: float | None = None,
+    min_consecutive_to_exclude: int = 1,
+    winsorize_alpha: float | None = None,
+    max_consecutive_exclusions: int | None = None,
+) -> dict[str, Any] | None:
+    """Pure-Rust causal rolling / burst-SPOT EVT calibration over Arrow IPC (zero torch/NumPy)."""
+    max_size_t = (1 << 63) - 1
+    if window_size < 20 or window_size > 32_000_000:
+        raise ValueError("window_size must lie in [20, 32_000_000]")
+    if refit_stride < 1 or refit_stride > max_size_t:
+        raise ValueError("refit_stride must lie in [1, 2**63 - 1]")
+    if not (0.5 <= threshold_quantile < 1.0):
+        raise ValueError("threshold_quantile must lie in [0.5, 1.0)")
+    if not (0.0 < alarm_alpha <= 1.0):
+        raise ValueError("alarm_alpha must lie in (0.0, 1.0]")
+    if exclude_alpha is not None and not (0.0 < exclude_alpha <= 1.0):
+        raise ValueError("exclude_alpha must lie in (0.0, 1.0]")
+    if min_consecutive_to_exclude < 1 or min_consecutive_to_exclude > max_size_t:
+        raise ValueError("min_consecutive_to_exclude must lie in [1, 2**63 - 1]")
+    if winsorize_alpha is not None and not (0.0 < winsorize_alpha <= 1.0):
+        raise ValueError("winsorize_alpha must lie in (0.0, 1.0]")
+    if max_consecutive_exclusions is not None and (
+        max_consecutive_exclusions < 1 or max_consecutive_exclusions > max_size_t
+    ):
+        raise ValueError("max_consecutive_exclusions must lie in [1, 2**63 - 1]")
+
+    lib = _graph_lib()
+    if lib is None or not hasattr(lib, "jcube_rolling_evt_calibrate"):
+        return None
+
+    def _pack(vals: Sequence[float] | pa.Array | pa.ChunkedArray) -> pa.Buffer:
+        arr = (
+            vals.cast(pa.float64())
+            if isinstance(vals, (pa.Array, pa.ChunkedArray))
+            else pa.array(vals, type=pa.float64())
+        )
+        t = pa.table({"v": arr})
+        s = pa.BufferOutputStream()
+        with ipc.new_stream(s, t.schema) as w:
+            w.write_table(t)
+        return s.getvalue()
+
+    warm_buf = _pack(warmup_scores)
+    stream_buf = _pack(stream_scores)
+    raw = _output(
+        lib,
+        lib.jcube_rolling_evt_calibrate(
+            warm_buf.address,
+            warm_buf.size,
+            stream_buf.address,
+            stream_buf.size,
+            float(threshold_quantile),
+            int(window_size),
+            int(refit_stride),
+            float(alarm_alpha),
+            1 if exclude_anomalies else 0,
+            0.0 if exclude_alpha is None else float(exclude_alpha),
+            int(min_consecutive_to_exclude),
+            0.0 if winsorize_alpha is None else float(winsorize_alpha),
+            0 if max_consecutive_exclusions is None else int(max_consecutive_exclusions),
         ),
     )
     v = [float(x) for x in raw.to_pylist()]

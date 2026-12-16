@@ -76,7 +76,7 @@ All PyTorch exports in `event_jepa_cube` are **100% lazy (PEP 562 `__getattr__`)
 
 - **TBox + ABox Ontology Engine (`event_jepa_cube.ontology`):** `load_tbox(ttl_or_jsonld_or_nq)`, `bind_ontology(tbox, abox)` -> `OntologyModel.profile_table()`, `.bind_columns()`, `.verify_invariants()` (non-additive basis guards, freshness skews, canonical vocabularies, empty!=zero periods, sentinel conservation, zero-shot Rust anomalies).
 - **Zero-Copy Arrow C Data & Batch Signatures (`native_graph`):** `column_signature(col)` (`FFI_ArrowArray`), Rayon-parallel `table_column_signatures(table)` (full Date/Timestamp/Binary/Decimal parity).
-- **Pure-Rust Tail Analytics & Correlated TailFlow (`native_graph`):** `tail_profile_native`, `evt_calibrate_native`, `tailflow_score_table` (**2.61M rows/sec**, zero torch) with strict monotonic exceedance and negative-$\xi$ guards.
+- **Pure-Rust Tail Analytics & Correlated TailFlow (`native_graph`):** `tail_profile_native`, `evt_calibrate_native`, `rolling_evt_calibrate_native` (**823k ev/s**, **45.8×** faster than Python burst-SPOT, zero torch/NumPy), `tailflow_score_table` (**2.61M rows/sec**, zero torch) with strict monotonic exceedance, Smith (1985) boundary-pole, tie-preserving quantile, and negative-$\xi$ guards.
 - **Arrow IPC Edge Discovery & Inheritance (`v0.5.1`, `rust/src/edges.rs`):** `score_edge_native`, `level_split_native`, `detect_placeholders_native`, `inherited_walk_native` (with duplicate-parent fan-out guard).
 
 ---

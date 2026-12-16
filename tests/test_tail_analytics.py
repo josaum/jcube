@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import math
+import os
 
 import numpy as np
 import pyarrow as pa
@@ -24,6 +25,7 @@ from event_jepa_cube import (
     max_to_sum_ratios,
     multivariate_angular_archetypes,
     residualize_against_covariate,
+    rolling_evt_calibrate_native,
     rolling_evt_calibrate_scores,
     spherical_knn_anomaly_scores,
     tail_profile,
@@ -530,3 +532,261 @@ def test_tail_profile_small_sample_and_negative_gpd_shape_guard() -> None:
     prof_bounded = tail_profile(bounded)
     assert prof_bounded.gpd_p95.xi < 0.0
     assert prof_bounded.regime in {"mediocristan_thin_tail", "bounded_concentrated_tail"}
+
+
+def test_burst_spot_prevents_stationary_censoring_ratchet_and_preserves_plateau_and_shift() -> None:
+    rng = np.random.default_rng(2026)
+    warm_g = rng.normal(0.0, 1.0, size=400)
+    stream_g = rng.normal(0.0, 1.0, size=3000)
+
+    # Legacy hard-exclusion SPOT ratchets on stationary Gaussian stream
+    det_legacy = StreamingEVTDetector(
+        window_size=400,
+        refit_stride=64,
+        alarm_alpha=0.05,
+        exclude_anomalies=True,
+        exclude_alpha=0.05,
+        min_consecutive_to_exclude=1,
+        max_consecutive_exclusions=None,
+    )
+    det_legacy.warmup(warm_g)
+    alerts_legacy = det_legacy.score_batch(stream_g)
+    legacy_late_flag = float(np.mean([a.is_anomaly for a in alerts_legacy[-1500:]]))
+    assert legacy_late_flag > 0.30
+
+    # Burst-gated + winsorized SPOT remains calibrated on stationary Gaussian and heavy-tailed Student-t3
+    det_burst = StreamingEVTDetector.burst_spot(window_size=400, refit_stride=64)
+    det_burst.warmup(warm_g)
+    alerts_burst = det_burst.score_batch(stream_g)
+    burst_late_flag = float(np.mean([a.is_anomaly for a in alerts_burst[-1500:]]))
+    assert 0.02 <= burst_late_flag <= 0.10
+
+    warm_t3 = rng.standard_t(df=3.0, size=400)
+    stream_t3 = rng.standard_t(df=3.0, size=3000)
+    det_burst_t3 = StreamingEVTDetector.burst_spot(window_size=400, refit_stride=64)
+    det_burst_t3.warmup(warm_t3)
+    alerts_t3 = det_burst_t3.score_batch(stream_t3)
+    t3_late_flag = float(np.mean([a.is_anomaly for a in alerts_t3[-1500:]]))
+    assert 0.02 <= t3_late_flag <= 0.10
+
+    # 350-step +5.5 sigma anomaly plateau: burst_spot maintains recall while baseline contaminates
+    plateau = np.concatenate((rng.normal(0.0, 1.0, size=80), rng.normal(5.5, 0.8, size=350)))
+    det_base_p = StreamingEVTDetector(window_size=400, refit_stride=64, exclude_anomalies=False)
+    det_base_p.warmup(warm_g)
+    al_base_p = det_base_p.score_batch(plateau)
+    det_burst_p = StreamingEVTDetector.burst_spot(window_size=400, refit_stride=64)
+    det_burst_p.warmup(warm_g)
+    al_burst_p = det_burst_p.score_batch(plateau)
+    assert float(np.mean([a.is_anomaly for a in al_burst_p[-150:]])) >= 0.95
+    assert float(np.mean([a.is_anomaly for a in al_base_p[-150:]])) < 0.35
+
+    # Permanent +6 sigma shift recovers once max_consecutive_exclusions triggers adaptation
+    shift = np.concatenate((rng.normal(0.0, 1.0, size=80), rng.normal(6.0, 1.0, size=1200)))
+    det_shift = StreamingEVTDetector.burst_spot(window_size=400, refit_stride=64)
+    det_shift.warmup(warm_g)
+    al_shift = det_shift.score_batch(shift)
+    assert float(np.mean([a.is_anomaly for a in al_shift[80:230]])) >= 0.95
+    assert float(np.mean([a.is_anomaly for a in al_shift[-200:]])) <= 0.12
+
+    # state_dict round-trip (new keys + legacy state dict without new keys)
+    saved = det_burst_p.state_dict()
+    assert saved["min_consecutive_to_exclude"] == 3
+    assert saved["winsorize_alpha"] == pytest.approx(0.01)
+    assert saved["consecutive_anomalies"] >= 3
+    restored = StreamingEVTDetector()
+    restored.load_state_dict(saved)
+    assert restored.min_consecutive_to_exclude == 3
+    assert restored.winsorize_alpha == pytest.approx(0.01)
+    assert restored.update(5.5).is_anomaly
+
+    legacy_state = dict(saved)
+    legacy_state.pop("min_consecutive_to_exclude")
+    legacy_state.pop("winsorize_alpha")
+    legacy_state.pop("consecutive_anomalies")
+    restored_legacy = StreamingEVTDetector()
+    restored_legacy.load_state_dict(legacy_state)
+    assert restored_legacy.min_consecutive_to_exclude == 1
+    assert restored_legacy.winsorize_alpha is None
+
+    # Covariate-residualized burst_spot winsorizes safely in raw space
+    cov_w = rng.normal(0.0, 1.0, size=200)
+    sc_w = 1.5 * cov_w + rng.normal(0.0, 0.5, size=200)
+    det_cov = StreamingEVTDetector.burst_spot(window_size=200, refit_stride=32, residualize_covariate=True)
+    det_cov.warmup(sc_w, covariates=cov_w)
+    cov_spike = det_cov.update(10.0, covariate=0.0)
+    assert cov_spike.is_anomaly
+    assert math.isfinite(det_cov._scores[-1])
+
+    # MultiChannelEVTDetector.burst_spot warms up and flags multi-channel plateaus
+    mc = MultiChannelEVTDetector.burst_spot(["ch_a", "ch_b"], window_size=200, refit_stride=32, min_warmup=40)
+    mc.warmup({"ch_a": rng.normal(0.0, 1.0, size=200), "ch_b": rng.normal(0.0, 1.0, size=200)})
+    mc_alerts = [mc.update({"ch_a": float(v), "ch_b": float(v)}) for v in plateau[:220]]
+    assert float(np.mean([a.is_anomaly for a in mc_alerts[-100:]])) >= 0.90
+
+    # Small window burst_spot defaults min_warmup safely (<= window_size) and warmup() resets burst state
+    det_small = StreamingEVTDetector.burst_spot(window_size=30, refit_stride=8)
+    assert det_small.min_warmup == 30
+    det_small.warmup(warm_g[:30])
+    for _ in range(5):
+        det_small.update(8.0)
+    assert det_small._consecutive_anomalies >= 3
+    det_small.warmup(warm_g[:30])
+    assert det_small._consecutive_anomalies == 0
+    assert det_small._consecutive_exclusions == 0
+    assert det_small._adaptation_remaining == 0
+
+    # Invalid min_warmup > window_size and corrupted state_dict fail closed
+    with pytest.raises(ValueError, match="min_warmup"):
+        StreamingEVTDetector(window_size=30, min_warmup=40)
+    bad_state = dict(saved)
+    bad_state["min_consecutive_to_exclude"] = 0
+    with pytest.raises(ValueError, match="min_consecutive_to_exclude"):
+        StreamingEVTDetector().load_state_dict(bad_state)
+    bad_state2 = dict(saved)
+    bad_state2["winsorize_alpha"] = -0.05
+    with pytest.raises(ValueError, match="winsorize_alpha"):
+        StreamingEVTDetector().load_state_dict(bad_state2)
+
+
+def test_rolling_evt_native_matches_python_reference_and_respects_causality(monkeypatch: pytest.MonkeyPatch) -> None:
+    rng = np.random.default_rng(1234)
+    warm = rng.normal(0.0, 1.0, size=300)
+    # Include a 320-step shift (> max_consecutive_exclusions=120) and NaN/Inf to exercise adaptation + finite parity
+    stream = np.concatenate(
+        (
+            rng.normal(0.0, 1.0, size=140),
+            np.array([float("nan"), float("inf")]),
+            rng.normal(5.5, 0.7, size=320),
+            rng.normal(0.0, 1.0, size=180),
+        )
+    )
+
+    configs: list[dict[str, object]] = [
+        {"exclude_anomalies": False, "winsorize_alpha": None},
+        {"exclude_anomalies": False, "winsorize_alpha": 0.01},
+        {
+            "exclude_anomalies": True,
+            "exclude_alpha": 0.02,
+            "min_consecutive_to_exclude": 3,
+            "winsorize_alpha": 0.01,
+            "max_consecutive_exclusions": 120,
+        },
+    ]
+
+    for cfg in configs:
+        res_rust = rolling_evt_calibrate_scores(
+            warm,
+            stream,
+            window_size=250,
+            refit_stride=32,
+            use_native=True,
+            **cfg,  # type: ignore[arg-type]
+        )
+        res_py = rolling_evt_calibrate_scores(
+            warm,
+            stream,
+            window_size=250,
+            refit_stride=32,
+            use_native=False,
+            **cfg,  # type: ignore[arg-type]
+        )
+        assert res_rust.exceedance_probs.shape == stream.shape
+        assert res_py.exceedance_probs.shape == stream.shape
+        assert res_rust.exceedance_probs[140] == 1.0 and res_py.exceedance_probs[140] == 1.0
+        assert res_rust.surprise_bits[141] == 0.0 and res_py.surprise_bits[141] == 0.0
+        assert np.allclose(res_rust.exceedance_probs, res_py.exceedance_probs, atol=1e-6, rtol=1e-5)
+        assert np.allclose(res_rust.surprise_bits, res_py.surprise_bits, atol=1e-4, rtol=1e-5)
+        assert math.isclose(res_rust.threshold, res_py.threshold, abs_tol=1e-12)
+        assert math.isclose(res_rust.xi, res_py.xi, abs_tol=1e-4)
+        assert math.isclose(res_rust.sigma, res_py.sigma, abs_tol=2e-3)
+        for k_alm in ("p_0.05", "p_0.01", "p_0.001"):
+            assert math.isclose(
+                res_rust.alarm_thresholds[k_alm],
+                res_py.alarm_thresholds[k_alm],
+                rel_tol=1e-3,
+                abs_tol=1e-3,
+            )
+        alarm_agree = float(np.mean((res_rust.exceedance_probs <= 0.05) == (res_py.exceedance_probs <= 0.05)))
+        assert alarm_agree == 1.0
+
+    # Quantized / tied values + bounded Uniform (xi < 0, Smith 1985 pole guard) parity between Rust & Python
+    tied_warm = np.round(rng.uniform(0.0, 1.0, size=300), 2)
+    tied_stream = np.round(rng.uniform(0.0, 1.2, size=240), 2)
+    r_tied_rs = rolling_evt_calibrate_scores(
+        tied_warm,
+        tied_stream,
+        window_size=250,
+        refit_stride=32,
+        exclude_anomalies=True,
+        exclude_alpha=0.02,
+        min_consecutive_to_exclude=3,
+        winsorize_alpha=0.01,
+        max_consecutive_exclusions=250,
+        use_native=True,
+    )
+    r_tied_py = rolling_evt_calibrate_scores(
+        tied_warm,
+        tied_stream,
+        window_size=250,
+        refit_stride=32,
+        exclude_anomalies=True,
+        exclude_alpha=0.02,
+        min_consecutive_to_exclude=3,
+        winsorize_alpha=0.01,
+        max_consecutive_exclusions=250,
+        use_native=False,
+    )
+    assert r_tied_rs.xi > -0.95 and r_tied_py.xi > -0.95
+    assert math.isclose(r_tied_rs.threshold, r_tied_py.threshold, abs_tol=1e-12)
+    assert np.allclose(r_tied_rs.exceedance_probs, r_tied_py.exceedance_probs, atol=1e-5, rtol=1e-4)
+
+    # Strict zero-lookahead causality in pure Rust
+    perturbed = stream.copy()
+    perturbed[300:] += 50.0
+    r1 = rolling_evt_calibrate_native(
+        warm.tolist(),
+        stream.tolist(),
+        window_size=250,
+        refit_stride=32,
+        exclude_anomalies=True,
+        exclude_alpha=0.02,
+        min_consecutive_to_exclude=3,
+        winsorize_alpha=0.01,
+        max_consecutive_exclusions=120,
+    )
+    r2 = rolling_evt_calibrate_native(
+        warm.tolist(),
+        perturbed.tolist(),
+        window_size=250,
+        refit_stride=32,
+        exclude_anomalies=True,
+        exclude_alpha=0.02,
+        min_consecutive_to_exclude=3,
+        winsorize_alpha=0.01,
+        max_consecutive_exclusions=120,
+    )
+    if os.environ.get("JCUBE_NO_RUST") == "1":
+        assert r1 is None and r2 is None
+    elif r1 is None:
+        if os.environ.get("JCUBE_REQUIRE_NATIVE") == "1":
+            pytest.fail("JCUBE_REQUIRE_NATIVE=1 set, but jcube_rolling_evt_calibrate returned None")
+    else:
+        assert r2 is not None
+        assert r1["exceedance_probs"][:300] == r2["exceedance_probs"][:300]
+        assert r1["surprise_bits"][:300] == r2["surprise_bits"][:300]
+
+    # Fail-closed parameter validation & c_size_t wraparound guard
+    with pytest.raises(ValueError, match="min_consecutive_to_exclude"):
+        StreamingEVTDetector(min_consecutive_to_exclude=0)
+    with pytest.raises(ValueError, match="winsorize_alpha"):
+        StreamingEVTDetector(winsorize_alpha=0.0)
+    with pytest.raises(ValueError, match="winsorize_alpha"):
+        rolling_evt_calibrate_native(warm.tolist(), stream.tolist(), winsorize_alpha=-0.1)
+    with pytest.raises(ValueError, match="max_consecutive_exclusions"):
+        rolling_evt_calibrate_native(warm.tolist(), stream.tolist(), max_consecutive_exclusions=1 << 64)
+
+    # JCUBE_REQUIRE_NATIVE=1 must raise rather than silently falling back when native returns None
+    monkeypatch.setenv("JCUBE_REQUIRE_NATIVE", "1")
+    monkeypatch.setattr("event_jepa_cube.tail_analytics.rolling_evt_calibrate_native", lambda *a, **kw: None)
+    with pytest.raises(RuntimeError, match="JCUBE_REQUIRE_NATIVE=1"):
+        rolling_evt_calibrate_scores(warm, stream[:40], window_size=250, use_native=True)

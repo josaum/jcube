@@ -88,8 +88,31 @@ fc = model.forecast(x_hist, num_samples=64)
 print("Forecast mean shape:", fc["mean"].shape)  # (1, 12, 3)
 
 # Strictly causal streaming EVT anomaly detection (zero future lookahead)
-stream_scores = model.score_sequence_anomalies(series[650:], history_seed=series[:650])
+# For long streams, pass exclude_anomalies=False (strict alarm budget) or HYP-012 burst-SPOT kwargs:
+stream_scores = model.score_sequence_anomalies(
+    series[650:],
+    history_seed=series[:650],
+    exclude_anomalies=True,
+    exclude_alpha=0.02,
+    min_consecutive_to_exclude=3,
+    winsorize_alpha=0.01,
+    max_consecutive_exclusions=500,
+)
 print("EVT surprise bits:", stream_scores["evt_bits"].shape)
+
+# Standalone zero-torch / zero-NumPy burst-SPOT EVT in pure Rust (823k ev/s, 45.8x faster than Python):
+det = jc.StreamingEVTDetector.burst_spot(window_size=500, refit_stride=64)
+rust_evt = jc.rolling_evt_calibrate_native(
+    series[:500, 0].tolist(),
+    series[500:, 0].tolist(),
+    window_size=500,
+    refit_stride=64,
+    exclude_anomalies=True,
+    exclude_alpha=0.02,
+    min_consecutive_to_exclude=3,
+    winsorize_alpha=0.01,
+    max_consecutive_exclusions=500,
+)
 ```
 
 ### 4. Zero-Shot Cross-Schema Transfer with `HyperTailFlow`

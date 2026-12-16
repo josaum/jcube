@@ -19,6 +19,7 @@ Implements Arrow-first statistical diagnostics grounded in Nassim Nicholas Taleb
 from __future__ import annotations
 
 import math
+import os
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -29,6 +30,7 @@ import pyarrow as pa
 from numpy.typing import NDArray
 
 from .arrow_bridge import arrow_array_to_numpy
+from .native_graph import rolling_evt_calibrate_native
 
 _TORCH_AVAILABLE = False
 torch: Any = None
@@ -312,7 +314,7 @@ def fit_gpd_mle(
     if k < 5:
         raise ValueError("At least 5 positive exceedances are required for GPD MLE")
 
-    max_y = float(np.max(y))
+    max_y = max(float(np.max(y)), 1e-12)
     med_y = max(float(np.median(y)), 1e-9)
     mean_y = float(np.mean(y))
 
@@ -645,13 +647,14 @@ def _score_evt_array(
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Map an array of scores to calibrated tail exceedance p-values and surprise bits."""
     te = np.asarray(test_scores, dtype=np.float64)
-    probs = np.empty(te.shape[0], dtype=np.float64)
-    bulk_mask = te <= threshold
+    probs = np.ones(te.shape[0], dtype=np.float64)
+    finite_mask = np.isfinite(te)
+    bulk_mask = finite_mask & (te <= threshold)
     if np.any(bulk_mask):
         ranks = np.searchsorted(sorted_tr, te[bulk_mask], side="right")
         probs[bulk_mask] = np.clip(1.0 - ranks / float(sorted_tr.size + 1), tail_frac, 1.0)
 
-    tail_mask = ~bulk_mask
+    tail_mask = finite_mask & (te > threshold)
     if np.any(tail_mask):
         y_te = te[tail_mask] - threshold
         if abs(xi) < 1e-6:
@@ -661,8 +664,25 @@ def _score_evt_array(
             surv = np.power(inner, -1.0 / xi)
         probs[tail_mask] = np.clip(tail_frac * surv, 1e-12, 1.0)
 
-    bits = -np.log2(np.maximum(probs, 1e-12))
+    bits = np.where(finite_mask, -np.log2(np.maximum(probs, 1e-12)), 0.0)
     return probs, bits
+
+
+def _evt_inv_prob(
+    sorted_tr: NDArray[np.float64],
+    threshold: float,
+    xi: float,
+    sigma: float,
+    tail_frac: float,
+    p_target: float,
+) -> float:
+    """Invert the calibrated EVT survival function ``P(X > z) = p_target``."""
+    if p_target >= tail_frac:
+        return float(np.quantile(sorted_tr, 1.0 - p_target))
+    ratio = max(p_target / max(tail_frac, 1e-12), 1e-12)
+    if abs(xi) < 1e-6:
+        return float(threshold - sigma * math.log(ratio))
+    return float(threshold + (sigma / xi) * (ratio ** (-xi) - 1.0))
 
 
 def evt_calibrate_scores(
@@ -676,18 +696,10 @@ def evt_calibrate_scores(
     te = np.asarray(test_scores, dtype=np.float64)
     probs, bits = _score_evt_array(tr, u, xi, sigma, tail_frac, te)
 
-    def inv_p(p_target: float) -> float:
-        if p_target >= tail_frac:
-            return float(np.quantile(tr, 1.0 - p_target))
-        ratio = max(p_target / max(tail_frac, 1e-12), 1e-12)
-        if abs(xi) < 1e-6:
-            return float(u - sigma * math.log(ratio))
-        return float(u + (sigma / xi) * (ratio ** (-xi) - 1.0))
-
     thresholds = {
-        "p_0.05": inv_p(0.05),
-        "p_0.01": inv_p(0.01),
-        "p_0.001": inv_p(0.001),
+        "p_0.05": _evt_inv_prob(tr, u, xi, sigma, tail_frac, 0.05),
+        "p_0.01": _evt_inv_prob(tr, u, xi, sigma, tail_frac, 0.01),
+        "p_0.001": _evt_inv_prob(tr, u, xi, sigma, tail_frac, 0.001),
     }
     return EVTAnomalyResult(
         threshold=u,
@@ -706,19 +718,110 @@ def rolling_evt_calibrate_scores(
     threshold_quantile: float = 0.95,
     window_size: int = 500,
     refit_stride: int = 64,
+    alarm_alpha: float = 0.05,
+    exclude_anomalies: bool = False,
+    exclude_alpha: float | None = None,
+    min_consecutive_to_exclude: int = 1,
+    winsorize_alpha: float | None = None,
+    max_consecutive_exclusions: int | None = None,
+    use_native: bool = False,
 ) -> EVTAnomalyResult:
-    """Strictly causal rolling-window EVT calibration adapting to non-stationary covariate drift."""
+    """Strictly causal rolling-window EVT calibration with optional burst-SPOT shielding."""
     warmup = _to_1d_float64(warmup_scores)
-    stream = _to_1d_float64(stream_scores)
+    if isinstance(stream_scores, (pa.Array, pa.ChunkedArray)):
+        stream = arrow_array_to_numpy(stream_scores).astype(np.float64, copy=False).reshape(-1)
+    else:
+        stream = np.asarray(stream_scores, dtype=np.float64).reshape(-1)
     if warmup.size < 20:
         raise ValueError("Need at least 20 warmup scores for rolling EVT calibration")
     if window_size < 20:
         raise ValueError("window_size must be at least 20")
     if refit_stride < 1:
         raise ValueError("refit_stride must be at least 1")
+    if not (0.5 <= threshold_quantile < 1.0):
+        raise ValueError("threshold_quantile must lie in [0.5, 1.0)")
+    if not (0.0 < alarm_alpha <= 1.0):
+        raise ValueError("alarm_alpha must lie in (0.0, 1.0]")
+    if exclude_alpha is not None and not (0.0 < exclude_alpha <= 1.0):
+        raise ValueError("exclude_alpha must lie in (0.0, 1.0]")
+    if min_consecutive_to_exclude < 1:
+        raise ValueError("min_consecutive_to_exclude must be at least 1")
+    if winsorize_alpha is not None and not (0.0 < winsorize_alpha <= 1.0):
+        raise ValueError("winsorize_alpha must lie in (0.0, 1.0]")
+    if max_consecutive_exclusions is not None and max_consecutive_exclusions < 1:
+        raise ValueError("max_consecutive_exclusions must be at least 1")
 
     if stream.size == 0:
-        return evt_calibrate_scores(warmup, stream, threshold_quantile=threshold_quantile)
+        return evt_calibrate_scores(warmup[-window_size:], stream, threshold_quantile=threshold_quantile)
+
+    if use_native:
+        native = rolling_evt_calibrate_native(
+            pa.array(warmup, type=pa.float64()),
+            pa.array(stream, type=pa.float64()),
+            threshold_quantile=threshold_quantile,
+            window_size=window_size,
+            refit_stride=refit_stride,
+            alarm_alpha=alarm_alpha,
+            exclude_anomalies=exclude_anomalies,
+            exclude_alpha=exclude_alpha,
+            min_consecutive_to_exclude=min_consecutive_to_exclude,
+            winsorize_alpha=winsorize_alpha,
+            max_consecutive_exclusions=max_consecutive_exclusions,
+        )
+        if native is None:
+            if os.environ.get("JCUBE_REQUIRE_NATIVE") == "1":
+                raise RuntimeError(
+                    "JCUBE_REQUIRE_NATIVE=1 is set, but jcube_rolling_evt_calibrate native library is unavailable"
+                )
+        else:
+            alm = native["alarm_thresholds"]
+            return EVTAnomalyResult(
+                threshold=float(native["threshold"]),
+                xi=float(native["xi"]),
+                sigma=float(native["sigma"]),
+                exceedance_probs=np.asarray(native["exceedance_probs"], dtype=np.float64),
+                surprise_bits=np.asarray(native["surprise_bits"], dtype=np.float64),
+                alarm_thresholds={
+                    "p_0.05": float(alm[0.05]),
+                    "p_0.01": float(alm[0.01]),
+                    "p_0.001": float(alm[0.001]),
+                },
+            )
+
+    has_nonfinite_stream = bool(not np.all(np.isfinite(stream)))
+    if exclude_anomalies or winsorize_alpha is not None or has_nonfinite_stream:
+        det = StreamingEVTDetector(
+            window_size=window_size,
+            refit_stride=refit_stride,
+            threshold_quantile=threshold_quantile,
+            alarm_alpha=alarm_alpha,
+            min_warmup=20,
+            exclude_anomalies=exclude_anomalies,
+            exclude_alpha=exclude_alpha,
+            min_consecutive_to_exclude=min_consecutive_to_exclude,
+            winsorize_alpha=winsorize_alpha,
+            max_consecutive_exclusions=max_consecutive_exclusions,
+        )
+        det.warmup(warmup)
+        alerts = det.score_batch(stream)
+        probs = np.fromiter((a.exceedance_prob for a in alerts), dtype=np.float64, count=len(alerts))
+        bits = np.fromiter((a.surprise_bits for a in alerts), dtype=np.float64, count=len(alerts))
+        if det._sorted_tr is None:
+            det._fit_from_buffer()
+        assert det._sorted_tr is not None
+        thresholds = {
+            "p_0.05": _evt_inv_prob(det._sorted_tr, det._threshold, det._xi, det._sigma, det._tail_frac, 0.05),
+            "p_0.01": _evt_inv_prob(det._sorted_tr, det._threshold, det._xi, det._sigma, det._tail_frac, 0.01),
+            "p_0.001": _evt_inv_prob(det._sorted_tr, det._threshold, det._xi, det._sigma, det._tail_frac, 0.001),
+        }
+        return EVTAnomalyResult(
+            threshold=det._threshold,
+            xi=det._xi,
+            sigma=det._sigma,
+            exceedance_probs=probs,
+            surprise_bits=bits,
+            alarm_thresholds=thresholds,
+        )
 
     history = np.concatenate((warmup, stream))
     m = int(warmup.size)
@@ -813,6 +916,8 @@ class StreamingEVTDetector:
         residualize_covariate: bool = False,
         exclude_anomalies: bool = False,
         exclude_alpha: float | None = None,
+        min_consecutive_to_exclude: int = 1,
+        winsorize_alpha: float | None = None,
         max_consecutive_exclusions: int | None = None,
     ) -> None:
         if window_size < 20:
@@ -821,12 +926,18 @@ class StreamingEVTDetector:
             raise ValueError("refit_stride must be at least 1")
         if min_warmup < 20:
             raise ValueError("min_warmup must be at least 20")
+        if min_warmup > window_size:
+            raise ValueError("min_warmup cannot exceed window_size")
         if not (0.5 <= threshold_quantile < 1.0):
             raise ValueError("threshold_quantile must lie in [0.5, 1.0)")
         if not (0.0 < alarm_alpha <= 1.0):
             raise ValueError("alarm_alpha must lie in (0.0, 1.0]")
         if exclude_alpha is not None and not (0.0 < exclude_alpha <= 1.0):
             raise ValueError("exclude_alpha must lie in (0.0, 1.0]")
+        if min_consecutive_to_exclude < 1:
+            raise ValueError("min_consecutive_to_exclude must be at least 1")
+        if winsorize_alpha is not None and not (0.0 < winsorize_alpha <= 1.0):
+            raise ValueError("winsorize_alpha must lie in (0.0, 1.0]")
         if max_consecutive_exclusions is not None and max_consecutive_exclusions < 1:
             raise ValueError("max_consecutive_exclusions must be at least 1")
 
@@ -838,6 +949,8 @@ class StreamingEVTDetector:
         self.residualize_covariate = bool(residualize_covariate)
         self.exclude_anomalies = bool(exclude_anomalies)
         self.exclude_alpha: float | None = float(exclude_alpha) if exclude_alpha is not None else None
+        self.min_consecutive_to_exclude: int = int(min_consecutive_to_exclude)
+        self.winsorize_alpha: float | None = float(winsorize_alpha) if winsorize_alpha is not None else None
         self.max_consecutive_exclusions: int | None = (
             int(max_consecutive_exclusions) if max_consecutive_exclusions is not None else None
         )
@@ -846,6 +959,7 @@ class StreamingEVTDetector:
         self._covariates: deque[float] | None = deque(maxlen=self.window_size) if self.residualize_covariate else None
         self._n_seen: int = 0
         self._steps_since_refit: int = self.refit_stride
+        self._consecutive_anomalies: int = 0
         self._consecutive_exclusions: int = 0
         self._adaptation_remaining: int = 0
 
@@ -857,6 +971,44 @@ class StreamingEVTDetector:
         self._cov_intercept: float = 0.0
         self._cov_slope: float = 0.0
         self._cov_scale: float = 1.0
+
+    @classmethod
+    def burst_spot(
+        cls,
+        *,
+        window_size: int = 500,
+        refit_stride: int = 64,
+        threshold_quantile: float = 0.95,
+        alarm_alpha: float = 0.05,
+        min_warmup: int | None = None,
+        residualize_covariate: bool = False,
+        exclude_alpha: float = 0.02,
+        min_consecutive_to_exclude: int = 3,
+        winsorize_alpha: float | None = 0.01,
+        max_consecutive_exclusions: int | None = None,
+    ) -> StreamingEVTDetector:
+        """Construct a burst-gated + winsorized SPOT detector (HYP-012).
+
+        Avoids the finite-window hard-exclusion right-tail censoring ratchet on
+        stationary streams while shielding the rolling window from multi-step
+        anomaly plateaus and adapting to permanent shifts after
+        ``max_consecutive_exclusions`` (defaults to ``window_size``).
+        """
+        cap = window_size if max_consecutive_exclusions is None else max_consecutive_exclusions
+        eff_warmup = min(50, window_size) if min_warmup is None else min_warmup
+        return cls(
+            window_size=window_size,
+            refit_stride=refit_stride,
+            threshold_quantile=threshold_quantile,
+            alarm_alpha=alarm_alpha,
+            min_warmup=eff_warmup,
+            residualize_covariate=residualize_covariate,
+            exclude_anomalies=True,
+            exclude_alpha=exclude_alpha,
+            min_consecutive_to_exclude=min_consecutive_to_exclude,
+            winsorize_alpha=winsorize_alpha,
+            max_consecutive_exclusions=cap,
+        )
 
     def _fit_from_buffer(self) -> None:
         raw = np.fromiter(self._scores, dtype=np.float64)
@@ -912,6 +1064,9 @@ class StreamingEVTDetector:
 
         self._steps_since_refit = self.refit_stride
         self._sorted_tr = None
+        self._consecutive_anomalies = 0
+        self._consecutive_exclusions = 0
+        self._adaptation_remaining = 0
 
     def update(
         self,
@@ -987,29 +1142,52 @@ class StreamingEVTDetector:
         is_anom = bool(p_val <= self.alarm_alpha)
 
         skip_push = False
+        in_adaptation = False
         if self.exclude_anomalies:
             eff_alpha = self.alarm_alpha if self.exclude_alpha is None else self.exclude_alpha
             if self._adaptation_remaining > 0:
+                in_adaptation = True
                 skip_push = False
                 self._adaptation_remaining -= 1
+                self._consecutive_anomalies = 0
                 self._consecutive_exclusions = 0
             elif p_val <= eff_alpha:
-                if (
-                    self.max_consecutive_exclusions is None
-                    or self._consecutive_exclusions < self.max_consecutive_exclusions
-                ):
-                    skip_push = True
-                    self._consecutive_exclusions += 1
-                else:
-                    self._adaptation_remaining = self.window_size
-                    self._consecutive_exclusions = 0
-                    skip_push = False
+                self._consecutive_anomalies += 1
+                if self._consecutive_anomalies >= self.min_consecutive_to_exclude:
+                    if (
+                        self.max_consecutive_exclusions is None
+                        or self._consecutive_exclusions < self.max_consecutive_exclusions
+                    ):
+                        skip_push = True
+                        self._consecutive_exclusions += 1
+                    else:
+                        in_adaptation = True
+                        self._adaptation_remaining = self.window_size
+                        self._consecutive_anomalies = 0
+                        self._consecutive_exclusions = 0
+                        skip_push = False
             else:
+                self._consecutive_anomalies = 0
                 self._consecutive_exclusions = 0
 
         self._n_seen += 1
         if not skip_push:
-            self._scores.append(s_val)
+            push_val = s_val
+            if not in_adaptation and self.winsorize_alpha is not None and p_val <= self.winsorize_alpha:
+                cap_eval = _evt_inv_prob(
+                    self._sorted_tr,
+                    self._threshold,
+                    self._xi,
+                    self._sigma,
+                    self._tail_frac,
+                    self.winsorize_alpha,
+                )
+                if self.residualize_covariate:
+                    cap_raw = self._cov_intercept + self._cov_slope * c_val + cap_eval * self._cov_scale
+                    push_val = min(s_val, cap_raw)
+                else:
+                    push_val = min(s_val, cap_eval)
+            self._scores.append(push_val)
             if self._covariates is not None:
                 self._covariates.append(c_val)
             self._steps_since_refit += 1
@@ -1058,7 +1236,10 @@ class StreamingEVTDetector:
             "residualize_covariate": self.residualize_covariate,
             "exclude_anomalies": self.exclude_anomalies,
             "exclude_alpha": self.exclude_alpha,
+            "min_consecutive_to_exclude": self.min_consecutive_to_exclude,
+            "winsorize_alpha": self.winsorize_alpha,
             "max_consecutive_exclusions": self.max_consecutive_exclusions,
+            "consecutive_anomalies": self._consecutive_anomalies,
             "consecutive_exclusions": self._consecutive_exclusions,
             "adaptation_remaining": self._adaptation_remaining,
             "scores": list(self._scores),
@@ -1077,19 +1258,52 @@ class StreamingEVTDetector:
 
     def load_state_dict(self, state: dict[str, Any]) -> None:
         """Restore detector ring buffers and exact fitted window cache."""
-        self.window_size = int(state["window_size"])
-        self.refit_stride = int(state["refit_stride"])
-        self.threshold_quantile = float(state["threshold_quantile"])
-        self.alarm_alpha = float(state["alarm_alpha"])
-        self.min_warmup = int(state["min_warmup"])
+        window_size = int(state["window_size"])
+        refit_stride = int(state["refit_stride"])
+        threshold_quantile = float(state["threshold_quantile"])
+        alarm_alpha = float(state["alarm_alpha"])
+        min_warmup = int(state["min_warmup"])
+        saved_ex_alpha = state.get("exclude_alpha")
+        exclude_alpha = float(saved_ex_alpha) if saved_ex_alpha is not None else None
+        min_consec = int(state.get("min_consecutive_to_exclude", 1))
+        saved_win_alpha = state.get("winsorize_alpha")
+        winsorize_alpha = float(saved_win_alpha) if saved_win_alpha is not None else None
+        saved_max_ex = state.get("max_consecutive_exclusions")
+        max_consec = int(saved_max_ex) if saved_max_ex is not None else None
+
+        if window_size < 20:
+            raise ValueError("window_size must be at least 20")
+        if refit_stride < 1:
+            raise ValueError("refit_stride must be at least 1")
+        if min_warmup < 20 or min_warmup > window_size:
+            raise ValueError("min_warmup must lie in [20, window_size]")
+        if not (0.5 <= threshold_quantile < 1.0):
+            raise ValueError("threshold_quantile must lie in [0.5, 1.0)")
+        if not (0.0 < alarm_alpha <= 1.0):
+            raise ValueError("alarm_alpha must lie in (0.0, 1.0]")
+        if exclude_alpha is not None and not (0.0 < exclude_alpha <= 1.0):
+            raise ValueError("exclude_alpha must lie in (0.0, 1.0]")
+        if min_consec < 1:
+            raise ValueError("min_consecutive_to_exclude must be at least 1")
+        if winsorize_alpha is not None and not (0.0 < winsorize_alpha <= 1.0):
+            raise ValueError("winsorize_alpha must lie in (0.0, 1.0]")
+        if max_consec is not None and max_consec < 1:
+            raise ValueError("max_consecutive_exclusions must be at least 1")
+
+        self.window_size = window_size
+        self.refit_stride = refit_stride
+        self.threshold_quantile = threshold_quantile
+        self.alarm_alpha = alarm_alpha
+        self.min_warmup = min_warmup
         self.residualize_covariate = bool(state["residualize_covariate"])
         self.exclude_anomalies = bool(state.get("exclude_anomalies", False))
-        saved_ex_alpha = state.get("exclude_alpha")
-        self.exclude_alpha = float(saved_ex_alpha) if saved_ex_alpha is not None else None
-        saved_max_ex = state.get("max_consecutive_exclusions")
-        self.max_consecutive_exclusions = int(saved_max_ex) if saved_max_ex is not None else None
-        self._consecutive_exclusions = int(state.get("consecutive_exclusions", 0))
-        self._adaptation_remaining = int(state.get("adaptation_remaining", 0))
+        self.exclude_alpha = exclude_alpha
+        self.min_consecutive_to_exclude = min_consec
+        self.winsorize_alpha = winsorize_alpha
+        self.max_consecutive_exclusions = max_consec
+        self._consecutive_exclusions = max(0, int(state.get("consecutive_exclusions", 0)))
+        self._consecutive_anomalies = max(0, int(state.get("consecutive_anomalies", self._consecutive_exclusions)))
+        self._adaptation_remaining = max(0, int(state.get("adaptation_remaining", 0)))
 
         self._scores = deque((float(v) for v in state["scores"]), maxlen=self.window_size)
         covs = state.get("covariates")
@@ -1127,6 +1341,8 @@ class MultiChannelEVTDetector:
         min_warmup: int = 50,
         exclude_anomalies: bool = False,
         exclude_alpha: float | None = None,
+        min_consecutive_to_exclude: int = 1,
+        winsorize_alpha: float | None = None,
         max_consecutive_exclusions: int | None = None,
     ) -> None:
         if not channels:
@@ -1150,6 +1366,8 @@ class MultiChannelEVTDetector:
                 residualize_covariate=(ch in resid_set),
                 exclude_anomalies=exclude_anomalies,
                 exclude_alpha=exclude_alpha,
+                min_consecutive_to_exclude=min_consecutive_to_exclude,
+                winsorize_alpha=winsorize_alpha,
                 max_consecutive_exclusions=max_consecutive_exclusions,
             )
             for ch in self.channels
@@ -1163,7 +1381,45 @@ class MultiChannelEVTDetector:
             residualize_covariate=False,
             exclude_anomalies=exclude_anomalies,
             exclude_alpha=exclude_alpha,
+            min_consecutive_to_exclude=min_consecutive_to_exclude,
+            winsorize_alpha=winsorize_alpha,
             max_consecutive_exclusions=max_consecutive_exclusions,
+        )
+
+    @classmethod
+    def burst_spot(
+        cls,
+        channels: Sequence[str],
+        *,
+        weights: dict[str, float] | None = None,
+        residualize_channels: Sequence[str] = (),
+        window_size: int = 500,
+        refit_stride: int = 64,
+        threshold_quantile: float = 0.95,
+        alarm_alpha: float = 0.05,
+        min_warmup: int | None = None,
+        exclude_alpha: float = 0.02,
+        min_consecutive_to_exclude: int = 3,
+        winsorize_alpha: float | None = 0.01,
+        max_consecutive_exclusions: int | None = None,
+    ) -> MultiChannelEVTDetector:
+        """Construct a multi-channel burst-gated + winsorized SPOT detector (HYP-012)."""
+        cap = window_size if max_consecutive_exclusions is None else max_consecutive_exclusions
+        eff_warmup = min(50, window_size) if min_warmup is None else min_warmup
+        return cls(
+            channels=channels,
+            weights=weights,
+            residualize_channels=residualize_channels,
+            window_size=window_size,
+            refit_stride=refit_stride,
+            threshold_quantile=threshold_quantile,
+            alarm_alpha=alarm_alpha,
+            min_warmup=eff_warmup,
+            exclude_anomalies=True,
+            exclude_alpha=exclude_alpha,
+            min_consecutive_to_exclude=min_consecutive_to_exclude,
+            winsorize_alpha=winsorize_alpha,
+            max_consecutive_exclusions=cap,
         )
 
     def warmup(
@@ -1198,6 +1454,8 @@ class MultiChannelEVTDetector:
                     residualize_covariate=self._detectors[ch].residualize_covariate,
                     exclude_anomalies=self._detectors[ch].exclude_anomalies,
                     exclude_alpha=self._detectors[ch].exclude_alpha,
+                    min_consecutive_to_exclude=self._detectors[ch].min_consecutive_to_exclude,
+                    winsorize_alpha=self._detectors[ch].winsorize_alpha,
                     max_consecutive_exclusions=self._detectors[ch].max_consecutive_exclusions,
                 )
                 for ch in self.channels

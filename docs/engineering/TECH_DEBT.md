@@ -24,7 +24,7 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 
 ---
 
-## 2. Active Technical Debt Summary (`TD-001`–`TD-011`)
+## 2. Active Technical Debt Summary (`TD-001`–`TD-012`)
 
 | ID | Status | Fowler Quadrant | Summary | Target Milestone |
 | :--- | :--- | :--- | :--- | :--- |
@@ -39,6 +39,7 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 | [`TD-009`](#td-009) | Open | Deliberate & Prudent | Production hospital probes still need admission-time truncated graph embeddings | `v0.8.0+` |
 | [`TD-010`](#td-010) | Open | Deliberate & Prudent | Full 165M-edge DDP loader has not yet adopted `SharedGraphStore` | `v0.8.0+` |
 | [`TD-011`](#td-011) | **Repaid (`v0.7.1`)** | Deliberate & Prudent | Linux wheels now compile via `cargo-zigbuild` (`.2.17`), verified by pure-Python ELF `GLIBC<=2.17` audit & CentOS 7 container `dlopen` smoke tests | `v0.7.1` (Done) |
+| [`TD-012`](#td-012) | Open | Deliberate & Prudent | `TailFlow.fit_evt` / `score_sequence_anomalies` retain legacy `exclude_anomalies=True, min_consecutive_to_exclude=1` defaults for pre-`v0.8.0` compatibility (`HYP-012`) | `v0.8.0` |
 
 ---
 
@@ -184,3 +185,16 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 - **Ongoing Cost ("Interest"):** Zero — Linux wheels are mechanically verified against `GLIBC <= 2.17` both statically and inside CentOS 7 containers on every packaging PR and release tag.
 - **Repayment Trigger:** Satisfied in `v0.7.1`.
 - **Owner & Target Milestone:** `@josaum` · `v0.7.1` (Repaid)
+
+---
+
+### `TD-012`
+
+- **ID & Status:** `TD-012` — `Open`
+- **Date & Commit/Ref:** `2026-12-16` · `HYP-012` Burst-SPOT streaming EVT self-critic audit (`feat/burst-spot-streaming-evt`)
+- **Fowler Quadrant:** Deliberate & Prudent
+- **Context & Rationale:** `HYP-012` proved that single-step hard SPOT exclusion on finite FIFO ring buffers (`exclude_anomalies=True, min_consecutive_to_exclude=1, max_consecutive_exclusions=None`) triggers a right-tail censoring ratchet (`63.3%` stationary false alarms, `91.32%` SMD-28 flags). While `StreamingEVTDetector`, `MultiChannelEVTDetector`, `rolling_evt_calibrate_scores`, and `rolling_evt_calibrate_native` default safely to `exclude_anomalies=False`, the lazy PyTorch reference class `TailFlow.fit_evt` and `TailFlow.score_sequence_anomalies` (`event_jepa_cube/tail_flow.py`) retain their historical `exclude_anomalies=True, min_consecutive_to_exclude=1` signature defaults in `v0.7.x` to preserve backwards compatibility and published benchmark reproduction (`examples/peer_review_expansion_benchmark.py`, `examples/unified_sota_benchmark.py`) under Expand-and-Contract.
+- **Affected Files / Modules:** [`event_jepa_cube/tail_flow.py`](../../event_jepa_cube/tail_flow.py) (`TailFlow.fit_evt`, `TailFlow.score_sequence_anomalies`), [`examples/peer_review_expansion_benchmark.py`](../../examples/peer_review_expansion_benchmark.py), [`examples/unified_sota_benchmark.py`](../../examples/unified_sota_benchmark.py).
+- **Ongoing Cost ("Interest"):** Callers invoking `TailFlow.fit_evt()` or `TailFlow.score_sequence_anomalies()` with default arguments on long streams (`> 2 * window_size`) experience the hard-exclusion censoring ratchet unless they explicitly pass `exclude_anomalies=False` or `HYP-012` burst-SPOT parameters (`min_consecutive_to_exclude=3, exclude_alpha=0.02, winsorize_alpha=0.01, max_consecutive_exclusions=window_size`).
+- **Repayment Trigger:** Next minor breaking window (`v0.8.0`): flip `TailFlow.fit_evt` and `TailFlow.score_sequence_anomalies` defaults to `exclude_anomalies=False` (or opt-in burst-SPOT) with a Keep a Changelog `**Breaking:**` migration note and explicit parameters in historical benchmark scripts.
+- **Owner & Target Milestone:** `@josaum` · `v0.8.0`
