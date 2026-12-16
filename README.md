@@ -70,6 +70,12 @@ ranking loss, in that order. The Python binding also records the library hash.
 The graph hash covers the sorted set of node names and unique undirected
 non-self edges. It does not attest to the provenance of the input.
 
+For anonymous relational data, the [Rust relation encoder and decision audit](docs/relation-encoders.md)
+(`jcube_arrow_ipc::RelationEncoder`, `jcube_arrow_ipc::decision::DecisionAudit`)
+learn conditional embeddings over paths and check decision preservation
+independently. The audit returns concrete conflicting origins when a
+projection erases a distinction required downstream.
+
 The saved Arrow IPC file contains node IDs, fixed-size float vectors and a
 training receipt. The twin API, command-line reader, ingestion adapters and
 bridge align these by ID. Reordering the graph leaves the mapping intact.
@@ -148,6 +154,7 @@ Every core production kernel — entity identity hashing, SCFT/GPD tail diagnost
 | `identity_keys` (`jcube_graph_identity_keys`) | `100,000` string IDs | **6.04 ms** | **16.5M keys/sec** (SHA-256 + collision check) |
 | `parse_tbox_native` (`jcube_parse_tbox`) | `.ttl` / `.jsonld` / `.nq` / `.nt` | **Pure Rust** | Zero RDF/JSON crate deps → Arrow quad table `(s, p, o, g)` |
 | `score_edge_native`, `level_split_native`, `detect_placeholders_native`, `inherited_walk_native` | Relational Arrow IPC tables | **Pure Rust + Rayon** | Edge containment/uniqueness/cycles, complementary fill-rate splits, lexical placeholder detection, fan-out-guarded multi-hop walks |
+| `RelationEncoder` & `decision::DecisionAudit` (Rust `rlib`) | Anonymous relational `(anchor, path, value)` & `(origin, required/projection)` Arrow batches | **Pure Rust (`rlib`)** | Disjoint-fold conditional path embeddings (`MAX_WORK = 32M`) and exact finite-support decision preservation audits with concrete collision witnesses ([docs/relation-encoders.md](docs/relation-encoders.md)) |
 
 ### Ontology-Native TBox + ABox Binding (`jc.bind_ontology`)
 Pass a **TBox** (`.ttl`, `.jsonld`, `.nq`/`.nt`, or Arrow quads) and an **ABox** (any `jc.connect(...)`, `jc.connect_databricks(...)`, DuckDB connection, or Arrow table dict) directly:

@@ -21,6 +21,7 @@ Starting in `v0.4.2`–`v0.5.1`, every core data-profiling, tail-risk, ontology-
 | `level_split_native(child_tbl, parent_tbl)` | `rust/src/edges.rs` | Arrow IPC + Rayon | Parallel complementary fill-rate analysis separating child-owned vs. parent-inherited attributes. |
 | `detect_placeholders_native(group, target)` | `rust/src/edges.rs` | Arrow IPC | Cross-group recurring sentinel/placeholder and lexical-variant detection. |
 | `inherited_walk_native(child_tbl, parent_tbl)` | `rust/src/edges.rs` | Arrow IPC | Multi-hop inherited attribute walk with strict fan-out guard (raises `ValueError` on duplicate non-blank parent keys). |
+| `RelationEncoder` & `decision::DecisionAudit` | `rust/src/composition.rs`, `rust/src/decision.rs` | Pure-Rust `rlib` (`RecordBatch`) | Disjoint-fold conditional path embeddings (`RelationEmbedding`) and exact finite-support decision-preservation audits returning deterministic collision witnesses (see [Relation Encoders](relation-encoders.md)). |
 
 ---
 

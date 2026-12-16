@@ -78,6 +78,7 @@ All PyTorch exports in `event_jepa_cube` are **100% lazy (PEP 562 `__getattr__`)
 - **Zero-Copy Arrow C Data & Batch Signatures (`native_graph`):** `column_signature(col)` (`FFI_ArrowArray`), Rayon-parallel `table_column_signatures(table)` (full Date/Timestamp/Binary/Decimal parity).
 - **Pure-Rust Tail Analytics & Correlated TailFlow (`native_graph`):** `tail_profile_native`, `evt_calibrate_native`, `rolling_evt_calibrate_native` (**823k ev/s**, **45.8×** faster than Python burst-SPOT, zero torch/NumPy), `tailflow_score_table` (**2.61M rows/sec**, zero torch) with strict monotonic exceedance, Smith (1985) boundary-pole, tie-preserving quantile, and negative-$\xi$ guards.
 - **Arrow IPC Edge Discovery & Inheritance (`v0.5.1`, `rust/src/edges.rs`):** `score_edge_native`, `level_split_native`, `detect_placeholders_native`, `inherited_walk_native` (with duplicate-parent fan-out guard).
+- **Relational Path Embeddings & Decision Preservation (`rust/src/composition.rs`, `rust/src/decision.rs`):** Pure-Rust `rlib` exports `jcube_arrow_ipc::{RelationEncoder, RelationEmbedding}` (disjoint-fold conditional path embeddings, `MAX_WORK = 32_000_000`) and `jcube_arrow_ipc::decision::DecisionAudit` (exact finite-support factorization checks with deterministic collision witnesses; see `docs/relation-encoders.md`).
 
 ---
 
