@@ -1,7 +1,7 @@
 # Living Invariant Registry — JCube (`event-jepa-cube`)
 
 **Status:** Active (Enforced Across Code, Proofs, Tests, CI & Agents)
-**Snapshot Anchor:** `2026-12-16` · Release `v0.7.1`
+**Snapshot Anchor:** `2026-12-16` · Release `v0.7.2`
 **Change Policy:** Relaxing, narrowing, or removing ANY `INV-NNN` below **MUST** be proposed and accepted via a numbered MADR 4.0.0 Architecture Decision Record under [`docs/adr/`](../adr/README.md) before merging the code change. Temporary violations are forbidden; if an enforcement mechanism has a known gap, record it explicitly as a [`TD-NNN`](TECH_DEBT.md) item.
 
 ---

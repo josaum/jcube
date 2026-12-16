@@ -1,6 +1,6 @@
 # Technical Debt Register — JCube (`event-jepa-cube`)
 
-**Point-in-Time Snapshot:** `As of 2026-12-16` · Release `v0.7.1` Wheel Portability Hardening (`TD-002`–`TD-008`, `TD-011` Repaid; `TD-001` Reduced 75%)
+**Point-in-Time Snapshot:** `As of 2026-12-16` · Release `v0.7.2` (`TD-002`–`TD-008`, `TD-011` Repaid; `TD-001` Reduced 75%; `TD-012` Registered)
 **Status:** Living Register — Reviewed at Every Milestone Boundary
 
 ---

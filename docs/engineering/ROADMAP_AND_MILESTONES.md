@@ -1,7 +1,7 @@
 # Roadmap, Architecture Evolution & Major Milestones — JCube (`event-jepa-cube`)
 
 **Status:** Living Timeline & Milestone Charter Ledger
-**Snapshot Anchor:** `2026-12-16` · Current Release `v0.7.1`
+**Snapshot Anchor:** `2026-12-16` · Current Release `v0.7.2`
 **Related Docs:** [Project Charter](CHARTER.md) · [Invariants](INVARIANTS.md) · [Tech Debt](TECH_DEBT.md) · [Changelog](../../CHANGELOG.md)
 
 ---
@@ -27,7 +27,8 @@ Every release date, tag type, and commit SHA below is verified against live git 
 | **`v0.5.1`** | **Annotated tag** (`v0.5.1`) | `2026-12-11` | Tag `94cbcac` → `f08b1de` *(CI/docs sync `8710ccc`, `2c8c834`)* | Pure-Rust Arrow IPC edge discovery, `level_split_native`, `detect_placeholders_native`, `inherited_walk_native` (`rust/src/edges.rs`); `macos-15` wheel CI migration |
 | **`v0.6.0`** | **Annotated tag** (`v0.6.0`) | `2026-12-14` | Tag `v0.6.0` (`353805b`) | Pure-Rust CPU graph learning (`train_graph`, `jcube-fit`), native zero-`torch` `HyperTailFlow`, strict `node_id` alignment & pickle-free `.pt` reader, scoped ADBC / catalog streams, ADR-0001 ecosystem contract, and 3-tier Antigravity Engineering OS |
 | **`v0.7.0`** | **Annotated tag** (`v0.7.0`) | `2026-12-15` | `a7ebe38` (PR #24 `fb0ded3` + PR #25) | Zero-`torch` Vocabulary-Metric latent distillation & Theorem 6 trust-region scaling, pure-Rust `jcube_distill_*` C-ABI kernels (`3.7×–5.7×` Batch-1 speedup), 15 Lean 4 theorems + automated Lean CI (`TD-005`), Preprint v2 PDF/A-2b, and `TD-001`–`TD-008` debt paydown (`py311`, 9 promoted modules, `tests/conftest.py` + strict markers + CI coverage, 9-manifest sync gate) |
-| **`v0.7.1`** | **Annotated tag** (`v0.7.1`) | `2026-12-16` | PR #26 (`ddffc09`) + `TD-011` wheel hardening | Genuine `manylinux_2_17` Linux wheels via `cargo-zigbuild` (`.2.17`), pure-Python ELF64 (`GLIBC <= 2.17` & PEP 599 `DT_NEEDED`) / Mach-O64 / PE32+ / `INV-011` wheel & sdist verifier (`scripts/build_wheels.py`, `tests/test_build_wheels.py`), CentOS 7 `manylinux2014` container `dlopen` smoke tests, automated GitHub Release workflow, and PR #26 Lean lexer / version-anchor / torch-marker hardenings |
+| **`v0.7.1`** | **Annotated tag** (`v0.7.1`) | `2026-12-16` | Tag `b700422` (PR #26 `ddffc09` + PR #27) | Genuine `manylinux_2_17` Linux wheels via `cargo-zigbuild` (`.2.17`), pure-Python ELF64 (`GLIBC <= 2.17` & PEP 599 `DT_NEEDED`) / Mach-O64 / PE32+ / `INV-011` wheel & sdist verifier (`scripts/build_wheels.py`, `tests/test_build_wheels.py`), CentOS 7 `manylinux2014` container `dlopen` smoke tests, automated GitHub Release workflow, always-`stable` Rust (`ADR-0002`), and PR #26 Lean lexer / version-anchor / torch-marker hardenings |
+| **`v0.7.2`** | **Annotated tag** (`v0.7.2`) | `2026-12-16` | PR #28 (`e61d50e`), PR #29 (`8add968`), PR #30 (`5b0b47d`), PR #31 | Burst-SPOT streaming EVT (`HYP-012`), pure-Rust `jcube_rolling_evt_calibrate` (`823k ev/s`, `45.8×` faster than Python) & Smith (1985) GPD boundary-pole fix, pure-Rust `RelationEncoder` & `decision::DecisionAudit` (`rust/src/composition.rs`, `rust/src/decision.rs`) for `atlas-discovery`, and Arrow `=60.1.0` ecosystem alignment (`Y-009`) |
 
 > **Transparency Note on `v0.3.0` Dates:** [`CHANGELOG.md`](../../CHANGELOG.md) dates `[0.3.0]` at `2026-07-26` (when sovereign local training was authored) and those commits were merged in `eed8a7a` on `2026-09-26`, whereas the lightweight git tag `v0.3.0` was created retroactively on `2026-12-09` at `efac11c` immediately prior to cutting `v0.4.0`. Starting with `v0.5.1`, all releases use SemVer 2.0.0 **annotated** git tags (`git tag -a vX.Y.Z -m "..."`).
 
@@ -43,7 +44,7 @@ Every release date, tag type, and commit SHA below is verified against live git 
    Standardized on PyArrow + DuckDB 2.0 (`18992c3`, `9476fbd`) and introduced the first pure-Rust Arrow IPC crate (`cc8628f`, `2026-11-03`). In November 2026 (`v7-design.md`, `v7-log.md`, `v7-quality.md`), `V7` tested constant-memory hash-codebook LeJEPA, transparently withdrew the edge-blind alignment+SIGReg objective when link AUC stayed near chance (`0.524–0.527`, `HYP-003`), caught an empty-history shortcut failure on a 20,550-node synthetic graph (`AUC 0.0204`), and pivoted to masked-edge completion with held-out type-matched negatives (`HYP-004`, `LL-005`) plus Rust setup kernels and fused CUDA hash lookups (`dddd42e`–`b5dd621`).
 4. **Era 4 — Heavy-Tailed Flows, Lean 4 Proofs & Pure-Rust Runtime (`v0.4.0` – `v0.5.1`, Dec 8–11, 2026):**
    Broadened into unified heavy-tailed tabular density estimation, classification, forecasting, and EVT anomaly detection via `HyperPlatonicEncoder`, `TailFlow`, and `HyperTailFlow` — machine-verified from first principles in Lean 4 `v4.36.0` (`0 sorry`, `INV-001`). Paired with Arrow-first DB & 7-tier Databricks connectors (`v0.4.0`), precompiled 5-platform `py3-none-<platform>` native wheels (`v0.4.1`), 100% lazy zero-`torch` exports + pure-Rust tail/EVT/TailFlow (`2.61M rows/sec`, `v0.4.2`–`v0.4.4`), pure-Rust TBox+ABox Ontology Engine & Arrow C Data Interface (`v0.5.0`), and Arrow IPC edge discovery/inheritance kernels (`v0.5.1`).
-5. **Era 5 — Pure-Rust CPU Graph Learning, Latent Distillation v2 & Antigravity Engineering OS (`v0.6.0` – `v0.7.0`, Dec 12–15, 2026+):**
+5. **Era 5 — Pure-Rust CPU Graph Learning, Latent Distillation v2 & Antigravity Engineering OS (`v0.6.0` – `v0.7.2`, Dec 12–16, 2026+):**
    `v0.6.0` (`353805b`) promoted CPU graph embedding training (`train_graph`, standalone `jcube-fit`), native `HyperTailFlow`, strict `node_id` vocabulary alignment (`embedding_artifact.py`), pickle-free legacy checkpoint loading (`legacy_checkpoint.py`), and the 3-tier Antigravity Engineering Operating System ([ADR-0000](../adr/0000-use-madr-and-engineering-os.md), [ADR-0001](../adr/0001-ecosystem-integration-jcube-atlas-leio-leanbc.md)). `v0.7.0` added zero-`torch` Vocabulary-Metric latent distillation, pure-Rust `jcube_distill_*` C-ABI kernels, 15 mechanized Lean 4 theorems + automated Lean CI (`TD-005`), Preprint v2 PDF/A-2b, and the `TD-001`–`TD-008` debt paydown.
 
 ---
@@ -73,7 +74,7 @@ Every release date, tag type, and commit SHA below is verified against live git 
 
 ---
 
-### Milestone `v0.7.0` — Latent Distillation v2, Technical Debt Paydown, CI Hardening & Lean/Coverage Gates *(Shipped `2026-12-15`; Patch `v0.7.1` `2026-12-16`)*
+### Milestone `v0.7.0` — Latent Distillation v2, Technical Debt Paydown, CI Hardening & Lean/Coverage Gates *(Shipped `2026-12-15`; Patches `v0.7.1` & `v0.7.2` `2026-12-16`)*
 
 - **Objective:** Ship Sedenion Latent Distillation v2 (zero-`torch` Expected-Teacher-Fisher & Theorem 6 trust-region, pure-Rust `jcube_distill_*`, 15 Lean 4 theorems, Preprint v2 PDF/A-2b) and systematically retire accumulated engineering debt (`TD-001` through `TD-008`) to tighten mechanical enforcement across Python, Rust, Lean 4, and release automation.
 - **Explicit Non-Goals:**

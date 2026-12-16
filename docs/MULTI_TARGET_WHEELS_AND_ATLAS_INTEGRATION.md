@@ -1,4 +1,4 @@
-# Multi-Target Wheels, Tail Regime Guards & Atlas Integration (`v0.4.1`–`v0.7.1`)
+# Multi-Target Wheels, Tail Regime Guards & Atlas Integration (`v0.4.1`–`v0.7.2`)
 
 > **Navigation:** [Docs Hub](README.md) · [Ontology & Rust Kernels](ontology-and-rust-kernels.md) · [Database Connectors](database-connectors.md) · [Databricks Integration](databricks.md)
 
