@@ -909,8 +909,8 @@ fn forward_row_structured(
             diff_sq += diff * diff;
         }
         let inv_rdiff = 1.0 / (diff_sq / (dim as f64) + cfg.rms_eps).sqrt();
-        for i in 0..dim {
-            sc.y[i] *= inv_rdiff;
+        for val in &mut sc.y[..dim] {
+            *val *= inv_rdiff;
         }
 
         // Fuse v, x, y dot products against each row of A_mat with 4-way unrolled accumulators
