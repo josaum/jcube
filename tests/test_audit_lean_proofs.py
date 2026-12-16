@@ -39,12 +39,21 @@ def test_strip_comments_and_strings_preserves_line_numbers() -> None:
         "private axiom fake_ax : False\n",
         "noncomputable axiom fake_ax2 : False\n",
         "theorem bad : True := sorryAx True false\n",
+        "theorem unlisted : True := by/- proof -/sorry\n",
+        "def c : Char := '\"'\ntheorem unchecked : True := by sorry\n",
+        "def q : Char := '\\''\ndef d : Char := '\"'\ntheorem sneak : True := by admit\n",
     ],
 )
 def test_audit_source_tokens_rejects_forbidden_constructs(tmp_path: Path, bad_snippet: str) -> None:
     (tmp_path / "Bad.lean").write_text(bad_snippet, encoding="utf-8")
     errors = audit_lean_proofs.audit_source_tokens(tmp_path)
     assert errors, f"Expected forbidden-token error for: {bad_snippet!r}"
+
+
+def test_audit_source_tokens_handles_char_literals_and_primed_identifiers(tmp_path: Path) -> None:
+    src = "def quoteChar : Char := '\"'\ndef tickChar : Char := '\\''\ntheorem ok' (x' : Nat) : x' = x' := rfl\n"
+    (tmp_path / "Ok.lean").write_text(src, encoding="utf-8")
+    assert audit_lean_proofs.audit_source_tokens(tmp_path) == []
 
 
 def test_audit_source_tokens_accepts_clean_repo_lean_dir() -> None:
