@@ -44,7 +44,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import pyarrow as pa
 import pyarrow.types as pat
@@ -658,6 +658,7 @@ class DatabaseConnector:
         self._default_file_path = default_file_path
         self._owns_handle = owns_handle
         self._closed = False
+        self._duckdb_catalog_name: str | None = None
 
     def __enter__(self) -> DatabaseConnector:
         return self
@@ -936,6 +937,386 @@ class DatabaseConnector:
             return [str(v) for v in tbl.column(0).to_pylist()] if tbl.num_rows > 0 else []
         except Exception:
             return []
+
+    def quote_identifier(self, ident: str) -> str:
+        """Quote a single SQL identifier (column, table, schema, or catalog) for this dialect."""
+        if not ident or "\x00" in ident:
+            raise ValueError(f"Invalid SQL identifier: {ident!r}")
+        use_backticks = not self.transport.startswith("duckdb") and self.scheme in ("bigquery", "mysql", "mariadb")
+        quote_ch = "`" if use_backticks else '"'
+        return quote_ch + ident.replace(quote_ch, quote_ch + quote_ch) + quote_ch
+
+    def cast_as_text_sql(self, expr: str) -> str:
+        """Return a dialect-portable SQL expression casting *expr* to text."""
+        if self.transport.startswith("duckdb"):
+            return f"CAST({expr} AS VARCHAR)"
+        if self.scheme in ("mysql", "mariadb"):
+            return f"CAST({expr} AS CHAR)"
+        if self.scheme == "bigquery":
+            return f"CAST({expr} AS STRING)"
+        return f"CAST({expr} AS VARCHAR)"
+
+    def sql_table_ref(self, table: str, *, schema: str | None = None) -> str:
+        """Return a safely dialect-quoted SQL table reference honoring attached catalogs and schemas.
+
+        Pass *schema* separately when qualifying a table; *table* is treated as a literal identifier.
+        """
+        _q = self.quote_identifier
+
+        parts: list[str] = []
+        if self._attached_alias:
+            parts.append(_q(self._attached_alias))
+            if schema and not (self.scheme == "sqlite" and schema == "main"):
+                parts.append(_q(schema))
+            parts.append(_q(table))
+            return ".".join(parts)
+
+        if schema and self.scheme not in ("sqlite", "duckdb-file") and schema != "main":
+            # In DuckDB, a schema with the same name as the database catalog (e.g. iot.duckdb + schema iot)
+            # requires 3-part catalog.schema.table qualification to avoid BinderException ambiguity.
+            if self.transport == "duckdb-arrow":
+                if self._duckdb_catalog_name is None:
+                    try:
+                        cat_tbl = self.query("SELECT current_database()")
+                        if cat_tbl.num_rows > 0:
+                            cat_val = cat_tbl.column(0).to_pylist()[0]
+                            if cat_val:
+                                self._duckdb_catalog_name = str(cat_val)
+                    except Exception:
+                        self._duckdb_catalog_name = ""
+                if self._duckdb_catalog_name:
+                    parts.append(_q(self._duckdb_catalog_name))
+            parts.append(_q(schema))
+        parts.append(_q(table))
+        return ".".join(parts)
+
+    def table_entries(self, *, schema: str | None = None) -> list[tuple[str, str]]:
+        """List visible ``(table_schema, table_name)`` pairs across any connected database."""
+        self._ensure_open()
+        skip_schemas = ("information_schema", "pg_catalog", "sys", "mysql", "performance_schema")
+
+        if self.scheme == "duckdb-file":
+            entries: list[tuple[str, str]] = []
+            try:
+                tbl = self.query(
+                    "SELECT table_schema, table_name FROM information_schema.tables "
+                    "WHERE lower(table_schema) NOT IN ('information_schema', 'pg_catalog') "
+                    "ORDER BY table_schema, table_name"
+                )
+                for s_val, t_val in zip(tbl.column(0).to_pylist(), tbl.column(1).to_pylist(), strict=True):
+                    entries.append((str(s_val or "main"), str(t_val)))
+            except Exception:
+                pass
+            if not entries:
+                entries = [("main", "data")]
+            if schema is not None:
+                entries = [(s, t) for s, t in entries if s == schema]
+            return entries
+
+        if self.transport.startswith("duckdb"):
+            where = [
+                "lower(table_schema) NOT IN ('information_schema', 'pg_catalog', 'sys', 'mysql', 'performance_schema')"
+            ]
+            if self._attached_alias:
+                where.append(f"table_catalog = '{_escape_sql_literal(self._attached_alias)}'")
+            else:
+                where.append("table_catalog = current_database()")
+            if schema is not None:
+                where.append(f"table_schema = '{_escape_sql_literal(schema)}'")
+            tbl = self.query(
+                "SELECT table_schema, table_name FROM information_schema.tables "
+                f"WHERE {' AND '.join(where)} ORDER BY table_schema, table_name"
+            )
+            if tbl.num_rows == 0:
+                return []
+            return [
+                (str(s_val or "main"), str(t_val))
+                for s_val, t_val in zip(tbl.column(0).to_pylist(), tbl.column(1).to_pylist(), strict=True)
+            ]
+
+        if self.scheme == "sqlite" and not self._attached_alias:
+            if schema is not None and schema != "main":
+                return []
+            tbl = self.query(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') "
+                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            )
+            return [("main", str(v)) for v in tbl.column(0).to_pylist()] if tbl.num_rows > 0 else []
+
+        # Standard information_schema path (PostgreSQL, MySQL, Snowflake, BigQuery, MSSQL, ADBC, ODBC)
+        try:
+            where_std = [
+                "lower(table_schema) NOT IN ('information_schema', 'pg_catalog', 'sys', 'mysql', 'performance_schema')"
+            ]
+            if schema is not None:
+                where_std.append(f"table_schema = '{_escape_sql_literal(schema)}'")
+            tbl = self.query(
+                "SELECT table_schema, table_name FROM information_schema.tables "
+                f"WHERE {' AND '.join(where_std)} ORDER BY table_schema, table_name"
+            )
+            if tbl.num_rows > 0:
+                return [
+                    (str(s_val or "main"), str(t_val))
+                    for s_val, t_val in zip(tbl.column(0).to_pylist(), tbl.column(1).to_pylist(), strict=True)
+                ]
+        except Exception:
+            pass
+
+        # Generic DB-API fallback: probe sqlite_master when information_schema is absent
+        if schema in (None, "main"):
+            try:
+                tbl = self.query(
+                    "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') "
+                    "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                )
+                if tbl.num_rows > 0:
+                    return [("main", str(v)) for v in tbl.column(0).to_pylist()]
+            except Exception:
+                pass
+
+        # Fallback to unqualified tables()
+        return [(schema or "main", t) for t in self.tables() if (schema or "main").lower() not in skip_schemas]
+
+    def _sqlite_pragma_table_info(self, tbl_only: str) -> tuple[str, ...]:
+        safe_tbl = self.quote_identifier(tbl_only)
+        if self.transport == "duckdb-sqlite":
+            path = _sqlite_path_from_uri(self.uri)
+            if not path or path == ":memory:":
+                return ()
+            con = sqlite3.connect(f"file:{quote(path, safe='/:')}?mode=ro", uri=True)
+            try:
+                rows = con.execute(f"PRAGMA table_info({safe_tbl})").fetchall()
+            finally:
+                con.close()
+            ranked = sorted(((int(r[5]), str(r[1])) for r in rows if r[5]), key=lambda item: item[0])
+            return tuple(col_n for _, col_n in ranked)
+        tbl = self.query(f"PRAGMA table_info({safe_tbl})")
+        if tbl.num_rows == 0:
+            return ()
+        names = tbl.column("name").to_pylist()
+        pk_ords = tbl.column("pk").to_pylist()
+        ranked = sorted(
+            ((int(ord_v), str(col_n)) for col_n, ord_v in zip(names, pk_ords, strict=True) if ord_v),
+            key=lambda item: item[0],
+        )
+        return tuple(col_n for _, col_n in ranked)
+
+    def _sqlite_pragma_foreign_keys(
+        self, tbl_only: str
+    ) -> tuple[tuple[str, tuple[str, ...], str, tuple[str, ...]], ...]:
+        safe_tbl = self.quote_identifier(tbl_only)
+        grouped: dict[int, list[tuple[int, str, str, str]]] = {}
+        if self.transport == "duckdb-sqlite":
+            path = _sqlite_path_from_uri(self.uri)
+            if not path or path == ":memory:":
+                return ()
+            con = sqlite3.connect(f"file:{quote(path, safe='/:')}?mode=ro", uri=True)
+            try:
+                rows = con.execute(f"PRAGMA foreign_key_list({safe_tbl})").fetchall()
+            finally:
+                con.close()
+            for r in rows:
+                grouped.setdefault(int(r[0]), []).append((int(r[1]), str(r[3]), str(r[2]), str(r[4] or "")))
+        else:
+            tbl = self.query(f"PRAGMA foreign_key_list({safe_tbl})")
+            if tbl.num_rows == 0:
+                return ()
+            for row in tbl.to_pylist():
+                grouped.setdefault(int(row["id"]), []).append(
+                    (int(row["seq"]), str(row["from"]), str(row["table"]), str(row["to"] or ""))
+                )
+        fks_sq: list[tuple[str, tuple[str, ...], str, tuple[str, ...]]] = []
+        for fk_id, items in sorted(grouped.items()):
+            items.sort(key=lambda x: x[0])
+            ref_tbl = items[0][2]
+            from_cols = tuple(it[1] for it in items)
+            to_cols = tuple(it[3] for it in items if it[3])
+            fks_sq.append((f"fk_{tbl_only}_{fk_id}", from_cols, ref_tbl, to_cols))
+        return tuple(fks_sq)
+
+    def primary_keys(self, table_name: str, *, schema: str | None = None) -> tuple[str, ...]:
+        """Return declared primary-key columns for *table_name*, or ``()`` if unavailable."""
+        self._ensure_open()
+        tbl_only = table_name.split(".")[-1]
+        schema_eff = schema or (table_name.split(".")[0] if "." in table_name else None)
+
+        if self.scheme == "sqlite":
+            try:
+                return self._sqlite_pragma_table_info(tbl_only)
+            except Exception:
+                return ()
+
+        if self.transport.startswith("duckdb"):
+            try:
+                clauses = ["table_name = ?", "constraint_type = 'PRIMARY KEY'"]
+                params: list[Any] = [tbl_only]
+                if self._attached_alias:
+                    clauses.append("database_name = ?")
+                    params.append(self._attached_alias)
+                else:
+                    clauses.append("database_name = current_database()")
+                if schema_eff:
+                    clauses.append("schema_name = ?")
+                    params.append(schema_eff)
+                tbl_pk = self.query(
+                    f"SELECT constraint_column_names FROM duckdb_constraints() "
+                    f"WHERE {' AND '.join(clauses)} ORDER BY constraint_index",
+                    params=params,
+                )
+                pks: list[str] = []
+                if tbl_pk.num_rows > 0:
+                    for col_names in tbl_pk.column(0).to_pylist():
+                        for col in col_names or ():
+                            c_str = str(col)
+                            if c_str and c_str not in pks:
+                                pks.append(c_str)
+                if pks:
+                    return tuple(pks)
+            except Exception:
+                pass
+
+        # Standard information_schema fallback (PostgreSQL, MySQL, MSSQL, Snowflake, etc.)
+        try:
+            s_filter = f" AND tc.table_schema = '{_escape_sql_literal(schema_eff)}'" if schema_eff else ""
+            q = (
+                "SELECT kcu.column_name "
+                "FROM information_schema.table_constraints tc "
+                "JOIN information_schema.key_column_usage kcu "
+                "  ON tc.constraint_name = kcu.constraint_name "
+                " AND tc.table_schema = kcu.table_schema "
+                " AND tc.table_name = kcu.table_name "
+                f"WHERE tc.constraint_type = 'PRIMARY KEY' "
+                f"  AND tc.table_name = '{_escape_sql_literal(tbl_only)}'{s_filter} "
+                "ORDER BY kcu.ordinal_position"
+            )
+            tbl = self.query(q)
+            if tbl.num_rows > 0:
+                return tuple(str(v) for v in tbl.column(0).to_pylist())
+        except Exception:
+            pass
+
+        # Generic DB-API SQLite PRAGMA fallback
+        try:
+            return self._sqlite_pragma_table_info(tbl_only)
+        except Exception:
+            return ()
+
+    def foreign_keys(
+        self,
+        table_name: str,
+        *,
+        schema: str | None = None,
+    ) -> tuple[tuple[str, tuple[str, ...], str, tuple[str, ...]], ...]:
+        """Return declared foreign keys as ``(name, from_cols, to_table, to_cols)`` tuples.
+
+        When a foreign key references a table in a different schema, ``to_table`` is
+        qualified as ``"<ref_schema>.<ref_table>"``.
+        """
+        self._ensure_open()
+        tbl_only = table_name.split(".")[-1]
+        schema_eff = schema or (table_name.split(".")[0] if "." in table_name else None)
+
+        if self.scheme == "sqlite":
+            try:
+                return self._sqlite_pragma_foreign_keys(tbl_only)
+            except Exception:
+                return ()
+
+        if self.transport.startswith("duckdb"):
+            try:
+                clauses = ["table_name = ?", "constraint_type = 'FOREIGN KEY'"]
+                params: list[Any] = [tbl_only]
+                if self._attached_alias:
+                    clauses.append("database_name = ?")
+                    params.append(self._attached_alias)
+                else:
+                    clauses.append("database_name = current_database()")
+                if schema_eff:
+                    clauses.append("schema_name = ?")
+                    params.append(schema_eff)
+                tbl_fk = self.query(
+                    "SELECT constraint_name, constraint_column_names, referenced_table, referenced_column_names "
+                    f"FROM duckdb_constraints() WHERE {' AND '.join(clauses)} ORDER BY constraint_index",
+                    params=params,
+                )
+                fks: list[tuple[str, tuple[str, ...], str, tuple[str, ...]]] = []
+                if tbl_fk.num_rows > 0:
+                    for cname, fcols, ref_tbl, ref_cols in zip(
+                        tbl_fk.column(0).to_pylist(),
+                        tbl_fk.column(1).to_pylist(),
+                        tbl_fk.column(2).to_pylist(),
+                        tbl_fk.column(3).to_pylist(),
+                        strict=True,
+                    ):
+                        fc = tuple(str(c) for c in (fcols or ()) if c)
+                        tc = tuple(str(c) for c in (ref_cols or ()) if c)
+                        if fc and ref_tbl:
+                            fks.append((str(cname or ""), fc, str(ref_tbl), tc))
+                if fks:
+                    return tuple(fks)
+            except Exception:
+                pass
+
+        # Standard SQL information_schema fallback (ordinal-aligned for composite FKs; MySQL + ANSI)
+        esc_tbl = _escape_sql_literal(tbl_only)
+        s_filter_kcu = f" AND kcu.table_schema = '{_escape_sql_literal(schema_eff)}'" if schema_eff else ""
+        s_filter_plain = f" AND table_schema = '{_escape_sql_literal(schema_eff)}'" if schema_eff else ""
+        ansi_fk_sql = (
+            "SELECT kcu.constraint_name, kcu.column_name, kcu.table_schema, "
+            "       ref_kcu.table_schema AS ref_schema, ref_kcu.table_name AS ref_table, "
+            "       ref_kcu.column_name AS ref_column "
+            "FROM information_schema.referential_constraints rc "
+            "JOIN information_schema.key_column_usage kcu "
+            "  ON rc.constraint_name = kcu.constraint_name "
+            " AND rc.constraint_schema = kcu.table_schema "
+            "JOIN information_schema.key_column_usage ref_kcu "
+            "  ON rc.unique_constraint_name = ref_kcu.constraint_name "
+            " AND rc.unique_constraint_schema = ref_kcu.table_schema "
+            " AND kcu.position_in_unique_constraint = ref_kcu.ordinal_position "
+            f"WHERE kcu.table_name = '{esc_tbl}'{s_filter_kcu} "
+            "ORDER BY kcu.constraint_name, kcu.ordinal_position"
+        )
+        mysql_fk_sql = (
+            "SELECT constraint_name, column_name, table_schema, "
+            "       referenced_table_schema, referenced_table_name, referenced_column_name "
+            "FROM information_schema.key_column_usage "
+            f"WHERE referenced_table_name IS NOT NULL AND table_name = '{esc_tbl}'{s_filter_plain} "
+            "ORDER BY constraint_name, ordinal_position"
+        )
+        fk_queries = (mysql_fk_sql, ansi_fk_sql) if self.scheme in ("mysql", "mariadb") else (ansi_fk_sql, mysql_fk_sql)
+        for fk_q in fk_queries:
+            try:
+                tbl = self.query(fk_q)
+                if tbl.num_rows > 0:
+                    grouped_std: dict[str, list[tuple[str, str, str]]] = {}
+                    for cname_v, fcol_v, src_sch_v, ref_sch_v, rtbl_v, rcol_v in zip(
+                        tbl.column(0).to_pylist(),
+                        tbl.column(1).to_pylist(),
+                        tbl.column(2).to_pylist(),
+                        tbl.column(3).to_pylist(),
+                        tbl.column(4).to_pylist(),
+                        tbl.column(5).to_pylist(),
+                        strict=True,
+                    ):
+                        src_s = str(src_sch_v or "")
+                        ref_s = str(ref_sch_v or "")
+                        rtbl_s = str(rtbl_v)
+                        tgt_label = f"{ref_s}.{rtbl_s}" if ref_s and src_s and ref_s != src_s else rtbl_s
+                        grouped_std.setdefault(str(cname_v), []).append((str(fcol_v), tgt_label, str(rcol_v)))
+                    out_std: list[tuple[str, tuple[str, ...], str, tuple[str, ...]]] = []
+                    for cname, entries in grouped_std.items():
+                        out_std.append(
+                            (cname, tuple(e[0] for e in entries), entries[0][1], tuple(e[2] for e in entries))
+                        )
+                    return tuple(out_std)
+            except Exception:
+                continue
+
+        # Generic DB-API SQLite PRAGMA fallback
+        try:
+            return self._sqlite_pragma_foreign_keys(tbl_only)
+        except Exception:
+            return ()
 
     def schema(self, table_or_sql: str) -> pa.Schema:
         """Inspect Arrow schema of a table name or SQL query without scanning rows."""

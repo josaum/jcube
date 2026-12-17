@@ -1,0 +1,842 @@
+"""End-to-end proof that JCube v0.8.0 works on ANY database and ANY domain with nothing hardcoded.
+
+Exercises completely non-healthcare schemas across multiple storage engines:
+1. SQLite (`sqlite3`) — E-commerce / SaaS (`customers`, `orders`, `support_tickets`, ISO-8601 text timestamps)
+2. DuckDB multi-schema — Industrial IoT (`iot.factories`, `iot.sensors`, `iot.readings`, multi-tenant `tenant_id`)
+3. In-memory Arrow (`dict[str, pa.Table]`) — Fintech / Fraud (`accounts`, `merchants`, `transactions`, inferred FKs)
+4. Parquet & CSV files — Supply chain (`shipments.parquet`, `shipments.csv`)
+5. Generic DB-API 2.0 connection (`dbapi_connection=...`) — arbitrary SQL engine adapter
+"""
+
+from __future__ import annotations
+
+import datetime
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import numpy as np
+import pyarrow as pa
+import pyarrow.csv as pa_csv
+import pyarrow.parquet as pq
+import pytest
+
+import event_jepa_cube as jc
+from event_jepa_cube.digital_twin import DigitalTwin
+from event_jepa_cube.embedding_artifact import save_embeddings
+from event_jepa_cube.exploit_twin import (
+    detect_anomalies,
+    find_cross_type_links,
+    find_similar,
+    load_digital_twin,
+    probe_anomaly_score,
+)
+from event_jepa_cube.graph_loader import EntityGraph
+from event_jepa_cube.jcube_bridge import BridgeConfig, describe_node, push_embeddings_to_mycelia, should_push_node
+from event_jepa_cube.lora_encoder import RowSerializer
+from event_jepa_cube.materializer import Materializer
+from event_jepa_cube.scale_pipeline_v6 import V6Config, _pick_numeric_column
+from event_jepa_cube.train_local import build_config, materialize_local
+
+
+def _build_sqlite_ecommerce(path: Path) -> Path:
+    con = sqlite3.connect(str(path))
+    con.execute("PRAGMA foreign_keys = ON")
+    con.executescript(
+        """
+        CREATE TABLE customers (
+            id INTEGER PRIMARY KEY,
+            tier TEXT NOT NULL,
+            bio TEXT
+        );
+        CREATE TABLE orders (
+            order_id INTEGER PRIMARY KEY,
+            customer_id INTEGER NOT NULL,
+            channel TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            total_amount REAL NOT NULL,
+            FOREIGN KEY (customer_id) REFERENCES customers(id)
+        );
+        CREATE TABLE support_tickets (
+            ticket_id INTEGER PRIMARY KEY,
+            customer_id INTEGER NOT NULL,
+            order_id INTEGER,
+            opened_at TEXT NOT NULL,
+            severity TEXT NOT NULL,
+            notes TEXT,
+            FOREIGN KEY (customer_id) REFERENCES customers(id),
+            FOREIGN KEY (order_id) REFERENCES orders(order_id)
+        );
+        """
+    )
+    for cid in range(1, 16):
+        tier = "enterprise" if cid % 3 == 0 else "growth"
+        bio = f"Customer profile #{cid} operating distributed logistics and SaaS subscriptions across regions."
+        con.execute("INSERT INTO customers VALUES (?, ?, ?)", (cid, tier, bio))
+
+    oid = 100
+    for cid in range(1, 16):
+        for step in range(3):
+            oid += 1
+            day = 1 + (cid + step) % 27
+            ts = f"2026-03-{day:02d}T10:{step * 15:02d}:00Z"
+            channel = "api" if (oid % 2 == 0) else "web"
+            amount = 49.5 * (1 + (cid % 4)) + step * 25.0
+            con.execute("INSERT INTO orders VALUES (?, ?, ?, ?, ?)", (oid, cid, channel, ts, amount))
+            if step == 2:
+                tid = oid * 10
+                t_ts = f"2026-03-{min(28, day + 1):02d}T14:00:00Z"
+                note = f"Follow-up ticket for order {oid}: latency spike observed during checkout webhook dispatch."
+                con.execute(
+                    "INSERT INTO support_tickets VALUES (?, ?, ?, ?, ?, ?)", (tid, cid, oid, t_ts, "high", note)
+                )
+    con.commit()
+    con.close()
+    return path
+
+
+def _build_duckdb_iot(path: Path) -> Path:
+    con = duckdb.connect(str(path))
+    con.execute(
+        """
+        CREATE SCHEMA iot;
+        SET schema = 'iot';
+        CREATE TABLE factories (
+            factory_id INTEGER PRIMARY KEY,
+            tenant_id VARCHAR NOT NULL,
+            region VARCHAR NOT NULL,
+            description VARCHAR
+        );
+        CREATE TABLE sensors (
+            sensor_id VARCHAR PRIMARY KEY,
+            factory_id INTEGER NOT NULL,
+            tenant_id VARCHAR NOT NULL,
+            sensor_kind VARCHAR NOT NULL,
+            FOREIGN KEY (factory_id) REFERENCES factories(factory_id)
+        );
+        CREATE TABLE readings (
+            reading_id BIGINT PRIMARY KEY,
+            sensor_id VARCHAR NOT NULL,
+            tenant_id VARCHAR NOT NULL,
+            recorded_at TIMESTAMP NOT NULL,
+            temperature_c DOUBLE NOT NULL,
+            status VARCHAR NOT NULL,
+            FOREIGN KEY (sensor_id) REFERENCES sensors(sensor_id)
+        );
+        """
+    )
+    con.execute(
+        """
+        INSERT INTO factories VALUES
+            (1, 'plant_a', 'us-east', 'Primary turbine assembly plant with automated thermal monitoring'),
+            (2, 'plant_b', 'eu-west', 'Secondary precision robotics assembly facility');
+        INSERT INTO sensors VALUES
+            ('s-101', 1, 'plant_a', 'thermal'),
+            ('s-102', 1, 'plant_a', 'vibration'),
+            ('s-201', 2, 'plant_b', 'thermal');
+        INSERT INTO readings VALUES
+            (1, 's-101', 'plant_a', TIMESTAMP '2026-04-01 08:00:00', 71.5, 'ok'),
+            (2, 's-101', 'plant_a', TIMESTAMP '2026-04-01 09:00:00', 89.2, 'warn'),
+            (3, 's-102', 'plant_a', TIMESTAMP '2026-04-01 09:30:00', 64.0, 'ok'),
+            (4, 's-201', 'plant_b', TIMESTAMP '2026-04-01 10:00:00', 95.8, 'alarm');
+        """
+    )
+    con.close()
+    return path
+
+
+def test_universal_node_id_parser_handles_every_domain_and_convention() -> None:
+    urn = jc.entity_scope("shop.sqlite", "main", "orders", ("order_id",)) + '["1042"]'
+    p_urn = jc.parse_node_id(urn)
+    assert p_urn.entity_type == "ORDERS"
+    assert p_urn.entity_id == "1042"
+    assert p_urn.scope == "shop.sqlite"
+    assert p_urn.table == "orders"
+    assert jc.matches_entity_type(urn, "orders")
+    assert not jc.matches_entity_type(urn, "order_id")
+
+    p_colon = jc.parse_node_id("acme/orders:991")
+    assert p_colon.scope == "acme"
+    assert p_colon.entity_type == "ORDERS"
+    assert p_colon.entity_id == "991"
+    assert jc.matches_entity_type("acme/orders:991", "ORDERS")
+
+    # Multi-segment tenant scope with colon ID must preserve full scope
+    p_multi = jc.parse_node_id("org/west/orders:1")
+    assert p_multi.scope == "org/west"
+    assert p_multi.entity_type == "ORDERS"
+    assert p_multi.entity_id == "1"
+    assert jc.matches_entity_type("org/west/orders:1", "ORDERS")
+
+    # No false-positive substring match when entity_type is already cleanly parsed
+    assert not jc.matches_entity_type("customer_order_1", "ORDER")
+    assert jc.matches_entity_type("customer_order_1", "CUSTOMER")
+
+    p_path = jc.parse_node_id("eu-west/sensor/s-42")
+    assert p_path.scope == "eu-west"
+    assert p_path.entity_type == "SENSOR"
+    assert p_path.entity_id == "s-42"
+
+    p_us = jc.parse_node_id("tenant1/account_8841")
+    assert p_us.scope == "tenant1"
+    assert p_us.entity_type == "ACCOUNT"
+    assert p_us.entity_id == "8841"
+
+    # Legacy healthcare format remains 100% supported
+    p_leg = jc.parse_node_id("GHO-BRADESCO/ID_CD_INTERNACAO_123")
+    assert p_leg.scope == "GHO-BRADESCO"
+    assert p_leg.entity_type == "INTERNACAO"
+    assert p_leg.entity_id == "123"
+    assert jc.matches_entity_type("GHO-BRADESCO/ID_CD_INTERNACAO_123", "INTERNACAO")
+
+    # RowSerializer strips generic prefixes cleanly
+    assert RowSerializer.shorten_table("fact_orders") == "orders"
+    assert RowSerializer.shorten_table("dim_customers") == "customers"
+    assert RowSerializer.shorten_table("orders") == "orders"
+    assert RowSerializer.shorten_table("agg_tb_legacy") == "legacy"
+
+
+def test_sqlite_ecommerce_end_to_end_materialization_rust_fit_twin_materializer_and_graph(tmp_path: Path) -> None:
+    db_file = _build_sqlite_ecommerce(tmp_path / "shop.sqlite")
+
+    # 1. Zero-config schema discovery on SQLite (PRAGMA PK/FK + ISO-8601 text timestamps)
+    schema = jc.discover_database_schema(db_file)
+    assert schema.transport in ("sqlite3", "adbc-sqlite", "duckdb-sqlite")
+    assert set(t.name for t in schema.tables) == {"customers", "orders", "support_tickets"}
+    orders_spec = schema.table_map["orders"]
+    assert orders_spec.primary_key == ("order_id",)
+    assert orders_spec.timestamp_column == "created_at"
+    assert orders_spec.numeric_column == "total_amount"
+    assert any(fk.to_table == "customers" and fk.from_columns == ("customer_id",) for fk in orders_spec.foreign_keys)
+
+    # 2. Universal graph materialization (scoped & URN modes + Parquet persistence)
+    out_dir = tmp_path / "mat_out"
+    mat = jc.materialize_database_graph(db_file, output_dir=out_dir, id_format="scoped")
+    assert mat.n_edges > 0
+    assert mat.n_nodes > 0
+    assert mat.ontology.num_rows > 0
+    assert mat.edges.schema.names == ["subject_id", "predicate", "object_id", "t_epoch", "numeric_value", "scope_id"]
+    assert mat.edges_path is not None and Path(mat.edges_path).is_file()
+    assert mat.ontology_path is not None and Path(mat.ontology_path).is_file()
+    # Verify FK edges connect `orders:<id>` directly to `customers:<id>` (not isolated attribute nodes!)
+    objs = set(mat.edges.column("object_id").to_pylist())
+    subjs = set(mat.edges.column("subject_id").to_pylist())
+    assert "customers:1" in objs
+    assert "orders:101" in subjs
+    assert any(t > 1_700_000_000.0 for t in mat.edges.column("t_epoch").to_pylist())
+    assert any(v > 0.0 for v in mat.edges.column("numeric_value").to_pylist())
+
+    # 3. Causal cutoff truncation with `scope_columns` blocks 2-hop sibling edges on e-commerce
+    mat_scoped = jc.materialize_database_graph(
+        db_file, id_format="scoped", scope_columns={"support_tickets": "order_id"}
+    )
+    # Order 103 happened on 2026-03-04T10:30:00Z; its support ticket (1030) opened a day later (2026-03-05).
+    # Without scope_col, ticket -> customer edge would survive an order-103 cutoff;
+    # WITH scope_col="scope_id", it is blocked!
+    order_103_cutoff = datetime.datetime(2026, 3, 4, 10, 30, tzinfo=datetime.UTC).timestamp()
+    trunc_unscoped = jc.truncate_graph_at_cutoffs(mat_scoped.edges, {"orders:103": order_103_cutoff}, scope_col=None)
+    trunc_scoped = jc.truncate_graph_at_cutoffs(
+        mat_scoped.edges, {"orders:103": order_103_cutoff}, scope_col="scope_id"
+    )
+    assert any(
+        s == "support_tickets:1030" and o == "customers:1"
+        for s, o in zip(
+            trunc_unscoped.column("subject_id").to_pylist(), trunc_unscoped.column("object_id").to_pylist(), strict=True
+        )
+    )
+    assert not any(s == "support_tickets:1030" for s in trunc_scoped.column("subject_id").to_pylist())
+
+    # 4. Pure-Rust graph training (zero torch) directly on SQLite-materialized edges
+    fit = jc.train_graph(mat.edges, dim=16, epochs=2, seed=42)
+    assert fit.embeddings.num_rows == mat.n_nodes
+    assert fit.after["pair_accuracy"] > 0.5
+
+    # 5. Domain-agnostic chronological probe evaluation (zero sklearn)
+    node_ids = fit.embeddings.column("node_id").to_pylist()
+    emb_col = fit.embeddings.column("embedding").combine_chunks()
+    emb_mat = emb_col.values.to_numpy(zero_copy_only=False).reshape(len(node_ids), 16).astype(np.float64)
+    emb_map = {str(nid): emb_mat[i] for i, nid in enumerate(node_ids)}
+    order_nodes = sorted(n for n in emb_map if n.startswith("orders:"))
+    order_times = [float(i) * 3600.0 for i in range(len(order_nodes))]
+    order_labels = [float(i % 2) for i in range(len(order_nodes))]
+    probe = jc.evaluate_temporal_probe(
+        order_nodes, order_times, order_labels, emb_map, task="classification", backend="linear", n_bootstrap=50
+    )
+    assert probe["backend"] == "linear"
+    assert probe["n_train"] + probe["n_test"] == len(order_nodes)
+
+    # 6. DigitalTwin works directly on SQLite with zero fake `agg_tb_` prefixes or hospital descriptions
+    with DigitalTwin(db_file) as twin:
+        snap = twin.build(profile_columns=True, discover_fks=True)
+        assert snap.total_tables == 3
+        assert snap.tables["orders"].has_timestamps is True
+        assert "orders" in snap.domain_groups
+        assert snap.domain_groups["orders"].prefix == "orders"
+        assert "Hospital" not in snap.domain_groups["orders"].description
+        assert any(fk.from_table == "orders" and fk.to_table == "customers" for fk in snap.foreign_keys)
+
+    # 7. Materializer works directly on SQLite with zero `ID_CD_*` columns
+    with Materializer(db_file, embedding_dim=16) as m:
+        ttables = m.scan()
+        assert any(t.name == "orders" and t.entity_type == "CUSTOMER" for t in ttables)
+        mres = m.materialize("CUSTOMER", limit_entities=5)
+        assert mres.entities_found == 5
+        mres = m.process(mres, num_prediction_steps=2)
+        assert len(mres.representations) == 5
+
+    # 8. EntityGraph works directly on SQLite without hardcoded CORE_ENTITIES
+    with EntityGraph(db_file) as eg:
+        eg.discover()
+        ctx = eg.load_context("customer_id", "1")
+        assert len(ctx.events) >= 3
+        assert "order_id" in ctx.related_ids
+
+    # 9. jcube_bridge pushes ALL non-hospital nodes when key_types=None
+    class _MemStore:
+        def __init__(self) -> None:
+            self.pushed: dict[str, list[float]] = {}
+
+        def ensure_collection(self, _name: str, *, dimension: int, modality: str = "tabular") -> None:
+            assert dimension == 16 and modality == "tabular"
+
+        def store_vectors(self, _collection: str, vectors: dict[str, list[float]], **_kwargs: Any) -> dict[str, Any]:
+            self.pushed.update(vectors)
+            return {"inserted": len(vectors)}
+
+        def search_similar(self, _collection: str, **_kwargs: Any) -> dict[str, Any]:
+            return {"matches": []}
+
+    store = _MemStore()
+    bcfg = BridgeConfig(
+        base_url="http://localhost",
+        api_key="k",
+        namespace="shop",
+        collection="shop_embeddings",
+        filter_tag="graph_node",
+        batch_size=100,
+        graph_path=str(mat.edges_path),
+        weights_path="/unused",
+        tenant_id="acme",
+        repo="shop",
+        rev="v1",
+        key_types=None,
+    )
+    assert should_push_node("orders:101") is True
+    assert describe_node("orders:101").entity_type == "ORDERS"
+    summary = push_embeddings_to_mycelia(store, bcfg, node_ids, emb_mat.tolist())
+    assert summary["selected"] == len(node_ids)
+    assert summary["inserted"] == len(node_ids)
+
+    # 10. exploit_twin loads & queries non-hospital keyed Arrow embeddings cleanly
+    weights_path = tmp_path / "shop_weights.arrow"
+    save_embeddings(fit.embeddings, weights_path)
+    t_idx = load_digital_twin(str(mat.edges_path), str(weights_path))
+    assert "ORDERS" in t_idx.entity_type_mask
+    assert "CUSTOMERS" in t_idx.entity_type_mask
+    sim = find_similar(t_idx, "orders:101", k=3, same_type=True)
+    assert len(sim) == 3 and all(name.startswith("orders:") for name, _ in sim)
+    anoms = detect_anomalies(t_idx, "orders", top_n=3)
+    assert len(anoms) == 3
+    cross = find_cross_type_links(t_idx, "orders:101", target_type="customers", k=3)
+    assert len(cross) == 3 and all(name.startswith("customers:") for name, _ in cross)
+    anom_probe = probe_anomaly_score(t_idx, entity_type="orders")
+    assert anom_probe.n_test == 45
+
+
+def test_duckdb_multi_schema_iot_tenant_filtering_and_catalogless_train_local(tmp_path: Path) -> None:
+    # Intentionally name the DuckDB file `iot.duckdb` matching schema `iot` to verify 3-part catalog.schema.table SQL.
+    db_file = _build_duckdb_iot(tmp_path / "iot.duckdb")
+
+    # Multi-schema + generic tenant_column filtering (`plant_a` only)
+    mat_a = jc.materialize_database_graph(
+        db_file,
+        id_format="urn",
+        tenant_column="tenant_id",
+        scope_filter="plant_a",
+    )
+    assert mat_a.n_edges > 0
+    assert all("plant_b" not in s for s in mat_a.edges.column("subject_id").to_pylist())
+    assert any("plant_a" in s for s in mat_a.edges.column("subject_id").to_pylist())
+    assert any(abs(v - 89.2) < 1e-3 for v in mat_a.edges.column("numeric_value").to_pylist())
+
+    # train_local.materialize_local works WITHOUT any ai_friendly_catalog.json (even across distinct output dirs)!
+    out_edges = tmp_path / "edges_out" / "v6_iot.parquet"
+    out_onto = tmp_path / "onto_out" / "v6_iot_onto.parquet"
+    stats = materialize_local(
+        catalog_path="",
+        db_path=str(db_file),
+        output_path=str(out_edges),
+        ontology_output_path=str(out_onto),
+        scope_filter="plant_a",
+        tenant_column="tenant_id",
+    )
+    assert stats["n_edges"] == mat_a.n_edges
+    assert pq.read_table(out_edges).num_rows == mat_a.n_edges
+    assert pq.read_table(out_onto).num_rows == mat_a.ontology.num_rows
+
+    # scope_filter without tenant_column fails fast rather than silently returning 0 edges
+    with pytest.raises(ValueError, match="tenant_column"):
+        jc.materialize_database_graph(db_file, scope_filter="plant_a")
+
+    # Dialect-aware identifier quoting (backticks for non-DuckDB BigQuery/MySQL; double-quotes for DuckDB/Postgres)
+    bq_conn = jc.DatabaseConnector(
+        uri="bigquery://proj/ds", scheme="bigquery", transport="adbc", is_arrow_native=True, backend_handle=None
+    )
+    assert bq_conn.sql_table_ref("events", schema="analytics") == "`analytics`.`events`"
+    duck_mysql = jc.DatabaseConnector(
+        uri="mysql://h/db",
+        scheme="mysql",
+        transport="duckdb-mysql",
+        is_arrow_native=True,
+        backend_handle=None,
+        attached_alias="src",
+    )
+    assert duck_mysql.sql_table_ref("orders", schema="shop") == '"src"."shop"."orders"'
+
+    # V6Config.scope_filter & generic _pick_numeric_column
+    cfg = V6Config(scope_filter="plant_a")
+    assert cfg.hospital_filter == "plant_a"
+    assert (
+        _pick_numeric_column(
+            ["reading_id", "temperature_c"], col_types={"reading_id": "BIGINT", "temperature_c": "DOUBLE"}
+        )
+        == "temperature_c"
+    )
+    assert _pick_numeric_column(["order_id", "total_amount", "qty"]) == "total_amount"
+
+
+def test_in_memory_arrow_fintech_inferred_fks_and_parquet_csv_supply_chain(tmp_path: Path) -> None:
+    # 1. In-memory Arrow tables with NO declared SQL constraints -> automatic FK inference!
+    accounts = pa.table({"id": [1, 2, 3], "segment": ["retail", "vip", "smb"]})
+    merchants = pa.table({"id": [10, 20], "category": ["cloud", "travel"]})
+    transactions = pa.table(
+        {
+            "tx_id": [1001, 1002, 1003, 1004],
+            "account_id": [1, 1, 2, 3],
+            "merchant_id": [10, 20, 10, 20],
+            "event_ts": [
+                datetime.datetime(2026, 5, 1, 10, 0, tzinfo=datetime.UTC),
+                datetime.datetime(2026, 5, 1, 11, 0, tzinfo=datetime.UTC),
+                datetime.datetime(2026, 5, 2, 9, 0, tzinfo=datetime.UTC),
+                datetime.datetime(2026, 5, 3, 14, 0, tzinfo=datetime.UTC),
+            ],
+            "amount": [125.0, 420.5, 19.99, 980.0],
+        }
+    )
+
+    mat = jc.materialize_database_graph(
+        {"accounts": accounts, "merchants": merchants, "transactions": transactions},
+        id_format="scoped",
+    )
+    tx_spec = mat.schema.table_map["transactions"]
+    fk_targets = {(fk.from_columns, fk.to_table) for fk in tx_spec.foreign_keys}
+    assert (("account_id",), "accounts") in fk_targets
+    assert (("merchant_id",), "merchants") in fk_targets
+    assert "accounts:1" in set(mat.edges.column("object_id").to_pylist())
+    assert "merchants:10" in set(mat.edges.column("object_id").to_pylist())
+    fit = jc.train_graph(mat.edges, dim=8, epochs=2, seed=7)
+    assert fit.embeddings.num_rows == mat.n_nodes
+
+    # 2. Parquet & CSV single-file supply-chain sources
+    shipments = pa.table(
+        {
+            "shipment_id": ["SHP-1", "SHP-2", "SHP-3"],
+            "carrier_code": ["DHL", "UPS", "DHL"],
+            "origin_port": ["RTM", "SGP", "RTM"],
+            "event_time": ["2026-06-01T00:00:00Z", "2026-06-02T00:00:00Z", "2026-06-03T00:00:00Z"],
+            "weight": [1200.0, 850.5, 2400.0],
+        }
+    )
+    pq_file = tmp_path / "shipments.parquet"
+    csv_file = tmp_path / "shipments.csv"
+    pq.write_table(shipments, pq_file)
+    pa_csv.write_csv(shipments, csv_file)
+
+    mat_pq = jc.materialize_database_graph(pq_file, id_format="scoped")
+    mat_csv = jc.materialize_database_graph(csv_file, id_format="scoped")
+    assert mat_pq.n_edges == mat_csv.n_edges > 0
+    assert any(t > 1_700_000_000.0 for t in mat_csv.edges.column("t_epoch").to_pylist())
+
+
+def test_generic_dbapi_connection_works_without_duckdb_or_sqlite_shortcut(tmp_path: Path) -> None:
+    db_file = _build_sqlite_ecommerce(tmp_path / "generic_dbapi.sqlite")
+    raw_con = sqlite3.connect(str(db_file))
+    try:
+        # Force generic DB-API 2.0 transport (`dbapi_connection=raw_con`)
+        with jc.connect("sqlite://custom", dbapi_connection=raw_con) as db:
+            assert db.transport == "dbapi"
+            mat = jc.materialize_database_graph(db, id_format="scoped")
+            assert mat.transport == "dbapi"
+            assert mat.n_edges > 0
+            assert "customers:1" in set(mat.edges.column("object_id").to_pylist())
+            with DigitalTwin(db) as twin:
+                snap = twin.build(profile_columns=True, discover_fks=True)
+                assert snap.total_tables == 3
+    finally:
+        raw_con.close()
+
+
+def test_twin_api_works_on_sqlite_and_non_hospital_embeddings(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from event_jepa_cube.twin_api import _load_embeddings, app, configure_runtime, reset_runtime_state
+
+    db_file = _build_sqlite_ecommerce(tmp_path / "api_shop.sqlite")
+    mat = jc.materialize_database_graph(db_file, output_dir=tmp_path / "api_out", id_format="scoped")
+    fit = jc.train_graph(mat.edges, dim=8, epochs=2, seed=42)
+    weights_path = tmp_path / "api_weights.arrow"
+    save_embeddings(fit.embeddings, weights_path)
+
+    configure_runtime(
+        mode="local", allow_connect=True, require_explicit_db=False, allowed_db_roots=[], reset_state=True
+    )
+    try:
+        _load_embeddings(graph_path=str(mat.edges_path), weights_path=str(weights_path))
+        with TestClient(app) as client:
+            # 1. Entity timeline on SQLite e-commerce table (zero hospital names!)
+            tl = client.get("/twin/entity/CUSTOMER/1", params={"db_path": str(db_file), "run_jepa": True})
+            assert tl.status_code == 200
+            assert tl.json()["entities_found"] == 1
+
+            # 2. Anomalies endpoint on `ORDERS` entity type (colon-scoped IDs!)
+            anom = client.get("/twin/anomalies/ORDERS", params={"top": 5})
+            assert anom.status_code == 200
+            payload = anom.json()
+            assert payload["total_nodes"] == 45
+            assert all(row["node_id"].startswith("orders:") for row in payload["anomalies"])
+
+            # 3. Similar endpoint filtering by `entity_type=ORDERS`
+            sim = client.get("/twin/similar/orders:101", params={"k": 3, "entity_type": "ORDERS"})
+            assert sim.status_code == 200
+            assert len(sim.json()["matches"]) == 3
+
+            # 4. Vector search endpoint uses universal matches_entity_type (case-insensitive)
+            q_vec = [0.1] * 8
+            vsearch = client.post("/twin/search-vector", json={"vector": q_vec, "k": 3, "entity_type": "ORDERS"})
+            assert vsearch.status_code == 200
+            vmatches = vsearch.json()["matches"]
+            assert len(vmatches) == 3
+            assert all(m["node_id"].startswith("orders:") for m in vmatches)
+
+            # 5. Legacy anomaly alias forwards `scope` parameter cleanly
+            alias_anom = client.get("/twin/embedding/anomalies/orders", params={"top": 3, "scope": "orders:"})
+            assert alias_anom.status_code == 200
+            assert len(alias_anom.json()["anomalies"]) == 3
+    finally:
+        reset_runtime_state()
+
+
+def test_null_and_corrupt_timestamps_never_forged_to_zero_and_time64_excluded() -> None:
+    """INV-007: missing/corrupt timestamps never become 0.0 (1970-01-01) and time64 is not a Unix epoch."""
+    import math
+
+    events = pa.table(
+        {
+            "event_id": pa.array([1, 2, 3, 4], type=pa.int64()),
+            "account_id": pa.array(["a1", "a1", "a2", "a2"]),
+            "occurred_at": pa.array(["2026-05-01T10:00:00Z", None, "not-a-timestamp", "2026-05-05T10:00:00Z"]),
+            "shift_start": pa.array([3600_000_000, 7200_000_000, 3600_000_000, 7200_000_000], type=pa.time64("us")),
+            "amount": pa.array([10.0, 999.0, 888.0, 20.0], type=pa.float64()),
+        }
+    )
+    accounts = pa.table({"account_id": pa.array(["a1", "a2"]), "tier": pa.array(["gold", "silver"])})
+
+    # time64("us") must NOT be misclassified as a temporal Unix epoch column
+    schema = jc.discover_database_schema({"events": events, "accounts": accounts})
+    ev_spec = schema.table_map["events"]
+    assert ev_spec.timestamp_column == "occurred_at"
+    assert next(c for c in ev_spec.columns if c.name == "shift_start").role != "temporal"
+
+    # Default policy ("drop") skips edges on rows with NULL/unparseable timestamps instead of forging 0.0
+    mat_drop = jc.materialize_database_graph({"events": events, "accounts": accounts}, id_format="scoped")
+    ev_edges_drop = mat_drop.edges.filter(pa.compute.starts_with(mat_drop.edges.column("subject_id"), "events:"))
+    assert set(ev_edges_drop.column("subject_id").to_pylist()) == {"events:1", "events:4"}
+    assert all(t > 1_700_000_000.0 for t in ev_edges_drop.column("t_epoch").to_pylist())
+
+    # "nan" policy emits NaN (never 0.0), so causal truncation strictly rejects those rows!
+    mat_nan = jc.materialize_database_graph(
+        {"events": events, "accounts": accounts}, id_format="scoped", null_timestamp_policy="nan"
+    )
+    ev_edges_nan = mat_nan.edges.filter(pa.compute.starts_with(mat_nan.edges.column("subject_id"), "events:"))
+    nan_rows = [
+        s
+        for s, t in zip(
+            ev_edges_nan.column("subject_id").to_pylist(), ev_edges_nan.column("t_epoch").to_pylist(), strict=True
+        )
+        if math.isnan(t)
+    ]
+    assert set(nan_rows) == {"events:2", "events:3"}
+    cutoff = datetime.datetime(2026, 5, 2, tzinfo=datetime.UTC).timestamp()
+    trunc = jc.truncate_graph_at_cutoffs(mat_nan.edges, {"accounts:a1": cutoff}, require_finite_time=True)
+    # Row 2 (NULL timestamp -> NaN, account a1) MUST be rejected by causal truncation!
+    assert "events:2" not in set(trunc.column("subject_id").to_pylist())
+    assert "events:1" in set(trunc.column("subject_id").to_pylist())
+
+
+def test_tenant_scoped_fact_joins_unscoped_shared_dimension_table() -> None:
+    """INV-013: tenant-scoped facts referencing shared unscoped dimension tables must emit matching node IDs."""
+    products = pa.table(
+        {
+            "product_id": ["p1", "p2"],
+            "category": ["hardware", "software"],
+            "description": [
+                "Industrial thermal sensor module with stainless housing and calibration certificate",
+                "Enterprise telemetry streaming platform license with high-availability failover",
+            ],
+        }
+    )
+    orders = pa.table(
+        {
+            "order_id": [1, 2, 3],
+            "tenant_id": ["acme", "acme", "globex"],
+            "product_id": ["p1", "p2", "p1"],
+            "created_at": ["2026-05-01T00:00:00Z", "2026-05-02T00:00:00Z", "2026-05-03T00:00:00Z"],
+            "amount": [120.0, 250.0, 99.0],
+        }
+    )
+
+    mat = jc.materialize_database_graph(
+        {"products": products, "orders": orders},
+        id_format="scoped",
+        tenant_column="tenant_id",
+        scope_filter="acme",
+    )
+    subjs = set(mat.edges.column("subject_id").to_pylist())
+    objs = set(mat.edges.column("object_id").to_pylist())
+    onto_ids = set(mat.ontology.column("node_id").to_pylist())
+
+    # Tenant filter excludes globex while retaining shared unscoped products
+    assert "acme/orders:1" in subjs
+    assert "globex/orders:3" not in subjs
+    assert "products:p1" in subjs
+    assert "products:p1" in onto_ids
+    # FK edge from acme/orders:1 MUST point to `products:p1` (NOT disconnected `acme/products:p1`)
+    assert "products:p1" in objs
+    assert "acme/products:p1" not in objs
+
+    # Opt-out: include_unscoped_tables=False skips unscoped tables cleanly
+    mat_strict = jc.materialize_database_graph(
+        {"products": products, "orders": orders},
+        id_format="scoped",
+        tenant_column="tenant_id",
+        scope_filter="acme",
+        include_unscoped_tables=False,
+    )
+    assert "products:p1" not in set(mat_strict.edges.column("subject_id").to_pylist())
+    assert "products:p1" in set(mat_strict.edges.column("object_id").to_pylist())
+
+
+def test_multi_schema_same_table_name_collision_and_non_pk_unique_fk_and_composite_fk(tmp_path: Path) -> None:
+    """INV-013: same-named tables across schemas never collide; non-PK UNIQUE & composite FKs stay exact."""
+    db_file = tmp_path / "corp.duckdb"
+    con = duckdb.connect(str(db_file))
+    con.execute(
+        """
+        CREATE SCHEMA sales;
+        CREATE SCHEMA hr;
+        CREATE TABLE sales.users (
+            user_id INTEGER PRIMARY KEY,
+            sku_code VARCHAR UNIQUE,
+            region VARCHAR
+        );
+        CREATE TABLE hr.users (
+            user_id INTEGER PRIMARY KEY,
+            dept VARCHAR
+        );
+        CREATE TABLE sales.orders (
+            order_id INTEGER PRIMARY KEY,
+            user_id INTEGER,
+            ref_sku VARCHAR,
+            created_at TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES sales.users(user_id)
+        );
+        CREATE TABLE hr.reviews (
+            review_id INTEGER PRIMARY KEY,
+            user_id INTEGER,
+            reviewed_at TIMESTAMP
+        );
+        INSERT INTO sales.users VALUES (1, 'SKU-A', 'north');
+        INSERT INTO hr.users VALUES (1, 'engineering');
+        INSERT INTO sales.orders VALUES (10, 1, 'SKU-A', TIMESTAMP '2026-05-01 10:00:00');
+        INSERT INTO hr.reviews VALUES (20, 1, TIMESTAMP '2026-05-02 10:00:00');
+        """
+    )
+    con.close()
+
+    mat = jc.materialize_database_graph(
+        db_file,
+        id_format="urn",
+        foreign_keys={"sales.orders": [("ref_sku", "sales.users", "sku_code")]},
+    )
+    edges_py = mat.edges.to_pylist()
+    # sales.orders -> sales.users (NOT hr.users!)
+    sales_fk_objs = [
+        e["object_id"] for e in edges_py if '"sales","orders"' in e["subject_id"] and "user_id" in e["predicate"]
+    ]
+    assert sales_fk_objs and all('"sales","users"' in o for o in sales_fk_objs)
+    assert not any('"hr","users"' in o for o in sales_fk_objs)
+
+    # hr.reviews inferred FK -> hr.users (same schema preferred over sales.users!)
+    hr_fk_objs = [
+        e["object_id"] for e in edges_py if '"hr","reviews"' in e["subject_id"] and "user_id" in e["predicate"]
+    ]
+    assert hr_fk_objs and all('"hr","users"' in o for o in hr_fk_objs)
+
+    # Non-PK UNIQUE target column `sku_code` MUST NOT be overwritten by PK `user_id`
+    sku_objs = [
+        e["object_id"] for e in edges_py if '"sales","orders"' in e["subject_id"] and "ref_sku" in e["predicate"]
+    ]
+    assert sku_objs and all('["sku_code"]]:["SKU-A"]' in o for o in sku_objs)
+
+    # Composite FK via information_schema (PostgreSQL ANSI + MySQL) must NOT produce K^2 Cartesian product
+    class _CompositeFkConnector(jc.DatabaseConnector):
+        def __init__(self, scheme: str) -> None:
+            super().__init__(
+                uri=f"{scheme}://host/db",
+                scheme=scheme,
+                transport="adbc",
+                is_arrow_native=True,
+                backend_handle=None,
+            )
+            self.seen_sql: list[str] = []
+
+        def query(self, sql: str, params: Any = None) -> pa.Table:
+            self.seen_sql.append(sql)
+            if "referential_constraints" in sql and self.scheme == "postgres":
+                assert "position_in_unique_constraint = ref_kcu.ordinal_position" in sql
+                return pa.table(
+                    {
+                        "constraint_name": ["fk_comp", "fk_comp"],
+                        "column_name": ["org_id", "item_id"],
+                        "table_schema": ["sales", "sales"],
+                        "ref_schema": ["catalog", "catalog"],
+                        "ref_table": ["items", "items"],
+                        "ref_column": ["org_id", "id"],
+                    }
+                )
+            if "referenced_table_name IS NOT NULL" in sql and self.scheme == "mysql":
+                return pa.table(
+                    {
+                        "constraint_name": ["fk_comp", "fk_comp"],
+                        "column_name": ["org_id", "item_id"],
+                        "table_schema": ["shop", "shop"],
+                        "referenced_table_schema": ["shop", "shop"],
+                        "referenced_table_name": ["items", "items"],
+                        "referenced_column_name": ["org_id", "id"],
+                    }
+                )
+            raise RuntimeError("unsupported metadata view")
+
+    pg = _CompositeFkConnector("postgres")
+    pg_fks = pg.foreign_keys("orders", schema="sales")
+    assert pg_fks == (("fk_comp", ("org_id", "item_id"), "catalog.items", ("org_id", "id")),)
+
+    my = _CompositeFkConnector("mysql")
+    my_fks = my.foreign_keys("orders", schema="shop")
+    assert my_fks == (("fk_comp", ("org_id", "item_id"), "items", ("org_id", "id")),)
+
+
+def test_train_local_build_config_syncs_scope_filter_and_v6_effective_scope(tmp_path: Path) -> None:
+    cfg = build_config(
+        '{"scope_filter": "plant_a", "epochs": 2}',
+        artifact_dir=str(tmp_path / "art"),
+        parquet=str(tmp_path / "edges.parquet"),
+        ontology=str(tmp_path / "onto.parquet"),
+    )
+    assert cfg.scope_filter == "plant_a"
+    assert cfg.hospital_filter == "plant_a"
+    assert cfg.effective_scope_filter == "plant_a"
+
+    # Even if mutated after construction, effective_scope_filter still honors scope_filter
+    cfg2 = V6Config()
+    cfg2.scope_filter = "tenant_z"
+    assert cfg2.effective_scope_filter == "tenant_z"
+
+
+def test_sql_dialect_portability_mysql_and_bigquery_and_materializer_scope_guard(tmp_path: Path) -> None:
+    """INV-015: MySQL/BigQuery connectors emit dialect-safe quotes/casts and Materializer fails fast on bad scope."""
+
+    class _RecordingDialectDB(jc.DatabaseConnector):
+        def __init__(self, scheme: str) -> None:
+            super().__init__(
+                uri=f"{scheme}://host/db",
+                scheme=scheme,
+                transport="adbc",
+                is_arrow_native=True,
+                backend_handle=None,
+            )
+            self.queries: list[str] = []
+
+        def table_entries(self, *, schema: str | None = None) -> list[tuple[str, str]]:
+            return [("analytics", "events")]
+
+        def primary_keys(self, table_name: str, *, schema: str | None = None) -> tuple[str, ...]:
+            return ("event_id",)
+
+        def foreign_keys(
+            self, table_name: str, *, schema: str | None = None
+        ) -> tuple[tuple[str, tuple[str, ...], str, tuple[str, ...]], ...]:
+            return ()
+
+        def query(self, sql: str, params: Any = None) -> pa.Table:
+            self.queries.append(sql)
+            if "SUM(cnt)" in sql or "DISTINCT" in sql:
+                return pa.table({"eid": ["1", "2"]})
+            if "COUNT(*) AS cnt" in sql:
+                return pa.table({"cnt": [2]})
+            return pa.table(
+                {
+                    "event_id": [1, 2],
+                    "tenant_id": ["acme", "acme"],
+                    "occurred_at": ["2026-05-01T00:00:00Z", "2026-05-02T00:00:00Z"],
+                    "status": ["ok", "warn"],
+                }
+            )
+
+    for scheme, expected_cast, expected_eid_cast in (
+        ("mysql", "CAST(`tenant_id` AS CHAR)", "CAST(`event_id` AS CHAR)"),
+        ("bigquery", "CAST(`tenant_id` AS STRING)", "CAST(`event_id` AS STRING)"),
+    ):
+        mock_db = _RecordingDialectDB(scheme)
+        assert mock_db.quote_identifier("tenant_id") == "`tenant_id`"
+        assert mock_db.cast_as_text_sql("`tenant_id`") == expected_cast
+        mat = jc.materialize_database_graph(mock_db, id_format="scoped", tenant_column="tenant_id", scope_filter="acme")
+        assert mat.n_edges > 0
+        with Materializer(mock_db, embedding_dim=16, tenant_column="tenant_id") as mat_seq:
+            res_seq = mat_seq.materialize("EVENT", limit_entities=5, scope_filter="acme")
+            assert res_seq.entities_found == 2
+        with EntityGraph(mock_db, tenant_column="tenant_id") as eg:
+            eg.discover()
+            ctxs = eg.load_all_contexts("event_id", limit_entities=5)
+            assert len(ctxs) == 2
+        with DigitalTwin(mock_db, tenant_column="tenant_id") as dt:
+            snap = dt.build(profile_columns=True, discover_fks=False)
+            assert snap.total_tables == 1
+        assert any(expected_cast in q and "`analytics`.`events`" in q for q in mock_db.queries)
+        assert any(expected_eid_cast in q for q in mock_db.queries)
+        assert not any('"' in q for q in mock_db.queries), f"Unexpected double-quote in {scheme} SQL: {mock_db.queries}"
+        assert not any("AS VARCHAR" in q for q in mock_db.queries), f"Unexpected VARCHAR in {scheme}: {mock_db.queries}"
+
+    # Materializer must fail fast (never silently drop scope filter) if tenant column is absent
+    db_file = _build_sqlite_ecommerce(tmp_path / "no_tenant.sqlite")
+    with Materializer(str(db_file), embedding_dim=16, tenant_column="nonexistent_tenant") as m:
+        with pytest.raises(ValueError, match="nonexistent_tenant"):
+            m.materialize("CUSTOMER", limit_entities=5, scope_filter="acme")
+
+
+def test_universal_sqlite_pipeline_never_loads_torch(tmp_path: Path) -> None:
+    """INV-002: universal schema discovery + graph materialization + Rust train_graph stays 100% torchless."""
+    db_file = _build_sqlite_ecommerce(tmp_path / "torchless.sqlite")
+    code = (
+        "import sys\n"
+        "import event_jepa_cube as jc\n"
+        f"mat = jc.materialize_database_graph({str(db_file)!r}, id_format='urn')\n"
+        "fit = jc.train_graph(mat.edges, dim=8, epochs=1, seed=1)\n"
+        "assert fit.embeddings.num_rows == mat.n_nodes > 0\n"
+        "assert 'torch' not in sys.modules, 'torch must not be imported on universal native path'\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False, timeout=60)
+    assert proc.returncode == 0, f"Torchless universal pipeline failed:\n{proc.stdout}\n{proc.stderr}"

@@ -118,70 +118,73 @@ def load_raw_events(
     limit_entities: int = 100,
     limit_events: int = 500,
 ) -> dict[str, list[tuple[float, str]]]:
-    """Load raw events as (timestamp, serialized_text) per entity."""
+    """Load raw events as (timestamp, serialized_text) per entity from any connected database."""
     from .materializer import Materializer, _to_epoch
 
-    mat = Materializer(db_path, embedding_dim=64)
-    mat.connect()
-    tables = mat.scan()
+    target_etype = entity_type.strip().upper()
+    with Materializer(db_path, embedding_dim=64) as mat:
+        tables = mat.scan()
+        typed = [tt for tt in tables if tt.entity_type.upper() == target_etype]
+        if not typed:
+            return {}
 
-    typed = [tt for tt in tables if tt.entity_type == entity_type]
-    if not typed:
-        mat.close()
-        return {}
+        db = mat._connector()
+        serializer = RowSerializer()
 
-    con = mat._con()
-    serializer = RowSerializer()
-
-    # Phase 1: richest entities
-    count_parts = []
-    for tt in typed:
-        count_parts.append(
-            f'SELECT CAST("{tt.entity_column}" AS VARCHAR) AS eid, COUNT(*) AS cnt '
-            f'FROM "{tt.name}" '
-            f'WHERE "{tt.entity_column}" IS NOT NULL AND "{tt.timestamp_column}" IS NOT NULL '
-            f'GROUP BY "{tt.entity_column}"'
-        )
-    union = " UNION ALL ".join(count_parts)
-    top_sql = f"SELECT eid, SUM(cnt) AS total FROM ({union}) GROUP BY eid ORDER BY total DESC LIMIT {limit_entities}"
-    rows = con.execute(top_sql).fetchall()
-    target_ids = {str(r[0]) for r in rows}
-
-    # Phase 2: load + serialize
-    entity_events: dict[str, list[tuple[float, str]]] = {}
-    id_list = ", ".join(f"'{eid}'" for eid in target_ids)
-
-    for tt in typed:
-        where = f'WHERE CAST("{tt.entity_column}" AS VARCHAR) IN ({id_list}) AND "{tt.timestamp_column}" IS NOT NULL'
-        try:
-            arrow = (
-                con.cursor().sql(f'SELECT * FROM "{tt.name}" {where} ORDER BY "{tt.timestamp_column}"').to_arrow_table()
+        # Phase 1: richest entities
+        count_parts = []
+        for tt in typed:
+            safe_eid = db.quote_identifier(tt.entity_column)
+            safe_ts = db.quote_identifier(tt.timestamp_column)
+            count_parts.append(
+                f"SELECT {db.cast_as_text_sql(safe_eid)} AS eid, COUNT(*) AS cnt "
+                f"FROM {mat._table_sql(tt.name)} "
+                f"WHERE {safe_eid} IS NOT NULL AND {safe_ts} IS NOT NULL "
+                f"GROUP BY {safe_eid}"
             )
-        except Exception:
-            continue
-        if arrow is None or len(arrow) == 0:
-            continue
+        union = " UNION ALL ".join(count_parts)
+        top_sql = (
+            f"SELECT eid, SUM(cnt) AS total FROM ({union}) AS _counts "
+            f"GROUP BY eid ORDER BY total DESC LIMIT {int(limit_entities)}"
+        )
+        top_tbl = db.query(top_sql)
+        target_ids = {str(v) for v in top_tbl.column(0).to_pylist() if v is not None}
+        if not target_ids:
+            return {}
 
-        rows_py = arrow.to_pydict()
-        eid_col = rows_py[tt.entity_column]
-        ts_col = rows_py[tt.timestamp_column]
-        skip = {tt.entity_column, tt.timestamp_column, "source_db"}
-        ctx_cols = [c for c in arrow.schema.names if c not in skip]
+        # Phase 2: load + serialize
+        entity_events: dict[str, list[tuple[float, str]]] = {}
+        id_list = ", ".join("'" + eid.replace("'", "''") + "'" for eid in sorted(target_ids))
 
-        for i in range(len(eid_col)):
-            eid = str(eid_col[i])
-            ts_val = ts_col[i]
-            if ts_val is None:
+        for tt in typed:
+            safe_eid = db.quote_identifier(tt.entity_column)
+            safe_ts = db.quote_identifier(tt.timestamp_column)
+            where = f"WHERE {db.cast_as_text_sql(safe_eid)} IN ({id_list}) AND {safe_ts} IS NOT NULL"
+            try:
+                arrow = db.query(f"SELECT * FROM {mat._table_sql(tt.name)} {where} ORDER BY {safe_ts}")
+            except Exception:
                 continue
-            epoch = _to_epoch(ts_val)
-            if epoch is None:
+            if len(arrow) == 0:
                 continue
 
-            col_vals = {c: rows_py[c][i] for c in ctx_cols}
-            text = serializer.serialize_event(tt.name, ts_val, col_vals)
-            entity_events.setdefault(eid, []).append((epoch, text))
+            rows_py = arrow.to_pydict()
+            eid_col = rows_py[tt.entity_column]
+            ts_col = rows_py[tt.timestamp_column]
+            skip = {tt.entity_column, tt.timestamp_column, "source_db"}
+            ctx_cols = [c for c in arrow.schema.names if c not in skip]
 
-    mat.close()
+            for i in range(len(eid_col)):
+                eid = str(eid_col[i])
+                ts_val = ts_col[i]
+                if ts_val is None:
+                    continue
+                epoch = _to_epoch(ts_val)
+                if epoch is None:
+                    continue
+
+                col_vals = {c: rows_py[c][i] for c in ctx_cols}
+                text = serializer.serialize_event(tt.name, ts_val, col_vals)
+                entity_events.setdefault(eid, []).append((epoch, text))
 
     for eid in entity_events:
         entity_events[eid].sort(key=lambda x: x[0])

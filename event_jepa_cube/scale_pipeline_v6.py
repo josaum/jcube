@@ -181,9 +181,21 @@ class V6Config:
     num_workers: int = 8  # V6.1: more workers to saturate 4-GPU pipeline
     prefetch_factor: int = 4  # V6.1: deeper prefetch queue
 
-    # Single-hospital mode (filter subgraph at load time)
-    hospital_filter: str = ""  # e.g. "GHO-BRADESCO" — empty = all hospitals
+    # Optional subgraph scope filter (domain-agnostic; hospital_filter kept as alias)
+    scope_filter: str = ""  # e.g. "tenant_a" or "GHO-BRADESCO" — empty = all scopes
+    hospital_filter: str = ""  # legacy alias for scope_filter
     tgn_from_epoch: int = 2  # V6.1: TGN on from epoch 2 (full epochs = faster convergence)
+
+    def __post_init__(self) -> None:
+        if self.scope_filter and not self.hospital_filter:
+            self.hospital_filter = self.scope_filter
+        elif self.hospital_filter and not self.scope_filter:
+            self.scope_filter = self.hospital_filter
+
+    @property
+    def effective_scope_filter(self) -> str:
+        """Return the active scope/tenant filter even if mutated after construction."""
+        return self.scope_filter or self.hospital_filter
 
     # DDP (V6.1) & SharedGraphStore zero-copy multi-rank loading (TD-010)
     use_ddp: bool = True
@@ -337,11 +349,56 @@ NUMERIC_PRIORITY: tuple[str, ...] = (
 )
 
 
-def _pick_numeric_column(col_names: list[str]) -> str | None:
-    """Pick the numeric column a table contributes to edge features, by priority."""
+_GENERIC_NUMERIC_PRIORITY: tuple[str, ...] = (
+    "total_amount",
+    "total_value",
+    "total_price",
+    "total_cost",
+    "amount",
+    "total",
+    "revenue",
+    "price",
+    "value",
+    "cost",
+    "balance",
+    "score",
+    "quantity",
+    "qty",
+    "duration",
+    "latency",
+    "weight",
+)
+
+
+def _pick_numeric_column(
+    col_names: list[str],
+    *,
+    col_types: dict[str, str] | None = None,
+    priority: tuple[str, ...] | None = None,
+) -> str | None:
+    """Pick the numeric column a table contributes to edge features, deterministically.
+
+    Respects explicit ``priority`` first, then legacy ``NUMERIC_PRIORITY`` (for
+    backward compatibility), then universal domain-agnostic measure names, and
+    finally the first floating/decimal column when ``col_types`` is supplied.
+    """
+    if priority is not None:
+        for candidate in priority:
+            if candidate in col_names:
+                return candidate
     for candidate in NUMERIC_PRIORITY:
         if candidate in col_names:
             return candidate
+    lower_map = {c.lower(): c for c in col_names}
+    for hint in _GENERIC_NUMERIC_PRIORITY:
+        if hint in lower_map:
+            return lower_map[hint]
+    if col_types:
+        float_bases = {"DOUBLE", "FLOAT", "REAL", "DECIMAL", "NUMERIC", "FLOAT64", "FLOAT32"}
+        for cname in col_names:
+            base = str(col_types.get(cname, "")).upper().split("(")[0].strip()
+            if base in float_bases:
+                return cname
     return None
 
 
@@ -1555,7 +1612,7 @@ class V6Trainer:
         import pyarrow.compute as pc_mod
         import pyarrow.parquet as pq_mod
 
-        hospital = self.cfg.hospital_filter
+        hospital = self.cfg.effective_scope_filter
         label = f" [FILTER: {hospital}]" if hospital else ""
         print(f"Loading TKG from Parquet (V6 with numeric_value){label}...")
         t0 = time.time()
@@ -1654,7 +1711,7 @@ class V6Trainer:
             master_port = os.environ.get("MASTER_PORT", "29500")
             run_token = f"{master_addr}:{master_port}:ppid{os.getppid()}"
 
-        key_src = f"{os.path.abspath(parquet_path)}|{self.cfg.hospital_filter}|{run_token}"
+        key_src = f"{os.path.abspath(parquet_path)}|{self.cfg.effective_scope_filter}|{run_token}"
         digest = hashlib.sha256(key_src.encode("utf-8")).hexdigest()[:16]
         prefix = f"v6_{digest}"
         return base_dir, prefix, is_publisher
@@ -2090,9 +2147,12 @@ class V6Trainer:
         if self.cfg.disable_warm_start:
             if self.is_main:
                 print("  Warm-start disabled by config")
-        elif self.cfg.hospital_filter:
+        elif self.cfg.effective_scope_filter:
             if self.is_main:
-                print("  Single-hospital mode — skipping warm-start (different node vocab)")
+                print(
+                    f"  Scoped subgraph mode ({self.cfg.effective_scope_filter}) — "
+                    "skipping warm-start (different node vocab)"
+                )
         elif warm_path is not None and os.path.exists(warm_path):
             if self.is_main:
                 print(f"  Loading warm-start embeddings from {warm_path}...")
@@ -3683,7 +3743,15 @@ def _run_local_cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--parquet-path", default="data/jcube_graph_v6.parquet")
     parser.add_argument("--ontology-path", default="data/ontology_nodes.parquet")
     parser.add_argument(
-        "--hospital-filter", default="", help="optional source_db substring pushdown during materialize"
+        "--scope-filter",
+        default="",
+        help="optional tenant/scope substring pushdown during materialize (domain-agnostic)",
+    )
+    parser.add_argument("--hospital-filter", default="", help="legacy alias for --scope-filter")
+    parser.add_argument(
+        "--tenant-column",
+        default=None,
+        help="optional tenant/partition column name for generic database materialization",
     )
     parser.add_argument("--train-profile", choices=["default", "codebase"], default="default")
     parser.add_argument("--config", default="", help="JSON config overrides (Modal train only)")
@@ -3693,19 +3761,23 @@ def _run_local_cli(argv: list[str] | None = None) -> int:
         if args.config:
             print(
                 "Error: --config is not supported with local --action materialize "
-                "(pass --hospital-filter or use `python -m event_jepa_cube.train_local --materialize`).",
+                "(pass --scope-filter / --hospital-filter or use "
+                "`python -m event_jepa_cube.train_local --materialize`).",
                 file=sys.stderr,
             )
             return 2
 
         from event_jepa_cube.train_local import materialize_local
 
+        eff_scope = args.scope_filter or args.hospital_filter
         materialize_local(
             catalog_path=args.catalog,
             db_path=args.db_path,
             output_path=args.parquet_path,
             ontology_output_path=args.ontology_path,
-            hospital_filter=args.hospital_filter,
+            hospital_filter=eff_scope,
+            scope_filter=eff_scope,
+            tenant_column=args.tenant_column,
         )
         return 0
 

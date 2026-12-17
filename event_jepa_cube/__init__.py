@@ -5,7 +5,15 @@ __version__ = "0.7.2"
 from .embedding_cube import EmbeddingCube
 from .event_jepa import EventJEPA
 from .hyper_tail_flow import HyperTailFlow, HyperTailFlowConfig
-from .identity import IDENTITY_VERSION, entity_scope, stable_node_key
+from .identity import (
+    IDENTITY_VERSION,
+    ParsedNodeId,
+    entity_scope,
+    extract_entity_type,
+    matches_entity_type,
+    parse_node_id,
+    stable_node_key,
+)
 from .native_learning import (
     CalibratedTailFlow,
     GraphFit,
@@ -39,7 +47,11 @@ __all__ = [
     "TemporalDifferenceResult",
     "temporal_difference_loss",
     "IDENTITY_VERSION",
+    "ParsedNodeId",
     "entity_scope",
+    "extract_entity_type",
+    "matches_entity_type",
+    "parse_node_id",
     "stable_node_key",
 ]
 
@@ -205,6 +217,27 @@ __all__ += [
     "score_spark_dataframe",
 ]
 
+# Universal, zero-hardcoding database & domain-agnostic graph materializer
+from .universal_materialize import (
+    ColumnSpec,
+    DatabaseSchema,
+    ForeignKeySpec,
+    GraphMaterializeResult,
+    TableSpec,
+    discover_database_schema,
+    materialize_database_graph,
+)
+
+__all__ += [
+    "ColumnSpec",
+    "DatabaseSchema",
+    "ForeignKeySpec",
+    "GraphMaterializeResult",
+    "TableSpec",
+    "discover_database_schema",
+    "materialize_database_graph",
+]
+
 # Generic DuckDB 2.0 graph materializer (requires duckdb + pyarrow; quad_fast at call time)
 try:
     from .generic_materialize import MaterializeResult, materialize_generic, require_duckdb_2
@@ -266,6 +299,10 @@ __all__ += ["StreamingJEPA", "StreamBuffer"]
 from .evaluation import (
     SharedGraphStore,
     chronological_entity_split,
+    evaluate_temporal_probe,
+    paired_bootstrap_ci,
+    pr_auc_exact,
+    roc_auc_exact,
     temporal_probe_split,
     truncate_graph_at_cutoffs,
     truncate_sequence_at_time,
@@ -275,6 +312,10 @@ from .masking import relation_aware_mask
 __all__ += [
     "SharedGraphStore",
     "chronological_entity_split",
+    "evaluate_temporal_probe",
+    "paired_bootstrap_ci",
+    "pr_auc_exact",
+    "roc_auc_exact",
     "temporal_probe_split",
     "truncate_graph_at_cutoffs",
     "truncate_sequence_at_time",

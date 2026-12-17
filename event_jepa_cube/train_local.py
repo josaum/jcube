@@ -209,16 +209,81 @@ def preflight_vram(num_nodes: int, cfg: Any) -> None:
 
 
 def materialize_local(
-    catalog_path: str,
-    db_path: str,
-    output_path: str,
-    ontology_output_path: str,
+    catalog_path: str = "",
+    db_path: str = "",
+    output_path: str = "data/jcube_graph_v6.parquet",
+    ontology_output_path: str = "data/ontology_nodes.parquet",
     hospital_filter: str = "",
     threads: int = 4,
     memory_limit: str = "8GB",
+    *,
+    scope_filter: str = "",
+    tenant_column: str | None = None,
 ) -> dict[str, Any]:
-    """Materialize V6 edges (with numeric_value) and ontology nodes from local DuckDB."""
+    """Materialize V6 edges (with numeric_value) and ontology nodes from any database.
+
+    When ``catalog_path`` is omitted or does not exist on disk, automatically
+    uses :func:`event_jepa_cube.universal_materialize.materialize_database_graph`
+    to introspect any connected database (DuckDB, SQLite, PostgreSQL, MySQL,
+    Snowflake, BigQuery, ODBC, Parquet/CSV/Arrow) with zero hardcoded schemas.
+    """
     import time
+
+    eff_filter = scope_filter or hospital_filter
+    if not catalog_path or not os.path.isfile(catalog_path):
+        if not db_path:
+            raise ValueError("db_path is required when catalog_path is omitted or missing")
+        from pathlib import Path
+
+        import pyarrow.parquet as pq
+
+        from event_jepa_cube.universal_materialize import materialize_database_graph
+
+        out_p = Path(output_path)
+        onto_p = Path(ontology_output_path)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        onto_p.parent.mkdir(parents=True, exist_ok=True)
+        same_parent = onto_p.parent.resolve() == out_p.parent.resolve()
+        t0 = time.time()
+        res = materialize_database_graph(
+            db_path,
+            output_dir=out_p.parent if same_parent else None,
+            edges_filename=out_p.name,
+            ontology_filename=onto_p.name,
+            tenant_column=tenant_column,
+            scope_filter=eff_filter or None,
+        )
+        if not same_parent:
+            tmp_edges = out_p.with_name(f".{out_p.name}.{os.getpid()}.tmp")
+            tmp_onto = onto_p.with_name(f".{onto_p.name}.{os.getpid()}.tmp")
+            try:
+                pq.write_table(res.edges, str(tmp_edges), compression="zstd")
+                os.replace(tmp_edges, out_p)
+                pq.write_table(res.ontology, str(tmp_onto), compression="zstd")
+                os.replace(tmp_onto, onto_p)
+            except BaseException:
+                for stale in (tmp_edges, tmp_onto):
+                    try:
+                        if stale.exists():
+                            stale.unlink()
+                    except OSError:
+                        pass
+                raise
+        edge_mb = os.path.getsize(out_p) / 1e6 if out_p.exists() else 0.0
+        onto_mb = os.path.getsize(onto_p) / 1e6 if onto_p.exists() else 0.0
+        print(
+            f"  [universal] {res.n_edges:,} edges across {res.n_tables} tables "
+            f"({res.transport}) in {time.time() - t0:.1f}s ({edge_mb:.2f} MB)"
+        )
+        return {
+            "n_edges": res.n_edges,
+            "edge_file_mb": round(edge_mb, 2),
+            "n_ontology_nodes": int(res.ontology.num_rows),
+            "ontology_file_mb": round(onto_mb, 2),
+            "scope_filter": eff_filter,
+            "hospital_filter": eff_filter,
+            "transport": res.transport,
+        }
 
     import duckdb
     import pyarrow.parquet as pq
@@ -236,7 +301,7 @@ def materialize_local(
         catalog: dict[str, Any] = json.load(f)
     tables: list[dict[str, Any]] = catalog.get("tables", [])
 
-    escaped_hospital = hospital_filter.replace("'", "''")
+    escaped_hospital = eff_filter.replace("'", "''")
     selects: list[str] = []
     for table in tables:
         t_name = str(table["name"])
@@ -261,7 +326,7 @@ def materialize_local(
 
         hospital_clause = (
             f" AND strpos(CAST(source_db AS VARCHAR), '{escaped_hospital}') > 0"
-            if hospital_filter and "source_db" in col_names
+            if eff_filter and "source_db" in col_names
             else ""
         )
 
@@ -403,7 +468,8 @@ def materialize_local(
         "edge_file_mb": round(edge_mb, 2),
         "n_ontology_nodes": n_onto,
         "ontology_file_mb": round(onto_mb, 2),
-        "hospital_filter": hospital_filter,
+        "scope_filter": eff_filter,
+        "hospital_filter": eff_filter,
     }
 
 
@@ -413,14 +479,18 @@ def build_config(config_json: str, artifact_dir: str, parquet: str, ontology: st
         _install_modal_stub()
     from event_jepa_cube.scale_pipeline_v6 import V6Config
 
-    cfg = V6Config()
+    overrides: dict[str, Any] = {}
     if config_json:
-        overrides = json.loads(config_json)
-        unknown = [k for k in overrides if not hasattr(cfg, k)]
+        raw_overrides = json.loads(config_json)
+        if not isinstance(raw_overrides, dict):
+            raise SystemExit("Config JSON must decode to an object")
+        valid_fields = set(V6Config.__dataclass_fields__.keys())
+        unknown = [k for k in raw_overrides if k not in valid_fields]
         if unknown:
             raise SystemExit(f"Unknown config keys: {unknown}")
-        for key, value in overrides.items():
-            setattr(cfg, key, value)
+        overrides = dict(raw_overrides)
+
+    cfg = V6Config(**overrides)
 
     cfg.parquet_path = parquet
     cfg.ontology_path = ontology
@@ -439,14 +509,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--materialize",
         action="store_true",
-        help="materialize V6 edges + ontology Parquet from local DuckDB, then exit",
+        help="materialize V6 edges + ontology Parquet from any database URI/path, then exit",
     )
-    parser.add_argument("--catalog-path", default="data/ai_friendly_catalog.json")
-    parser.add_argument("--db-path", default="data/aggregated_fixed_union.db")
+    parser.add_argument(
+        "--catalog-path",
+        default="",
+        help="optional legacy catalog JSON path (leave empty for automatic domain-agnostic discovery)",
+    )
+    parser.add_argument("--db-path", default="data/aggregated_fixed_union.db", help="database file path or URI")
+    parser.add_argument("--db-uri", default="", help="database URI (overrides --db-path when provided)")
+    parser.add_argument(
+        "--scope-filter",
+        default="",
+        help="optional tenant/scope substring filter during --materialize (domain-agnostic)",
+    )
     parser.add_argument(
         "--hospital-filter",
         default="",
-        help="optional source_db substring pushdown during --materialize",
+        help="legacy alias for --scope-filter",
+    )
+    parser.add_argument(
+        "--tenant-column",
+        default=None,
+        help="optional tenant/partition column name for generic database materialization",
     )
     parser.add_argument("--parquet-path", default="/data/jcube_graph_v6.parquet")
     parser.add_argument("--ontology-path", default="/data/ontology_nodes.parquet")
@@ -490,12 +575,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
 
     if args.materialize:
+        eff_scope = args.scope_filter or args.hospital_filter
+        eff_db = args.db_uri or args.db_path
         stats = materialize_local(
             catalog_path=args.catalog_path,
-            db_path=args.db_path,
+            db_path=eff_db,
             output_path=args.parquet_path,
             ontology_output_path=args.ontology_path,
-            hospital_filter=args.hospital_filter,
+            hospital_filter=eff_scope,
+            scope_filter=eff_scope,
+            tenant_column=args.tenant_column,
         )
         print("Materialization summary:")
         for key, value in stats.items():
