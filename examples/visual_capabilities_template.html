@@ -1,0 +1,1352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>JCube (__SLOT_00__) — Interactive Visual Capabilities Tutorial</title>
+<style>
+:root {
+  --bg: #0b0e14;
+  --surface: #121722;
+  --surface-2: #181f2e;
+  --border: #253047;
+  --text: #e6ecf5;
+  --muted: #93a3bc;
+  --accent: #60a5fa;
+  --accent-soft: rgba(96, 165, 250, 0.14);
+  --green: #34d399;
+  --green-soft: rgba(52, 211, 153, 0.14);
+  --amber: #fbbf24;
+  --amber-soft: rgba(251, 191, 36, 0.14);
+  --red: #f87171;
+  --red-soft: rgba(248, 113, 113, 0.15);
+  --purple: #a78bfa;
+  --code-bg: #080b10;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+:root[data-theme="light"] {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-2: #f1f5f9;
+  --border: #cbd5e1;
+  --text: #0f172a;
+  --muted: #475569;
+  --accent: #2563eb;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --green: #059669;
+  --green-soft: rgba(5, 150, 105, 0.10);
+  --amber: #d97706;
+  --amber-soft: rgba(217, 119, 6, 0.10);
+  --red: #dc2626;
+  --red-soft: rgba(220, 38, 38, 0.10);
+  --purple: #7c3aed;
+  --code-bg: #0f172a;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.58;
+  font-size: 15px;
+}
+.layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  min-height: 100vh;
+}
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  padding: 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.brand-title { font-weight: 700; font-size: 16px; letter-spacing: -0.02em; }
+.brand-sub { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+.theme-btn {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.nav-group-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin: 6px 0 4px 8px;
+}
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 13px;
+  border: 1px solid transparent;
+}
+.nav-link:hover, .nav-link.active {
+  color: var(--text);
+  background: var(--accent-soft);
+  border-color: var(--border);
+}
+.nav-num {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--accent);
+  width: 20px;
+  flex-shrink: 0;
+}
+.main {
+  padding: 32px 40px 80px;
+  max-width: 1140px;
+  width: 100%;
+}
+.hero {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 24px;
+  margin-bottom: 32px;
+}
+.hero-tag {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green);
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+h1 {
+  margin: 0 0 10px;
+  font-size: 30px;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+.lead { color: var(--muted); font-size: 16px; max-width: 78ch; margin: 0 0 18px; }
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.kpi {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 11px 13px;
+}
+.kpi-val {
+  font-family: var(--mono);
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--text);
+}
+.kpi-val.ok { color: var(--green); }
+.kpi-val.accent { color: var(--accent); }
+.kpi-lbl { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+section.chapter {
+  margin-top: 42px;
+  padding-top: 22px;
+  border-top: 1px solid var(--border);
+}
+.ch-eyebrow {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+h2 {
+  margin: 4px 0 8px;
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+h3 { margin: 16px 0 8px; font-size: 15px; }
+.ch-desc { color: var(--muted); margin: 0 0 16px; max-width: 82ch; }
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+}
+.panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.panel-title { font-weight: 600; font-size: 14px; }
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pill-btn {
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  font-family: var(--sans);
+}
+.pill-btn.active, .pill-btn:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-color: var(--accent);
+}
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 14px;
+}
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.mini-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.mini-card h4 { margin: 0 0 4px; font-size: 13px; }
+.mini-card p { margin: 0; font-size: 12.5px; color: var(--muted); }
+.mono { font-family: var(--mono); }
+.badge {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.badge.green { background: var(--green-soft); color: var(--green); border-color: transparent; }
+.badge.red { background: var(--red-soft); color: var(--red); border-color: transparent; }
+.badge.amber { background: var(--amber-soft); color: var(--amber); border-color: transparent; }
+.badge.accent { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+
+.code-wrap {
+  position: relative;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: 12px;
+}
+.code-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 12px;
+  border-bottom: 1px solid #1e293b;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: #94a3b8;
+}
+.copy-btn {
+  background: #1e293b;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #e2e8f0;
+}
+table.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+table.data-table th, table.data-table td {
+  text-align: left;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+table.data-table th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.svg-stage {
+  width: 100%;
+  overflow-x: auto;
+}
+svg text { font-family: var(--sans); }
+svg .svg-mono { font-family: var(--mono); }
+.stack-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+.stack-node {
+  text-align: left;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  color: var(--text);
+}
+.stack-node.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.stack-node .sn-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.stack-node .sn-sub { font-size: 11.5px; color: var(--muted); }
+.sandbox-input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.range-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.range-row input[type="range"] { flex: 1; min-width: 180px; accent-color: var(--accent); }
+.caption { font-size: 12px; color: var(--muted); margin-top: 8px; }
+.detail-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; }
+  .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+  .main { padding: 20px 16px 60px; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <div>
+        <div class="brand-title">JCube Visual Tour</div>
+        <div class="brand-sub">event-jepa-cube &middot; __SLOT_00__</div>
+      </div>
+      <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle color theme">Theme</button>
+    </div>
+    <nav aria-label="Tutorial chapters">
+      <div class="nav-group-label">Interactive Map</div>
+      <a class="nav-link active" href="#overview"><span class="nav-num">00</span>Stack Explorer</a>
+      <div class="nav-group-label">Live Capabilities</div>
+      <a class="nav-link" href="#ch1"><span class="nav-num">01</span>Any DB &rarr; Graph</a>
+      <a class="nav-link" href="#ch2"><span class="nav-num">02</span>Pure-Rust Arrow Kernels</a>
+      <a class="nav-link" href="#ch3"><span class="nav-num">03</span>Heavy-Tail EVT &amp; TailFlow</a>
+      <a class="nav-link" href="#ch4"><span class="nav-num">04</span>Causal Truncation &amp; Probes</a>
+      <a class="nav-link" href="#ch5"><span class="nav-num">05</span>Event-JEPA &amp; Digital Twin</a>
+      <a class="nav-link" href="#ch6"><span class="nav-num">06</span>Ontology &amp; RelationEncoder</a>
+      <a class="nav-link" href="#ch7"><span class="nav-num">07</span>Sedenion Distillation</a>
+      <a class="nav-link" href="#ch8"><span class="nav-num">08</span>Enterprise, Lean 4 &amp; INV</a>
+    </nav>
+    <div style="margin-top:auto; font-size:11.5px; color:var(--muted); border-top:1px solid var(--border); padding-top:10px;">
+      Live-computed on __SLOT_01__ in __SLOT_02__ ms.<br/>
+      <span class="mono">torch</span> imported: <strong>__SLOT_03__</strong>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="hero" id="overview">
+      <span class="hero-tag">Zero-Torch Runtime &middot; Pure-Rust C ABI v1 &middot; Lean 4 (0 sorry) &middot; Any Database &amp; Domain</span>
+      <h1>JCube Capabilities Visual Tutorial</h1>
+      <p class="lead">
+        Every chart, graph edge, embedding coordinate, anomaly threshold, and invariance check on this page was
+        <strong>executed live</strong> by <code>examples/visual_capabilities_tutorial.py</code> (zero PyTorch loaded)
+        paired with verbatim audited JSON benchmark receipts from <code>docs/benchmarks/</code>.
+      </p>
+      <div class="kpi-strip">
+        <div class="kpi"><div class="kpi-val ok">__SLOT_04__</div><div class="kpi-lbl">PyTorch imported (INV-002)</div></div>
+        <div class="kpi"><div class="kpi-val accent">__SLOT_05__</div><div class="kpi-lbl">Strict mypy modules (INV-009)</div></div>
+        <div class="kpi"><div class="kpi-val">__SLOT_06__/40</div><div class="kpi-lbl">Pure-Rust tests (ABI v1)</div></div>
+        <div class="kpi"><div class="kpi-val ok">__SLOT_07__ sorry</div><div class="kpi-lbl">Lean __SLOT_08__ proofs (18 thms)</div></div>
+        <div class="kpi"><div class="kpi-val">__SLOT_02__ ms</div><div class="kpi-lbl">Full 8-track live run</div></div>
+      </div>
+    </header>
+
+    <!-- Interactive Architecture Stack Explorer -->
+    <div class="panel">
+      <div class="panel-head">
+        <span class="panel-title">Interactive 8-Layer Architecture Map (click any layer to inspect APIs &amp; invariants)</span>
+        <span class="badge accent">Zero-Copy Apache Arrow Backbone</span>
+      </div>
+      <div class="stack-grid" id="stackGrid"></div>
+      <div class="detail-box" id="stackDetail" style="margin-top:12px;"></div>
+    </div>
+
+    <!-- Chapter 1 -->
+    <section class="chapter" id="ch1">
+      <div class="ch-eyebrow">Chapter 01 &middot; Universal Data Layer (Y-012)</div>
+      <h2>Any Database &amp; Any Domain &rarr; Temporal Knowledge Graph</h2>
+      <p class="ch-desc">
+        <code>jc.connect()</code> prefers Arrow-native transports first (ADBC &rarr; DuckDB 2.0 Arrow &rarr; Flight SQL
+        &rarr; ConnectorX &rarr; arrow-odbc) with automatic ODBC/DB-API 2.0 fallback. <code>discover_database_schema()</code>
+        and <code>materialize_database_graph()</code> introspect SQLite, DuckDB multi-schema catalogs, PostgreSQL, MySQL,
+        Snowflake, BigQuery, Parquet/CSV/Arrow files, or in-memory <code>dict[str, pa.Table]</code> with zero hardcoded
+        table names, column prefixes, or catalog JSON files.
+      </p>
+
+      <div class="grid-3" style="margin-bottom:14px;">
+        <div class="mini-card">
+          <h4>SQLite E-Commerce (Live)</h4>
+          <p><span class="mono">__SLOT_09__</span> edges &middot; <span class="mono">__SLOT_10__</span> nodes &middot; <span class="mono">__SLOT_11__</span> ontology texts. Shared unscoped <code>products</code> cleanly joined to <code>acme</code> facts.</p>
+        </div>
+        <div class="mini-card">
+          <h4>DuckDB Multi-Schema IoT (Live)</h4>
+          <p><span class="mono">__SLOT_12__</span> edges across <code>iot.duckdb</code> (<code>iot.iot.*</code> 3-part SQL), filtered to <code>plant_a</code>, collision-free URN IDs.</p>
+        </div>
+        <div class="mini-card">
+          <h4>In-Memory Arrow Fintech (Live)</h4>
+          <p><span class="mono">__SLOT_13__</span> edges with zero SQL engine; auto-inferred FKs: <span class="mono">__SLOT_14__</span>.</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Live Interactive Knowledge Graph &amp; Causal Cutoff Explorer (SQLite E-Commerce)</span>
+          <div class="controls">
+            <label class="badge" for="causalSlider">Cutoff: <span id="causalDateLabel" class="mono">All</span></label>
+            <button class="pill-btn active" type="button" id="toggleScopeCol">2-Hop scope_col: ON</button>
+          </div>
+        </div>
+        <div class="range-row" style="margin-bottom:10px;">
+          <span style="font-size:12px; color:var(--muted);">Slide cutoff timestamp:</span>
+          <input type="range" id="causalSlider" min="0" max="100" value="100" aria-label="Causal cutoff timestamp slider" />
+          <span id="graphEdgeStats" class="badge green"></span>
+        </div>
+        <div class="svg-stage" id="graphSvgWrap"></div>
+        <p class="caption">
+          Source: live <code>jc.materialize_database_graph(ecommerce.sqlite, scope_columns={"support_tickets": "order_id"})</code>.
+          Drag the slider backward to watch future orders and 2-hop sibling support tickets disappear in real time.
+        </p>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head"><span class="panel-title">Interactive Universal Node-ID Parser Sandbox</span></div>
+          <input class="sandbox-input" id="nodeIdInput" value="org/west/orders:1042" aria-label="Node ID to parse" />
+          <div class="controls" style="margin:8px 0;">
+            <button class="pill-btn" type="button" data-nid='urn:jcube:entity:v1:["iot.duckdb","iot","turbines",["turbine_id"]]:["T-01"]'>URN</button>
+            <button class="pill-btn" type="button" data-nid="org/west/orders:1042">Multi-Scope Colon</button>
+            <button class="pill-btn" type="button" data-nid="eu-west/sensor/s-42">Path</button>
+            <button class="pill-btn" type="button" data-nid="acme/account_8841">Underscore</button>
+            <button class="pill-btn" type="button" data-nid="GHO-MEDTOUR/ID_CD_INTERNACAO_42">Legacy ID_CD_*</button>
+          </div>
+          <div class="detail-box mono" id="nodeIdParsed" style="font-size:12px;"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><span class="panel-title">Dialect-Portable SQL Introspection Matrix (INV-015)</span></div>
+          <div style="overflow-x:auto;">
+            <table class="data-table">
+              <thead><tr><th>Engine</th><th>sql_table_ref()</th><th>cast_as_text_sql()</th></tr></thead>
+              <tbody id="dialectTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; universal schema discovery &amp; graph materialization</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>__SLOT_15__</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 2 -->
+    <section class="chapter" id="ch2">
+      <div class="ch-eyebrow">Chapter 02 &middot; Pure-Rust Engine (INV-003, INV-005)</div>
+      <h2>Pure-Rust Arrow C-Data &amp; IPC Kernels (<code>jcube-arrow-ipc</code>)</h2>
+      <p class="ch-desc">
+        Zero PyO3, zero NumPy C ABI coupling, zero PyTorch. Python passes Arrow arrays via C Data Interface pointers
+        and Arrow IPC streams to <code>libjcube_arrow_ipc</code> (<code>jcube_graph_abi_version() == 1</code>, panic-guarded
+        <code>catch_unwind</code>) for deterministic graph learning (<code>train_graph</code> / standalone <code>jcube-fit</code>),
+        12-feature column signatures, edge scoring, placeholder detection, and heavy-tail profiling.
+      </p>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Live 2D Latent Embedding Space (Pure-Rust <code>jc.train_graph</code>, dim=__SLOT_16__, __SLOT_17__ ms)</span>
+          <div class="controls" id="embedTypeFilters"></div>
+        </div>
+        <div class="grid-2" style="align-items:start;">
+          <div class="svg-stage" id="embedSvgWrap"></div>
+          <div>
+            <div class="detail-box" id="embedNodeInspector">
+              Click or hover any node in the scatter plot to inspect its entity type, centroid anomaly z-score,
+              top-3 cosine neighbors, and attached ontology text payload.
+            </div>
+            <div class="mini-card" style="margin-top:10px;">
+              <h4>Live C-Data Kernel Telemetry</h4>
+              <p>
+                Engine: <span class="mono">__SLOT_18__</span> (v__SLOT_19__)<br/>
+                <code>orders.amount</code> tail regime: <span class="badge amber">__SLOT_20__</span>
+                (&kappa;=__SLOT_21__, &xi;=__SLOT_22__)<br/>
+                12-dim column signatures computed across <span class="mono">__SLOT_23__</span> columns &middot;
+                Placeholder tokens flagged: <span class="mono">__SLOT_24__</span>
+              </p>
+            </div>
+          </div>
+        </div>
+        <p class="caption">
+          Source: live 2D centered SVD of pure-Rust <code>jc.train_graph(shop_mat.edges, dim=16, epochs=6, seed=42)</code>
+          (__SLOT_25__ keyed nodes, __SLOT_26__ edges). Larger rings mark higher centroid z-score anomalies.
+        </p>
+      </div>
+
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; pure-Rust Arrow C-Data signatures, tail profile &amp; graph training</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>__SLOT_27__</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 3 -->
+    <section class="chapter" id="ch3">
+      <div class="ch-eyebrow">Chapter 03 &middot; Heavy-Tail EVT &amp; Normalizing Flows (INV-004, HYP-012, TD-012)</div>
+      <h2>Burst-SPOT Streaming EVT &amp; Zero-Torch <code>HyperTailFlow</code></h2>
+      <p class="ch-desc">
+        Real operational telemetry is heavy-tailed (Extremistan) and experiences sustained anomaly plateaus.
+        JCube ships Smith-pole-guarded Grimshaw GPD MLE in Python &amp; pure Rust, safe non-ratcheting
+        <code>exclude_anomalies=False</code> defaults (<code>TD-012</code>), opt-in <code>burst_spot()</code> plateau shielding
+        (<code>HYP-012</code>), and native zero-<code>torch</code> <code>HyperTailFlow</code>
+        (hitting <strong>__SLOT_28__/5</strong> injected outliers on the live __SLOT_29__-row heavy-tail table via <code>__SLOT_30__</code>).
+      </p>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Live Streaming EVT Lab: 70-Step Plateau Burst + Permanent Shift (Pure-Rust <code>rolling_evt_calibrate_native</code>)</span>
+          <div class="controls" id="evtArmControls">
+            <button class="pill-btn active" type="button" data-arm="burst_spot">Burst-SPOT (HYP-012)</button>
+            <button class="pill-btn" type="button" data-arm="baseline_noex">Safe Default (no-excl)</button>
+            <button class="pill-btn" type="button" data-arm="legacy_hard_spot">Legacy Hard SPOT (Ratchet!)</button>
+          </div>
+        </div>
+        <div class="svg-stage" id="evtSvgWrap"></div>
+        <div class="grid-3" style="margin-top:10px;" id="evtMetricsStrip"></div>
+        <p class="caption">
+          Shaded red band [90..160]: sustained 70-step plateau burst. Shaded amber band [240..380]: permanent shift.
+          Toggle arms to compare late-burst recall vs legacy hard-exclusion censoring ratchet!
+        </p>
+      </div>
+
+      <div class="panel" id="smdPanel">
+        <div class="panel-head">
+          <span class="panel-title">Audited 22-Server Locked SMD Benchmark (<code>docs/benchmarks/hyp012-burst-spot-smd28.json</code>)</span>
+          <span class="badge green">823k ev/s &middot; 45.8x Rust Speedup</span>
+        </div>
+        <div class="svg-stage" id="smdSvgWrap"></div>
+        <p class="caption">__SLOT_31__</p>
+      </div>
+
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; pure-Rust Burst-SPOT streaming EVT &amp; zero-torch HyperTailFlow</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>__SLOT_32__</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 4 -->
+    <section class="chapter" id="ch4">
+      <div class="ch-eyebrow">Chapter 04 &middot; Zero-Lookahead Causal Evaluation (INV-007, TD-009, HYP-013)</div>
+      <h2>Causal Graph Truncation &amp; Chronological Temporal Probes</h2>
+      <p class="ch-desc">
+        Standard graph truncation by <code>subject_id</code> leaks future outcomes through 2-hop sibling tables
+        (e.g., an order's post-checkout support ticket linking back to the customer). <code>truncate_graph_at_cutoffs(..., scope_col="scope_id")</code>
+        blocks both direct post-cutoff edges and 2-hop sibling rows in pure PyArrow, while rejecting NULL/<code>NaN</code>
+        timestamps strictly.
+      </p>
+
+      <div class="grid-2" style="margin-bottom:14px;">
+        <div class="mini-card">
+          <h4>Live E-Commerce 2-Hop Leak Audit</h4>
+          <p>
+            Cutoff at <code>__SLOT_33__</code>: raw graph <span class="mono">__SLOT_34__</span> edges.<br/>
+            Without <code>scope_col</code>: <span class="mono">__SLOT_35__</span> edges &mdash; post-order ticket 501 leaked:
+            <span class="badge __SLOT_36__">__SLOT_37__</span>.<br/>
+            With <code>scope_col="scope_id"</code>: <span class="mono">__SLOT_38__</span> edges &mdash; ticket 501 leaked:
+            <span class="badge __SLOT_39__">__SLOT_40__</span>.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Live Domain-Agnostic Temporal Probe</h4>
+          <p>
+            <code>evaluate_temporal_probe()</code> on chronological order split
+            (<span class="mono">__SLOT_41__</span> train / <span class="mono">__SLOT_42__</span> future test, zero <code>scikit-learn</code>):
+            ROC-AUC = <span class="mono">__SLOT_43__</span>, PR-AUC = <span class="mono">__SLOT_44__</span>.
+          </p>
+        </div>
+      </div>
+
+      <div class="panel" id="hyp013Panel">
+        <div class="panel-head">
+          <span class="panel-title">Audited HYP-013 Leakage Gap Across 3 Real Hospitals (24,957 Finalized Admissions)</span>
+          <div class="controls" id="hyp013TaskControls">
+            <button class="pill-btn active" type="button" data-task="los_p90_auc">Extreme LOS (&ge;p90 AUC)</button>
+            <button class="pill-btn" type="button" data-task="glosa_roc_auc">Glosa Risk (ROC-AUC)</button>
+          </div>
+        </div>
+        <div class="svg-stage" id="hyp013SvgWrap"></div>
+        <p class="caption">__SLOT_45__</p>
+      </div>
+
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; 2-hop causal graph truncation &amp; chronological probe</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>__SLOT_46__</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 5 -->
+    <section class="chapter" id="ch5">
+      <div class="ch-eyebrow">Chapter 05 &middot; Temporal Representation Stack</div>
+      <h2>Event-JEPA-Cube Sequences, Digital Twin &amp; Streaming JEPA</h2>
+      <p class="ch-desc">
+        <code>DigitalTwin</code> profiles any connected database, <code>Materializer</code> turns irregular multi-table
+        entity histories into fixed-dimension <code>EventSequence</code>s, <code>EventJEPA</code> predicts future latent
+        states across temporal resolutions, <code>StreamingJEPA</code> maintains real-time online EMA state, and
+        <code>EntityGraph</code> gathers multi-hop cross-table context for LLM/LoRA encoders.
+      </p>
+      <div class="grid-3">
+        <div class="mini-card">
+          <h4>DigitalTwin (Live SQLite)</h4>
+          <p><span class="mono">__SLOT_47__</span> tables &middot; <span class="mono">__SLOT_48__</span> rows &middot; <span class="mono">__SLOT_49__</span> declared+inferred FKs discovered via portable ANSI SQL.</p>
+        </div>
+        <div class="mini-card">
+          <h4>Materializer + EventJEPA</h4>
+          <p><span class="mono">__SLOT_50__</span> customer timelines (<span class="mono">__SLOT_51__</span> events) &rarr; <span class="mono">__SLOT_52__</span>-dim JEPA state + <span class="mono">__SLOT_53__</span>-step rollout.</p>
+        </div>
+        <div class="mini-card">
+          <h4>StreamingJEPA &amp; EmbeddingCube</h4>
+          <p>Online EMA latent norm = <span class="mono">__SLOT_54__</span> &middot; <code>EmbeddingCube</code> discovered <span class="mono">__SLOT_55__</span> cross-entity links across <span class="mono">__SLOT_56__</span> timelines.</p>
+        </div>
+      </div>
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; DigitalTwin, Materializer &amp; EventJEPA on any DB</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>__SLOT_57__</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 6 -->
+    <section class="chapter" id="ch6">
+      <div class="ch-eyebrow">Chapter 06 &middot; Semantic Contracts &amp; Relational Path Algebra</div>
+      <h2>TBox/ABox Ontology Governance &amp; Pure-Rust <code>RelationEncoder</code></h2>
+      <p class="ch-desc">
+        JCube parses OWL/RDFS TBox ontologies (Turtle, N-Quads, JSON-LD) directly in pure Rust (<code>parse_tbox_native</code>)
+        and binds them to Arrow ABox tables via <code>OntologyModel</code>. At the crate level (<code>jcube_arrow_ipc</code>),
+        <code>RelationEncoder</code> builds disjoint-fold conditional path embeddings and <code>decision::DecisionAudit</code>
+        proves finite-support factorization collisions with exact counterexample witnesses.
+      </p>
+      <div class="grid-2">
+        <div class="mini-card">
+          <h4>Live TBox/ABox Binding (Zero Torch)</h4>
+          <p>
+            Parsed <span class="mono">__SLOT_58__</span> OWL classes &amp; <span class="mono">__SLOT_59__</span> properties from Turtle;
+            bound <span class="mono">__SLOT_60__</span> columns on <code>orders</code>;
+            invariants verified: <span class="badge green">__SLOT_61__</span>.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Pure-Rust RelationEncoder &amp; DecisionAudit</h4>
+          <p>
+            <code>rust/src/composition.rs</code> (<code>MAX_WORK=32M</code>, <code>MAX_OBSERVATIONS=131k</code>) +
+            <code>rust/src/decision.rs</code> (<code>MAX_ORIGINS=1&lt;&lt;20</code>) link directly into <code>atlas-discovery</code> via Cargo <code>rlib</code>.
+          </p>
+        </div>
+      </div>
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; pure-Rust TBox parser &amp; Arrow ABox governance</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>__SLOT_62__</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 7 -->
+    <section class="chapter" id="ch7">
+      <div class="ch-eyebrow">Chapter 07 &middot; Cayley-Dickson Latent Distillation (Theorems 5 &amp; 6)</div>
+      <h2>Sedenion Latent Distillation &amp; Pure-Rust <code>NativeDistillAdapter</code></h2>
+      <p class="ch-desc">
+        <code>VocabularyMetric</code> aligns latent distillation geometry with the teacher LM head (Theorem 5 Pythagorean
+        equivalence), while <code>apply_margin_trust_region()</code> and <code>certify_logit_margin()</code> guarantee
+        exact top-1 greedy prefix preservation (Theorem 6, Lean-verified with zero axioms).
+        <code>CalibratedLatentAdapter.compile_native()</code> compiles to pure-Rust <code>jcube_distill_*</code>.
+      </p>
+      <div class="grid-3">
+        <div class="mini-card">
+          <h4>Live Python &harr; Rust Parity</h4>
+          <p><span class="mono">__SLOT_63__</span> params compiled to Rust <code>NativeDistillAdapter</code>; max |&Delta;| = <span class="mono">__SLOT_64__</span>.</p>
+        </div>
+        <div class="mini-card">
+          <h4>Live Margin Trust Region</h4>
+          <p>Top-1 safe fraction <span class="mono">__SLOT_65__</span> &rarr; <span class="badge green">__SLOT_66__</span> (mean trust scale <span class="mono">__SLOT_67__</span>).</p>
+        </div>
+        <div class="mini-card" id="sedBenchCard">
+          <h4>Audited Zero-Torch Arrow Study</h4>
+          <p id="sedBenchText"></p>
+        </div>
+      </div>
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; zero-torch Sedenion distillation &amp; margin trust-region certificate</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>__SLOT_68__</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 8 -->
+    <section class="chapter" id="ch8">
+      <div class="ch-eyebrow">Chapter 08 &middot; Enterprise Scale, Lean 4 Proofs &amp; Hard Invariants</div>
+      <h2>Databricks, Arrow Flight, Zero-Copy DDP &amp; Machine-Checked Guarantees</h2>
+      <p class="ch-desc">
+        JCube scales from a single SQLite file to multi-GPU clusters (<code>SharedGraphStore</code> zero-copy Arrow IPC
+        mmaps, <code>TD-010</code>), 7-tier Arrow-first Databricks lakehouses, and Flight-first <code>MyceliaStore</code>
+        vector ingest &mdash; governed by 15 hard invariants (<code>INV-001</code>&ndash;<code>INV-015</code>) and
+        18 machine-checked Lean 4 (<code>v4.36.0</code>) theorems with <strong>0 <code>sorry</code></strong>.
+      </p>
+
+      <div class="grid-2" style="margin-bottom:14px;">
+        <div class="mini-card">
+          <h4>Live Local Environment Drivers</h4>
+          <p>
+            DB drivers detected: <span class="mono">__SLOT_69__</span><br/>
+            Databricks drivers detected: <span class="mono">__SLOT_70__</span>
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Lean 4 (v4.36.0) Formal Verification</h4>
+          <p>
+            6 modules (<code>Calculus</code>, <code>MarginalPIT</code>, <code>Bijections</code>, <code>RegularVariation</code>,
+            <code>TemporalMemory</code>, <code>LatentDistillation</code>): <strong>0 sorry</strong>, standard axioms only,
+            and <strong>zero-axiom</strong> <code>causal_fold_zero_lookahead</code> &amp; <code>greedy_prefix_preserved</code>.
+          </p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Interactive 5-Tier Hard Invariant Registry (<code>INV-001</code>&ndash;<code>INV-015</code>)</span>
+          <div class="controls" id="invTierFilters">
+            <button class="pill-btn active" type="button" data-tier="all">All (15)</button>
+            <button class="pill-btn" type="button" data-tier="1">Tier 1 (Proof/Compiler)</button>
+            <button class="pill-btn" type="button" data-tier="2">Tier 2 (Runtime DbC)</button>
+            <button class="pill-btn" type="button" data-tier="3">Tier 3 (Tests)</button>
+            <button class="pill-btn" type="button" data-tier="4">Tier 4 (CI/Packaging)</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead><tr><th>ID</th><th>Tier</th><th>Guarantee</th><th>Primary Locus</th></tr></thead>
+            <tbody id="invTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; Databricks 7-tier connector, Flight-first Mycelia &amp; SharedGraphStore</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>__SLOT_71__</code></pre>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script id="jcube-live-data" type="application/json">__SLOT_72__</script>
+<script>
+(function() {
+  "use strict";
+  const DATA = JSON.parse(document.getElementById("jcube-live-data").textContent);
+
+  // ── Theme toggle ──────────────────────────────────────────────────────────
+  const root = document.documentElement;
+  const savedTheme = window.localStorage ? localStorage.getItem("jcube-viz-theme") : null;
+  if (savedTheme === "light" || (!savedTheme && window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches)) {
+    root.setAttribute("data-theme", "light");
+  }
+  document.getElementById("themeToggle").addEventListener("click", function() {
+    const next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
+    root.setAttribute("data-theme", next);
+    if (window.localStorage) localStorage.setItem("jcube-viz-theme", next);
+  });
+
+  // ── Copy buttons ──────────────────────────────────────────────────────────
+  document.querySelectorAll(".copy-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      const code = btn.closest(".code-wrap").querySelector("code").textContent;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code).then(function() {
+          btn.textContent = "Copied";
+          setTimeout(function() { btn.textContent = "Copy"; }, 1400);
+        });
+      }
+    });
+  });
+
+  // ── 0. Interactive 8-Layer Architecture Stack Map ─────────────────────────
+  const LAYERS = [
+    {
+      id: "db", num: "01", title: "Universal DB Connectors", badge: "Zero-Torch",
+      apis: ["jc.connect(uri)", "sql_table_ref()", "quote_identifier()", "cast_as_text_sql()", "primary_keys()", "foreign_keys()"],
+      inv: "INV-002, INV-015",
+      summary: "Arrow-native first (ADBC -> DuckDB 2.0 Arrow -> Flight SQL -> ConnectorX -> arrow-odbc) with automatic ODBC/DB-API 2.0 fallback across DuckDB, SQLite, PostgreSQL, MySQL, Snowflake, BigQuery, Databricks, Parquet, CSV, and Arrow."
+    },
+    {
+      id: "mat", num: "02", title: "Universal Graph Materializer", badge: "Y-012",
+      apis: ["discover_database_schema()", "materialize_database_graph()", "parse_node_id()", "entity_scope()"],
+      inv: "INV-007, INV-013",
+      summary: "Zero-hardcoding relational-to-TKG compiler: schema-aware declared+inferred FKs, non-PK UNIQUE preservation, shared-dimension tenant alignment, scope_columns 2-hop causal tagging, and null_timestamp_policy='drop'|'nan'."
+    },
+    {
+      id: "rust", num: "03", title: "Pure-Rust Arrow C-ABI Kernels", badge: "ABI v1",
+      apis: ["train_graph()", "jcube-fit CLI", "table_column_signatures()", "tail_profile_native()", "score_edge_native()", "detect_placeholders_native()"],
+      inv: "INV-003, INV-008, INV-010, INV-014",
+      summary: "cdylib/rlib crate jcube-arrow-ipc with zero PyO3 and zero NumPy-ABI: exchanges Arrow C Data Interface & IPC streams with catch_unwind FFI guards and 32M-element work budgets."
+    },
+    {
+      id: "evt", num: "04", title: "TailFlow, HyperTailFlow & Burst-SPOT", badge: "HYP-012",
+      apis: ["HyperTailFlow", "TailFlow (lazy torch)", "StreamingEVTDetector.burst_spot()", "rolling_evt_calibrate_native()"],
+      inv: "INV-004, INV-007",
+      summary: "Single-pass heavy-tailed normalizing flows, Taleb SCFT diagnostics, Smith-pole-guarded Grimshaw GPD MLE, and 823k ev/s pure-Rust Burst-SPOT streaming EVT shielding plateaus without censoring ratchets."
+    },
+    {
+      id: "causal", num: "05", title: "Causal Truncation & Probes", badge: "HYP-013",
+      apis: ["truncate_graph_at_cutoffs()", "chronological_entity_split()", "evaluate_temporal_probe()", "paired_bootstrap_ci()"],
+      inv: "INV-007",
+      summary: "Vectorized pure-PyArrow causal graph truncation blocking direct post-cutoff edges, mutable discharge predicates, and 2-hop sibling rows, plus zero-sklearn temporal probes."
+    },
+    {
+      id: "jepa", num: "06", title: "Event-JEPA-Cube & Digital Twin", badge: "Online",
+      apis: ["DigitalTwin", "Materializer", "EventJEPA", "StreamingJEPA", "EntityGraph", "EmbeddingCube", "twin_api"],
+      inv: "INV-005, INV-013",
+      summary: "Schema-profiling Digital Twin, irregular-time EventSequence materializer, multi-resolution JEPA predictor, streaming online EMA state, and domain-agnostic FastAPI twin server."
+    },
+    {
+      id: "onto", num: "07", title: "Ontology, RelationEncoder & Distillation", badge: "Thm 5-6",
+      apis: ["load_tbox()", "bind_ontology()", "RelationEncoder", "DecisionAudit", "CalibratedLatentAdapter", "NativeDistillAdapter"],
+      inv: "INV-001, INV-003",
+      summary: "Pure-Rust RDF/Turtle/JSON-LD TBox parser, Arrow ABox governance, disjoint-fold relational path embeddings, finite-support collision audits, and margin-certified Sedenion latent distillation."
+    },
+    {
+      id: "ent", num: "08", title: "Enterprise Scale & Lean 4 Proofs", badge: "0 sorry",
+      apis: ["connect_databricks()", "MyceliaStore(flight)", "SharedGraphStore", "lake build (v4.36.0)"],
+      inv: "INV-001, INV-006, INV-011, INV-014",
+      summary: "7-tier Databricks connector, Flight-first Mycelia vector streaming, zero-copy DDP mmap graph sharing, 5-platform verified wheels, and 18 machine-checked Lean 4 theorems."
+    }
+  ];
+  const stackGrid = document.getElementById("stackGrid");
+  const stackDetail = document.getElementById("stackDetail");
+  function renderStackDetail(layer) {
+    stackDetail.innerHTML =
+      '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">' +
+      '<strong>' + layer.num + ' &middot; ' + layer.title + '</strong>' +
+      '<span class="badge green">Enforced by ' + layer.inv + '</span></div>' +
+      '<p style="margin:0 0 8px;color:var(--muted);">' + layer.summary + '</p>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px;">' +
+      layer.apis.map(function(a) { return '<span class="badge accent">' + a + '</span>'; }).join("") +
+      '</div>';
+  }
+  LAYERS.forEach(function(layer, idx) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "stack-node" + (idx === 0 ? " active" : "");
+    btn.innerHTML = '<div class="sn-top"><span>' + layer.num + ' ' + layer.title + '</span><span class="badge">' + layer.badge + '</span></div><div class="sn-sub">' + layer.apis.slice(0, 2).join(" &middot; ") + '</div>';
+    btn.addEventListener("click", function() {
+      stackGrid.querySelectorAll(".stack-node").forEach(function(b) { b.classList.remove("active"); });
+      btn.classList.add("active");
+      renderStackDetail(layer);
+    });
+    stackGrid.appendChild(btn);
+  });
+  renderStackDetail(LAYERS[0]);
+
+  // ── 1. Interactive Relational -> TKG Causal Explorer ──────────────────────
+  const fkEdges = DATA.track1_universal_db.fk_edges_interactive;
+  const timedEpochs = fkEdges.map(function(e) { return e.t; }).filter(function(t) { return t > 0; }).sort(function(a, b) { return a - b; });
+  const minT = timedEpochs[0] || 0;
+  const maxT = timedEpochs[timedEpochs.length - 1] || 1;
+  const slider = document.getElementById("causalSlider");
+  const dateLabel = document.getElementById("causalDateLabel");
+  const statsBadge = document.getElementById("graphEdgeStats");
+  const scopeBtn = document.getElementById("toggleScopeCol");
+  let useScopeCol = true;
+
+  // Deterministic 4-column layered layout by entity type
+  const TYPE_COL = { PRODUCTS: 0, CUSTOMERS: 1, ORDERS: 2, SUPPORT_TICKETS: 3 };
+  const TYPE_COLOR = { PRODUCTS: "#a78bfa", CUSTOMERS: "#60a5fa", ORDERS: "#34d399", SUPPORT_TICKETS: "#fbbf24", ATTRIBUTE: "#94a3b8" };
+  const uniqueNodes = {};
+  fkEdges.forEach(function(e) {
+    uniqueNodes[e.s] = e.s_type;
+    uniqueNodes[e.o] = e.o_type;
+  });
+  const buckets = { 0: [], 1: [], 2: [], 3: [] };
+  Object.keys(uniqueNodes).sort().forEach(function(nid) {
+    const col = TYPE_COL[uniqueNodes[nid]];
+    if (col !== undefined) buckets[col].push(nid);
+  });
+  // Limit display to first 10 orders & 8 tickets for clean visual clarity while counting all edges
+  const visibleSet = new Set([].concat(
+    buckets[0],
+    buckets[1],
+    buckets[2].slice(0, 12),
+    buckets[3].slice(0, 8)
+  ));
+  const nodePos = {};
+  const colX = [110, 310, 540, 770];
+  [0, 1, 2, 3].forEach(function(c) {
+    const arr = buckets[c].filter(function(id) { return visibleSet.has(id); });
+    const step = 280 / Math.max(arr.length, 1);
+    arr.forEach(function(id, i) {
+      nodePos[id] = { x: colX[c], y: 48 + step * (i + 0.5), type: uniqueNodes[id] };
+    });
+  });
+
+  function renderGraph() {
+    const frac = Number(slider.value) / 100.0;
+    const cutoff = minT + frac * (maxT - minT);
+    const dtStr = new Date(cutoff * 1000).toISOString().slice(0, 10);
+    dateLabel.textContent = frac >= 0.999 ? "All (" + dtStr + ")" : dtStr;
+
+    // Identify orders after cutoff so 2-hop scope_col also hides their scoped sibling edges
+    const droppedOrders = new Set();
+    fkEdges.forEach(function(e) {
+      if (e.s_type === "ORDERS" && e.t > cutoff) droppedOrders.add(e.s);
+    });
+
+    let keptAll = 0;
+    let blocked2Hop = 0;
+    const visEdges = [];
+    fkEdges.forEach(function(e) {
+      const directLeak = e.t > 0 && e.t > cutoff;
+      const siblingLeak = useScopeCol && droppedOrders.has(e.scope);
+      const isTicketFuture = e.s_type === "SUPPORT_TICKETS" && e.t > cutoff;
+      const kept = !directLeak && !siblingLeak;
+      if (kept) keptAll += 1;
+      else if (!directLeak && siblingLeak) blocked2Hop += 1;
+      if (visibleSet.has(e.s) && visibleSet.has(e.o)) {
+        visEdges.push({ e: e, kept: kept, isTicketFuture: isTicketFuture });
+      }
+    });
+    statsBadge.textContent = keptAll + "/" + fkEdges.length + " FK edges active" + (blocked2Hop ? " (" + blocked2Hop + " 2-hop blocked)" : "");
+
+    let svg = '<svg viewBox="0 0 880 340" width="100%" role="img" aria-label="Interactive knowledge graph with causal cutoff">';
+    const colTitles = ["Products (Shared)", "Customers (acme)", "Orders (Temporal)", "Support Tickets (2-Hop)"];
+    colTitles.forEach(function(title, i) {
+      svg += '<text x="' + colX[i] + '" y="22" text-anchor="middle" fill="var(--muted)" font-size="11.5" font-weight="600">' + title + '</text>';
+    });
+    visEdges.forEach(function(item) {
+      const p1 = nodePos[item.e.s];
+      const p2 = nodePos[item.e.o];
+      if (!p1 || !p2) return;
+      const stroke = item.kept ? "var(--accent)" : "var(--red)";
+      const op = item.kept ? "0.42" : "0.14";
+      const dash = item.kept ? "" : ' stroke-dasharray="4 4"';
+      svg += '<line x1="' + p1.x + '" y1="' + p1.y + '" x2="' + p2.x + '" y2="' + p2.y + '" stroke="' + stroke + '" stroke-opacity="' + op + '" stroke-width="1.3"' + dash + ' />';
+    });
+    Object.keys(nodePos).forEach(function(nid) {
+      const p = nodePos[nid];
+      const fill = TYPE_COLOR[p.type] || "#94a3b8";
+      const shortLbl = nid.replace(/^acme\//, "");
+      svg += '<circle cx="' + p.x + '" cy="' + p.y + '" r="6" fill="' + fill + '" stroke="var(--surface)" stroke-width="1.5"><title>' + nid + '</title></circle>';
+      svg += '<text x="' + (p.x + 10) + '" y="' + (p.y + 4) + '" fill="var(--text)" font-size="10" class="svg-mono">' + shortLbl + '</text>';
+    });
+    svg += "</svg>";
+    document.getElementById("graphSvgWrap").innerHTML = svg;
+  }
+  slider.addEventListener("input", renderGraph);
+  scopeBtn.addEventListener("click", function() {
+    useScopeCol = !useScopeCol;
+    scopeBtn.textContent = "2-Hop scope_col: " + (useScopeCol ? "ON" : "OFF");
+    scopeBtn.classList.toggle("active", useScopeCol);
+    renderGraph();
+  });
+  renderGraph();
+
+  // ── 1b. Interactive Node-ID Parser Sandbox (mirrors identity.parse_node_id) ─
+  function jsParseNodeId(raw) {
+    const text = String(raw || "").trim();
+    if (!text) return { scope: null, entity_type: null, entity_id: null, convention: "empty" };
+    if (text.startsWith("urn:jcube:entity:v1:")) {
+      const rest = text.slice("urn:jcube:entity:v1:".length);
+      const splitIdx = rest.indexOf("]:");
+      if (splitIdx > 0) {
+        try {
+          const meta = JSON.parse(rest.slice(0, splitIdx + 1));
+          const vals = JSON.parse(rest.slice(splitIdx + 2));
+          return {
+            convention: "canonical-urn",
+            scope: meta[0], schema: meta[1], table: meta[2], columns: meta[3],
+            entity_type: String(meta[2] || "").toUpperCase(),
+            entity_id: Array.isArray(vals) && vals.length === 1 ? String(vals[0]) : JSON.stringify(vals)
+          };
+        } catch (_e) {}
+      }
+    }
+    let m = text.match(/^(?:([^/]+)\/)?ID_CD_([A-Za-z0-9]+)_(.+)$/);
+    if (m) return { convention: "legacy-id-cd", scope: m[1] || null, entity_type: m[2].toUpperCase(), entity_id: m[3] };
+    if (!text.includes("://") && !text.toLowerCase().startsWith("urn:")) {
+      m = text.match(/^(?:([^:]+)\/)?([A-Za-z][A-Za-z0-9_.-]*):(.+)$/);
+      if (m) return { convention: "colon-scoped", scope: m[1] || null, entity_type: m[2].split(".").pop().toUpperCase(), table: m[2], entity_id: m[3] };
+    }
+    if (text.split("/").length >= 3 && !text.includes("://")) {
+      const parts = text.split("/");
+      return { convention: "path-3seg", scope: parts.slice(0, -2).join("/"), entity_type: parts[parts.length - 2].toUpperCase(), entity_id: parts[parts.length - 1] };
+    }
+    m = text.match(/^(?:([^/]+)\/)?([A-Za-z][A-Za-z0-9]*)_(.+)$/);
+    if (m) return { convention: "underscore", scope: m[1] || null, entity_type: m[2].toUpperCase(), entity_id: m[3] };
+    return { convention: "other", scope: null, entity_type: null, entity_id: text };
+  }
+  const nidInput = document.getElementById("nodeIdInput");
+  const nidOut = document.getElementById("nodeIdParsed");
+  function updateNodeIdSandbox() {
+    const p = jsParseNodeId(nidInput.value);
+    nidOut.textContent = JSON.stringify(p, null, 2);
+  }
+  nidInput.addEventListener("input", updateNodeIdSandbox);
+  document.querySelectorAll("[data-nid]").forEach(function(b) {
+    b.addEventListener("click", function() {
+      nidInput.value = b.getAttribute("data-nid");
+      updateNodeIdSandbox();
+    });
+  });
+  updateNodeIdSandbox();
+
+  // Dialect table
+  const dBody = document.getElementById("dialectTableBody");
+  DATA.track1_universal_db.dialects.forEach(function(d) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<td>" + d.engine + "</td><td class='mono'>" + d.table_ref + "</td><td class='mono'>" + d.text_cast + "</td>";
+    dBody.appendChild(tr);
+  });
+
+  // ── 2. Interactive 2D Embedding Latent Space Scatter Plot ─────────────────
+  const pts = DATA.track2_rust_kernels.embed_points;
+  const allTypes = Array.from(new Set(pts.map(function(p) { return p.type; }))).sort();
+  let activeTypeFilter = "ALL";
+  let selectedNodeId = pts[0] ? pts[0].id : null;
+  const filterWrap = document.getElementById("embedTypeFilters");
+  ["ALL"].concat(allTypes).forEach(function(t) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "pill-btn" + (t === "ALL" ? " active" : "");
+    b.textContent = t;
+    b.addEventListener("click", function() {
+      activeTypeFilter = t;
+      filterWrap.querySelectorAll(".pill-btn").forEach(function(x) { x.classList.remove("active"); });
+      b.classList.add("active");
+      renderEmbedPlot();
+    });
+    filterWrap.appendChild(b);
+  });
+
+  function showNodeDetail(pt) {
+    if (!pt) return;
+    const box = document.getElementById("embedNodeInspector");
+    const nbHtml = pt.neighbors.map(function(n) {
+      return '<div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:12px;"><span>' + n.id + '</span><span style="color:var(--green);">cos ' + n.cos + '</span></div>';
+    }).join("");
+    box.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">' +
+      '<strong class="mono">' + pt.id + '</strong>' +
+      '<span class="badge accent">' + pt.type + '</span></div>' +
+      '<div style="font-size:12px;color:var(--muted);margin-bottom:8px;">Centroid z-score: <strong class="mono">' + pt.z + '</strong>' +
+      (pt.text ? '<br/>Ontology text: <em>' + pt.text + '</em>' : '') + '</div>' +
+      '<div style="font-size:11.5px;color:var(--muted);text-transform:uppercase;margin-bottom:4px;">Top-3 Cosine Neighbors</div>' + nbHtml;
+  }
+
+  function renderEmbedPlot() {
+    const W = 460, H = 310, pad = 34;
+    const filtered = pts.filter(function(p) { return activeTypeFilter === "ALL" || p.type === activeTypeFilter; });
+    const ptMap = {};
+    pts.forEach(function(p) { ptMap[p.id] = p; });
+    const sel = ptMap[selectedNodeId] || filtered[0];
+    const selNeighbors = new Set(sel ? sel.neighbors.map(function(n) { return n.id; }) : []);
+
+    function sx(x) { return pad + ((x + 1) / 2) * (W - 2 * pad); }
+    function sy(y) { return H - pad - ((y + 1) / 2) * (H - 2 * pad); }
+
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="2D projection of pure-Rust graph embeddings">';
+    svg += '<rect x="' + pad + '" y="' + pad + '" width="' + (W - 2 * pad) + '" height="' + (H - 2 * pad) + '" fill="var(--surface-2)" rx="6" stroke="var(--border)" />';
+    svg += '<line x1="' + sx(0) + '" y1="' + pad + '" x2="' + sx(0) + '" y2="' + (H - pad) + '" stroke="var(--border)" stroke-dasharray="3 3" />';
+    svg += '<line x1="' + pad + '" y1="' + sy(0) + '" x2="' + (W - pad) + '" y2="' + sy(0) + '" stroke="var(--border)" stroke-dasharray="3 3" />';
+
+    if (sel) {
+      sel.neighbors.forEach(function(n) {
+        const np = ptMap[n.id];
+        if (np) {
+          svg += '<line x1="' + sx(sel.x) + '" y1="' + sy(sel.y) + '" x2="' + sx(np.x) + '" y2="' + sy(np.y) + '" stroke="var(--green)" stroke-width="1.6" stroke-opacity="0.7" />';
+        }
+      });
+    }
+
+    filtered.forEach(function(p) {
+      const isSel = sel && p.id === sel.id;
+      const isNb = selNeighbors.has(p.id);
+      const r = isSel ? 7.5 : (isNb ? 6 : Math.max(4, Math.min(7, 4 + Math.max(0, p.z) * 1.1)));
+      const fill = TYPE_COLOR[p.type] || "#94a3b8";
+      const stroke = isSel ? "#ffffff" : (isNb ? "var(--green)" : "var(--surface)");
+      svg += '<circle class="emb-pt" data-id="' + p.id + '" cx="' + sx(p.x).toFixed(1) + '" cy="' + sy(p.y).toFixed(1) + '" r="' + r.toFixed(1) + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + (isSel ? 2.4 : 1.3) + '" style="cursor:pointer;"><title>' + p.id + ' (z=' + p.z + ')</title></circle>';
+    });
+    svg += '<text x="' + (W / 2) + '" y="' + (H - 8) + '" text-anchor="middle" fill="var(--muted)" font-size="11">SVD Component 1 (unit-scaled)</text>';
+    svg += '<text x="12" y="' + (H / 2) + '" text-anchor="middle" fill="var(--muted)" font-size="11" transform="rotate(-90 12 ' + (H / 2) + ')">SVD Component 2</text>';
+    svg += "</svg>";
+    const wrap = document.getElementById("embedSvgWrap");
+    wrap.innerHTML = svg;
+    wrap.querySelectorAll(".emb-pt").forEach(function(el) {
+      el.addEventListener("click", function() {
+        selectedNodeId = el.getAttribute("data-id");
+        renderEmbedPlot();
+      });
+    });
+    showNodeDetail(sel);
+  }
+  renderEmbedPlot();
+
+  // ── 3. Interactive Burst-SPOT Streaming EVT Plot + SMD28 Bars ─────────────
+  let activeEvtArm = "burst_spot";
+  function renderEvtPlot() {
+    const scores = DATA.track3_evt_tailflow.stream_scores;
+    const arm = DATA.track3_evt_tailflow.arms[activeEvtArm];
+    const W = 860, H = 260, pl = 44, pr = 16, pt = 18, pb = 30;
+    const n = scores.length;
+    const yMax = Math.max.apply(null, scores.concat([6.5]));
+    const yMin = -0.6;
+    function sx(i) { return pl + (i / (n - 1)) * (W - pl - pr); }
+    function sy(v) { return H - pb - ((v - yMin) / (yMax - yMin)) * (H - pt - pb); }
+
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Streaming EVT anomaly detection trace">';
+    // Plateau burst band [90..160] & Permanent shift band [240..380]
+    svg += '<rect x="' + sx(90).toFixed(1) + '" y="' + pt + '" width="' + (sx(160) - sx(90)).toFixed(1) + '" height="' + (H - pt - pb) + '" fill="var(--red-soft)" />';
+    svg += '<rect x="' + sx(240).toFixed(1) + '" y="' + pt + '" width="' + (sx(n - 1) - sx(240)).toFixed(1) + '" height="' + (H - pt - pb) + '" fill="var(--amber-soft)" />';
+    svg += '<text x="' + sx(125).toFixed(1) + '" y="' + (pt + 13) + '" text-anchor="middle" fill="var(--red)" font-size="10.5">70-step Plateau Burst</text>';
+    svg += '<text x="' + sx(310).toFixed(1) + '" y="' + (pt + 13) + '" text-anchor="middle" fill="var(--amber)" font-size="10.5">Permanent Shift</text>';
+
+    // Score polyline
+    const scorePath = scores.map(function(v, i) { return (i === 0 ? "M" : "L") + sx(i).toFixed(1) + "," + sy(v).toFixed(1); }).join(" ");
+    svg += '<path d="' + scorePath + '" fill="none" stroke="var(--accent)" stroke-width="1.35" />';
+
+    // Threshold polyline
+    let thPath = "";
+    arm.thresholds.forEach(function(th, i) {
+      if (th === null) return;
+      const clamped = Math.max(yMin, Math.min(yMax, th));
+      thPath += (thPath ? "L" : "M") + sx(i).toFixed(1) + "," + sy(clamped).toFixed(1) + " ";
+    });
+    svg += '<path d="' + thPath + '" fill="none" stroke="var(--green)" stroke-width="2" stroke-dasharray="5 3" />';
+
+    // Alarm dots
+    arm.alarms.forEach(function(a, i) {
+      if (a) {
+        svg += '<circle cx="' + sx(i).toFixed(1) + '" cy="' + sy(scores[i]).toFixed(1) + '" r="2.7" fill="var(--red)" />';
+      }
+    });
+
+    svg += '<text x="' + (W / 2) + '" y="' + (H - 6) + '" text-anchor="middle" fill="var(--muted)" font-size="11">Stream Step (t) &mdash; Blue: telemetry score &middot; Green dashed: rolling EVT threshold &middot; Red dots: alarms</text>';
+    svg += "</svg>";
+    document.getElementById("evtSvgWrap").innerHTML = svg;
+
+    document.getElementById("evtMetricsStrip").innerHTML =
+      '<div class="mini-card"><h4>Late-Burst Recall [120..160]</h4><p class="mono" style="font-size:17px;color:' + (arm.late_burst_recall >= 0.8 ? 'var(--green)' : 'var(--red)') + ';">' + (arm.late_burst_recall * 100).toFixed(1) + '%</p></div>' +
+      '<div class="mini-card"><h4>Pre-Burst False Alarm Rate [0..90]</h4><p class="mono" style="font-size:17px;color:' + (arm.pre_burst_far <= 0.12 ? 'var(--green)' : 'var(--red)') + ';">' + (arm.pre_burst_far * 100).toFixed(1) + '%</p></div>' +
+      '<div class="mini-card"><h4>Post-Shift Steady Flag Rate [330..380]</h4><p class="mono" style="font-size:17px;color:' + (arm.post_shift_far <= 0.15 ? 'var(--green)' : 'var(--amber)') + ';">' + (arm.post_shift_far * 100).toFixed(1) + '%</p></div>';
+  }
+  document.querySelectorAll("#evtArmControls .pill-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      activeEvtArm = btn.getAttribute("data-arm");
+      document.querySelectorAll("#evtArmControls .pill-btn").forEach(function(x) { x.classList.remove("active"); });
+      btn.classList.add("active");
+      renderEvtPlot();
+    });
+  });
+  renderEvtPlot();
+
+  // Audited SMD28 locked-22 grouped bars
+  if (DATA.audited_benchmarks && DATA.audited_benchmarks.hyp012_smd28) {
+    const h22 = DATA.audited_benchmarks.hyp012_smd28.heldout_22;
+    const armOrder = [
+      { k: "legacy_hard_spot", lbl: "Legacy Hard SPOT", color: "#f87171" },
+      { k: "baseline_noex", lbl: "Safe Default (no-excl)", color: "#60a5fa" },
+      { k: "winsor_only", lbl: "Winsorize Only", color: "#fbbf24" },
+      { k: "burst_spot", lbl: "Burst-SPOT (HYP-012)", color: "#34d399" }
+    ];
+    const metrics = [
+      { k: "roc_auc", lbl: "Mean ROC-AUC" },
+      { k: "pr_auc", lbl: "Mean PR-AUC" },
+      { k: "f1", lbl: "Mean F1" },
+      { k: "flag_rate", lbl: "Mean Flag Rate (lower=calmer)" }
+    ];
+    const W = 860, H = 200, pl = 18, pb = 32, pt = 28;
+    const gW = (W - 2 * pl) / metrics.length;
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Audited 22-server SMD EVT comparison">';
+    // Legend
+    armOrder.forEach(function(a, i) {
+      svg += '<rect x="' + (pl + i * 195) + '" y="6" width="10" height="10" rx="2" fill="' + a.color + '" />';
+      svg += '<text x="' + (pl + i * 195 + 15) + '" y="15" fill="var(--muted)" font-size="11">' + a.lbl + '</text>';
+    });
+    metrics.forEach(function(m, mi) {
+      const gx = pl + mi * gW + 14;
+      const bw = 34;
+      armOrder.forEach(function(a, ai) {
+        const val = h22[a.k][m.k];
+        const barH = val * (H - pt - pb - 16);
+        const bx = gx + ai * (bw + 6);
+        const by = H - pb - barH;
+        svg += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw + '" height="' + barH.toFixed(1) + '" rx="3" fill="' + a.color + '" />';
+        svg += '<text x="' + (bx + bw / 2).toFixed(1) + '" y="' + (by - 4).toFixed(1) + '" text-anchor="middle" fill="var(--text)" font-size="9.5" class="svg-mono">' + val.toFixed(3) + '</text>';
+      });
+      svg += '<text x="' + (gx + 76) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="11">' + m.lbl + '</text>';
+    });
+    svg += "</svg>";
+    document.getElementById("smdSvgWrap").innerHTML = svg;
+  } else {
+    document.getElementById("smdPanel").style.display = "none";
+  }
+
+  // ── 4. Audited HYP-013 Causal Leakage Comparator ──────────────────────────
+  let activeHospTask = "los_p90_auc";
+  function renderHyp013() {
+    if (!DATA.audited_benchmarks || !DATA.audited_benchmarks.hyp013_hospitals) {
+      document.getElementById("hyp013Panel").style.display = "none";
+      return;
+    }
+    const rows = DATA.audited_benchmarks.hyp013_hospitals.hospitals;
+    const arms = [
+      { k: "leaked", lbl: "Full-History Leaked (V5)", color: "#f87171" },
+      { k: "causal_t0", lbl: "Causal t0 Graph", color: "#60a5fa" },
+      { k: "landmark_24h", lbl: "Causal +24h Landmark", color: "#a78bfa" },
+      { k: "t0_plus_tab", lbl: "Causal t0 + Tabular", color: "#34d399" }
+    ];
+    const W = 860, H = 210, pl = 24, pt = 30, pb = 34;
+    const gW = (W - 2 * pl) / rows.length;
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="HYP-013 causal vs leaked hospital probe AUC">';
+    arms.forEach(function(a, i) {
+      svg += '<rect x="' + (pl + i * 200) + '" y="6" width="10" height="10" rx="2" fill="' + a.color + '" />';
+      svg += '<text x="' + (pl + i * 200 + 15) + '" y="15" fill="var(--muted)" font-size="11">' + a.lbl + '</text>';
+    });
+    rows.forEach(function(h, hi) {
+      const gx = pl + hi * gW + 24;
+      const bw = 42;
+      arms.forEach(function(a, ai) {
+        const val = h[activeHospTask][a.k];
+        const barH = Math.max(0.05, val) * (H - pt - pb - 16);
+        const bx = gx + ai * (bw + 8);
+        const by = H - pb - barH;
+        svg += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw + '" height="' + barH.toFixed(1) + '" rx="3" fill="' + a.color + '" />';
+        svg += '<text x="' + (bx + bw / 2).toFixed(1) + '" y="' + (by - 4).toFixed(1) + '" text-anchor="middle" fill="var(--text)" font-size="10" class="svg-mono">' + val.toFixed(3) + '</text>';
+      });
+      svg += '<text x="' + (gx + 95) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="11">' + h.hospital + '</text>';
+    });
+    svg += "</svg>";
+    document.getElementById("hyp013SvgWrap").innerHTML = svg;
+  }
+  document.querySelectorAll("#hyp013TaskControls .pill-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      activeHospTask = btn.getAttribute("data-task");
+      document.querySelectorAll("#hyp013TaskControls .pill-btn").forEach(function(x) { x.classList.remove("active"); });
+      btn.classList.add("active");
+      renderHyp013();
+    });
+  });
+  renderHyp013();
+
+  // ── 7. Audited Sedenion Distillation Card ─────────────────────────────────
+  if (DATA.audited_benchmarks && DATA.audited_benchmarks.sedenion_v2) {
+    const s = DATA.audited_benchmarks.sedenion_v2;
+    document.getElementById("sedBenchText").innerHTML =
+      "Held-out 32-seq &Delta;NLL = <span class='mono' style='color:var(--green);'>" + s.delta_nll_mean +
+      "</span> (CI95 " + JSON.stringify(s.delta_nll_ci95) + "), &Delta;KL = <span class='mono'>" + s.delta_kl_mean +
+      "</span>, Eq. 8 cert verified: <span class='badge green'>" + s.eq8_cert_bound_verified + "</span>.";
+  } else {
+    document.getElementById("sedBenchCard").style.display = "none";
+  }
+
+  // ── 8. Interactive Hard Invariant Registry (INV-001..INV-015) ─────────────
+  const INVARIANTS = [
+    { id: "INV-001", tier: 1, text: "Lean 4 v4.36.0 proofs compile with 0 sorry, 0 admit, standard axioms only, and zero-axiom constructive causality.", locus: "lean/TailFlow/*.lean" },
+    { id: "INV-002", tier: 3, text: "Zero-torch default runtime & extras; PyTorch reference modules load strictly via PEP 562 lazy __getattr__.", locus: "pyproject.toml, __init__.py" },
+    { id: "INV-003", tier: 1, text: "Pure-Rust C ABI (cdylib/rlib) + Arrow C Data / IPC with zero PyO3/NumPy-ABI, catch_unwind, and ABI v1.", locus: "rust/src/{lib,c_data,graph}.rs" },
+    { id: "INV-004", tier: 2, text: "Monotonic small-sample tail guard, negative-xi bounded-tail guard, and Smith (1985) xi>-0.95 pole guard across Python & Rust.", locus: "tail_analytics.{py,rs}" },
+    { id: "INV-005", tier: 2, text: "Strict keyed Arrow node_id alignment (never positional fallback); legacy .pt files inspected via pickletools.genops only.", locus: "embedding_artifact.py, legacy_checkpoint.py" },
+    { id: "INV-006", tier: 2, text: "Flight-first Mycelia bulk vector ingest streaming Arrow batches to vectors:{collection} with scope & metadata intact.", locus: "mycelia_store.py, jcube_bridge.py" },
+    { id: "INV-007", tier: 1, text: "Zero-lookahead causality across temporal splits, 2-hop scoped truncation, rolling EVT, and missing-timestamp guards.", locus: "evaluation.py, universal_materialize.py, TemporalMemory.lean" },
+    { id: "INV-008", tier: 4, text: "JCUBE_REQUIRE_NATIVE=1 fails loudly if compiled Rust library or jcube-fit is missing (no silent fallback).", locus: ".github/workflows/ci.yml, conftest.py" },
+    { id: "INV-009", tier: 4, text: "Zero-warning ruff format/lint and torchless strict mypy across 100% (61/61) of package modules.", locus: "pyproject.toml" },
+    { id: "INV-010", tier: 1, text: "Always-stable Rust toolchain (channel='stable'), rustfmt, --locked tests (40/40), and clippy -D warnings.", locus: "rust-toolchain.toml, rust/Cargo.lock" },
+    { id: "INV-011", tier: 4, text: "Published wheels ship only event_jepa_cube* + native lib and pass ELF64/Mach-O/PE32+ binary ABI verification.", locus: "scripts/build_wheels.py, wheels.yml" },
+    { id: "INV-012", tier: 4, text: "Gitignored ephemeral .agents/teamwork/ and strictly schema-valid Antigravity customizations (48/48 checks).", locus: ".agents/scripts/validate_customizations.py" },
+    { id: "INV-013", tier: 2, text: "Deterministic external-sha256-v1 identity, collision-free entity_scope URNs, schema-aware FKs, and universal parse_node_id.", locus: "identity.py, universal_materialize.py" },
+    { id: "INV-014", tier: 2, text: "Bounded 32M-element native work caps, NaN/Inf rejection, and 1x zero-copy DDP SharedGraphStore mmaps.", locus: "rust/src/{learning,composition}.rs, scale_pipeline_v6.py" },
+    { id: "INV-015", tier: 2, text: "Deterministic NUMERIC_PRIORITY column selection, quote_uc_identifier(), and dialect-safe quote_identifier/cast_as_text_sql.", locus: "scale_pipeline_v6.py, databricks.py, db_connectors.py" }
+  ];
+  function renderInvariants(tier) {
+    const body = document.getElementById("invTableBody");
+    body.innerHTML = "";
+    INVARIANTS.filter(function(r) { return tier === "all" || String(r.tier) === String(tier); }).forEach(function(r) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = "<td class='mono'><strong>" + r.id + "</strong></td><td><span class='badge accent'>Tier " + r.tier + "</span></td><td>" + r.text + "</td><td class='mono' style='font-size:11.5px;color:var(--muted);'>" + r.locus + "</td>";
+      body.appendChild(tr);
+    });
+  }
+  document.querySelectorAll("#invTierFilters .pill-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      document.querySelectorAll("#invTierFilters .pill-btn").forEach(function(x) { x.classList.remove("active"); });
+      btn.classList.add("active");
+      renderInvariants(btn.getAttribute("data-tier"));
+    });
+  });
+  renderInvariants("all");
+})();
+</script>
+</body>
+</html>

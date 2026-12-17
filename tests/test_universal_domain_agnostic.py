@@ -840,3 +840,28 @@ def test_universal_sqlite_pipeline_never_loads_torch(tmp_path: Path) -> None:
     )
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False, timeout=60)
     assert proc.returncode == 0, f"Torchless universal pipeline failed:\n{proc.stdout}\n{proc.stderr}"
+
+
+def test_visual_capabilities_tutorial_runs_torchless_and_emits_valid_html(tmp_path: Path) -> None:
+    """Visual capabilities tutorial executes all 8 tracks live with zero torch and valid offline HTML."""
+    import json
+    import re
+
+    script = Path(__file__).resolve().parent.parent / "examples" / "visual_capabilities_tutorial.py"
+    out_html = tmp_path / "tutorial.html"
+    proc = subprocess.run(
+        [sys.executable, str(script), "--out", str(out_html)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=90,
+    )
+    assert proc.returncode == 0, f"Tutorial script failed:\n{proc.stdout}\n{proc.stderr}"
+    text = out_html.read_text(encoding="utf-8")
+    m = re.search(r'<script id="jcube-live-data" type="application/json">(.*?)</script>', text, re.S)
+    assert m is not None
+    payload = json.loads(m.group(1))
+    assert payload["meta"]["torch_loaded"] is False
+    assert payload["track4_causal_eval"]["ticket_501_leaked_without_scope_col"] is True
+    assert payload["track4_causal_eval"]["ticket_501_leaked_with_scope_col"] is False
+    assert not re.search(r'<(?:script|link|img)[^>]+(?:src|href)\s*=\s*["\']https?://', text, re.I)

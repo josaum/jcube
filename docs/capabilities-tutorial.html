@@ -1,0 +1,1438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>JCube (v0.8.0) — Interactive Visual Capabilities Tutorial</title>
+<style>
+:root {
+  --bg: #0b0e14;
+  --surface: #121722;
+  --surface-2: #181f2e;
+  --border: #253047;
+  --text: #e6ecf5;
+  --muted: #93a3bc;
+  --accent: #60a5fa;
+  --accent-soft: rgba(96, 165, 250, 0.14);
+  --green: #34d399;
+  --green-soft: rgba(52, 211, 153, 0.14);
+  --amber: #fbbf24;
+  --amber-soft: rgba(251, 191, 36, 0.14);
+  --red: #f87171;
+  --red-soft: rgba(248, 113, 113, 0.15);
+  --purple: #a78bfa;
+  --code-bg: #080b10;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+:root[data-theme="light"] {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-2: #f1f5f9;
+  --border: #cbd5e1;
+  --text: #0f172a;
+  --muted: #475569;
+  --accent: #2563eb;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --green: #059669;
+  --green-soft: rgba(5, 150, 105, 0.10);
+  --amber: #d97706;
+  --amber-soft: rgba(217, 119, 6, 0.10);
+  --red: #dc2626;
+  --red-soft: rgba(220, 38, 38, 0.10);
+  --purple: #7c3aed;
+  --code-bg: #0f172a;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.58;
+  font-size: 15px;
+}
+.layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  min-height: 100vh;
+}
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  padding: 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.brand-title { font-weight: 700; font-size: 16px; letter-spacing: -0.02em; }
+.brand-sub { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+.theme-btn {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.nav-group-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin: 6px 0 4px 8px;
+}
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 13px;
+  border: 1px solid transparent;
+}
+.nav-link:hover, .nav-link.active {
+  color: var(--text);
+  background: var(--accent-soft);
+  border-color: var(--border);
+}
+.nav-num {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--accent);
+  width: 20px;
+  flex-shrink: 0;
+}
+.main {
+  padding: 32px 40px 80px;
+  max-width: 1140px;
+  width: 100%;
+}
+.hero {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 24px;
+  margin-bottom: 32px;
+}
+.hero-tag {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green);
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+h1 {
+  margin: 0 0 10px;
+  font-size: 30px;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+.lead { color: var(--muted); font-size: 16px; max-width: 78ch; margin: 0 0 18px; }
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.kpi {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 11px 13px;
+}
+.kpi-val {
+  font-family: var(--mono);
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--text);
+}
+.kpi-val.ok { color: var(--green); }
+.kpi-val.accent { color: var(--accent); }
+.kpi-lbl { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+section.chapter {
+  margin-top: 42px;
+  padding-top: 22px;
+  border-top: 1px solid var(--border);
+}
+.ch-eyebrow {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+h2 {
+  margin: 4px 0 8px;
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+h3 { margin: 16px 0 8px; font-size: 15px; }
+.ch-desc { color: var(--muted); margin: 0 0 16px; max-width: 82ch; }
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+}
+.panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.panel-title { font-weight: 600; font-size: 14px; }
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pill-btn {
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  font-family: var(--sans);
+}
+.pill-btn.active, .pill-btn:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-color: var(--accent);
+}
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 14px;
+}
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.mini-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.mini-card h4 { margin: 0 0 4px; font-size: 13px; }
+.mini-card p { margin: 0; font-size: 12.5px; color: var(--muted); }
+.mono { font-family: var(--mono); }
+.badge {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.badge.green { background: var(--green-soft); color: var(--green); border-color: transparent; }
+.badge.red { background: var(--red-soft); color: var(--red); border-color: transparent; }
+.badge.amber { background: var(--amber-soft); color: var(--amber); border-color: transparent; }
+.badge.accent { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+
+.code-wrap {
+  position: relative;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: 12px;
+}
+.code-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 12px;
+  border-bottom: 1px solid #1e293b;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: #94a3b8;
+}
+.copy-btn {
+  background: #1e293b;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #e2e8f0;
+}
+table.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+table.data-table th, table.data-table td {
+  text-align: left;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+table.data-table th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.svg-stage {
+  width: 100%;
+  overflow-x: auto;
+}
+svg text { font-family: var(--sans); }
+svg .svg-mono { font-family: var(--mono); }
+.stack-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+.stack-node {
+  text-align: left;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  color: var(--text);
+}
+.stack-node.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.stack-node .sn-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.stack-node .sn-sub { font-size: 11.5px; color: var(--muted); }
+.sandbox-input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.range-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.range-row input[type="range"] { flex: 1; min-width: 180px; accent-color: var(--accent); }
+.caption { font-size: 12px; color: var(--muted); margin-top: 8px; }
+.detail-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; }
+  .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+  .main { padding: 20px 16px 60px; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <div>
+        <div class="brand-title">JCube Visual Tour</div>
+        <div class="brand-sub">event-jepa-cube &middot; v0.8.0</div>
+      </div>
+      <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle color theme">Theme</button>
+    </div>
+    <nav aria-label="Tutorial chapters">
+      <div class="nav-group-label">Interactive Map</div>
+      <a class="nav-link active" href="#overview"><span class="nav-num">00</span>Stack Explorer</a>
+      <div class="nav-group-label">Live Capabilities</div>
+      <a class="nav-link" href="#ch1"><span class="nav-num">01</span>Any DB &rarr; Graph</a>
+      <a class="nav-link" href="#ch2"><span class="nav-num">02</span>Pure-Rust Arrow Kernels</a>
+      <a class="nav-link" href="#ch3"><span class="nav-num">03</span>Heavy-Tail EVT &amp; TailFlow</a>
+      <a class="nav-link" href="#ch4"><span class="nav-num">04</span>Causal Truncation &amp; Probes</a>
+      <a class="nav-link" href="#ch5"><span class="nav-num">05</span>Event-JEPA &amp; Digital Twin</a>
+      <a class="nav-link" href="#ch6"><span class="nav-num">06</span>Ontology &amp; RelationEncoder</a>
+      <a class="nav-link" href="#ch7"><span class="nav-num">07</span>Sedenion Distillation</a>
+      <a class="nav-link" href="#ch8"><span class="nav-num">08</span>Enterprise, Lean 4 &amp; INV</a>
+    </nav>
+    <div style="margin-top:auto; font-size:11.5px; color:var(--muted); border-top:1px solid var(--border); padding-top:10px;">
+      Live-computed on 2026-12-17 19:49 UTC in 966.8 ms.<br/>
+      <span class="mono">torch</span> imported: <strong>false</strong>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="hero" id="overview">
+      <span class="hero-tag">Zero-Torch Runtime &middot; Pure-Rust C ABI v1 &middot; Lean 4 (0 sorry) &middot; Any Database &amp; Domain</span>
+      <h1>JCube Capabilities Visual Tutorial</h1>
+      <p class="lead">
+        Every chart, graph edge, embedding coordinate, anomaly threshold, and invariance check on this page was
+        <strong>executed live</strong> by <code>examples/visual_capabilities_tutorial.py</code> (zero PyTorch loaded)
+        paired with verbatim audited JSON benchmark receipts from <code>docs/benchmarks/</code>.
+      </p>
+      <div class="kpi-strip">
+        <div class="kpi"><div class="kpi-val ok">false</div><div class="kpi-lbl">PyTorch imported (INV-002)</div></div>
+        <div class="kpi"><div class="kpi-val accent">61</div><div class="kpi-lbl">Strict mypy modules (INV-009)</div></div>
+        <div class="kpi"><div class="kpi-val">40/40</div><div class="kpi-lbl">Pure-Rust tests (ABI v1)</div></div>
+        <div class="kpi"><div class="kpi-val ok">0 sorry</div><div class="kpi-lbl">Lean v4.36.0 proofs (18 thms)</div></div>
+        <div class="kpi"><div class="kpi-val">966.8 ms</div><div class="kpi-lbl">Full 8-track live run</div></div>
+      </div>
+    </header>
+
+    <!-- Interactive Architecture Stack Explorer -->
+    <div class="panel">
+      <div class="panel-head">
+        <span class="panel-title">Interactive 8-Layer Architecture Map (click any layer to inspect APIs &amp; invariants)</span>
+        <span class="badge accent">Zero-Copy Apache Arrow Backbone</span>
+      </div>
+      <div class="stack-grid" id="stackGrid"></div>
+      <div class="detail-box" id="stackDetail" style="margin-top:12px;"></div>
+    </div>
+
+    <!-- Chapter 1 -->
+    <section class="chapter" id="ch1">
+      <div class="ch-eyebrow">Chapter 01 &middot; Universal Data Layer (Y-012)</div>
+      <h2>Any Database &amp; Any Domain &rarr; Temporal Knowledge Graph</h2>
+      <p class="ch-desc">
+        <code>jc.connect()</code> prefers Arrow-native transports first (ADBC &rarr; DuckDB 2.0 Arrow &rarr; Flight SQL
+        &rarr; ConnectorX &rarr; arrow-odbc) with automatic ODBC/DB-API 2.0 fallback. <code>discover_database_schema()</code>
+        and <code>materialize_database_graph()</code> introspect SQLite, DuckDB multi-schema catalogs, PostgreSQL, MySQL,
+        Snowflake, BigQuery, Parquet/CSV/Arrow files, or in-memory <code>dict[str, pa.Table]</code> with zero hardcoded
+        table names, column prefixes, or catalog JSON files.
+      </p>
+
+      <div class="grid-3" style="margin-bottom:14px;">
+        <div class="mini-card">
+          <h4>SQLite E-Commerce (Live)</h4>
+          <p><span class="mono">166</span> edges &middot; <span class="mono">82</span> nodes &middot; <span class="mono">22</span> ontology texts. Shared unscoped <code>products</code> cleanly joined to <code>acme</code> facts.</p>
+        </div>
+        <div class="mini-card">
+          <h4>DuckDB Multi-Schema IoT (Live)</h4>
+          <p><span class="mono">11</span> edges across <code>iot.duckdb</code> (<code>iot.iot.*</code> 3-part SQL), filtered to <code>plant_a</code>, collision-free URN IDs.</p>
+        </div>
+        <div class="mini-card">
+          <h4>In-Memory Arrow Fintech (Live)</h4>
+          <p><span class="mono">13</span> edges with zero SQL engine; auto-inferred FKs: <span class="mono">transactions.account_id -&gt; accounts, transactions.merchant_id -&gt; merchants</span>.</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Live Interactive Knowledge Graph &amp; Causal Cutoff Explorer (SQLite E-Commerce)</span>
+          <div class="controls">
+            <label class="badge" for="causalSlider">Cutoff: <span id="causalDateLabel" class="mono">All</span></label>
+            <button class="pill-btn active" type="button" id="toggleScopeCol">2-Hop scope_col: ON</button>
+          </div>
+        </div>
+        <div class="range-row" style="margin-bottom:10px;">
+          <span style="font-size:12px; color:var(--muted);">Slide cutoff timestamp:</span>
+          <input type="range" id="causalSlider" min="0" max="100" value="100" aria-label="Causal cutoff timestamp slider" />
+          <span id="graphEdgeStats" class="badge green"></span>
+        </div>
+        <div class="svg-stage" id="graphSvgWrap"></div>
+        <p class="caption">
+          Source: live <code>jc.materialize_database_graph(ecommerce.sqlite, scope_columns={"support_tickets": "order_id"})</code>.
+          Drag the slider backward to watch future orders and 2-hop sibling support tickets disappear in real time.
+        </p>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head"><span class="panel-title">Interactive Universal Node-ID Parser Sandbox</span></div>
+          <input class="sandbox-input" id="nodeIdInput" value="org/west/orders:1042" aria-label="Node ID to parse" />
+          <div class="controls" style="margin:8px 0;">
+            <button class="pill-btn" type="button" data-nid='urn:jcube:entity:v1:["iot.duckdb","iot","turbines",["turbine_id"]]:["T-01"]'>URN</button>
+            <button class="pill-btn" type="button" data-nid="org/west/orders:1042">Multi-Scope Colon</button>
+            <button class="pill-btn" type="button" data-nid="eu-west/sensor/s-42">Path</button>
+            <button class="pill-btn" type="button" data-nid="acme/account_8841">Underscore</button>
+            <button class="pill-btn" type="button" data-nid="GHO-MEDTOUR/ID_CD_INTERNACAO_42">Legacy ID_CD_*</button>
+          </div>
+          <div class="detail-box mono" id="nodeIdParsed" style="font-size:12px;"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><span class="panel-title">Dialect-Portable SQL Introspection Matrix (INV-015)</span></div>
+          <div style="overflow-x:auto;">
+            <table class="data-table">
+              <thead><tr><th>Engine</th><th>sql_table_ref()</th><th>cast_as_text_sql()</th></tr></thead>
+              <tbody id="dialectTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; universal schema discovery &amp; graph materialization</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>import event_jepa_cube as jc
+
+# Works identically on SQLite, DuckDB, PostgreSQL, MySQL, Snowflake,
+# BigQuery, ODBC/DB-API 2.0, Parquet/CSV/Arrow, or dict[str, pa.Table]
+schema = jc.discover_database_schema(&#x27;ecommerce.sqlite&#x27;, tenant_column=&#x27;tenant_id&#x27;)
+mat = jc.materialize_database_graph(
+    &#x27;ecommerce.sqlite&#x27;,
+    id_format=&#x27;scoped&#x27;,                      # or &#x27;urn&#x27; (collision-proof)
+    tenant_column=&#x27;tenant_id&#x27;,
+    scope_filter=&#x27;acme&#x27;,
+    scope_columns={&#x27;support_tickets&#x27;: &#x27;order_id&#x27;},  # 2-hop causal scope
+    include_unscoped_tables=True,            # align facts -&gt; shared dimensions
+    null_timestamp_policy=&#x27;drop&#x27;,            # never forge 0.0 (INV-007)
+)</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 2 -->
+    <section class="chapter" id="ch2">
+      <div class="ch-eyebrow">Chapter 02 &middot; Pure-Rust Engine (INV-003, INV-005)</div>
+      <h2>Pure-Rust Arrow C-Data &amp; IPC Kernels (<code>jcube-arrow-ipc</code>)</h2>
+      <p class="ch-desc">
+        Zero PyO3, zero NumPy C ABI coupling, zero PyTorch. Python passes Arrow arrays via C Data Interface pointers
+        and Arrow IPC streams to <code>libjcube_arrow_ipc</code> (<code>jcube_graph_abi_version() == 1</code>, panic-guarded
+        <code>catch_unwind</code>) for deterministic graph learning (<code>train_graph</code> / standalone <code>jcube-fit</code>),
+        12-feature column signatures, edge scoring, placeholder detection, and heavy-tail profiling.
+      </p>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Live 2D Latent Embedding Space (Pure-Rust <code>jc.train_graph</code>, dim=16, 12.14 ms)</span>
+          <div class="controls" id="embedTypeFilters"></div>
+        </div>
+        <div class="grid-2" style="align-items:start;">
+          <div class="svg-stage" id="embedSvgWrap"></div>
+          <div>
+            <div class="detail-box" id="embedNodeInspector">
+              Click or hover any node in the scatter plot to inspect its entity type, centroid anomaly z-score,
+              top-3 cosine neighbors, and attached ontology text payload.
+            </div>
+            <div class="mini-card" style="margin-top:10px;">
+              <h4>Live C-Data Kernel Telemetry</h4>
+              <p>
+                Engine: <span class="mono">rust-arrow-ipc</span> (v0.3.0)<br/>
+                <code>orders.amount</code> tail regime: <span class="badge amber">insufficient_tail_sample</span>
+                (&kappa;=0.0, &xi;=0.0)<br/>
+                12-dim column signatures computed across <span class="mono">7</span> columns &middot;
+                Placeholder tokens flagged: <span class="mono">0</span>
+              </p>
+            </div>
+          </div>
+        </div>
+        <p class="caption">
+          Source: live 2D centered SVD of pure-Rust <code>jc.train_graph(shop_mat.edges, dim=16, epochs=6, seed=42)</code>
+          (82 keyed nodes, 166 edges). Larger rings mark higher centroid z-score anomalies.
+        </p>
+      </div>
+
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; pure-Rust Arrow C-Data signatures, tail profile &amp; graph training</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>import event_jepa_cube as jc
+
+# Zero PyTorch, zero PyO3: pure-Rust Arrow C-Data &amp; IPC kernels (ABI v1)
+print(jc.backend_info())
+sigs = jc.table_column_signatures(orders_arrow_table)
+tail = jc.tail_profile_native(orders_arrow_table.column(&#x27;amount&#x27;))
+fit  = jc.train_graph(mat.edges, dim=16, epochs=6, seed=42)
+# Keyed Arrow output: [&#x27;node_id&#x27;, &#x27;embedding&#x27;] — never silent positional fallback (INV-005)</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 3 -->
+    <section class="chapter" id="ch3">
+      <div class="ch-eyebrow">Chapter 03 &middot; Heavy-Tail EVT &amp; Normalizing Flows (INV-004, HYP-012, TD-012)</div>
+      <h2>Burst-SPOT Streaming EVT &amp; Zero-Torch <code>HyperTailFlow</code></h2>
+      <p class="ch-desc">
+        Real operational telemetry is heavy-tailed (Extremistan) and experiences sustained anomaly plateaus.
+        JCube ships Smith-pole-guarded Grimshaw GPD MLE in Python &amp; pure Rust, safe non-ratcheting
+        <code>exclude_anomalies=False</code> defaults (<code>TD-012</code>), opt-in <code>burst_spot()</code> plateau shielding
+        (<code>HYP-012</code>), and native zero-<code>torch</code> <code>HyperTailFlow</code>
+        (hitting <strong>5/5</strong> injected outliers on the live 200-row heavy-tail table via <code>rust-tailflow-calibrated-v1</code>).
+      </p>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Live Streaming EVT Lab: 70-Step Plateau Burst + Permanent Shift (Pure-Rust <code>rolling_evt_calibrate_native</code>)</span>
+          <div class="controls" id="evtArmControls">
+            <button class="pill-btn active" type="button" data-arm="burst_spot">Burst-SPOT (HYP-012)</button>
+            <button class="pill-btn" type="button" data-arm="baseline_noex">Safe Default (no-excl)</button>
+            <button class="pill-btn" type="button" data-arm="legacy_hard_spot">Legacy Hard SPOT (Ratchet!)</button>
+          </div>
+        </div>
+        <div class="svg-stage" id="evtSvgWrap"></div>
+        <div class="grid-3" style="margin-top:10px;" id="evtMetricsStrip"></div>
+        <p class="caption">
+          Shaded red band [90..160]: sustained 70-step plateau burst. Shaded amber band [240..380]: permanent shift.
+          Toggle arms to compare late-burst recall vs legacy hard-exclusion censoring ratchet!
+        </p>
+      </div>
+
+      <div class="panel" id="smdPanel">
+        <div class="panel-head">
+          <span class="panel-title">Audited 22-Server Locked SMD Benchmark (<code>docs/benchmarks/hyp012-burst-spot-smd28.json</code>)</span>
+          <span class="badge green">823k ev/s &middot; 45.8x Rust Speedup</span>
+        </div>
+        <div class="svg-stage" id="smdSvgWrap"></div>
+        <p class="caption">Audited HYP-012 28-server SMD receipt (708,420 events): pure-Rust 822,977 ev/s (45.8x vs Python), 100% alarm agreement, locked 22-server ROC-AUC 0.7189 &rarr; 0.8129.</p>
+      </div>
+
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; pure-Rust Burst-SPOT streaming EVT &amp; zero-torch HyperTailFlow</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>import event_jepa_cube as jc
+
+# Pure-Rust causal Burst-SPOT streaming EVT (823k ev/s, 45.8x faster than Python)
+res = jc.rolling_evt_calibrate_native(
+    warmup_scores, stream_scores,
+    window_size=180, refit_stride=16, threshold_quantile=0.95, alarm_alpha=0.05,
+    exclude_anomalies=True, exclude_alpha=0.02,
+    min_consecutive_to_exclude=3, winsorize_alpha=0.01, max_consecutive_exclusions=180,
+)
+
+# Native zero-torch HyperTailFlow (schema-agnostic heavy-tail anomaly &amp; density scoring)
+htf = jc.HyperTailFlow().meta_fit(synthetic_steps=200, seed=42)
+anomaly_scores_arrow = htf.score_table(heavy_tailed_arrow_table)</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 4 -->
+    <section class="chapter" id="ch4">
+      <div class="ch-eyebrow">Chapter 04 &middot; Zero-Lookahead Causal Evaluation (INV-007, TD-009, HYP-013)</div>
+      <h2>Causal Graph Truncation &amp; Chronological Temporal Probes</h2>
+      <p class="ch-desc">
+        Standard graph truncation by <code>subject_id</code> leaks future outcomes through 2-hop sibling tables
+        (e.g., an order's post-checkout support ticket linking back to the customer). <code>truncate_graph_at_cutoffs(..., scope_col="scope_id")</code>
+        blocks both direct post-cutoff edges and 2-hop sibling rows in pure PyArrow, while rejecting NULL/<code>NaN</code>
+        timestamps strictly.
+      </p>
+
+      <div class="grid-2" style="margin-bottom:14px;">
+        <div class="mini-card">
+          <h4>Live E-Commerce 2-Hop Leak Audit</h4>
+          <p>
+            Cutoff at <code>acme/orders:101</code>: raw graph <span class="mono">166</span> edges.<br/>
+            Without <code>scope_col</code>: <span class="mono">165</span> edges &mdash; post-order ticket 501 leaked:
+            <span class="badge red">True</span>.<br/>
+            With <code>scope_col="scope_id"</code>: <span class="mono">163</span> edges &mdash; ticket 501 leaked:
+            <span class="badge green">False</span>.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Live Domain-Agnostic Temporal Probe</h4>
+          <p>
+            <code>evaluate_temporal_probe()</code> on chronological order split
+            (<span class="mono">19</span> train / <span class="mono">11</span> future test, zero <code>scikit-learn</code>):
+            ROC-AUC = <span class="mono">None</span>, PR-AUC = <span class="mono">1.0</span>.
+          </p>
+        </div>
+      </div>
+
+      <div class="panel" id="hyp013Panel">
+        <div class="panel-head">
+          <span class="panel-title">Audited HYP-013 Leakage Gap Across 3 Real Hospitals (24,957 Finalized Admissions)</span>
+          <div class="controls" id="hyp013TaskControls">
+            <button class="pill-btn active" type="button" data-task="los_p90_auc">Extreme LOS (&ge;p90 AUC)</button>
+            <button class="pill-btn" type="button" data-task="glosa_roc_auc">Glosa Risk (ROC-AUC)</button>
+          </div>
+        </div>
+        <div class="svg-stage" id="hyp013SvgWrap"></div>
+        <p class="caption">Audited HYP-013 3-hospital causal benchmark (24,957 finalized admissions, 916,724 2-hop sibling edges blocked at t0, zero_leakage_verified=True on all 6 causal graphs).</p>
+      </div>
+
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; 2-hop causal graph truncation &amp; chronological probe</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>import event_jepa_cube as jc
+
+# Block direct post-cutoff edges AND 2-hop sibling leaks via scope_col=&#x27;scope_id&#x27;
+causal_edges = jc.truncate_graph_at_cutoffs(
+    mat.edges,
+    cutoffs={&#x27;acme/orders:101&#x27;: order_101_epoch},
+    scope_col=&#x27;scope_id&#x27;,
+    require_finite_time=True,  # rejects NULL/NaN timestamps strictly
+)
+
+# Domain-agnostic chronological probe with exact ROC/PR-AUC &amp; bootstrap CIs
+report = jc.evaluate_temporal_probe(
+    order_ids, order_times, labels, embeddings_by_id,
+    task=&#x27;classification&#x27;, backend=&#x27;auto&#x27;, n_bootstrap=2000, seed=42,
+)</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 5 -->
+    <section class="chapter" id="ch5">
+      <div class="ch-eyebrow">Chapter 05 &middot; Temporal Representation Stack</div>
+      <h2>Event-JEPA-Cube Sequences, Digital Twin &amp; Streaming JEPA</h2>
+      <p class="ch-desc">
+        <code>DigitalTwin</code> profiles any connected database, <code>Materializer</code> turns irregular multi-table
+        entity histories into fixed-dimension <code>EventSequence</code>s, <code>EventJEPA</code> predicts future latent
+        states across temporal resolutions, <code>StreamingJEPA</code> maintains real-time online EMA state, and
+        <code>EntityGraph</code> gathers multi-hop cross-table context for LLM/LoRA encoders.
+      </p>
+      <div class="grid-3">
+        <div class="mini-card">
+          <h4>DigitalTwin (Live SQLite)</h4>
+          <p><span class="mono">4</span> tables &middot; <span class="mono">62</span> rows &middot; <span class="mono">10</span> declared+inferred FKs discovered via portable ANSI SQL.</p>
+        </div>
+        <div class="mini-card">
+          <h4>Materializer + EventJEPA</h4>
+          <p><span class="mono">6</span> customer timelines (<span class="mono">48</span> events) &rarr; <span class="mono">16</span>-dim JEPA state + <span class="mono">2</span>-step rollout.</p>
+        </div>
+        <div class="mini-card">
+          <h4>StreamingJEPA &amp; EmbeddingCube</h4>
+          <p>Online EMA latent norm = <span class="mono">1.6658</span> &middot; <code>EmbeddingCube</code> discovered <span class="mono">30</span> cross-entity links across <span class="mono">6</span> timelines.</p>
+        </div>
+      </div>
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; DigitalTwin, Materializer &amp; EventJEPA on any DB</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>import event_jepa_cube as jc
+from event_jepa_cube.digital_twin import DigitalTwin
+from event_jepa_cube.materializer import Materializer
+
+with DigitalTwin(&#x27;ecommerce.sqlite&#x27;, tenant_column=&#x27;tenant_id&#x27;) as twin:
+    snapshot = twin.build(profile_columns=True, discover_fks=True)
+
+with Materializer(&#x27;ecommerce.sqlite&#x27;, embedding_dim=16, tenant_column=&#x27;tenant_id&#x27;) as m:
+    seqs = m.materialize(&#x27;CUSTOMER&#x27;, limit_entities=6, scope_filter=&#x27;acme&#x27;)
+
+jepa = jc.EventJEPA(embedding_dim=16, num_levels=2)
+cube = jc.EmbeddingCube()
+for cid, tl in seqs.timelines.items():
+    cube.add_entity(jc.Entity(id=cid, embeddings={&#x27;timeline&#x27;: jepa.process(tl.sequence)}))
+links = cube.discover_relationships(list(seqs.timelines.keys()), threshold=0.3)</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 6 -->
+    <section class="chapter" id="ch6">
+      <div class="ch-eyebrow">Chapter 06 &middot; Semantic Contracts &amp; Relational Path Algebra</div>
+      <h2>TBox/ABox Ontology Governance &amp; Pure-Rust <code>RelationEncoder</code></h2>
+      <p class="ch-desc">
+        JCube parses OWL/RDFS TBox ontologies (Turtle, N-Quads, JSON-LD) directly in pure Rust (<code>parse_tbox_native</code>)
+        and binds them to Arrow ABox tables via <code>OntologyModel</code>. At the crate level (<code>jcube_arrow_ipc</code>),
+        <code>RelationEncoder</code> builds disjoint-fold conditional path embeddings and <code>decision::DecisionAudit</code>
+        proves finite-support factorization collisions with exact counterexample witnesses.
+      </p>
+      <div class="grid-2">
+        <div class="mini-card">
+          <h4>Live TBox/ABox Binding (Zero Torch)</h4>
+          <p>
+            Parsed <span class="mono">2</span> OWL classes &amp; <span class="mono">2</span> properties from Turtle;
+            bound <span class="mono">7</span> columns on <code>orders</code>;
+            invariants verified: <span class="badge green">True</span>.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Pure-Rust RelationEncoder &amp; DecisionAudit</h4>
+          <p>
+            <code>rust/src/composition.rs</code> (<code>MAX_WORK=32M</code>, <code>MAX_OBSERVATIONS=131k</code>) +
+            <code>rust/src/decision.rs</code> (<code>MAX_ORIGINS=1&lt;&lt;20</code>) link directly into <code>atlas-discovery</code> via Cargo <code>rlib</code>.
+          </p>
+        </div>
+      </div>
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; pure-Rust TBox parser &amp; Arrow ABox governance</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>import event_jepa_cube as jc
+
+# Pure-Rust RDF/Turtle/N-Quads/JSON-LD TBox parser + zero-torch ABox governance
+tbox  = jc.load_tbox(turtle_schema, fmt=&#x27;turtle&#x27;)
+model = jc.bind_ontology(tbox, {&#x27;orders&#x27;: orders_arrow_table})
+cols  = model.bind_columns(&#x27;orders&#x27;)
+audit = model.verify_invariants(&#x27;orders&#x27;, value_col=&#x27;amount&#x27;)
+model.close()</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 7 -->
+    <section class="chapter" id="ch7">
+      <div class="ch-eyebrow">Chapter 07 &middot; Cayley-Dickson Latent Distillation (Theorems 5 &amp; 6)</div>
+      <h2>Sedenion Latent Distillation &amp; Pure-Rust <code>NativeDistillAdapter</code></h2>
+      <p class="ch-desc">
+        <code>VocabularyMetric</code> aligns latent distillation geometry with the teacher LM head (Theorem 5 Pythagorean
+        equivalence), while <code>apply_margin_trust_region()</code> and <code>certify_logit_margin()</code> guarantee
+        exact top-1 greedy prefix preservation (Theorem 6, Lean-verified with zero axioms).
+        <code>CalibratedLatentAdapter.compile_native()</code> compiles to pure-Rust <code>jcube_distill_*</code>.
+      </p>
+      <div class="grid-3">
+        <div class="mini-card">
+          <h4>Live Python &harr; Rust Parity</h4>
+          <p><span class="mono">408</span> params compiled to Rust <code>NativeDistillAdapter</code>; max |&Delta;| = <span class="mono">8.88e-16</span>.</p>
+        </div>
+        <div class="mini-card">
+          <h4>Live Margin Trust Region</h4>
+          <p>Top-1 safe fraction <span class="mono">1.0</span> &rarr; <span class="badge green">1.0</span> (mean trust scale <span class="mono">0.3695</span>).</p>
+        </div>
+        <div class="mini-card" id="sedBenchCard">
+          <h4>Audited Zero-Torch Arrow Study</h4>
+          <p id="sedBenchText"></p>
+        </div>
+      </div>
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; zero-torch Sedenion distillation &amp; margin trust-region certificate</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>import event_jepa_cube as jc
+
+# Theorems 5-6: Expected-Teacher-Fisher VocabularyMetric + Margin Trust Region
+adapter = jc.CalibratedLatentAdapter(dim=64, units=2, block_dim=16, topology=&#x27;split&#x27;)
+native  = adapter.compile_native()           # pure-Rust jcube_distill_* (zero torch)
+out_rs  = native.forward(h10, h20, h30)
+safe_h, scales = jc.apply_margin_trust_region(
+    h30, out_rs, max_logit_range=0.05, student_head=w_head
+)
+cert = jc.certify_logit_margin(h30, safe_h, w_head)</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 8 -->
+    <section class="chapter" id="ch8">
+      <div class="ch-eyebrow">Chapter 08 &middot; Enterprise Scale, Lean 4 Proofs &amp; Hard Invariants</div>
+      <h2>Databricks, Arrow Flight, Zero-Copy DDP &amp; Machine-Checked Guarantees</h2>
+      <p class="ch-desc">
+        JCube scales from a single SQLite file to multi-GPU clusters (<code>SharedGraphStore</code> zero-copy Arrow IPC
+        mmaps, <code>TD-010</code>), 7-tier Arrow-first Databricks lakehouses, and Flight-first <code>MyceliaStore</code>
+        vector ingest &mdash; governed by 15 hard invariants (<code>INV-001</code>&ndash;<code>INV-015</code>) and
+        18 machine-checked Lean 4 (<code>v4.36.0</code>) theorems with <strong>0 <code>sorry</code></strong>.
+      </p>
+
+      <div class="grid-2" style="margin-bottom:14px;">
+        <div class="mini-card">
+          <h4>Live Local Environment Drivers</h4>
+          <p>
+            DB drivers detected: <span class="mono">adbc-bigquery, adbc-flightsql, adbc-postgresql, adbc-snowflake, adbc-sqlite, arrow-odbc, connectorx, duckdb-arrow, pyodbc, sqlite3, turbodbc</span><br/>
+            Databricks drivers detected: <span class="mono">adbc-flightsql, arrow-odbc, databricks-connect, databricks-rest-arrow, databricks-sdk-arrow, databricks-spark-arrow, databricks-sql-arrow, mlflow, pyodbc</span>
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Lean 4 (v4.36.0) Formal Verification</h4>
+          <p>
+            6 modules (<code>Calculus</code>, <code>MarginalPIT</code>, <code>Bijections</code>, <code>RegularVariation</code>,
+            <code>TemporalMemory</code>, <code>LatentDistillation</code>): <strong>0 sorry</strong>, standard axioms only,
+            and <strong>zero-axiom</strong> <code>causal_fold_zero_lookahead</code> &amp; <code>greedy_prefix_preserved</code>.
+          </p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Interactive 5-Tier Hard Invariant Registry (<code>INV-001</code>&ndash;<code>INV-015</code>)</span>
+          <div class="controls" id="invTierFilters">
+            <button class="pill-btn active" type="button" data-tier="all">All (15)</button>
+            <button class="pill-btn" type="button" data-tier="1">Tier 1 (Proof/Compiler)</button>
+            <button class="pill-btn" type="button" data-tier="2">Tier 2 (Runtime DbC)</button>
+            <button class="pill-btn" type="button" data-tier="3">Tier 3 (Tests)</button>
+            <button class="pill-btn" type="button" data-tier="4">Tier 4 (CI/Packaging)</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead><tr><th>ID</th><th>Tier</th><th>Guarantee</th><th>Primary Locus</th></tr></thead>
+            <tbody id="invTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; Databricks 7-tier connector, Flight-first Mycelia &amp; SharedGraphStore</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>import event_jepa_cube as jc
+
+# 1. 7-tier Arrow-first Databricks connector + Unity Catalog safe quoting (INV-015)
+dbx = jc.connect_databricks()                # Spark -&gt; Cloud Fetch -&gt; SDK -&gt; REST -&gt; ODBC
+tbl = jc.quote_uc_identifier(&#x27;prod.analytics.events&#x27;)
+
+# 2. Flight-first bulk vector ingest (INV-006)
+store = jc.MyceliaStore(&#x27;http://localhost:8080&#x27;, vector_ingest_transport=&#x27;flight&#x27;)
+
+# 3. Zero-copy multi-rank DDP graph sharing (INV-014, TD-010)
+shared = jc.SharedGraphStore.create(&#x27;v6_edges&#x27;, shape=(2, n_edges), dtype=&#x27;int64&#x27;)</code></pre>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script id="jcube-live-data" type="application/json">{"meta":{"version":"0.7.2","target_release":"v0.8.0","generated_at_utc":"2026-12-17 19:49 UTC","runtime_ms":966.8,"torch_loaded":false,"pyarrow_version":"23.0.1","duckdb_version":"2.0.0","rust_loaded":true,"rust_engine":"rust-arrow-ipc","rust_version":"0.3.0","python_modules":61,"rust_tests":40,"lean_sorries":0,"lean_version":"v4.36.0"},"track1_universal_db":{"ecommerce_tables":[{"name":"customers","pk":["customer_id"],"fks":[],"ts":null,"num":null,"tenant":"tenant_id","rows":7},{"name":"orders","pk":["order_id"],"fks":["product_id -> products","customer_id -> customers"],"ts":"ordered_at","num":"amount","tenant":"tenant_id","rows":32},{"name":"products","pk":["product_id"],"fks":[],"ts":null,"num":"unit_price","tenant":null,"rows":4},{"name":"support_tickets","pk":["ticket_id"],"fks":["order_id -> orders","customer_id -> customers"],"ts":"opened_at","num":null,"tenant":"tenant_id","rows":19}],"ecommerce_edges":166,"ecommerce_nodes":82,"ecommerce_ontology_nodes":22,"iot_duckdb_edges":11,"iot_duckdb_nodes":10,"iot_sample_urn":"urn:jcube:entity:v1:[\"iot.duckdb/plant_a\",\"iot\",\"plants\",[\"plant_id\"]]:[\"1\"]","fintech_arrow_edges":13,"fintech_inferred_fks":["transactions.account_id -> accounts","transactions.merchant_id -> merchants"],"fk_edges_interactive":[{"s":"acme/orders:101","p":"fk_orders_0","o":"products:sku-nvme","t":1772442000.0,"num":225.0,"scope":"acme/orders:101","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:102","p":"fk_orders_0","o":"products:sku-nic","t":1772701200.0,"num":320.0,"scope":"acme/orders:102","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:103","p":"fk_orders_0","o":"products:sku-ups","t":1772960400.0,"num":415.0,"scope":"acme/orders:103","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:104","p":"fk_orders_0","o":"products:sku-gpu","t":1773219600.0,"num":510.0,"scope":"acme/orders:104","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:105","p":"fk_orders_0","o":"products:sku-nvme","t":1773478800.0,"num":605.0,"scope":"acme/orders:105","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:106","p":"fk_orders_0","o":"products:sku-nic","t":1772528400.0,"num":270.0,"scope":"acme/orders:106","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:107","p":"fk_orders_0","o":"products:sku-ups","t":1772787600.0,"num":365.0,"scope":"acme/orders:107","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:108","p":"fk_orders_0","o":"products:sku-gpu","t":1773046800.0,"num":460.0,"scope":"acme/orders:108","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:109","p":"fk_orders_0","o":"products:sku-nvme","t":1773306000.0,"num":555.0,"scope":"acme/orders:109","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:110","p":"fk_orders_0","o":"products:sku-nic","t":1773565200.0,"num":650.0,"scope":"acme/orders:110","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:111","p":"fk_orders_0","o":"products:sku-ups","t":1772614800.0,"num":315.0,"scope":"acme/orders:111","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:112","p":"fk_orders_0","o":"products:sku-gpu","t":1772874000.0,"num":410.0,"scope":"acme/orders:112","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:113","p":"fk_orders_0","o":"products:sku-nvme","t":1773133200.0,"num":505.0,"scope":"acme/orders:113","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:114","p":"fk_orders_0","o":"products:sku-nic","t":1773392400.0,"num":600.0,"scope":"acme/orders:114","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:115","p":"fk_orders_0","o":"products:sku-ups","t":1773651600.0,"num":695.0,"scope":"acme/orders:115","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:116","p":"fk_orders_0","o":"products:sku-gpu","t":1772701200.0,"num":360.0,"scope":"acme/orders:116","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:117","p":"fk_orders_0","o":"products:sku-nvme","t":1772960400.0,"num":455.0,"scope":"acme/orders:117","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:118","p":"fk_orders_0","o":"products:sku-nic","t":1773219600.0,"num":550.0,"scope":"acme/orders:118","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:119","p":"fk_orders_0","o":"products:sku-ups","t":1773478800.0,"num":645.0,"scope":"acme/orders:119","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:120","p":"fk_orders_0","o":"products:sku-gpu","t":1773738000.0,"num":740.0,"scope":"acme/orders:120","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:121","p":"fk_orders_0","o":"products:sku-nvme","t":1772787600.0,"num":405.0,"scope":"acme/orders:121","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:122","p":"fk_orders_0","o":"products:sku-nic","t":1773046800.0,"num":500.0,"scope":"acme/orders:122","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:123","p":"fk_orders_0","o":"products:sku-ups","t":1773306000.0,"num":595.0,"scope":"acme/orders:123","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:124","p":"fk_orders_0","o":"products:sku-gpu","t":1773565200.0,"num":690.0,"scope":"acme/orders:124","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:125","p":"fk_orders_0","o":"products:sku-nvme","t":1773824400.0,"num":785.0,"scope":"acme/orders:125","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:126","p":"fk_orders_0","o":"products:sku-nic","t":1772874000.0,"num":450.0,"scope":"acme/orders:126","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:127","p":"fk_orders_0","o":"products:sku-ups","t":1773133200.0,"num":545.0,"scope":"acme/orders:127","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:128","p":"fk_orders_0","o":"products:sku-gpu","t":1773392400.0,"num":640.0,"scope":"acme/orders:128","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:129","p":"fk_orders_0","o":"products:sku-nvme","t":1773651600.0,"num":735.0,"scope":"acme/orders:129","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:130","p":"fk_orders_0","o":"products:sku-nic","t":1773910800.0,"num":28500.0,"scope":"acme/orders:130","s_type":"ORDERS","o_type":"PRODUCTS"},{"s":"acme/orders:101","p":"fk_orders_1","o":"acme/customers:1","t":1772442000.0,"num":225.0,"scope":"acme/orders:101","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:102","p":"fk_orders_1","o":"acme/customers:1","t":1772701200.0,"num":320.0,"scope":"acme/orders:102","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:103","p":"fk_orders_1","o":"acme/customers:1","t":1772960400.0,"num":415.0,"scope":"acme/orders:103","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:104","p":"fk_orders_1","o":"acme/customers:1","t":1773219600.0,"num":510.0,"scope":"acme/orders:104","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:105","p":"fk_orders_1","o":"acme/customers:1","t":1773478800.0,"num":605.0,"scope":"acme/orders:105","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:106","p":"fk_orders_1","o":"acme/customers:2","t":1772528400.0,"num":270.0,"scope":"acme/orders:106","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:107","p":"fk_orders_1","o":"acme/customers:2","t":1772787600.0,"num":365.0,"scope":"acme/orders:107","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:108","p":"fk_orders_1","o":"acme/customers:2","t":1773046800.0,"num":460.0,"scope":"acme/orders:108","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:109","p":"fk_orders_1","o":"acme/customers:2","t":1773306000.0,"num":555.0,"scope":"acme/orders:109","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:110","p":"fk_orders_1","o":"acme/customers:2","t":1773565200.0,"num":650.0,"scope":"acme/orders:110","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:111","p":"fk_orders_1","o":"acme/customers:3","t":1772614800.0,"num":315.0,"scope":"acme/orders:111","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:112","p":"fk_orders_1","o":"acme/customers:3","t":1772874000.0,"num":410.0,"scope":"acme/orders:112","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:113","p":"fk_orders_1","o":"acme/customers:3","t":1773133200.0,"num":505.0,"scope":"acme/orders:113","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:114","p":"fk_orders_1","o":"acme/customers:3","t":1773392400.0,"num":600.0,"scope":"acme/orders:114","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:115","p":"fk_orders_1","o":"acme/customers:3","t":1773651600.0,"num":695.0,"scope":"acme/orders:115","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:116","p":"fk_orders_1","o":"acme/customers:4","t":1772701200.0,"num":360.0,"scope":"acme/orders:116","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:117","p":"fk_orders_1","o":"acme/customers:4","t":1772960400.0,"num":455.0,"scope":"acme/orders:117","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:118","p":"fk_orders_1","o":"acme/customers:4","t":1773219600.0,"num":550.0,"scope":"acme/orders:118","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:119","p":"fk_orders_1","o":"acme/customers:4","t":1773478800.0,"num":645.0,"scope":"acme/orders:119","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:120","p":"fk_orders_1","o":"acme/customers:4","t":1773738000.0,"num":740.0,"scope":"acme/orders:120","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:121","p":"fk_orders_1","o":"acme/customers:5","t":1772787600.0,"num":405.0,"scope":"acme/orders:121","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:122","p":"fk_orders_1","o":"acme/customers:5","t":1773046800.0,"num":500.0,"scope":"acme/orders:122","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:123","p":"fk_orders_1","o":"acme/customers:5","t":1773306000.0,"num":595.0,"scope":"acme/orders:123","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:124","p":"fk_orders_1","o":"acme/customers:5","t":1773565200.0,"num":690.0,"scope":"acme/orders:124","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:125","p":"fk_orders_1","o":"acme/customers:5","t":1773824400.0,"num":785.0,"scope":"acme/orders:125","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:126","p":"fk_orders_1","o":"acme/customers:6","t":1772874000.0,"num":450.0,"scope":"acme/orders:126","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:127","p":"fk_orders_1","o":"acme/customers:6","t":1773133200.0,"num":545.0,"scope":"acme/orders:127","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:128","p":"fk_orders_1","o":"acme/customers:6","t":1773392400.0,"num":640.0,"scope":"acme/orders:128","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:129","p":"fk_orders_1","o":"acme/customers:6","t":1773651600.0,"num":735.0,"scope":"acme/orders:129","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/orders:130","p":"fk_orders_1","o":"acme/customers:6","t":1773910800.0,"num":28500.0,"scope":"acme/orders:130","s_type":"ORDERS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:501","p":"fk_support_tickets_0","o":"acme/orders:101","t":1772542800.0,"num":0.0,"scope":"acme/orders:101","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:502","p":"fk_support_tickets_0","o":"acme/orders:103","t":1773061200.0,"num":0.0,"scope":"acme/orders:103","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:503","p":"fk_support_tickets_0","o":"acme/orders:105","t":1773579600.0,"num":0.0,"scope":"acme/orders:105","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:504","p":"fk_support_tickets_0","o":"acme/orders:106","t":1772629200.0,"num":0.0,"scope":"acme/orders:106","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:505","p":"fk_support_tickets_0","o":"acme/orders:108","t":1773147600.0,"num":0.0,"scope":"acme/orders:108","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:506","p":"fk_support_tickets_0","o":"acme/orders:110","t":1773666000.0,"num":0.0,"scope":"acme/orders:110","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:507","p":"fk_support_tickets_0","o":"acme/orders:111","t":1772715600.0,"num":0.0,"scope":"acme/orders:111","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:508","p":"fk_support_tickets_0","o":"acme/orders:113","t":1773234000.0,"num":0.0,"scope":"acme/orders:113","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:509","p":"fk_support_tickets_0","o":"acme/orders:115","t":1773752400.0,"num":0.0,"scope":"acme/orders:115","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:510","p":"fk_support_tickets_0","o":"acme/orders:116","t":1772802000.0,"num":0.0,"scope":"acme/orders:116","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:511","p":"fk_support_tickets_0","o":"acme/orders:118","t":1773320400.0,"num":0.0,"scope":"acme/orders:118","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:512","p":"fk_support_tickets_0","o":"acme/orders:120","t":1773838800.0,"num":0.0,"scope":"acme/orders:120","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:513","p":"fk_support_tickets_0","o":"acme/orders:121","t":1772888400.0,"num":0.0,"scope":"acme/orders:121","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:514","p":"fk_support_tickets_0","o":"acme/orders:123","t":1773406800.0,"num":0.0,"scope":"acme/orders:123","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:515","p":"fk_support_tickets_0","o":"acme/orders:125","t":1773925200.0,"num":0.0,"scope":"acme/orders:125","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:516","p":"fk_support_tickets_0","o":"acme/orders:126","t":1772974800.0,"num":0.0,"scope":"acme/orders:126","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:517","p":"fk_support_tickets_0","o":"acme/orders:128","t":1773493200.0,"num":0.0,"scope":"acme/orders:128","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:518","p":"fk_support_tickets_0","o":"acme/orders:130","t":1774011600.0,"num":0.0,"scope":"acme/orders:130","s_type":"SUPPORT_TICKETS","o_type":"ORDERS"},{"s":"acme/support_tickets:501","p":"fk_support_tickets_1","o":"acme/customers:1","t":1772542800.0,"num":0.0,"scope":"acme/orders:101","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:502","p":"fk_support_tickets_1","o":"acme/customers:1","t":1773061200.0,"num":0.0,"scope":"acme/orders:103","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:503","p":"fk_support_tickets_1","o":"acme/customers:1","t":1773579600.0,"num":0.0,"scope":"acme/orders:105","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:504","p":"fk_support_tickets_1","o":"acme/customers:2","t":1772629200.0,"num":0.0,"scope":"acme/orders:106","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:505","p":"fk_support_tickets_1","o":"acme/customers:2","t":1773147600.0,"num":0.0,"scope":"acme/orders:108","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:506","p":"fk_support_tickets_1","o":"acme/customers:2","t":1773666000.0,"num":0.0,"scope":"acme/orders:110","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:507","p":"fk_support_tickets_1","o":"acme/customers:3","t":1772715600.0,"num":0.0,"scope":"acme/orders:111","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:508","p":"fk_support_tickets_1","o":"acme/customers:3","t":1773234000.0,"num":0.0,"scope":"acme/orders:113","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:509","p":"fk_support_tickets_1","o":"acme/customers:3","t":1773752400.0,"num":0.0,"scope":"acme/orders:115","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:510","p":"fk_support_tickets_1","o":"acme/customers:4","t":1772802000.0,"num":0.0,"scope":"acme/orders:116","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:511","p":"fk_support_tickets_1","o":"acme/customers:4","t":1773320400.0,"num":0.0,"scope":"acme/orders:118","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:512","p":"fk_support_tickets_1","o":"acme/customers:4","t":1773838800.0,"num":0.0,"scope":"acme/orders:120","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:513","p":"fk_support_tickets_1","o":"acme/customers:5","t":1772888400.0,"num":0.0,"scope":"acme/orders:121","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:514","p":"fk_support_tickets_1","o":"acme/customers:5","t":1773406800.0,"num":0.0,"scope":"acme/orders:123","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:515","p":"fk_support_tickets_1","o":"acme/customers:5","t":1773925200.0,"num":0.0,"scope":"acme/orders:125","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:516","p":"fk_support_tickets_1","o":"acme/customers:6","t":1772974800.0,"num":0.0,"scope":"acme/orders:126","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:517","p":"fk_support_tickets_1","o":"acme/customers:6","t":1773493200.0,"num":0.0,"scope":"acme/orders:128","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"},{"s":"acme/support_tickets:518","p":"fk_support_tickets_1","o":"acme/customers:6","t":1774011600.0,"num":0.0,"scope":"acme/orders:130","s_type":"SUPPORT_TICKETS","o_type":"CUSTOMERS"}],"dialects":[{"engine":"DuckDB (3-part catalog)","transport":"duckdb-arrow","table_ref":"\"iot\".\"iot\".\"telemetry\"","col_ident":"\"tenant_id\"","text_cast":"CAST(\"tenant_id\" AS VARCHAR)"},{"engine":"SQLite (DuckDB attached)","transport":"duckdb-sqlite","table_ref":"\"src\".\"orders\"","col_ident":"\"tenant_id\"","text_cast":"CAST(\"tenant_id\" AS VARCHAR)"},{"engine":"PostgreSQL (ADBC)","transport":"adbc-postgresql","table_ref":"\"sales\".\"orders\"","col_ident":"\"tenant_id\"","text_cast":"CAST(\"tenant_id\" AS VARCHAR)"},{"engine":"MySQL / MariaDB","transport":"dbapi","table_ref":"`shop`.`orders`","col_ident":"`tenant_id`","text_cast":"CAST(`tenant_id` AS CHAR)"},{"engine":"BigQuery (ADBC)","transport":"adbc-bigquery","table_ref":"`analytics`.`events`","col_ident":"`tenant_id`","text_cast":"CAST(`tenant_id` AS STRING)"},{"engine":"Snowflake (ADBC)","transport":"adbc-snowflake","table_ref":"\"PUBLIC\".\"ORDERS\"","col_ident":"\"TENANT_ID\"","text_cast":"CAST(\"TENANT_ID\" AS VARCHAR)"}]},"track2_rust_kernels":{"backend":{"engine":"rust-arrow-ipc","rust_loaded":"True","rust_library_path":"/Users/josaum/projects/jcube/rust/target/release/libjcube_arrow_ipc.dylib","rust_version":"0.3.0","pyarrow_version":"23.0.1"},"fit_ms":12.14,"dim":16,"epochs":6,"n_nodes":82,"n_edges":166,"col_signature_dims":{"order_id":12,"tenant_id":12,"customer_id":12,"product_id":12,"ordered_at":12,"amount":12,"channel":12},"orders_amount_tail":{"regime":"insufficient_tail_sample","kappa":0.0,"gpd_xi":0.0,"n_exceedances":0},"placeholders_detected":0,"embed_points":[{"id":"acme/customers:1","type":"CUSTOMERS","x":0.1735,"y":-0.7331,"z":1.3,"neighbors":[{"id":"acme/support_tickets:503","cos":0.703},{"id":"customers.region:us-east","cos":0.699},{"id":"acme/orders:105","cos":0.625}],"text":""},{"id":"acme/customers:2","type":"CUSTOMERS","x":-0.5796,"y":-0.961,"z":0.73,"neighbors":[{"id":"acme/support_tickets:506","cos":0.867},{"id":"acme/orders:110","cos":0.837},{"id":"customers.region:eu-west","cos":0.717}],"text":""},{"id":"acme/customers:3","type":"CUSTOMERS","x":0.4195,"y":0.7316,"z":-1.28,"neighbors":[{"id":"customers.region:us-west","cos":0.804},{"id":"acme/support_tickets:507","cos":0.722},{"id":"acme/support_tickets:509","cos":0.719}],"text":""},{"id":"acme/customers:4","type":"CUSTOMERS","x":-0.3046,"y":0.433,"z":1.16,"neighbors":[{"id":"acme/support_tickets:511","cos":0.832},{"id":"acme/support_tickets:512","cos":0.711},{"id":"customers.region:ap-south","cos":0.602}],"text":""},{"id":"acme/customers:5","type":"CUSTOMERS","x":0.3182,"y":0.319,"z":-0.14,"neighbors":[{"id":"customers.segment:starter","cos":0.806},{"id":"acme/orders:123","cos":0.766},{"id":"acme/support_tickets:515","cos":0.633}],"text":""},{"id":"acme/customers:6","type":"CUSTOMERS","x":-0.282,"y":0.8299,"z":-1.8,"neighbors":[{"id":"acme/support_tickets:517","cos":0.799},{"id":"acme/support_tickets:518","cos":0.687},{"id":"acme/support_tickets:516","cos":0.67}],"text":""},{"id":"acme/orders:101","type":"ORDERS","x":-0.6364,"y":-0.4792,"z":0.64,"neighbors":[{"id":"acme/support_tickets:501","cos":0.716},{"id":"customers.segment:enterprise","cos":0.663},{"id":"acme/orders:104","cos":0.66}],"text":""},{"id":"acme/orders:102","type":"ORDERS","x":0.9778,"y":-0.4511,"z":0.64,"neighbors":[{"id":"acme/orders:122","cos":0.751},{"id":"products:sku-nic","cos":0.659},{"id":"acme/orders:105","cos":0.634}],"text":""},{"id":"acme/orders:103","type":"ORDERS","x":0.206,"y":-0.7479,"z":0.83,"neighbors":[{"id":"acme/support_tickets:502","cos":0.754},{"id":"acme/orders:107","cos":0.647},{"id":"products:sku-ups","cos":0.559}],"text":""},{"id":"acme/orders:104","type":"ORDERS","x":-0.9135,"y":-0.278,"z":0.05,"neighbors":[{"id":"products:sku-gpu","cos":0.773},{"id":"customers.segment:enterprise","cos":0.704},{"id":"acme/orders:101","cos":0.66}],"text":""},{"id":"acme/orders:105","type":"ORDERS","x":0.7649,"y":-0.2175,"z":0.67,"neighbors":[{"id":"products:sku-nvme","cos":0.711},{"id":"acme/orders:117","cos":0.692},{"id":"acme/orders:113","cos":0.683}],"text":""},{"id":"acme/orders:106","type":"ORDERS","x":0.1036,"y":-0.3875,"z":1.26,"neighbors":[{"id":"acme/support_tickets:504","cos":0.701},{"id":"products:sku-nic","cos":0.688},{"id":"acme/orders:118","cos":0.53}],"text":""},{"id":"acme/orders:107","type":"ORDERS","x":-0.0419,"y":-0.7707,"z":-0.12,"neighbors":[{"id":"acme/orders:103","cos":0.647},{"id":"customers.region:us-east","cos":0.637},{"id":"acme/customers:2","cos":0.579}],"text":""},{"id":"acme/orders:108","type":"ORDERS","x":-0.7153,"y":-0.4371,"z":-0.35,"neighbors":[{"id":"products:sku-gpu","cos":0.816},{"id":"acme/support_tickets:506","cos":0.743},{"id":"acme/customers:2","cos":0.689}],"text":""},{"id":"acme/orders:109","type":"ORDERS","x":0.2807,"y":-0.6903,"z":-0.28,"neighbors":[{"id":"products:sku-nvme","cos":0.674},{"id":"products.category:storage","cos":0.662},{"id":"acme/orders:121","cos":0.629}],"text":""},{"id":"acme/orders:110","type":"ORDERS","x":-0.1605,"y":-0.8618,"z":1.19,"neighbors":[{"id":"acme/customers:2","cos":0.837},{"id":"acme/support_tickets:506","cos":0.715},{"id":"acme/support_tickets:504","cos":0.633}],"text":""},{"id":"acme/orders:111","type":"ORDERS","x":0.3673,"y":0.3874,"z":-1.26,"neighbors":[{"id":"acme/customers:3","cos":0.695},{"id":"orders.channel:api","cos":0.656},{"id":"acme/orders:129","cos":0.625}],"text":""},{"id":"acme/orders:112","type":"ORDERS","x":-0.3704,"y":-0.0636,"z":-0.87,"neighbors":[{"id":"products:sku-gpu","cos":0.763},{"id":"acme/orders:108","cos":0.605},{"id":"acme/orders:104","cos":0.573}],"text":""},{"id":"acme/orders:113","type":"ORDERS","x":0.9295,"y":0.2047,"z":0.17,"neighbors":[{"id":"acme/orders:117","cos":0.784},{"id":"products:sku-nvme","cos":0.688},{"id":"acme/orders:105","cos":0.683}],"text":""},{"id":"acme/orders:114","type":"ORDERS","x":0.6265,"y":-0.0709,"z":-0.67,"neighbors":[{"id":"orders.channel:api","cos":0.747},{"id":"acme/orders:102","cos":0.532},{"id":"acme/orders:126","cos":0.526}],"text":""},{"id":"acme/orders:115","type":"ORDERS","x":-0.0118,"y":0.7805,"z":-1.47,"neighbors":[{"id":"acme/support_tickets:509","cos":0.799},{"id":"acme/support_tickets:515","cos":0.603},{"id":"acme/customers:3","cos":0.57}],"text":""},{"id":"acme/orders:116","type":"ORDERS","x":-0.9446,"y":0.2701,"z":0.63,"neighbors":[{"id":"acme/support_tickets:510","cos":0.919},{"id":"orders.channel:web","cos":0.668},{"id":"products:sku-gpu","cos":0.603}],"text":""},{"id":"acme/orders:117","type":"ORDERS","x":0.8107,"y":0.0571,"z":0.38,"neighbors":[{"id":"acme/orders:113","cos":0.784},{"id":"acme/orders:105","cos":0.692},{"id":"products:sku-nvme","cos":0.653}],"text":""},{"id":"acme/orders:118","type":"ORDERS","x":0.3613,"y":0.0659,"z":0.66,"neighbors":[{"id":"products:sku-nic","cos":0.78},{"id":"acme/support_tickets:511","cos":0.665},{"id":"acme/orders:106","cos":0.53}],"text":""},{"id":"acme/orders:119","type":"ORDERS","x":-0.3581,"y":0.32,"z":-0.45,"neighbors":[{"id":"acme/support_tickets:513","cos":0.684},{"id":"acme/orders:127","cos":0.641},{"id":"acme/orders:121","cos":0.514}],"text":""},{"id":"acme/orders:120","type":"ORDERS","x":-0.288,"y":-0.0775,"z":1.69,"neighbors":[{"id":"acme/support_tickets:512","cos":0.775},{"id":"acme/customers:4","cos":0.489},{"id":"acme/orders:124","cos":0.404}],"text":""},{"id":"acme/orders:121","type":"ORDERS","x":-0.0186,"y":-0.0597,"z":0.29,"neighbors":[{"id":"acme/support_tickets:513","cos":0.802},{"id":"customers.segment:starter","cos":0.705},{"id":"orders.channel:partner","cos":0.642}],"text":""},{"id":"acme/orders:122","type":"ORDERS","x":0.9669,"y":-0.2512,"z":0.44,"neighbors":[{"id":"acme/orders:102","cos":0.751},{"id":"orders.channel:api","cos":0.688},{"id":"products:sku-nic","cos":0.686}],"text":""},{"id":"acme/orders:123","type":"ORDERS","x":0.3598,"y":0.3075,"z":0.04,"neighbors":[{"id":"acme/customers:5","cos":0.766},{"id":"products.category:power","cos":0.721},{"id":"acme/support_tickets:514","cos":0.682}],"text":""},{"id":"acme/orders:124","type":"ORDERS","x":-0.5967,"y":0.0944,"z":-0.67,"neighbors":[{"id":"acme/orders:128","cos":0.649},{"id":"products:sku-gpu","cos":0.563},{"id":"orders.channel:web","cos":0.558}],"text":""},{"id":"acme/orders:125","type":"ORDERS","x":0.8015,"y":-0.2287,"z":1.25,"neighbors":[{"id":"customers.region:us-west","cos":0.668},{"id":"orders.channel:api","cos":0.577},{"id":"acme/orders:122","cos":0.538}],"text":""},{"id":"acme/orders:126","type":"ORDERS","x":0.7606,"y":0.0676,"z":-0.31,"neighbors":[{"id":"acme/support_tickets:516","cos":0.566},{"id":"acme/orders:105","cos":0.54},{"id":"customers.region:eu-central","cos":0.529}],"text":""},{"id":"acme/orders:127","type":"ORDERS","x":-0.2,"y":0.3897,"z":-1.08,"neighbors":[{"id":"acme/orders:119","cos":0.641},{"id":"acme/orders:128","cos":0.521},{"id":"acme/orders:115","cos":0.499}],"text":""},{"id":"acme/orders:128","type":"ORDERS","x":-0.7389,"y":0.384,"z":-1.79,"neighbors":[{"id":"acme/support_tickets:517","cos":0.803},{"id":"acme/orders:124","cos":0.649},{"id":"orders.channel:web","cos":0.6}],"text":""},{"id":"acme/orders:129","type":"ORDERS","x":0.0351,"y":0.6513,"z":-1.12,"neighbors":[{"id":"acme/support_tickets:507","cos":0.68},{"id":"acme/orders:111","cos":0.625},{"id":"acme/support_tickets:517","cos":0.493}],"text":""},{"id":"acme/orders:130","type":"ORDERS","x":-0.4327,"y":0.3523,"z":-0.23,"neighbors":[{"id":"acme/support_tickets:518","cos":0.618},{"id":"acme/customers:6","cos":0.618},{"id":"acme/support_tickets:517","cos":0.496}],"text":""},{"id":"acme/support_tickets:501","type":"SUPPORT_TICKETS","x":-0.6196,"y":-0.0037,"z":-0.29,"neighbors":[{"id":"acme/orders:101","cos":0.716},{"id":"customers.segment:enterprise","cos":0.659},{"id":"support_tickets.severity:normal","cos":0.592}],"text":"summary=Post-order ticket 501 on order 101 for sku-nvme: latency verification check."},{"id":"acme/support_tickets:502","type":"SUPPORT_TICKETS","x":0.1451,"y":-0.4158,"z":0.15,"neighbors":[{"id":"acme/orders:103","cos":0.754},{"id":"customers.bio:Energy utility monitoring distributed substation transformers","cos":0.594},{"id":"acme/customers:1","cos":0.59}],"text":"summary=Post-order ticket 502 on order 103 for sku-ups: latency verification check."},{"id":"acme/support_tickets:503","type":"SUPPORT_TICKETS","x":0.3122,"y":-0.5031,"z":0.5,"neighbors":[{"id":"acme/customers:1","cos":0.703},{"id":"customers.region:us-east","cos":0.662},{"id":"acme/orders:105","cos":0.612}],"text":"summary=Post-order ticket 503 on order 105 for sku-nvme: latency verification check."},{"id":"acme/support_tickets:504","type":"SUPPORT_TICKETS","x":-0.4156,"y":-0.5729,"z":1.63,"neighbors":[{"id":"acme/orders:106","cos":0.701},{"id":"acme/customers:2","cos":0.661},{"id":"acme/orders:110","cos":0.633}],"text":"summary=Post-order ticket 504 on order 106 for sku-nic: latency verification check."},{"id":"acme/support_tickets:505","type":"SUPPORT_TICKETS","x":-0.5164,"y":-0.5726,"z":-1.24,"neighbors":[{"id":"acme/customers:2","cos":0.702},{"id":"acme/support_tickets:506","cos":0.634},{"id":"acme/orders:108","cos":0.621}],"text":"summary=Post-order ticket 505 on order 108 for sku-gpu: latency verification check."},{"id":"acme/support_tickets:506","type":"SUPPORT_TICKETS","x":-0.8173,"y":-0.6315,"z":0.6,"neighbors":[{"id":"acme/customers:2","cos":0.867},{"id":"customers.region:eu-west","cos":0.749},{"id":"acme/orders:108","cos":0.743}],"text":"summary=Post-order ticket 506 on order 110 for sku-nic: latency verification check."},{"id":"acme/support_tickets:507","type":"SUPPORT_TICKETS","x":-0.0918,"y":0.8051,"z":-1.64,"neighbors":[{"id":"acme/customers:3","cos":0.722},{"id":"acme/orders:129","cos":0.68},{"id":"acme/orders:111","cos":0.613}],"text":"summary=Post-order ticket 507 on order 111 for sku-ups: latency verification check."},{"id":"acme/support_tickets:508","type":"SUPPORT_TICKETS","x":0.4233,"y":0.5569,"z":-1.07,"neighbors":[{"id":"customers.segment:growth","cos":0.73},{"id":"acme/customers:3","cos":0.565},{"id":"acme/orders:113","cos":0.561}],"text":"summary=Post-order ticket 508 on order 113 for sku-nvme: latency verification check."},{"id":"acme/support_tickets:509","type":"SUPPORT_TICKETS","x":0.3181,"y":0.6877,"z":-1.41,"neighbors":[{"id":"acme/orders:115","cos":0.799},{"id":"acme/customers:3","cos":0.719},{"id":"customers.bio:Aerospace telemetry division streaming turbine vibration logs","cos":0.568}],"text":"summary=Post-order ticket 509 on order 115 for sku-ups: latency verification check."},{"id":"acme/support_tickets:510","type":"SUPPORT_TICKETS","x":-1.0,"y":0.3028,"z":0.16,"neighbors":[{"id":"acme/orders:116","cos":0.919},{"id":"orders.channel:web","cos":0.588},{"id":"support_tickets.severity:normal","cos":0.574}],"text":"summary=Post-order ticket 510 on order 116 for sku-gpu: latency verification check."},{"id":"acme/support_tickets:511","type":"SUPPORT_TICKETS","x":-0.1965,"y":0.4869,"z":0.33,"neighbors":[{"id":"acme/customers:4","cos":0.832},{"id":"acme/orders:118","cos":0.665},{"id":"acme/support_tickets:512","cos":0.553}],"text":"summary=Post-order ticket 511 on order 118 for sku-nic: latency verification check."},{"id":"acme/support_tickets:512","type":"SUPPORT_TICKETS","x":-0.4813,"y":0.1046,"z":1.5,"neighbors":[{"id":"acme/orders:120","cos":0.775},{"id":"acme/customers:4","cos":0.711},{"id":"acme/support_tickets:511","cos":0.553}],"text":"summary=Post-order ticket 512 on order 120 for sku-gpu: latency verification check."},{"id":"acme/support_tickets:513","type":"SUPPORT_TICKETS","x":-0.3646,"y":0.2825,"z":-0.69,"neighbors":[{"id":"acme/orders:121","cos":0.802},{"id":"acme/orders:119","cos":0.684},{"id":"acme/orders:124","cos":0.502}],"text":"summary=Post-order ticket 513 on order 121 for sku-nvme: latency verification check."},{"id":"acme/support_tickets:514","type":"SUPPORT_TICKETS","x":0.5623,"y":0.6363,"z":-0.93,"neighbors":[{"id":"acme/orders:123","cos":0.682},{"id":"customers.region:eu-central","cos":0.631},{"id":"products.category:power","cos":0.581}],"text":"summary=Post-order ticket 514 on order 123 for sku-ups: latency verification check."},{"id":"acme/support_tickets:515","type":"SUPPORT_TICKETS","x":0.0015,"y":0.2138,"z":0.15,"neighbors":[{"id":"acme/customers:5","cos":0.633},{"id":"acme/orders:115","cos":0.603},{"id":"customers.segment:starter","cos":0.557}],"text":"summary=Post-order ticket 515 on order 125 for sku-nvme: latency verification check."},{"id":"acme/support_tickets:516","type":"SUPPORT_TICKETS","x":0.0797,"y":0.6498,"z":-2.25,"neighbors":[{"id":"acme/customers:6","cos":0.67},{"id":"acme/orders:126","cos":0.566},{"id":"acme/support_tickets:508","cos":0.542}],"text":"summary=Post-order ticket 516 on order 126 for sku-nic: latency verification check."},{"id":"acme/support_tickets:517","type":"SUPPORT_TICKETS","x":-0.5226,"y":0.7612,"z":-1.84,"neighbors":[{"id":"acme/orders:128","cos":0.803},{"id":"acme/customers:6","cos":0.799},{"id":"support_tickets.severity:normal","cos":0.757}],"text":"summary=Post-order ticket 517 on order 128 for sku-gpu: latency verification check."},{"id":"acme/support_tickets:518","type":"SUPPORT_TICKETS","x":0.0669,"y":0.4943,"z":-0.69,"neighbors":[{"id":"acme/customers:6","cos":0.687},{"id":"acme/orders:130","cos":0.618},{"id":"support_tickets.severity:critical","cos":0.524}],"text":"summary=Post-order ticket 518 on order 130 for sku-nic: latency verification check."},{"id":"customers.bio:Aerospace telemetry division streaming turbine vibration logs","type":"BIO","x":0.0581,"y":0.4692,"z":0.77,"neighbors":[{"id":"acme/support_tickets:509","cos":0.568},{"id":"support_tickets.severity:high","cos":0.521},{"id":"customers.bio:Logistics marketplace tracking multimodal freight telemetry","cos":0.385}],"text":""},{"id":"customers.bio:Digital commerce storefront scaling seasonal flash sales","type":"BIO","x":0.0651,"y":0.0157,"z":0.49,"neighbors":[{"id":"acme/orders:123","cos":0.656},{"id":"products.category:power","cos":0.62},{"id":"acme/customers:5","cos":0.545}],"text":""},{"id":"customers.bio:Energy utility monitoring distributed substation transformers","type":"BIO","x":-0.3028,"y":-0.2325,"z":0.75,"neighbors":[{"id":"acme/support_tickets:502","cos":0.594},{"id":"acme/customers:4","cos":0.517},{"id":"acme/support_tickets:510","cos":0.506}],"text":""},{"id":"customers.bio:Financial clearing house running sub-millisecond risk scoring","type":"BIO","x":0.3736,"y":-0.7453,"z":2.53,"neighbors":[{"id":"products:sku-nic","cos":0.597},{"id":"acme/orders:110","cos":0.584},{"id":"acme/orders:102","cos":0.532}],"text":""},{"id":"customers.bio:Global manufacturing account operating automated edge clusters","type":"BIO","x":0.2162,"y":0.0404,"z":1.39,"neighbors":[{"id":"acme/orders:105","cos":0.517},{"id":"acme/orders:117","cos":0.51},{"id":"acme/customers:1","cos":0.439}],"text":""},{"id":"customers.bio:Logistics marketplace tracking multimodal freight telemetry","type":"BIO","x":-0.0253,"y":0.7034,"z":-0.1,"neighbors":[{"id":"acme/customers:3","cos":0.701},{"id":"customers.region:us-west","cos":0.56},{"id":"acme/support_tickets:507","cos":0.523}],"text":""},{"id":"customers.region:ap-south","type":"REGION","x":-0.5555,"y":0.0098,"z":1.04,"neighbors":[{"id":"acme/customers:4","cos":0.602},{"id":"acme/orders:119","cos":0.479},{"id":"acme/support_tickets:506","cos":0.47}],"text":""},{"id":"customers.region:eu-central","type":"REGION","x":0.655,"y":0.6222,"z":-1.46,"neighbors":[{"id":"acme/support_tickets:514","cos":0.631},{"id":"acme/orders:126","cos":0.529},{"id":"acme/support_tickets:516","cos":0.497}],"text":""},{"id":"customers.region:eu-west","type":"REGION","x":-0.5757,"y":-0.8067,"z":1.15,"neighbors":[{"id":"acme/support_tickets:506","cos":0.749},{"id":"acme/customers:2","cos":0.717},{"id":"products.category:compute","cos":0.586}],"text":""},{"id":"customers.region:us-east","type":"REGION","x":0.0943,"y":-0.3512,"z":-1.26,"neighbors":[{"id":"acme/customers:1","cos":0.699},{"id":"acme/support_tickets:503","cos":0.662},{"id":"acme/orders:107","cos":0.637}],"text":""},{"id":"customers.region:us-west","type":"REGION","x":0.5114,"y":0.4532,"z":0.56,"neighbors":[{"id":"acme/customers:3","cos":0.804},{"id":"acme/orders:125","cos":0.668},{"id":"acme/orders:111","cos":0.622}],"text":""},{"id":"customers.segment:enterprise","type":"SEGMENT","x":-0.7135,"y":0.032,"z":-1.02,"neighbors":[{"id":"acme/orders:104","cos":0.704},{"id":"acme/orders:101","cos":0.663},{"id":"acme/support_tickets:501","cos":0.659}],"text":""},{"id":"customers.segment:growth","type":"SEGMENT","x":0.0425,"y":0.7435,"z":-0.61,"neighbors":[{"id":"acme/support_tickets:508","cos":0.73},{"id":"acme/customers:4","cos":0.544},{"id":"acme/support_tickets:516","cos":0.52}],"text":""},{"id":"customers.segment:starter","type":"SEGMENT","x":0.1749,"y":-0.2589,"z":0.35,"neighbors":[{"id":"acme/customers:5","cos":0.806},{"id":"acme/orders:121","cos":0.705},{"id":"acme/orders:109","cos":0.601}],"text":""},{"id":"orders.channel:api","type":"CHANNEL","x":0.6426,"y":-0.3852,"z":0.11,"neighbors":[{"id":"acme/orders:114","cos":0.747},{"id":"products:sku-nic","cos":0.691},{"id":"acme/orders:122","cos":0.688}],"text":""},{"id":"orders.channel:partner","type":"CHANNEL","x":0.4186,"y":0.0772,"z":-0.24,"neighbors":[{"id":"acme/orders:117","cos":0.642},{"id":"acme/orders:121","cos":0.642},{"id":"acme/orders:113","cos":0.558}],"text":""},{"id":"orders.channel:web","type":"CHANNEL","x":-0.9147,"y":0.3282,"z":-0.13,"neighbors":[{"id":"acme/orders:116","cos":0.668},{"id":"products:sku-gpu","cos":0.656},{"id":"acme/orders:108","cos":0.6}],"text":""},{"id":"products.category:compute","type":"CATEGORY","x":-0.263,"y":-0.7926,"z":1.62,"neighbors":[{"id":"customers.region:eu-west","cos":0.586},{"id":"products:sku-gpu","cos":0.584},{"id":"acme/orders:112","cos":0.494}],"text":""},{"id":"products.category:network","type":"CATEGORY","x":0.5307,"y":-0.793,"z":1.34,"neighbors":[{"id":"products:sku-nic","cos":0.663},{"id":"acme/orders:102","cos":0.604},{"id":"products.category:storage","cos":0.543}],"text":""},{"id":"products.category:power","type":"CATEGORY","x":0.5525,"y":0.0815,"z":-0.08,"neighbors":[{"id":"products:sku-ups","cos":0.752},{"id":"acme/orders:123","cos":0.721},{"id":"customers.bio:Digital commerce storefront scaling seasonal flash sales","cos":0.62}],"text":""},{"id":"products.category:storage","type":"CATEGORY","x":0.0858,"y":-0.6432,"z":0.89,"neighbors":[{"id":"acme/orders:109","cos":0.662},{"id":"acme/orders:121","cos":0.636},{"id":"products:sku-nvme","cos":0.624}],"text":""},{"id":"products:sku-gpu","type":"PRODUCTS","x":-0.8836,"y":-0.208,"z":-0.38,"neighbors":[{"id":"acme/orders:108","cos":0.816},{"id":"acme/orders:104","cos":0.773},{"id":"acme/orders:112","cos":0.763}],"text":"description=High-density accelerator module with liquid cooling plate and ECC memory"},{"id":"products:sku-nic","type":"PRODUCTS","x":0.6626,"y":-0.4522,"z":0.89,"neighbors":[{"id":"acme/orders:118","cos":0.78},{"id":"orders.channel:api","cos":0.691},{"id":"acme/orders:106","cos":0.688}],"text":"description=Dual-port 100GbE RDMA adapter supporting zero-copy Arrow Flight pipelines"},{"id":"products:sku-nvme","type":"PRODUCTS","x":0.6052,"y":-0.1786,"z":0.23,"neighbors":[{"id":"acme/orders:105","cos":0.711},{"id":"acme/orders:113","cos":0.688},{"id":"acme/orders:109","cos":0.674}],"text":"description=Enterprise NVMe array drive engineered for sustained Arrow IPC streaming"},{"id":"products:sku-ups","type":"PRODUCTS","x":0.5694,"y":-0.1593,"z":-0.46,"neighbors":[{"id":"products.category:power","cos":0.752},{"id":"acme/orders:123","cos":0.597},{"id":"acme/orders:122","cos":0.563}],"text":"description=Rack-mounted online battery backup unit with SNMP telemetry interface"},{"id":"support_tickets.severity:critical","type":"SEVERITY","x":0.0785,"y":-0.1623,"z":0.11,"neighbors":[{"id":"acme/support_tickets:518","cos":0.524},{"id":"orders.channel:api","cos":0.455},{"id":"acme/orders:111","cos":0.372}],"text":""},{"id":"support_tickets.severity:high","type":"SEVERITY","x":-0.1273,"y":0.0276,"z":0.28,"neighbors":[{"id":"acme/support_tickets:509","cos":0.545},{"id":"customers.bio:Aerospace telemetry division streaming turbine vibration logs","cos":0.521},{"id":"acme/support_tickets:515","cos":0.496}],"text":""},{"id":"support_tickets.severity:normal","type":"SEVERITY","x":-0.5286,"y":0.4035,"z":-1.89,"neighbors":[{"id":"acme/support_tickets:517","cos":0.757},{"id":"acme/customers:6","cos":0.605},{"id":"acme/support_tickets:501","cos":0.592}],"text":""}]},"track3_evt_tailflow":{"stream_scores":[0.814,0.742,1.52,0.533,1.312,1.321,1.857,1.172,0.689,0.05,2.483,0.828,0.555,0.426,1.097,1.737,0.893,2.36,1.23,1.681,0.987,0.904,1.295,1.349,0.516,2.006,0.938,1.766,0.705,1.239,0.814,2.733,0.05,0.511,0.808,1.799,1.301,0.995,0.994,0.396,0.477,0.05,1.648,0.062,1.024,1.129,1.897,1.331,0.117,1.734,0.562,0.66,1.335,1.49,1.277,1.052,1.477,1.08,1.164,1.055,0.978,1.005,0.836,0.34,1.488,1.342,1.028,1.148,1.571,0.855,0.741,0.724,1.109,0.852,1.268,0.092,0.961,1.117,0.741,0.9,0.909,1.897,1.073,0.751,0.824,1.137,1.325,0.972,1.776,0.706,4.416,3.85,4.687,4.88,3.85,5.533,3.85,4.602,5.49,5.304,4.854,4.638,4.187,4.48,4.582,5.384,3.85,4.875,5.792,4.689,4.949,4.923,4.769,4.877,5.331,4.94,4.023,4.68,4.919,4.284,4.055,5.25,4.752,4.012,4.398,5.286,5.116,4.188,5.137,5.064,5.477,5.161,5.216,4.637,4.932,5.124,5.675,3.985,4.645,4.949,5.851,4.798,4.923,4.54,4.593,4.464,4.87,4.582,5.185,4.826,5.485,4.85,5.665,4.475,4.939,4.639,3.85,5.205,4.736,4.864,0.398,0.707,1.091,1.174,1.447,1.422,0.057,1.254,0.375,1.026,1.27,1.002,0.899,0.946,0.51,1.727,1.03,1.001,0.05,1.286,1.353,1.429,1.33,4.263,0.322,0.05,1.683,0.696,0.91,0.05,1.155,1.596,0.99,1.144,1.534,1.201,0.088,0.05,1.216,0.549,2.007,0.74,0.05,0.05,0.986,1.574,1.457,1.351,0.435,0.613,1.184,0.713,1.502,0.05,1.29,1.203,1.388,0.832,1.472,0.918,1.259,1.832,0.695,1.698,3.019,1.383,0.34,1.381,0.356,1.912,0.123,0.176,0.426,5.043,0.562,1.162,0.913,1.815,0.976,1.428,2.853,2.51,3.013,3.046,2.564,2.487,3.121,2.84,2.341,3.168,2.676,4.0,2.737,3.331,2.342,2.101,3.156,3.381,2.733,2.931,3.149,3.813,2.388,2.827,3.565,2.591,3.0,3.2,2.394,2.688,3.374,2.811,3.034,3.259,2.698,2.163,2.752,3.246,2.836,3.746,2.767,2.78,3.995,3.026,2.544,2.936,1.95,3.457,2.8,2.057,3.081,3.024,3.735,3.014,2.401,2.417,3.506,2.702,2.813,2.889,2.927,1.95,2.673,1.95,2.776,3.255,2.057,3.009,4.418,1.95,2.804,2.867,1.95,3.324,2.567,2.477,3.322,2.998,2.294,2.962,2.914,2.887,2.91,3.014,3.266,1.95,2.314,2.155,3.058,2.97,2.882,2.105,3.133,2.73,2.88,3.133,3.18,3.439,2.21,3.837,2.972,4.232,2.904,3.973,2.179,3.519,2.737,2.691,3.375,2.931,2.832,2.901,2.802,3.143,3.326,2.611,2.725,3.295,2.849,1.95,3.058,2.788,3.068,3.176,4.031,3.439,2.008,2.424,2.691,3.91,3.546,2.322,2.919,2.687,3.767,2.513,3.506,3.362,3.09,2.404],"true_burst":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"arms":{"baseline_noex":{"thresholds":[0.1,0.05,0.01,0.001],"alarms":[0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,1,1,1,0,0,1,0,0,1,0,0,0,1,1,0,1,1,1,1,1,0,0,1,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0],"late_burst_recall":0.325,"pre_burst_far":0.033,"post_shift_far":0.12},"legacy_hard_spot":{"thresholds":[0.1,0.05,0.01,0.001],"alarms":[0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"late_burst_recall":1.0,"pre_burst_far":0.033,"post_shift_far":1.0},"burst_spot":{"thresholds":[0.1,0.05,0.01,0.001],"alarms":[0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,1,1,1,0,0,1,1,0,1,0,1,1,1,0,0,1,1,0,1,1,1,0,0,1,0,1,1,0,0,1,0,1,1,0,0,0,1,0,1,0,0,1,1,0,0,0,1,0,0,1,1,1,0,0,0,1,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,1,1,1,0,1,0,1,0,1,0,1,0,0,1,0,0,0,0,1,1,0,0,1,0,0,1,0,1,1,1,1,0,0,0,1,1,0,0,0,1,0,1,1,1,0],"late_burst_recall":1.0,"pre_burst_far":0.033,"post_shift_far":0.46}},"hypertailflow_backend":"rust-tailflow-calibrated-v1","hypertailflow_n_rows":200,"hypertailflow_top5_outlier_hits":5},"track4_causal_eval":{"cutoff_order":"acme/orders:101","cutoff_epoch":1772442000.0,"raw_edges":166,"unscoped_edges":165,"scoped_edges":163,"ticket_501_leaked_without_scope_col":true,"ticket_501_leaked_with_scope_col":false,"probe_n_train":19,"probe_n_test":11,"probe_roc_auc":null,"probe_pr_auc":1.0},"track5_jepa_twin":{"twin_tables":4,"twin_rows":62,"twin_fks":10,"materializer_entities":6,"materializer_events":48,"jepa_repr_dim":16,"jepa_pred_steps":2,"streaming_jepa_norm":1.6658,"cube_entities":6,"cube_links":30},"track6_ontology":{"tbox_classes":2,"tbox_properties":2,"bound_columns":7,"invariants_ok":true},"track7_distillation":{"adapter_params":408,"py_vs_rust_max_diff":8.88e-16,"cert_before_safe_frac":1.0,"cert_after_safe_frac":1.0,"mean_trust_region_scale":0.3695},"track8_enterprise":{"db_drivers_available":["adbc-bigquery","adbc-flightsql","adbc-postgresql","adbc-snowflake","adbc-sqlite","arrow-odbc","connectorx","duckdb-arrow","pyodbc","sqlite3","turbodbc"],"dbx_drivers_available":["adbc-flightsql","arrow-odbc","databricks-connect","databricks-rest-arrow","databricks-sdk-arrow","databricks-spark-arrow","databricks-sql-arrow","mlflow","pyodbc"]},"audited_benchmarks":{"hyp012_smd28":{"heldout_22_events":556450,"all_28_events":708420,"rust_events_per_sec":822977,"speedup_x":45.8,"alarm_agreement":1.0,"heldout_22":{"baseline_noex":{"roc_auc":0.7189,"pr_auc":0.1018,"f1":0.139,"flag_rate":0.0668,"inc_recall":0.9446},"legacy_hard_spot":{"roc_auc":0.5474,"pr_auc":0.0721,"f1":0.0762,"flag_rate":0.9158,"inc_recall":1.0},"winsor_only":{"roc_auc":0.7286,"pr_auc":0.1196,"f1":0.1433,"flag_rate":0.3797,"inc_recall":0.9779},"burst_spot":{"roc_auc":0.8129,"pr_auc":0.1512,"f1":0.1995,"flag_rate":0.1632,"inc_recall":0.9779}},"synthetic_4regime":{"baseline_noex":{"stationary_gaussian_late2k_flag_rate":0.051,"stationary_gaussian_final_threshold":1.684917327992635,"stationary_t3_late2k_flag_rate":0.0495,"plateau_400step_roc_auc":0.9263333333333333,"plateau_400step_late100_recall":0.1,"permanent_shift_early150_recall":0.7333333333333333,"permanent_shift_late200_flag_rate":0.045},"legacy_hard_spot":{"stationary_gaussian_late2k_flag_rate":0.633,"stationary_gaussian_final_threshold":-0.3983509649321196,"stationary_t3_late2k_flag_rate":0.6335,"plateau_400step_roc_auc":0.9944458333333334,"plateau_400step_late100_recall":1.0,"permanent_shift_early150_recall":1.0,"permanent_shift_late200_flag_rate":1.0},"winsor_only":{"stationary_gaussian_late2k_flag_rate":0.051,"stationary_gaussian_final_threshold":1.684917327992635,"stationary_t3_late2k_flag_rate":0.0495,"plateau_400step_roc_auc":0.9999958333333333,"plateau_400step_late100_recall":1.0,"permanent_shift_early150_recall":1.0,"permanent_shift_late200_flag_rate":1.0},"burst_spot":{"stationary_gaussian_late2k_flag_rate":0.051,"stationary_gaussian_final_threshold":1.684917327992635,"stationary_t3_late2k_flag_rate":0.0495,"plateau_400step_roc_auc":0.9999916666666666,"plateau_400step_late100_recall":1.0,"permanent_shift_early150_recall":1.0,"permanent_shift_late200_flag_rate":0.05}}},"hyp013_hospitals":{"total_2hop_dropped":916724,"runtime_seconds":216.9,"hospitals":[{"hospital":"GHO-UNIMEDVITORIA2","n_edges_raw":1233716,"n_edges_t0":47975,"n_2hop_dropped":439984,"zero_leakage":true,"rust_edges_per_sec":155867,"los_p90_auc":{"leaked":0.8356,"causal_t0":0.6231,"landmark_24h":0.6285,"t0_plus_tab":0.7587},"glosa_roc_auc":{"leaked":0.8048,"causal_t0":0.7245,"landmark_24h":0.6684,"t0_plus_tab":0.8842}},{"hospital":"GHO-REALGRANDEZA","n_edges_raw":3077011,"n_edges_t0":57672,"n_2hop_dropped":411259,"zero_leakage":true,"rust_edges_per_sec":172626,"los_p90_auc":{"leaked":0.8693,"causal_t0":0.7247,"landmark_24h":0.6759,"t0_plus_tab":0.8925},"glosa_roc_auc":{"leaked":0.8195,"causal_t0":0.687,"landmark_24h":0.6259,"t0_plus_tab":0.8854}},{"hospital":"GHO-MEDTOUR","n_edges_raw":570925,"n_edges_t0":12055,"n_2hop_dropped":65481,"zero_leakage":true,"rust_edges_per_sec":163463,"los_p90_auc":{"leaked":0.7083,"causal_t0":0.6066,"landmark_24h":0.6624,"t0_plus_tab":0.711},"glosa_roc_auc":{"leaked":0.4704,"causal_t0":0.744,"landmark_24h":0.7238,"t0_plus_tab":0.8406}}]},"sedenion_v2":{"loss_before":0.4044,"loss_after":0.3244,"delta_nll_mean":-0.2069,"delta_nll_ci95":[-0.2385,-0.1754],"delta_kl_mean":-0.2386,"pre_gain_energy_ratio":1.00000000003,"eq8_cert_bound_verified":true,"eq8_trust_region_passes":true}}}</script>
+<script>
+(function() {
+  "use strict";
+  const DATA = JSON.parse(document.getElementById("jcube-live-data").textContent);
+
+  // ── Theme toggle ──────────────────────────────────────────────────────────
+  const root = document.documentElement;
+  const savedTheme = window.localStorage ? localStorage.getItem("jcube-viz-theme") : null;
+  if (savedTheme === "light" || (!savedTheme && window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches)) {
+    root.setAttribute("data-theme", "light");
+  }
+  document.getElementById("themeToggle").addEventListener("click", function() {
+    const next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
+    root.setAttribute("data-theme", next);
+    if (window.localStorage) localStorage.setItem("jcube-viz-theme", next);
+  });
+
+  // ── Copy buttons ──────────────────────────────────────────────────────────
+  document.querySelectorAll(".copy-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      const code = btn.closest(".code-wrap").querySelector("code").textContent;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code).then(function() {
+          btn.textContent = "Copied";
+          setTimeout(function() { btn.textContent = "Copy"; }, 1400);
+        });
+      }
+    });
+  });
+
+  // ── 0. Interactive 8-Layer Architecture Stack Map ─────────────────────────
+  const LAYERS = [
+    {
+      id: "db", num: "01", title: "Universal DB Connectors", badge: "Zero-Torch",
+      apis: ["jc.connect(uri)", "sql_table_ref()", "quote_identifier()", "cast_as_text_sql()", "primary_keys()", "foreign_keys()"],
+      inv: "INV-002, INV-015",
+      summary: "Arrow-native first (ADBC -> DuckDB 2.0 Arrow -> Flight SQL -> ConnectorX -> arrow-odbc) with automatic ODBC/DB-API 2.0 fallback across DuckDB, SQLite, PostgreSQL, MySQL, Snowflake, BigQuery, Databricks, Parquet, CSV, and Arrow."
+    },
+    {
+      id: "mat", num: "02", title: "Universal Graph Materializer", badge: "Y-012",
+      apis: ["discover_database_schema()", "materialize_database_graph()", "parse_node_id()", "entity_scope()"],
+      inv: "INV-007, INV-013",
+      summary: "Zero-hardcoding relational-to-TKG compiler: schema-aware declared+inferred FKs, non-PK UNIQUE preservation, shared-dimension tenant alignment, scope_columns 2-hop causal tagging, and null_timestamp_policy='drop'|'nan'."
+    },
+    {
+      id: "rust", num: "03", title: "Pure-Rust Arrow C-ABI Kernels", badge: "ABI v1",
+      apis: ["train_graph()", "jcube-fit CLI", "table_column_signatures()", "tail_profile_native()", "score_edge_native()", "detect_placeholders_native()"],
+      inv: "INV-003, INV-008, INV-010, INV-014",
+      summary: "cdylib/rlib crate jcube-arrow-ipc with zero PyO3 and zero NumPy-ABI: exchanges Arrow C Data Interface & IPC streams with catch_unwind FFI guards and 32M-element work budgets."
+    },
+    {
+      id: "evt", num: "04", title: "TailFlow, HyperTailFlow & Burst-SPOT", badge: "HYP-012",
+      apis: ["HyperTailFlow", "TailFlow (lazy torch)", "StreamingEVTDetector.burst_spot()", "rolling_evt_calibrate_native()"],
+      inv: "INV-004, INV-007",
+      summary: "Single-pass heavy-tailed normalizing flows, Taleb SCFT diagnostics, Smith-pole-guarded Grimshaw GPD MLE, and 823k ev/s pure-Rust Burst-SPOT streaming EVT shielding plateaus without censoring ratchets."
+    },
+    {
+      id: "causal", num: "05", title: "Causal Truncation & Probes", badge: "HYP-013",
+      apis: ["truncate_graph_at_cutoffs()", "chronological_entity_split()", "evaluate_temporal_probe()", "paired_bootstrap_ci()"],
+      inv: "INV-007",
+      summary: "Vectorized pure-PyArrow causal graph truncation blocking direct post-cutoff edges, mutable discharge predicates, and 2-hop sibling rows, plus zero-sklearn temporal probes."
+    },
+    {
+      id: "jepa", num: "06", title: "Event-JEPA-Cube & Digital Twin", badge: "Online",
+      apis: ["DigitalTwin", "Materializer", "EventJEPA", "StreamingJEPA", "EntityGraph", "EmbeddingCube", "twin_api"],
+      inv: "INV-005, INV-013",
+      summary: "Schema-profiling Digital Twin, irregular-time EventSequence materializer, multi-resolution JEPA predictor, streaming online EMA state, and domain-agnostic FastAPI twin server."
+    },
+    {
+      id: "onto", num: "07", title: "Ontology, RelationEncoder & Distillation", badge: "Thm 5-6",
+      apis: ["load_tbox()", "bind_ontology()", "RelationEncoder", "DecisionAudit", "CalibratedLatentAdapter", "NativeDistillAdapter"],
+      inv: "INV-001, INV-003",
+      summary: "Pure-Rust RDF/Turtle/JSON-LD TBox parser, Arrow ABox governance, disjoint-fold relational path embeddings, finite-support collision audits, and margin-certified Sedenion latent distillation."
+    },
+    {
+      id: "ent", num: "08", title: "Enterprise Scale & Lean 4 Proofs", badge: "0 sorry",
+      apis: ["connect_databricks()", "MyceliaStore(flight)", "SharedGraphStore", "lake build (v4.36.0)"],
+      inv: "INV-001, INV-006, INV-011, INV-014",
+      summary: "7-tier Databricks connector, Flight-first Mycelia vector streaming, zero-copy DDP mmap graph sharing, 5-platform verified wheels, and 18 machine-checked Lean 4 theorems."
+    }
+  ];
+  const stackGrid = document.getElementById("stackGrid");
+  const stackDetail = document.getElementById("stackDetail");
+  function renderStackDetail(layer) {
+    stackDetail.innerHTML =
+      '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">' +
+      '<strong>' + layer.num + ' &middot; ' + layer.title + '</strong>' +
+      '<span class="badge green">Enforced by ' + layer.inv + '</span></div>' +
+      '<p style="margin:0 0 8px;color:var(--muted);">' + layer.summary + '</p>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px;">' +
+      layer.apis.map(function(a) { return '<span class="badge accent">' + a + '</span>'; }).join("") +
+      '</div>';
+  }
+  LAYERS.forEach(function(layer, idx) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "stack-node" + (idx === 0 ? " active" : "");
+    btn.innerHTML = '<div class="sn-top"><span>' + layer.num + ' ' + layer.title + '</span><span class="badge">' + layer.badge + '</span></div><div class="sn-sub">' + layer.apis.slice(0, 2).join(" &middot; ") + '</div>';
+    btn.addEventListener("click", function() {
+      stackGrid.querySelectorAll(".stack-node").forEach(function(b) { b.classList.remove("active"); });
+      btn.classList.add("active");
+      renderStackDetail(layer);
+    });
+    stackGrid.appendChild(btn);
+  });
+  renderStackDetail(LAYERS[0]);
+
+  // ── 1. Interactive Relational -> TKG Causal Explorer ──────────────────────
+  const fkEdges = DATA.track1_universal_db.fk_edges_interactive;
+  const timedEpochs = fkEdges.map(function(e) { return e.t; }).filter(function(t) { return t > 0; }).sort(function(a, b) { return a - b; });
+  const minT = timedEpochs[0] || 0;
+  const maxT = timedEpochs[timedEpochs.length - 1] || 1;
+  const slider = document.getElementById("causalSlider");
+  const dateLabel = document.getElementById("causalDateLabel");
+  const statsBadge = document.getElementById("graphEdgeStats");
+  const scopeBtn = document.getElementById("toggleScopeCol");
+  let useScopeCol = true;
+
+  // Deterministic 4-column layered layout by entity type
+  const TYPE_COL = { PRODUCTS: 0, CUSTOMERS: 1, ORDERS: 2, SUPPORT_TICKETS: 3 };
+  const TYPE_COLOR = { PRODUCTS: "#a78bfa", CUSTOMERS: "#60a5fa", ORDERS: "#34d399", SUPPORT_TICKETS: "#fbbf24", ATTRIBUTE: "#94a3b8" };
+  const uniqueNodes = {};
+  fkEdges.forEach(function(e) {
+    uniqueNodes[e.s] = e.s_type;
+    uniqueNodes[e.o] = e.o_type;
+  });
+  const buckets = { 0: [], 1: [], 2: [], 3: [] };
+  Object.keys(uniqueNodes).sort().forEach(function(nid) {
+    const col = TYPE_COL[uniqueNodes[nid]];
+    if (col !== undefined) buckets[col].push(nid);
+  });
+  // Limit display to first 10 orders & 8 tickets for clean visual clarity while counting all edges
+  const visibleSet = new Set([].concat(
+    buckets[0],
+    buckets[1],
+    buckets[2].slice(0, 12),
+    buckets[3].slice(0, 8)
+  ));
+  const nodePos = {};
+  const colX = [110, 310, 540, 770];
+  [0, 1, 2, 3].forEach(function(c) {
+    const arr = buckets[c].filter(function(id) { return visibleSet.has(id); });
+    const step = 280 / Math.max(arr.length, 1);
+    arr.forEach(function(id, i) {
+      nodePos[id] = { x: colX[c], y: 48 + step * (i + 0.5), type: uniqueNodes[id] };
+    });
+  });
+
+  function renderGraph() {
+    const frac = Number(slider.value) / 100.0;
+    const cutoff = minT + frac * (maxT - minT);
+    const dtStr = new Date(cutoff * 1000).toISOString().slice(0, 10);
+    dateLabel.textContent = frac >= 0.999 ? "All (" + dtStr + ")" : dtStr;
+
+    // Identify orders after cutoff so 2-hop scope_col also hides their scoped sibling edges
+    const droppedOrders = new Set();
+    fkEdges.forEach(function(e) {
+      if (e.s_type === "ORDERS" && e.t > cutoff) droppedOrders.add(e.s);
+    });
+
+    let keptAll = 0;
+    let blocked2Hop = 0;
+    const visEdges = [];
+    fkEdges.forEach(function(e) {
+      const directLeak = e.t > 0 && e.t > cutoff;
+      const siblingLeak = useScopeCol && droppedOrders.has(e.scope);
+      const isTicketFuture = e.s_type === "SUPPORT_TICKETS" && e.t > cutoff;
+      const kept = !directLeak && !siblingLeak;
+      if (kept) keptAll += 1;
+      else if (!directLeak && siblingLeak) blocked2Hop += 1;
+      if (visibleSet.has(e.s) && visibleSet.has(e.o)) {
+        visEdges.push({ e: e, kept: kept, isTicketFuture: isTicketFuture });
+      }
+    });
+    statsBadge.textContent = keptAll + "/" + fkEdges.length + " FK edges active" + (blocked2Hop ? " (" + blocked2Hop + " 2-hop blocked)" : "");
+
+    let svg = '<svg viewBox="0 0 880 340" width="100%" role="img" aria-label="Interactive knowledge graph with causal cutoff">';
+    const colTitles = ["Products (Shared)", "Customers (acme)", "Orders (Temporal)", "Support Tickets (2-Hop)"];
+    colTitles.forEach(function(title, i) {
+      svg += '<text x="' + colX[i] + '" y="22" text-anchor="middle" fill="var(--muted)" font-size="11.5" font-weight="600">' + title + '</text>';
+    });
+    visEdges.forEach(function(item) {
+      const p1 = nodePos[item.e.s];
+      const p2 = nodePos[item.e.o];
+      if (!p1 || !p2) return;
+      const stroke = item.kept ? "var(--accent)" : "var(--red)";
+      const op = item.kept ? "0.42" : "0.14";
+      const dash = item.kept ? "" : ' stroke-dasharray="4 4"';
+      svg += '<line x1="' + p1.x + '" y1="' + p1.y + '" x2="' + p2.x + '" y2="' + p2.y + '" stroke="' + stroke + '" stroke-opacity="' + op + '" stroke-width="1.3"' + dash + ' />';
+    });
+    Object.keys(nodePos).forEach(function(nid) {
+      const p = nodePos[nid];
+      const fill = TYPE_COLOR[p.type] || "#94a3b8";
+      const shortLbl = nid.replace(/^acme\//, "");
+      svg += '<circle cx="' + p.x + '" cy="' + p.y + '" r="6" fill="' + fill + '" stroke="var(--surface)" stroke-width="1.5"><title>' + nid + '</title></circle>';
+      svg += '<text x="' + (p.x + 10) + '" y="' + (p.y + 4) + '" fill="var(--text)" font-size="10" class="svg-mono">' + shortLbl + '</text>';
+    });
+    svg += "</svg>";
+    document.getElementById("graphSvgWrap").innerHTML = svg;
+  }
+  slider.addEventListener("input", renderGraph);
+  scopeBtn.addEventListener("click", function() {
+    useScopeCol = !useScopeCol;
+    scopeBtn.textContent = "2-Hop scope_col: " + (useScopeCol ? "ON" : "OFF");
+    scopeBtn.classList.toggle("active", useScopeCol);
+    renderGraph();
+  });
+  renderGraph();
+
+  // ── 1b. Interactive Node-ID Parser Sandbox (mirrors identity.parse_node_id) ─
+  function jsParseNodeId(raw) {
+    const text = String(raw || "").trim();
+    if (!text) return { scope: null, entity_type: null, entity_id: null, convention: "empty" };
+    if (text.startsWith("urn:jcube:entity:v1:")) {
+      const rest = text.slice("urn:jcube:entity:v1:".length);
+      const splitIdx = rest.indexOf("]:");
+      if (splitIdx > 0) {
+        try {
+          const meta = JSON.parse(rest.slice(0, splitIdx + 1));
+          const vals = JSON.parse(rest.slice(splitIdx + 2));
+          return {
+            convention: "canonical-urn",
+            scope: meta[0], schema: meta[1], table: meta[2], columns: meta[3],
+            entity_type: String(meta[2] || "").toUpperCase(),
+            entity_id: Array.isArray(vals) && vals.length === 1 ? String(vals[0]) : JSON.stringify(vals)
+          };
+        } catch (_e) {}
+      }
+    }
+    let m = text.match(/^(?:([^/]+)\/)?ID_CD_([A-Za-z0-9]+)_(.+)$/);
+    if (m) return { convention: "legacy-id-cd", scope: m[1] || null, entity_type: m[2].toUpperCase(), entity_id: m[3] };
+    if (!text.includes("://") && !text.toLowerCase().startsWith("urn:")) {
+      m = text.match(/^(?:([^:]+)\/)?([A-Za-z][A-Za-z0-9_.-]*):(.+)$/);
+      if (m) return { convention: "colon-scoped", scope: m[1] || null, entity_type: m[2].split(".").pop().toUpperCase(), table: m[2], entity_id: m[3] };
+    }
+    if (text.split("/").length >= 3 && !text.includes("://")) {
+      const parts = text.split("/");
+      return { convention: "path-3seg", scope: parts.slice(0, -2).join("/"), entity_type: parts[parts.length - 2].toUpperCase(), entity_id: parts[parts.length - 1] };
+    }
+    m = text.match(/^(?:([^/]+)\/)?([A-Za-z][A-Za-z0-9]*)_(.+)$/);
+    if (m) return { convention: "underscore", scope: m[1] || null, entity_type: m[2].toUpperCase(), entity_id: m[3] };
+    return { convention: "other", scope: null, entity_type: null, entity_id: text };
+  }
+  const nidInput = document.getElementById("nodeIdInput");
+  const nidOut = document.getElementById("nodeIdParsed");
+  function updateNodeIdSandbox() {
+    const p = jsParseNodeId(nidInput.value);
+    nidOut.textContent = JSON.stringify(p, null, 2);
+  }
+  nidInput.addEventListener("input", updateNodeIdSandbox);
+  document.querySelectorAll("[data-nid]").forEach(function(b) {
+    b.addEventListener("click", function() {
+      nidInput.value = b.getAttribute("data-nid");
+      updateNodeIdSandbox();
+    });
+  });
+  updateNodeIdSandbox();
+
+  // Dialect table
+  const dBody = document.getElementById("dialectTableBody");
+  DATA.track1_universal_db.dialects.forEach(function(d) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<td>" + d.engine + "</td><td class='mono'>" + d.table_ref + "</td><td class='mono'>" + d.text_cast + "</td>";
+    dBody.appendChild(tr);
+  });
+
+  // ── 2. Interactive 2D Embedding Latent Space Scatter Plot ─────────────────
+  const pts = DATA.track2_rust_kernels.embed_points;
+  const allTypes = Array.from(new Set(pts.map(function(p) { return p.type; }))).sort();
+  let activeTypeFilter = "ALL";
+  let selectedNodeId = pts[0] ? pts[0].id : null;
+  const filterWrap = document.getElementById("embedTypeFilters");
+  ["ALL"].concat(allTypes).forEach(function(t) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "pill-btn" + (t === "ALL" ? " active" : "");
+    b.textContent = t;
+    b.addEventListener("click", function() {
+      activeTypeFilter = t;
+      filterWrap.querySelectorAll(".pill-btn").forEach(function(x) { x.classList.remove("active"); });
+      b.classList.add("active");
+      renderEmbedPlot();
+    });
+    filterWrap.appendChild(b);
+  });
+
+  function showNodeDetail(pt) {
+    if (!pt) return;
+    const box = document.getElementById("embedNodeInspector");
+    const nbHtml = pt.neighbors.map(function(n) {
+      return '<div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:12px;"><span>' + n.id + '</span><span style="color:var(--green);">cos ' + n.cos + '</span></div>';
+    }).join("");
+    box.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">' +
+      '<strong class="mono">' + pt.id + '</strong>' +
+      '<span class="badge accent">' + pt.type + '</span></div>' +
+      '<div style="font-size:12px;color:var(--muted);margin-bottom:8px;">Centroid z-score: <strong class="mono">' + pt.z + '</strong>' +
+      (pt.text ? '<br/>Ontology text: <em>' + pt.text + '</em>' : '') + '</div>' +
+      '<div style="font-size:11.5px;color:var(--muted);text-transform:uppercase;margin-bottom:4px;">Top-3 Cosine Neighbors</div>' + nbHtml;
+  }
+
+  function renderEmbedPlot() {
+    const W = 460, H = 310, pad = 34;
+    const filtered = pts.filter(function(p) { return activeTypeFilter === "ALL" || p.type === activeTypeFilter; });
+    const ptMap = {};
+    pts.forEach(function(p) { ptMap[p.id] = p; });
+    const sel = ptMap[selectedNodeId] || filtered[0];
+    const selNeighbors = new Set(sel ? sel.neighbors.map(function(n) { return n.id; }) : []);
+
+    function sx(x) { return pad + ((x + 1) / 2) * (W - 2 * pad); }
+    function sy(y) { return H - pad - ((y + 1) / 2) * (H - 2 * pad); }
+
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="2D projection of pure-Rust graph embeddings">';
+    svg += '<rect x="' + pad + '" y="' + pad + '" width="' + (W - 2 * pad) + '" height="' + (H - 2 * pad) + '" fill="var(--surface-2)" rx="6" stroke="var(--border)" />';
+    svg += '<line x1="' + sx(0) + '" y1="' + pad + '" x2="' + sx(0) + '" y2="' + (H - pad) + '" stroke="var(--border)" stroke-dasharray="3 3" />';
+    svg += '<line x1="' + pad + '" y1="' + sy(0) + '" x2="' + (W - pad) + '" y2="' + sy(0) + '" stroke="var(--border)" stroke-dasharray="3 3" />';
+
+    if (sel) {
+      sel.neighbors.forEach(function(n) {
+        const np = ptMap[n.id];
+        if (np) {
+          svg += '<line x1="' + sx(sel.x) + '" y1="' + sy(sel.y) + '" x2="' + sx(np.x) + '" y2="' + sy(np.y) + '" stroke="var(--green)" stroke-width="1.6" stroke-opacity="0.7" />';
+        }
+      });
+    }
+
+    filtered.forEach(function(p) {
+      const isSel = sel && p.id === sel.id;
+      const isNb = selNeighbors.has(p.id);
+      const r = isSel ? 7.5 : (isNb ? 6 : Math.max(4, Math.min(7, 4 + Math.max(0, p.z) * 1.1)));
+      const fill = TYPE_COLOR[p.type] || "#94a3b8";
+      const stroke = isSel ? "#ffffff" : (isNb ? "var(--green)" : "var(--surface)");
+      svg += '<circle class="emb-pt" data-id="' + p.id + '" cx="' + sx(p.x).toFixed(1) + '" cy="' + sy(p.y).toFixed(1) + '" r="' + r.toFixed(1) + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + (isSel ? 2.4 : 1.3) + '" style="cursor:pointer;"><title>' + p.id + ' (z=' + p.z + ')</title></circle>';
+    });
+    svg += '<text x="' + (W / 2) + '" y="' + (H - 8) + '" text-anchor="middle" fill="var(--muted)" font-size="11">SVD Component 1 (unit-scaled)</text>';
+    svg += '<text x="12" y="' + (H / 2) + '" text-anchor="middle" fill="var(--muted)" font-size="11" transform="rotate(-90 12 ' + (H / 2) + ')">SVD Component 2</text>';
+    svg += "</svg>";
+    const wrap = document.getElementById("embedSvgWrap");
+    wrap.innerHTML = svg;
+    wrap.querySelectorAll(".emb-pt").forEach(function(el) {
+      el.addEventListener("click", function() {
+        selectedNodeId = el.getAttribute("data-id");
+        renderEmbedPlot();
+      });
+    });
+    showNodeDetail(sel);
+  }
+  renderEmbedPlot();
+
+  // ── 3. Interactive Burst-SPOT Streaming EVT Plot + SMD28 Bars ─────────────
+  let activeEvtArm = "burst_spot";
+  function renderEvtPlot() {
+    const scores = DATA.track3_evt_tailflow.stream_scores;
+    const arm = DATA.track3_evt_tailflow.arms[activeEvtArm];
+    const W = 860, H = 260, pl = 44, pr = 16, pt = 18, pb = 30;
+    const n = scores.length;
+    const yMax = Math.max.apply(null, scores.concat([6.5]));
+    const yMin = -0.6;
+    function sx(i) { return pl + (i / (n - 1)) * (W - pl - pr); }
+    function sy(v) { return H - pb - ((v - yMin) / (yMax - yMin)) * (H - pt - pb); }
+
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Streaming EVT anomaly detection trace">';
+    // Plateau burst band [90..160] & Permanent shift band [240..380]
+    svg += '<rect x="' + sx(90).toFixed(1) + '" y="' + pt + '" width="' + (sx(160) - sx(90)).toFixed(1) + '" height="' + (H - pt - pb) + '" fill="var(--red-soft)" />';
+    svg += '<rect x="' + sx(240).toFixed(1) + '" y="' + pt + '" width="' + (sx(n - 1) - sx(240)).toFixed(1) + '" height="' + (H - pt - pb) + '" fill="var(--amber-soft)" />';
+    svg += '<text x="' + sx(125).toFixed(1) + '" y="' + (pt + 13) + '" text-anchor="middle" fill="var(--red)" font-size="10.5">70-step Plateau Burst</text>';
+    svg += '<text x="' + sx(310).toFixed(1) + '" y="' + (pt + 13) + '" text-anchor="middle" fill="var(--amber)" font-size="10.5">Permanent Shift</text>';
+
+    // Score polyline
+    const scorePath = scores.map(function(v, i) { return (i === 0 ? "M" : "L") + sx(i).toFixed(1) + "," + sy(v).toFixed(1); }).join(" ");
+    svg += '<path d="' + scorePath + '" fill="none" stroke="var(--accent)" stroke-width="1.35" />';
+
+    // Threshold polyline
+    let thPath = "";
+    arm.thresholds.forEach(function(th, i) {
+      if (th === null) return;
+      const clamped = Math.max(yMin, Math.min(yMax, th));
+      thPath += (thPath ? "L" : "M") + sx(i).toFixed(1) + "," + sy(clamped).toFixed(1) + " ";
+    });
+    svg += '<path d="' + thPath + '" fill="none" stroke="var(--green)" stroke-width="2" stroke-dasharray="5 3" />';
+
+    // Alarm dots
+    arm.alarms.forEach(function(a, i) {
+      if (a) {
+        svg += '<circle cx="' + sx(i).toFixed(1) + '" cy="' + sy(scores[i]).toFixed(1) + '" r="2.7" fill="var(--red)" />';
+      }
+    });
+
+    svg += '<text x="' + (W / 2) + '" y="' + (H - 6) + '" text-anchor="middle" fill="var(--muted)" font-size="11">Stream Step (t) &mdash; Blue: telemetry score &middot; Green dashed: rolling EVT threshold &middot; Red dots: alarms</text>';
+    svg += "</svg>";
+    document.getElementById("evtSvgWrap").innerHTML = svg;
+
+    document.getElementById("evtMetricsStrip").innerHTML =
+      '<div class="mini-card"><h4>Late-Burst Recall [120..160]</h4><p class="mono" style="font-size:17px;color:' + (arm.late_burst_recall >= 0.8 ? 'var(--green)' : 'var(--red)') + ';">' + (arm.late_burst_recall * 100).toFixed(1) + '%</p></div>' +
+      '<div class="mini-card"><h4>Pre-Burst False Alarm Rate [0..90]</h4><p class="mono" style="font-size:17px;color:' + (arm.pre_burst_far <= 0.12 ? 'var(--green)' : 'var(--red)') + ';">' + (arm.pre_burst_far * 100).toFixed(1) + '%</p></div>' +
+      '<div class="mini-card"><h4>Post-Shift Steady Flag Rate [330..380]</h4><p class="mono" style="font-size:17px;color:' + (arm.post_shift_far <= 0.15 ? 'var(--green)' : 'var(--amber)') + ';">' + (arm.post_shift_far * 100).toFixed(1) + '%</p></div>';
+  }
+  document.querySelectorAll("#evtArmControls .pill-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      activeEvtArm = btn.getAttribute("data-arm");
+      document.querySelectorAll("#evtArmControls .pill-btn").forEach(function(x) { x.classList.remove("active"); });
+      btn.classList.add("active");
+      renderEvtPlot();
+    });
+  });
+  renderEvtPlot();
+
+  // Audited SMD28 locked-22 grouped bars
+  if (DATA.audited_benchmarks && DATA.audited_benchmarks.hyp012_smd28) {
+    const h22 = DATA.audited_benchmarks.hyp012_smd28.heldout_22;
+    const armOrder = [
+      { k: "legacy_hard_spot", lbl: "Legacy Hard SPOT", color: "#f87171" },
+      { k: "baseline_noex", lbl: "Safe Default (no-excl)", color: "#60a5fa" },
+      { k: "winsor_only", lbl: "Winsorize Only", color: "#fbbf24" },
+      { k: "burst_spot", lbl: "Burst-SPOT (HYP-012)", color: "#34d399" }
+    ];
+    const metrics = [
+      { k: "roc_auc", lbl: "Mean ROC-AUC" },
+      { k: "pr_auc", lbl: "Mean PR-AUC" },
+      { k: "f1", lbl: "Mean F1" },
+      { k: "flag_rate", lbl: "Mean Flag Rate (lower=calmer)" }
+    ];
+    const W = 860, H = 200, pl = 18, pb = 32, pt = 28;
+    const gW = (W - 2 * pl) / metrics.length;
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Audited 22-server SMD EVT comparison">';
+    // Legend
+    armOrder.forEach(function(a, i) {
+      svg += '<rect x="' + (pl + i * 195) + '" y="6" width="10" height="10" rx="2" fill="' + a.color + '" />';
+      svg += '<text x="' + (pl + i * 195 + 15) + '" y="15" fill="var(--muted)" font-size="11">' + a.lbl + '</text>';
+    });
+    metrics.forEach(function(m, mi) {
+      const gx = pl + mi * gW + 14;
+      const bw = 34;
+      armOrder.forEach(function(a, ai) {
+        const val = h22[a.k][m.k];
+        const barH = val * (H - pt - pb - 16);
+        const bx = gx + ai * (bw + 6);
+        const by = H - pb - barH;
+        svg += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw + '" height="' + barH.toFixed(1) + '" rx="3" fill="' + a.color + '" />';
+        svg += '<text x="' + (bx + bw / 2).toFixed(1) + '" y="' + (by - 4).toFixed(1) + '" text-anchor="middle" fill="var(--text)" font-size="9.5" class="svg-mono">' + val.toFixed(3) + '</text>';
+      });
+      svg += '<text x="' + (gx + 76) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="11">' + m.lbl + '</text>';
+    });
+    svg += "</svg>";
+    document.getElementById("smdSvgWrap").innerHTML = svg;
+  } else {
+    document.getElementById("smdPanel").style.display = "none";
+  }
+
+  // ── 4. Audited HYP-013 Causal Leakage Comparator ──────────────────────────
+  let activeHospTask = "los_p90_auc";
+  function renderHyp013() {
+    if (!DATA.audited_benchmarks || !DATA.audited_benchmarks.hyp013_hospitals) {
+      document.getElementById("hyp013Panel").style.display = "none";
+      return;
+    }
+    const rows = DATA.audited_benchmarks.hyp013_hospitals.hospitals;
+    const arms = [
+      { k: "leaked", lbl: "Full-History Leaked (V5)", color: "#f87171" },
+      { k: "causal_t0", lbl: "Causal t0 Graph", color: "#60a5fa" },
+      { k: "landmark_24h", lbl: "Causal +24h Landmark", color: "#a78bfa" },
+      { k: "t0_plus_tab", lbl: "Causal t0 + Tabular", color: "#34d399" }
+    ];
+    const W = 860, H = 210, pl = 24, pt = 30, pb = 34;
+    const gW = (W - 2 * pl) / rows.length;
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="HYP-013 causal vs leaked hospital probe AUC">';
+    arms.forEach(function(a, i) {
+      svg += '<rect x="' + (pl + i * 200) + '" y="6" width="10" height="10" rx="2" fill="' + a.color + '" />';
+      svg += '<text x="' + (pl + i * 200 + 15) + '" y="15" fill="var(--muted)" font-size="11">' + a.lbl + '</text>';
+    });
+    rows.forEach(function(h, hi) {
+      const gx = pl + hi * gW + 24;
+      const bw = 42;
+      arms.forEach(function(a, ai) {
+        const val = h[activeHospTask][a.k];
+        const barH = Math.max(0.05, val) * (H - pt - pb - 16);
+        const bx = gx + ai * (bw + 8);
+        const by = H - pb - barH;
+        svg += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw + '" height="' + barH.toFixed(1) + '" rx="3" fill="' + a.color + '" />';
+        svg += '<text x="' + (bx + bw / 2).toFixed(1) + '" y="' + (by - 4).toFixed(1) + '" text-anchor="middle" fill="var(--text)" font-size="10" class="svg-mono">' + val.toFixed(3) + '</text>';
+      });
+      svg += '<text x="' + (gx + 95) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="11">' + h.hospital + '</text>';
+    });
+    svg += "</svg>";
+    document.getElementById("hyp013SvgWrap").innerHTML = svg;
+  }
+  document.querySelectorAll("#hyp013TaskControls .pill-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      activeHospTask = btn.getAttribute("data-task");
+      document.querySelectorAll("#hyp013TaskControls .pill-btn").forEach(function(x) { x.classList.remove("active"); });
+      btn.classList.add("active");
+      renderHyp013();
+    });
+  });
+  renderHyp013();
+
+  // ── 7. Audited Sedenion Distillation Card ─────────────────────────────────
+  if (DATA.audited_benchmarks && DATA.audited_benchmarks.sedenion_v2) {
+    const s = DATA.audited_benchmarks.sedenion_v2;
+    document.getElementById("sedBenchText").innerHTML =
+      "Held-out 32-seq &Delta;NLL = <span class='mono' style='color:var(--green);'>" + s.delta_nll_mean +
+      "</span> (CI95 " + JSON.stringify(s.delta_nll_ci95) + "), &Delta;KL = <span class='mono'>" + s.delta_kl_mean +
+      "</span>, Eq. 8 cert verified: <span class='badge green'>" + s.eq8_cert_bound_verified + "</span>.";
+  } else {
+    document.getElementById("sedBenchCard").style.display = "none";
+  }
+
+  // ── 8. Interactive Hard Invariant Registry (INV-001..INV-015) ─────────────
+  const INVARIANTS = [
+    { id: "INV-001", tier: 1, text: "Lean 4 v4.36.0 proofs compile with 0 sorry, 0 admit, standard axioms only, and zero-axiom constructive causality.", locus: "lean/TailFlow/*.lean" },
+    { id: "INV-002", tier: 3, text: "Zero-torch default runtime & extras; PyTorch reference modules load strictly via PEP 562 lazy __getattr__.", locus: "pyproject.toml, __init__.py" },
+    { id: "INV-003", tier: 1, text: "Pure-Rust C ABI (cdylib/rlib) + Arrow C Data / IPC with zero PyO3/NumPy-ABI, catch_unwind, and ABI v1.", locus: "rust/src/{lib,c_data,graph}.rs" },
+    { id: "INV-004", tier: 2, text: "Monotonic small-sample tail guard, negative-xi bounded-tail guard, and Smith (1985) xi>-0.95 pole guard across Python & Rust.", locus: "tail_analytics.{py,rs}" },
+    { id: "INV-005", tier: 2, text: "Strict keyed Arrow node_id alignment (never positional fallback); legacy .pt files inspected via pickletools.genops only.", locus: "embedding_artifact.py, legacy_checkpoint.py" },
+    { id: "INV-006", tier: 2, text: "Flight-first Mycelia bulk vector ingest streaming Arrow batches to vectors:{collection} with scope & metadata intact.", locus: "mycelia_store.py, jcube_bridge.py" },
+    { id: "INV-007", tier: 1, text: "Zero-lookahead causality across temporal splits, 2-hop scoped truncation, rolling EVT, and missing-timestamp guards.", locus: "evaluation.py, universal_materialize.py, TemporalMemory.lean" },
+    { id: "INV-008", tier: 4, text: "JCUBE_REQUIRE_NATIVE=1 fails loudly if compiled Rust library or jcube-fit is missing (no silent fallback).", locus: ".github/workflows/ci.yml, conftest.py" },
+    { id: "INV-009", tier: 4, text: "Zero-warning ruff format/lint and torchless strict mypy across 100% (61/61) of package modules.", locus: "pyproject.toml" },
+    { id: "INV-010", tier: 1, text: "Always-stable Rust toolchain (channel='stable'), rustfmt, --locked tests (40/40), and clippy -D warnings.", locus: "rust-toolchain.toml, rust/Cargo.lock" },
+    { id: "INV-011", tier: 4, text: "Published wheels ship only event_jepa_cube* + native lib and pass ELF64/Mach-O/PE32+ binary ABI verification.", locus: "scripts/build_wheels.py, wheels.yml" },
+    { id: "INV-012", tier: 4, text: "Gitignored ephemeral .agents/teamwork/ and strictly schema-valid Antigravity customizations (48/48 checks).", locus: ".agents/scripts/validate_customizations.py" },
+    { id: "INV-013", tier: 2, text: "Deterministic external-sha256-v1 identity, collision-free entity_scope URNs, schema-aware FKs, and universal parse_node_id.", locus: "identity.py, universal_materialize.py" },
+    { id: "INV-014", tier: 2, text: "Bounded 32M-element native work caps, NaN/Inf rejection, and 1x zero-copy DDP SharedGraphStore mmaps.", locus: "rust/src/{learning,composition}.rs, scale_pipeline_v6.py" },
+    { id: "INV-015", tier: 2, text: "Deterministic NUMERIC_PRIORITY column selection, quote_uc_identifier(), and dialect-safe quote_identifier/cast_as_text_sql.", locus: "scale_pipeline_v6.py, databricks.py, db_connectors.py" }
+  ];
+  function renderInvariants(tier) {
+    const body = document.getElementById("invTableBody");
+    body.innerHTML = "";
+    INVARIANTS.filter(function(r) { return tier === "all" || String(r.tier) === String(tier); }).forEach(function(r) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = "<td class='mono'><strong>" + r.id + "</strong></td><td><span class='badge accent'>Tier " + r.tier + "</span></td><td>" + r.text + "</td><td class='mono' style='font-size:11.5px;color:var(--muted);'>" + r.locus + "</td>";
+      body.appendChild(tr);
+    });
+  }
+  document.querySelectorAll("#invTierFilters .pill-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      document.querySelectorAll("#invTierFilters .pill-btn").forEach(function(x) { x.classList.remove("active"); });
+      btn.classList.add("active");
+      renderInvariants(btn.getAttribute("data-tier"));
+    });
+  });
+  renderInvariants("all");
+})();
+</script>
+</body>
+</html>
