@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 
 ## [Unreleased]
 
+### Changed
+- **Breaking:** **Safe `TailFlow` Rolling EVT Defaults (`event_jepa_cube/tail_flow.py`, retiring `TD-012`)**: Changed `TailFlow.fit_evt()` and `TailFlow.score_sequence_anomalies()` defaults from `exclude_anomalies=True` to `exclude_anomalies=False` (matching `StreamingEVTDetector`, `MultiChannelEVTDetector`, `rolling_evt_calibrate_scores`, and `rolling_evt_calibrate_native`) to eliminate the finite-window hard-exclusion right-tail censoring ratchet (`HYP-012`). Migration: pass `exclude_anomalies=True, exclude_alpha=0.02, min_consecutive_to_exclude=3, winsorize_alpha=0.01, max_consecutive_exclusions=window_size` for `HYP-012` burst-SPOT plateau shielding, or `exclude_anomalies=True, min_consecutive_to_exclude=1` to reproduce historical pre-`v0.8.0` benchmarks (`examples/peer_review_expansion_benchmark.py`, `examples/unified_sota_benchmark.py`).
+- **100% Package Static Analysis & V6 Local Materialization Routing (`pyproject.toml`, `event_jepa_cube/scale_pipeline_v6.py`)**: Removed all per-module `ruff` and `mypy` exclusions from `pyproject.toml` (`60/60` package modules checked with zero warnings) and routed `scale_pipeline_v6.py --action materialize` through `event_jepa_cube.train_local.materialize_local` (using local `data/` defaults, supporting `--hospital-filter`, emitting V6 `numeric_value` + `ontology_nodes.parquet`, and failing closed with exit `2` on unsupported flags or Modal-only actions).
+
+### Removed
+- **Breaking:** **Retired Historical V1/V5/Modal GPU Runners (`event_jepa_cube/{modal_gpu,scale_pipeline,scale_pipeline_v5}.py`, retiring `TD-001`)**: Removed the three superseded historical Modal/V1/V5 training scripts from the published package (historical sources remain preserved in git history at tag `v0.7.2`). Migration: use `event_jepa_cube/train_local.py` (`--materialize` / local V6 training), `event_jepa_cube/scale_pipeline_v6.py`, `event_jepa_cube/scale_pipeline_v7.py`, or zero-`torch` pure-Rust `jc.train_graph` / `jcube-fit`.
+
 ### Fixed
 - **Zero-Copy DuckDB 2.0 Cursor-Scoped Relation Arrow Streaming & Node 24 Artifact Actions (`event_jepa_cube/{digital_twin,flight_transfer,graph_loader,jepa_trainer,materializer}.py`, `.github/workflows/wheels.yml`)**: Replaced legacy `con.execute(...).to_arrow_table()` DB-API calls with isolated `con.cursor().sql(...).to_arrow_table()` relation transfers (eliminating all DuckDB 2.0 extra-copy `UserWarning`s without colliding with unfinished DB-API cursors), and upgraded `actions/upload-artifact@v7` and `actions/download-artifact@v8` in `wheels.yml` (eliminating Node.js 20 deprecation warnings).
 

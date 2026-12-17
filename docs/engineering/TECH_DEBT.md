@@ -1,6 +1,6 @@
 # Technical Debt Register — JCube (`event-jepa-cube`)
 
-**Point-in-Time Snapshot:** `As of 2026-12-16` · Release `v0.7.2` (`TD-002`–`TD-008`, `TD-011` Repaid; `TD-001` Reduced 75%; `TD-012` Registered)
+**Point-in-Time Snapshot:** `As of 2026-12-17` · Post-`v0.7.2` / `v0.8.0` Prep (`TD-001`–`TD-008`, `TD-011`, `TD-012` Repaid; Only `TD-009` & `TD-010` Remain Open)
 **Status:** Living Register — Reviewed at Every Milestone Boundary
 
 ---
@@ -28,7 +28,7 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 
 | ID | Status | Fowler Quadrant | Summary | Target Milestone |
 | :--- | :--- | :--- | :--- | :--- |
-| [`TD-001`](#td-001) | Open (Reduced `12 → 3`) | Deliberate & Prudent | 9 active modules promoted under `ruff`+`mypy`; 3 retired V1/V5/Modal GPU runners remain excluded | `v0.8.0` |
+| [`TD-001`](#td-001) | **Repaid (`v0.8.0` prep)** | Deliberate & Prudent | All 3 retired V1/V5/Modal GPU runners removed, `scale_pipeline_v6.py --action materialize` routed to `train_local.materialize_local`, and `pyproject.toml` per-module exclusions eliminated (`60/60` checked) | `v0.8.0` (Done) |
 | [`TD-002`](#td-002) | **Repaid (`v0.7.0`)** | Deliberate & Prudent | Rust crate `0.3.0` independent ABI v1 versioning codified via `Y-008` + `env!("CARGO_PKG_VERSION")` | `v0.7.0` (Done) |
 | [`TD-003`](#td-003) | **Repaid (`v0.7.0`)** | Inadvertent & Prudent | `ruff` upgraded from `py39` to `target-version = "py311"` across all 201 formatted files | `v0.7.0` (Done) |
 | [`TD-004`](#td-004) | **Repaid (`v0.7.0`)** | Inadvertent & Prudent | Pruned unused `mypy` override patterns (`mycelia.flight.contracts`, `sklearn`; retained `lightgbm` for promoted `run_probe_hospital.py`) | `v0.7.0` (Done) |
@@ -39,7 +39,7 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 | [`TD-009`](#td-009) | Open | Deliberate & Prudent | Production hospital probes still need admission-time truncated graph embeddings | `v0.8.0+` |
 | [`TD-010`](#td-010) | Open | Deliberate & Prudent | Full 165M-edge DDP loader has not yet adopted `SharedGraphStore` | `v0.8.0+` |
 | [`TD-011`](#td-011) | **Repaid (`v0.7.1`)** | Deliberate & Prudent | Linux wheels now compile via `cargo-zigbuild` (`.2.17`), verified by pure-Python ELF `GLIBC<=2.17` audit & CentOS 7 container `dlopen` smoke tests | `v0.7.1` (Done) |
-| [`TD-012`](#td-012) | Open | Deliberate & Prudent | `TailFlow.fit_evt` / `score_sequence_anomalies` retain legacy `exclude_anomalies=True, min_consecutive_to_exclude=1` defaults for pre-`v0.8.0` compatibility (`HYP-012`) | `v0.8.0` |
+| [`TD-012`](#td-012) | **Repaid (`v0.8.0` prep)** | Deliberate & Prudent | `TailFlow.fit_evt` and `TailFlow.score_sequence_anomalies` defaults flipped to `exclude_anomalies=False` (matching `StreamingEVTDetector` / `rolling_evt_calibrate_*`) with explicit `HYP-012` migration notes & regression tests | `v0.8.0` (Done) |
 
 ---
 
@@ -47,14 +47,14 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 
 ### `TD-001`
 
-- **ID & Status:** `TD-001` — `Open (Reduced 12 → 3 in v0.7.0)`
-- **Date & Commit/Ref:** `2026-12-13` · `b1f7542` (reduced `2026-12-15` in `v0.7.0`)
+- **ID & Status:** `TD-001` — `Repaid (2026-12-17, v0.8.0 prep)`
+- **Date & Commit/Ref:** `2026-12-13` · `b1f7542` (reduced `12 → 3` in `v0.7.0`; fully repaid `2026-12-17` via [`Y-010`](../adr/DECISION_LOG.md#y-010))
 - **Fowler Quadrant:** Deliberate & Prudent
-- **Context & Rationale:** Originally 12 legacy GPU, Modal, and probe scripts were excluded from `ruff` and `mypy`. In `v0.7.0`, **9 actively maintained modules** (`exploit_twin.py`, `graph_loader.py`, `jepa_trainer.py`, `lora_encoder.py`, `run_probe.py`, `run_probe_hospital.py`, `run_probe_sweep.py`, `scale_pipeline_v6.py`, `verify_v62_epoch1.py`) were promoted cleanly into full `ruff` (`py311`) + `mypy` enforcement (uncovering and fixing a real `NameError` in `verify_v62_epoch1.py`). Only the **3 retired historical V1/V5/Modal GPU runners** remain excluded pending Expand-and-Contract archival after extracting `scale_pipeline.materialize`.
-- **Affected Files / Modules:** [`pyproject.toml`](../../pyproject.toml) (`extend-exclude` & `mypy.exclude`) and the 3 remaining retired runners: `event_jepa_cube/modal_gpu.py`, `event_jepa_cube/scale_pipeline.py`, `event_jepa_cube/scale_pipeline_v5.py`.
-- **Ongoing Cost ("Interest"):** Minor wheel-size footprint for 3 retired historical runners excluded from static analysis (`INV-011`).
-- **Repayment Trigger:** `v0.8.0` cleanup: move `materialize` helper out of `scale_pipeline.py` and archive/remove the 3 retired Modal/V1/V5 runners via Expand-and-Contract.
-- **Owner & Target Milestone:** `@josaum` · `v0.8.0`
+- **Context & Rationale:** Originally 12 legacy GPU, Modal, and probe scripts were excluded from `ruff` and `mypy`. In `v0.7.0`, 9 actively maintained modules were promoted into full `ruff` (`py311`) + `mypy` enforcement. In `v0.8.0` prep, `event_jepa_cube/scale_pipeline_v6.py` (`--action materialize`) was routed to the typed local V6 materializer `event_jepa_cube.train_local.materialize_local` (emitting `numeric_value` + `ontology_nodes.parquet`, covered by `TestLocalMaterializeCli`), the 3 superseded runners (`modal_gpu.py`, `scale_pipeline.py`, `scale_pipeline_v5.py`) were removed under Expand-and-Contract (historical sources remain tagged at `v0.7.2`), and all per-module `ruff`/`mypy` exclusions were deleted from `pyproject.toml`.
+- **Affected Files / Modules:** [`pyproject.toml`](../../pyproject.toml) (`extend-exclude` & `mypy.exclude`), [`event_jepa_cube/scale_pipeline_v6.py`](../../event_jepa_cube/scale_pipeline_v6.py), [`tests/test_scale_pipeline_v6.py`](../../tests/test_scale_pipeline_v6.py), and removed runners `event_jepa_cube/{modal_gpu,scale_pipeline,scale_pipeline_v5}.py`.
+- **Ongoing Cost ("Interest"):** Zero — 100% (`60/60`) of `event_jepa_cube/*.py` modules are checked under strict `ruff` (`py311`) + `mypy` (`disallow_untyped_defs = true`) with zero retired Modal/V1/V5 wheel footprint (`INV-009`, `INV-011`).
+- **Repayment Trigger:** Satisfied in `v0.8.0` prep (`2026-12-17`).
+- **Owner & Target Milestone:** `@josaum` · `v0.8.0` (Repaid)
 
 ---
 
@@ -190,11 +190,11 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 
 ### `TD-012`
 
-- **ID & Status:** `TD-012` — `Open`
-- **Date & Commit/Ref:** `2026-12-16` · `HYP-012` Burst-SPOT streaming EVT self-critic audit (`feat/burst-spot-streaming-evt`)
+- **ID & Status:** `TD-012` — `Repaid (2026-12-17, v0.8.0 prep)`
+- **Date & Commit/Ref:** `2026-12-16` · `HYP-012` Burst-SPOT streaming EVT (`e61d50e`); repaid `2026-12-17` via [`Y-010`](../adr/DECISION_LOG.md#y-010)
 - **Fowler Quadrant:** Deliberate & Prudent
-- **Context & Rationale:** `HYP-012` proved that single-step hard SPOT exclusion on finite FIFO ring buffers (`exclude_anomalies=True, min_consecutive_to_exclude=1, max_consecutive_exclusions=None`) triggers a right-tail censoring ratchet (`63.3%` stationary false alarms, `91.32%` SMD-28 flags). While `StreamingEVTDetector`, `MultiChannelEVTDetector`, `rolling_evt_calibrate_scores`, and `rolling_evt_calibrate_native` default safely to `exclude_anomalies=False`, the lazy PyTorch reference class `TailFlow.fit_evt` and `TailFlow.score_sequence_anomalies` (`event_jepa_cube/tail_flow.py`) retain their historical `exclude_anomalies=True, min_consecutive_to_exclude=1` signature defaults in `v0.7.x` to preserve backwards compatibility and published benchmark reproduction (`examples/peer_review_expansion_benchmark.py`, `examples/unified_sota_benchmark.py`) under Expand-and-Contract.
-- **Affected Files / Modules:** [`event_jepa_cube/tail_flow.py`](../../event_jepa_cube/tail_flow.py) (`TailFlow.fit_evt`, `TailFlow.score_sequence_anomalies`), [`examples/peer_review_expansion_benchmark.py`](../../examples/peer_review_expansion_benchmark.py), [`examples/unified_sota_benchmark.py`](../../examples/unified_sota_benchmark.py).
-- **Ongoing Cost ("Interest"):** Callers invoking `TailFlow.fit_evt()` or `TailFlow.score_sequence_anomalies()` with default arguments on long streams (`> 2 * window_size`) experience the hard-exclusion censoring ratchet unless they explicitly pass `exclude_anomalies=False` or `HYP-012` burst-SPOT parameters (`min_consecutive_to_exclude=3, exclude_alpha=0.02, winsorize_alpha=0.01, max_consecutive_exclusions=window_size`).
-- **Repayment Trigger:** Next minor breaking window (`v0.8.0`): flip `TailFlow.fit_evt` and `TailFlow.score_sequence_anomalies` defaults to `exclude_anomalies=False` (or opt-in burst-SPOT) with a Keep a Changelog `**Breaking:**` migration note and explicit parameters in historical benchmark scripts.
-- **Owner & Target Milestone:** `@josaum` · `v0.8.0`
+- **Context & Rationale:** `HYP-012` proved that single-step hard SPOT exclusion on finite FIFO ring buffers (`exclude_anomalies=True, min_consecutive_to_exclude=1, max_consecutive_exclusions=None`) triggers a right-tail censoring ratchet (`63.3%` stationary false alarms, `91.32%` SMD-28 flags). Flipped `TailFlow.fit_evt()` and `TailFlow.score_sequence_anomalies()` defaults in `event_jepa_cube/tail_flow.py` to `exclude_anomalies=False` (matching `StreamingEVTDetector`, `MultiChannelEVTDetector`, `rolling_evt_calibrate_scores`, and `rolling_evt_calibrate_native`), removed stale `TODO(TD-012)` notes, pinned explicit historical parameters (`exclude_anomalies=True, min_consecutive_to_exclude=1`) in `examples/peer_review_expansion_benchmark.py` and `examples/unified_sota_benchmark.py`, added regression tests (`test_tailflow_evt_defaults_avoid_finite_window_ratchet`), and documented the `**Breaking:**` migration note in `CHANGELOG.md`.
+- **Affected Files / Modules:** [`event_jepa_cube/tail_flow.py`](../../event_jepa_cube/tail_flow.py), [`tests/test_tail_flow.py`](../../tests/test_tail_flow.py), [`examples/peer_review_expansion_benchmark.py`](../../examples/peer_review_expansion_benchmark.py), [`examples/unified_sota_benchmark.py`](../../examples/unified_sota_benchmark.py), [`CHANGELOG.md`](../../CHANGELOG.md), [`docs/tailflow-guide.md`](../tailflow-guide.md).
+- **Ongoing Cost ("Interest"):** Zero — all Python and Rust rolling EVT entrypoints now default uniformly to `exclude_anomalies=False` with opt-in `HYP-012` burst-SPOT plateau shielding.
+- **Repayment Trigger:** Satisfied in `v0.8.0` prep (`2026-12-17`).
+- **Owner & Target Milestone:** `@josaum` · `v0.8.0` (Repaid)

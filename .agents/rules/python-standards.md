@@ -11,9 +11,9 @@ This rule activates automatically for Python files across the package, scripts, 
 ## 1. Python Version, Formatting & Lint (`pyproject.toml`)
 
 - **Runtime Target:** Package requires Python `>=3.11` (CI tests `3.11` and `3.12`). Use `from __future__ import annotations` and clean modern type syntax (`list[str]`, `dict[str, Any]`, `X | None`).
-- **Ruff Alignment:** `pyproject.toml` configures `ruff` with `line-length = 120`, `select = ["E", "F", "I", "UP", "B"]`, and legacy `target-version = "py39"` (tracked tech debt — keep code compatible with both `ruff` and `mypy` `python_version = "3.11"`).
+- **Ruff Alignment:** `pyproject.toml` configures `ruff` with `line-length = 120`, `select = ["E", "F", "I", "UP", "B"]`, and `target-version = "py311"` matching `mypy` `python_version = "3.11"` (`TD-003` repaid).
 - **Whole-Repo Coverage:** `ruff check .` and `ruff format --check .` scan `event_jepa_cube/`, `scripts/`, `examples/`, `tests/`, AND `.agents/**/*.py`. Run both after every Python edit.
-- **No Exclude Creep:** Never add new modules to `ruff.extend-exclude` or `mypy.exclude` in `pyproject.toml` (the 12 existing legacy/GPU scripts are historical tech debt, not a precedent for new code).
+- **No Exclude Creep:** Never add `event_jepa_cube/` modules to `ruff.extend-exclude` or `mypy.exclude` in `pyproject.toml` (`TD-001` repaid: `60/60` package modules are enforced; only historical `reports/` remains excluded).
 
 ## 2. Strict Typing & Torchless `mypy` Parity
 

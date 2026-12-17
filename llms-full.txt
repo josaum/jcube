@@ -110,9 +110,8 @@ model = jc.TailFlow.from_db("postgresql://user:pass@host/prod", "SELECT * FROM t
 
 Native zero-`torch` calibrated flows (`HyperTailFlow`, or legacy PyTorch Perceiver via `event_jepa_cube.reference_hyper_tail_flow`):
 ```python
-hyper = jc.HyperTailFlow(jc.HyperTailFlowConfig(dim=8, epochs=12))
-hyper.fit(db.table("new_schema_train"))
-scores = hyper.score_samples(db.table("new_schema_live"))
+hyper = jc.HyperTailFlow(jc.HyperTailFlowConfig(seed=42)).meta_fit(synthetic_steps=200)
+scored = hyper.predict_arrow(db.table("new_schema_live"))
 ```
 
 Zero-leakage `TabularArrowAdapter` automatically selects numeric columns, aligns test/live columns by name, imputes missing values strictly from training-set medians, and persists inside `model.save(path)` / `TailFlow.load(path)`.

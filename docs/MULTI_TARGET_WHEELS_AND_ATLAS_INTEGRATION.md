@@ -4,7 +4,7 @@
 
 ## 1. Multi-Target Python Wheels
 
-`event-jepa-cube` ships precompiled `py3-none-<platform>` wheels carrying all **63 Python modules**, all **13 optional-dependency extras** (with `[all]` covering every optional group), and the compiled Rust C ABI shared library (`libjcube_arrow_ipc.{so,dylib}` / `jcube_arrow_ipc.dll`, ABI v1, `rust-graph-v1`).
+`event-jepa-cube` ships precompiled `py3-none-<platform>` wheels carrying all **60 Python modules**, all **13 optional-dependency extras** (with `[all]` covering every optional group), and the compiled Rust C ABI shared library (`libjcube_arrow_ipc.{so,dylib}` / `jcube_arrow_ipc.dll`, ABI v1, `rust-graph-v1`).
 
 | Target | Wheel Tag | Bundled Native Library |
 | --- | --- | --- |
