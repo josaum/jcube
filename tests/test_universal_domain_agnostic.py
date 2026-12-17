@@ -1003,6 +1003,10 @@ def test_visual_workbench_http_upload_folder_and_traversal_guard(tmp_path: Path)
         assert len(report["zeroshot_forecasts"]) >= 1
         assert len(report["zeroshot_forecasts"][0]["q50"]) == report["zeroshot_forecasts"][0]["horizon"]
         assert len(report["forecast_channels"]) >= 1
+        # Dynamic plain-English executive brief populated for any user source
+        brief = report["executive_brief"]
+        assert brief["headline"] and len(brief["what_happened"]) >= 3 and len(brief["why_it_is_good"]) >= 2
+        assert all(k in brief["pillar_notes"] for k in ("density", "classification", "forecast"))
         # Verify server /api/health reports cleanly and fresh workbench import stays strictly torchless (INV-002)
         with urllib.request.urlopen(f"{base}/api/health") as resp:
             health = json.loads(resp.read().decode("utf-8"))

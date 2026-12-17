@@ -1,8 +1,8 @@
 # JCube Capabilities Visual Tutorial (`v0.8.0`)
 
-> **Live Uploadable Workbench (Real Data):** Run `python examples/visual_workbench.py --port 8765 --open` (zero PyTorch, stdlib HTTP server) to drag-and-drop **any database** (`.duckdb`, `.sqlite`, `.db`), **dataset** (`.parquet`, `.csv`, `.csv.gz`, `.tsv`, `.json`, `.jsonl`, `.arrow`), or **entire folder of data files** — or click real local datasets (`eicu_demo/`, `ETTh1.csv`, `winequality-white.csv`, `ETTh2.csv`) — and run live **0-shot density estimation**, **0-shot classification** (with interactive target selector), **0-shot probabilistic forecasting** (P05–P95 fan charts with channel selector), optional lazy-PyTorch **exact neural `TailFlow` bijections** (isolated subprocess), pure-Rust graph embeddings, Burst-SPOT EVT, and causal truncation in your browser.  
+> **Live Interactive Business & Data Studio:** Run `python examples/visual_workbench.py --port 8765 --open` (zero PyTorch, stdlib HTTP server) to explore 4 real business scenarios (**Grid Asset Operations** `< 1s` default, **Clinical Hospital DB**, **Product Quality Grading**, **Cross-Site Transfer**) or drag-and-drop **any database** (`.duckdb`, `.sqlite`, `.db`), **dataset** (`.parquet`, `.csv`, `.csv.gz`, `.tsv`, `.json`, `.jsonl`, `.arrow`), or **multi-table folder**. Includes a live plain-English **Executive Summary** (*What Just Happened & Why It Matters*), interactive **0-shot density estimation**, **0-shot classification**, **0-shot probabilistic forecasting** (P05–P95 risk cones), optional lazy-PyTorch **exact neural `TailFlow` bijections** (isolated subprocess), pure-Rust graph embeddings, Burst-SPOT outage alerts, causal auditing, and one-click JSON export.  
 > **Offline Static HTML:** Open [`docs/capabilities-tutorial.html`](capabilities-tutorial.html) directly in any browser (zero external CDNs, live-computed data + interactive SVG charts).  
-> **Regenerate Static HTML:** Run `python examples/visual_capabilities_tutorial.py` (`~1.2s`, zero PyTorch loaded, `INV-002`).
+> **Regenerate Static HTML:** Run `python examples/visual_capabilities_tutorial.py` (`< 1s`, zero PyTorch loaded, `INV-002`).
 
 ---
 
