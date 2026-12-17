@@ -371,6 +371,123 @@ svg .svg-mono { font-family: var(--mono); }
   padding: 12px 14px;
   font-size: 13px;
 }
+.dropzone {
+  border: 2px dashed var(--border);
+  border-radius: 10px;
+  padding: 22px 18px;
+  text-align: center;
+  background: var(--surface-2);
+  transition: border-color 0.15s ease, background 0.15s ease;
+  cursor: pointer;
+}
+.dropzone.dragover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.dropzone-title {
+  font-weight: 600;
+  font-size: 14.5px;
+  margin-bottom: 4px;
+}
+.dropzone-sub {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-bottom: 12px;
+}
+.wb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.primary-btn {
+  background: var(--accent);
+  color: #ffffff;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.primary-btn:hover { opacity: 0.92; }
+.primary-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.wb-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.wb-field label {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 3px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.wb-field input, .wb-field select {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.wb-status {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.wb-status.ok { border-color: var(--green); background: var(--green-soft); }
+.wb-status.err { border-color: var(--red); background: var(--red-soft); color: var(--red); }
+.wb-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.wb-path-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.wb-path-row input {
+  flex: 1;
+  min-width: 240px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.wb-results {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+details.tbl-preview {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  padding: 8px 12px;
+  margin-top: 8px;
+}
+details.tbl-preview summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+}
 @media (max-width: 860px) {
   .layout { grid-template-columns: 1fr; }
   .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
@@ -389,9 +506,10 @@ svg .svg-mono { font-family: var(--mono); }
       <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle color theme">Theme</button>
     </div>
     <nav aria-label="Tutorial chapters">
-      <div class="nav-group-label">Interactive Map</div>
-      <a class="nav-link active" href="#overview"><span class="nav-num">00</span>Stack Explorer</a>
-      <div class="nav-group-label">Live Capabilities</div>
+      <div class="nav-group-label">Live Data Studio</div>
+      <a class="nav-link active" href="#workbench"><span class="nav-num">LIVE</span>Upload &amp; Run Data</a>
+      <a class="nav-link" href="#overview"><span class="nav-num">00</span>Stack Explorer</a>
+      <div class="nav-group-label">Capability Chapters</div>
       <a class="nav-link" href="#ch1"><span class="nav-num">01</span>Any DB &rarr; Graph</a>
       <a class="nav-link" href="#ch2"><span class="nav-num">02</span>Pure-Rust Arrow Kernels</a>
       <a class="nav-link" href="#ch3"><span class="nav-num">03</span>Heavy-Tail EVT &amp; TailFlow</a>
@@ -424,6 +542,160 @@ svg .svg-mono { font-family: var(--mono); }
         <div class="kpi"><div class="kpi-val">__SLOT_02__ ms</div><div class="kpi-lbl">Full 8-track live run</div></div>
       </div>
     </header>
+
+    <!-- Live Real-Data Upload Workbench -->
+    <section class="panel" id="workbench" aria-label="Live Real-Data Upload Workbench">
+      <div class="panel-head">
+        <span class="panel-title">Live Real-Data Workbench &mdash; Drop Any Database, Dataset, or Data Folder</span>
+        <span class="badge" id="wbModeBadge">Checking local runtime...</span>
+      </div>
+
+      <div id="wbOfflineBanner" class="wb-status" style="display:none;">
+        Opened as a static offline HTML file. To upload live databases, datasets, or folders and run pure-Rust JCube kernels in real time, launch the zero-dependency local server:
+        <div class="code-wrap" style="margin-top:8px;">
+          <div class="code-bar"><span>bash &middot; start local live workbench (zero torch, loopback 127.0.0.1)</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code>python examples/visual_workbench.py --port 8765 --open</code></pre>
+        </div>
+      </div>
+
+      <div id="wbLiveArea" style="display:none;">
+        <div class="dropzone" id="wbDropzone" tabindex="0" role="button" aria-label="Drop a database, dataset, or folder of files">
+          <div class="dropzone-title">Drag &amp; drop a database, dataset file(s), or an entire folder here</div>
+          <div class="dropzone-sub">
+            Supports <code>.duckdb</code>, <code>.sqlite</code>, <code>.db</code>, <code>.parquet</code>,
+            <code>.csv</code>, <code>.csv.gz</code>, <code>.tsv</code>, <code>.json</code>, <code>.jsonl</code>,
+            <code>.arrow</code>, <code>.ipc</code>, <code>.feather</code> &mdash; or any folder mixing multiple tables.
+          </div>
+          <div class="wb-actions">
+            <button class="primary-btn" id="wbPickFilesBtn" type="button">Upload Database / File(s)</button>
+            <button class="pill-btn" id="wbPickFolderBtn" type="button">Upload Data Folder</button>
+          </div>
+          <input type="file" id="wbFileInput" multiple style="display:none;" accept=".duckdb,.sqlite,.sqlite3,.db,.parquet,.pq,.csv,.gz,.tsv,.json,.jsonl,.ndjson,.arrow,.ipc,.feather" />
+          <input type="file" id="wbFolderInput" webkitdirectory directory multiple style="display:none;" />
+        </div>
+
+        <div class="wb-controls">
+          <div class="wb-field">
+            <label for="wbMaxRows">Max rows / table</label>
+            <input id="wbMaxRows" type="number" min="20" max="10000" value="400" />
+          </div>
+          <div class="wb-field">
+            <label for="wbDim">Rust dim</label>
+            <input id="wbDim" type="number" min="4" max="64" value="16" />
+          </div>
+          <div class="wb-field">
+            <label for="wbEpochs">Rust epochs</label>
+            <input id="wbEpochs" type="number" min="1" max="12" value="5" />
+          </div>
+          <div class="wb-field">
+            <label for="wbTenantCol">Tenant col (optional)</label>
+            <input id="wbTenantCol" type="text" placeholder="e.g. tenant_id" />
+          </div>
+          <div class="wb-field">
+            <label for="wbScopeFilter">Scope filter (optional)</label>
+            <input id="wbScopeFilter" type="text" placeholder="e.g. acme" />
+          </div>
+        </div>
+
+        <div style="margin-top:12px;">
+          <div style="font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;">One-Click Real Datasets on Disk</div>
+          <div class="wb-preset-row" id="wbPresetRow"></div>
+        </div>
+
+        <div class="wb-path-row">
+          <input id="wbLocalPath" type="text" placeholder="Or point directly at any local database, file, or folder path (e.g. data/public_benchmarks/eicu_demo)" aria-label="Local database or folder path" />
+          <button class="pill-btn active" id="wbRunLocalBtn" type="button">Analyze Local Path</button>
+        </div>
+
+        <div id="wbStatus" class="wb-status" style="display:none;"></div>
+
+        <div id="wbResults" class="wb-results" style="display:none;">
+          <div class="kpi-strip" id="wbKpiStrip"></div>
+
+          <div class="panel" style="margin:0;">
+            <div class="panel-head">
+              <span class="panel-title">Live Discovered Schema &amp; Sample Rows (Zero Hardcoding)</span>
+              <span class="badge accent" id="wbTransportBadge"></span>
+            </div>
+            <div style="overflow-x:auto;">
+              <table class="data-table">
+                <thead><tr><th>Table</th><th>Rows</th><th>Primary Key</th><th>Foreign Keys (Declared / Inferred)</th><th>Timestamp</th><th>Numeric</th></tr></thead>
+                <tbody id="wbSchemaBody"></tbody>
+              </table>
+            </div>
+            <div id="wbPreviews"></div>
+          </div>
+
+          <div class="panel" style="margin:0;" id="wbGraphPanel">
+            <div class="panel-head">
+              <span class="panel-title">Live Materialized Knowledge Graph &amp; Causal Cutoff Explorer</span>
+              <div class="controls">
+                <label class="badge" for="wbCausalSlider">Cutoff: <span id="wbCausalDate" class="mono">All</span></label>
+                <span class="badge green" id="wbCausalStats"></span>
+              </div>
+            </div>
+            <div class="range-row" id="wbSliderRow" style="margin-bottom:8px;">
+              <span style="font-size:12px;color:var(--muted);">Causal timestamp cutoff:</span>
+              <input type="range" id="wbCausalSlider" min="0" max="100" value="100" aria-label="Live data causal cutoff slider" />
+            </div>
+            <div class="svg-stage" id="wbGraphSvg"></div>
+          </div>
+
+          <div class="panel" style="margin:0;" id="wbEmbedPanel">
+            <div class="panel-head">
+              <span class="panel-title">Live Pure-Rust 2D Embedding Space (<code>jc.train_graph</code> on Your Data)</span>
+              <div class="controls" id="wbEmbedFilters"></div>
+            </div>
+            <div class="grid-2" style="align-items:start;">
+              <div class="svg-stage" id="wbEmbedSvg"></div>
+              <div class="detail-box" id="wbEmbedDetail">Click any point to inspect its cosine neighborhood and centroid z-score.</div>
+            </div>
+          </div>
+
+          <div class="panel" style="margin:0;" id="wbEvtPanel">
+            <div class="panel-head">
+              <span class="panel-title">Live Pure-Rust Heavy-Tail Profiles &amp; Burst-SPOT Streaming EVT</span>
+              <div class="controls">
+                <select id="wbEvtChannelSelect" aria-label="Select numeric column for streaming EVT" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:12px;"></select>
+                <button class="pill-btn active" type="button" data-wb-arm="burst_spot">Burst-SPOT</button>
+                <button class="pill-btn" type="button" data-wb-arm="baseline_noex">Safe Default</button>
+                <button class="pill-btn" type="button" data-wb-arm="legacy_hard_spot">Legacy SPOT</button>
+              </div>
+            </div>
+            <div class="svg-stage" id="wbEvtSvg"></div>
+            <div style="overflow-x:auto;margin-top:10px;">
+              <table class="data-table">
+                <thead><tr><th>Table.Column</th><th>Regime</th><th>Taleb &kappa;</th><th>GPD &xi;</th><th>Exceedances</th><th>Min / Med / Max</th></tr></thead>
+                <tbody id="wbTailBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel" style="margin:0;" id="wbHtfPanel">
+            <div class="panel-head">
+              <span class="panel-title">Live Zero-Torch <code>HyperTailFlow</code> Top Anomalous Rows</span>
+              <span class="badge green" id="wbHtfBadge"></span>
+            </div>
+            <div style="overflow-x:auto;">
+              <table class="data-table">
+                <thead><tr><th>Row #</th><th>Anomaly Score</th><th>Feature Values</th></tr></thead>
+                <tbody id="wbHtfBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="mini-card" id="wbCausalCard"></div>
+            <div class="mini-card" id="wbJepaCard"></div>
+          </div>
+
+          <div class="code-wrap" style="margin-top:0;">
+            <div class="code-bar"><span>python &middot; auto-generated reproducible code for your data</span><button class="copy-btn" id="wbCopyRepro" type="button">Copy</button></div>
+            <pre><code id="wbReproCode"></code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <!-- Interactive Architecture Stack Explorer -->
     <div class="panel">
@@ -1346,6 +1618,575 @@ svg .svg-mono { font-family: var(--mono); }
     });
   });
   renderInvariants("all");
+
+  // ── 9. Live Real-Data Workbench (Uploads, Folders, Local Presets) ─────────
+  function escHtml(val) {
+    return String(val === null || val === undefined ? "" : val)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  const wbBadge = document.getElementById("wbModeBadge");
+  const wbOffline = document.getElementById("wbOfflineBanner");
+  const wbLive = document.getElementById("wbLiveArea");
+  const wbStatus = document.getElementById("wbStatus");
+  const wbResults = document.getElementById("wbResults");
+
+  function setWbStatus(msg, kind) {
+    wbStatus.style.display = "block";
+    wbStatus.className = "wb-status" + (kind ? " " + kind : "");
+    wbStatus.textContent = msg;
+  }
+
+  function getWbParams() {
+    return {
+      max_rows_per_table: Number(document.getElementById("wbMaxRows").value) || 400,
+      dim: Number(document.getElementById("wbDim").value) || 16,
+      epochs: Number(document.getElementById("wbEpochs").value) || 5,
+      tenant_column: document.getElementById("wbTenantCol").value.trim() || null,
+      scope_filter: document.getElementById("wbScopeFilter").value.trim() || null
+    };
+  }
+
+  let currentWbReport = null;
+  let wbActiveType = "ALL";
+  let wbSelectedNode = null;
+  let wbActiveEvtArm = "burst_spot";
+  let wbActiveEvtChanIdx = 0;
+
+  const PALETTE = ["#60a5fa", "#34d399", "#a78bfa", "#fbbf24", "#f87171", "#38bdf8", "#f472b6", "#fb923c"];
+  function colorForType(t, typeIndexMap) {
+    if (TYPE_COLOR[t]) return TYPE_COLOR[t];
+    if (typeIndexMap[t] === undefined) {
+      typeIndexMap[t] = Object.keys(typeIndexMap).length;
+    }
+    return PALETTE[typeIndexMap[t] % PALETTE.length];
+  }
+
+  function renderWbGraph(report) {
+    const edges = report.interactive_edges || [];
+    const panel = document.getElementById("wbGraphPanel");
+    if (!edges.length) {
+      panel.style.display = "none";
+      return;
+    }
+    panel.style.display = "block";
+    const timed = edges.map(function(e) { return e.t; }).filter(function(t) { return t > 0; }).sort(function(a, b) { return a - b; });
+    const hasTime = timed.length >= 2 && timed[timed.length - 1] > timed[0];
+    const sliderRow = document.getElementById("wbSliderRow");
+    const sliderEl = document.getElementById("wbCausalSlider");
+    const dateEl = document.getElementById("wbCausalDate");
+    const statsEl = document.getElementById("wbCausalStats");
+    sliderRow.style.display = hasTime ? "flex" : "none";
+    sliderEl.value = "100";
+
+    const typeMap = {};
+    const nodeTypes = {};
+    edges.forEach(function(e) {
+      nodeTypes[e.s] = e.s_type;
+      nodeTypes[e.o] = e.o_type;
+      colorForType(e.s_type, typeMap);
+      colorForType(e.o_type, typeMap);
+    });
+    const types = Object.keys(typeMap).slice(0, 5);
+    const buckets = {};
+    types.forEach(function(t) { buckets[t] = []; });
+    Object.keys(nodeTypes).sort().forEach(function(nid) {
+      const t = nodeTypes[nid];
+      const key = buckets[t] ? t : types[types.length - 1];
+      if (buckets[key].length < 14) buckets[key].push(nid);
+    });
+    const pos = {};
+    const colCount = Math.max(types.length, 1);
+    const W = 880, H = 340;
+    types.forEach(function(t, ci) {
+      const x = 90 + (colCount === 1 ? 350 : (ci / (colCount - 1)) * (W - 210));
+      const arr = buckets[t];
+      const step = 276 / Math.max(arr.length, 1);
+      arr.forEach(function(nid, i) {
+        pos[nid] = { x: x, y: 46 + step * (i + 0.5), type: t };
+      });
+    });
+
+    function draw() {
+      const frac = Number(sliderEl.value) / 100.0;
+      const cutoff = hasTime ? timed[0] + frac * (timed[timed.length - 1] - timed[0]) : Infinity;
+      dateEl.textContent = hasTime ? new Date(cutoff * 1000).toISOString().slice(0, 10) : "Timeless";
+      let kept = 0;
+      let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Live user knowledge graph">';
+      types.forEach(function(t, ci) {
+        const x = 90 + (colCount === 1 ? 350 : (ci / (colCount - 1)) * (W - 210));
+        svg += '<text x="' + x.toFixed(1) + '" y="22" text-anchor="middle" fill="var(--muted)" font-size="11" font-weight="600">' + escHtml(t) + '</text>';
+      });
+      edges.forEach(function(e) {
+        const isKept = !hasTime || e.t <= 0 || e.t <= cutoff;
+        if (isKept) kept += 1;
+        const p1 = pos[e.s];
+        const p2 = pos[e.o];
+        if (!p1 || !p2) return;
+        const stroke = isKept ? "var(--accent)" : "var(--red)";
+        const op = isKept ? "0.42" : "0.14";
+        const dash = isKept ? "" : ' stroke-dasharray="4 4"';
+        svg += '<line x1="' + p1.x.toFixed(1) + '" y1="' + p1.y.toFixed(1) + '" x2="' + p2.x.toFixed(1) + '" y2="' + p2.y.toFixed(1) + '" stroke="' + stroke + '" stroke-opacity="' + op + '" stroke-width="1.2"' + dash + ' />';
+      });
+      Object.keys(pos).forEach(function(nid) {
+        const p = pos[nid];
+        const fill = colorForType(p.type, typeMap);
+        const lbl = nid.length > 22 ? nid.slice(0, 21) + "..." : nid;
+        svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="5.5" fill="' + fill + '" stroke="var(--surface)" stroke-width="1.3"><title>' + escHtml(nid) + '</title></circle>';
+        svg += '<text x="' + (p.x + 9).toFixed(1) + '" y="' + (p.y + 3.5).toFixed(1) + '" fill="var(--text)" font-size="9.5" class="svg-mono">' + escHtml(lbl) + '</text>';
+      });
+      svg += "</svg>";
+      statsEl.textContent = kept + "/" + edges.length + " sampled edges active (" + report.n_edges.toLocaleString() + " total)";
+      document.getElementById("wbGraphSvg").innerHTML = svg;
+    }
+    sliderEl.oninput = draw;
+    draw();
+  }
+
+  function renderWbEmbed(report) {
+    const pts = report.embed_points || [];
+    const panel = document.getElementById("wbEmbedPanel");
+    if (!pts.length) {
+      panel.style.display = "none";
+      return;
+    }
+    panel.style.display = "block";
+    const typeMap = {};
+    const types = Array.from(new Set(pts.map(function(p) { return p.type; }))).sort();
+    types.forEach(function(t) { colorForType(t, typeMap); });
+    wbActiveType = "ALL";
+    wbSelectedNode = pts[0].id;
+
+    const filterBox = document.getElementById("wbEmbedFilters");
+    filterBox.innerHTML = "";
+    ["ALL"].concat(types.slice(0, 8)).forEach(function(t) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pill-btn" + (t === "ALL" ? " active" : "");
+      b.textContent = t;
+      b.addEventListener("click", function() {
+        wbActiveType = t;
+        filterBox.querySelectorAll(".pill-btn").forEach(function(x) { x.classList.remove("active"); });
+        b.classList.add("active");
+        drawEmbed();
+      });
+      filterBox.appendChild(b);
+    });
+
+    function showDetail(pt) {
+      if (!pt) return;
+      const nbHtml = (pt.neighbors || []).map(function(n) {
+        return '<div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:12px;"><span>' + escHtml(n.id) + '</span><span style="color:var(--green);">cos ' + n.cos + '</span></div>';
+      }).join("");
+      document.getElementById("wbEmbedDetail").innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">' +
+        '<strong class="mono">' + escHtml(pt.id) + '</strong><span class="badge accent">' + escHtml(pt.type) + '</span></div>' +
+        '<div style="font-size:12px;color:var(--muted);margin-bottom:8px;">Centroid anomaly z-score: <strong class="mono">' + pt.z + '</strong>' +
+        (pt.text ? '<br/>Ontology text: <em>' + escHtml(pt.text) + '</em>' : '') + '</div>' +
+        '<div style="font-size:11.5px;color:var(--muted);text-transform:uppercase;margin-bottom:4px;">Nearest Cosine Neighbors</div>' + nbHtml;
+    }
+
+    function drawEmbed() {
+      const W = 460, H = 310, pad = 34;
+      const filtered = pts.filter(function(p) { return wbActiveType === "ALL" || p.type === wbActiveType; });
+      const ptMap = {};
+      pts.forEach(function(p) { ptMap[p.id] = p; });
+      const sel = ptMap[wbSelectedNode] || filtered[0];
+      const selNbs = new Set(sel ? (sel.neighbors || []).map(function(n) { return n.id; }) : []);
+      function sx(x) { return pad + ((x + 1) / 2) * (W - 2 * pad); }
+      function sy(y) { return H - pad - ((y + 1) / 2) * (H - 2 * pad); }
+
+      let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Live user 2D Rust embeddings">';
+      svg += '<rect x="' + pad + '" y="' + pad + '" width="' + (W - 2 * pad) + '" height="' + (H - 2 * pad) + '" fill="var(--surface-2)" rx="6" stroke="var(--border)" />';
+      if (sel) {
+        (sel.neighbors || []).forEach(function(n) {
+          const np = ptMap[n.id];
+          if (np) {
+            svg += '<line x1="' + sx(sel.x).toFixed(1) + '" y1="' + sy(sel.y).toFixed(1) + '" x2="' + sx(np.x).toFixed(1) + '" y2="' + sy(np.y).toFixed(1) + '" stroke="var(--green)" stroke-width="1.5" stroke-opacity="0.7" />';
+          }
+        });
+      }
+      filtered.forEach(function(p) {
+        const isSel = sel && p.id === sel.id;
+        const isNb = selNbs.has(p.id);
+        const r = isSel ? 7.5 : (isNb ? 5.8 : Math.max(3.6, Math.min(6.8, 3.8 + Math.max(0, p.z) * 0.9)));
+        const fill = colorForType(p.type, typeMap);
+        const stroke = isSel ? "#ffffff" : (isNb ? "var(--green)" : "var(--surface)");
+        svg += '<circle class="wb-emb-pt" data-id="' + escHtml(p.id) + '" cx="' + sx(p.x).toFixed(1) + '" cy="' + sy(p.y).toFixed(1) + '" r="' + r.toFixed(1) + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + (isSel ? 2.2 : 1.1) + '" style="cursor:pointer;"><title>' + escHtml(p.id) + ' (z=' + p.z + ')</title></circle>';
+      });
+      svg += '<text x="' + (W / 2) + '" y="' + (H - 8) + '" text-anchor="middle" fill="var(--muted)" font-size="11">SVD 1 (dim=' + report.dim + ', ' + report.fit_ms + ' ms pure Rust)</text>';
+      svg += "</svg>";
+      const wrap = document.getElementById("wbEmbedSvg");
+      wrap.innerHTML = svg;
+      wrap.querySelectorAll(".wb-emb-pt").forEach(function(el) {
+        el.addEventListener("click", function() {
+          wbSelectedNode = el.getAttribute("data-id");
+          drawEmbed();
+        });
+      });
+      showDetail(sel);
+    }
+    drawEmbed();
+  }
+
+  function renderWbEvt(report) {
+    const chans = report.evt_channels || [];
+    const tails = report.tail_profiles || [];
+    const panel = document.getElementById("wbEvtPanel");
+    if (!chans.length && !tails.length) {
+      panel.style.display = "none";
+      return;
+    }
+    panel.style.display = "block";
+    const selEl = document.getElementById("wbEvtChannelSelect");
+    selEl.innerHTML = "";
+    chans.forEach(function(c, i) {
+      const opt = document.createElement("option");
+      opt.value = String(i);
+      opt.textContent = c.label;
+      selEl.appendChild(opt);
+    });
+    wbActiveEvtChanIdx = 0;
+
+    function drawEvt() {
+      const wrap = document.getElementById("wbEvtSvg");
+      if (!chans.length) {
+        wrap.innerHTML = '<div class="caption">Need at least 80 numeric rows in a column for streaming EVT calibration.</div>';
+        return;
+      }
+      const ch = chans[wbActiveEvtChanIdx] || chans[0];
+      const scores = ch.stream_scores;
+      const arm = ch.arms[wbActiveEvtArm] || ch.arms.burst_spot || ch.arms.baseline_noex;
+      if (!arm) return;
+      const W = 860, H = 220, pl = 48, pr = 16, pt = 18, pb = 28;
+      const n = scores.length;
+      const finiteTh = arm.thresholds.filter(function(x) { return x !== null; });
+      const allY = scores.concat(finiteTh.slice(0, 50));
+      let yMin = Math.min.apply(null, allY);
+      let yMax = Math.max.apply(null, allY);
+      if (yMax - yMin < 1e-6) { yMin -= 1; yMax += 1; }
+      const padY = (yMax - yMin) * 0.08;
+      yMin -= padY; yMax += padY;
+      function sx(i) { return pl + (i / Math.max(n - 1, 1)) * (W - pl - pr); }
+      function sy(v) { return H - pb - ((v - yMin) / (yMax - yMin)) * (H - pt - pb); }
+
+      let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Live streaming EVT on user dataset">';
+      const pStr = scores.map(function(v, i) { return (i === 0 ? "M" : "L") + sx(i).toFixed(1) + "," + sy(v).toFixed(1); }).join(" ");
+      svg += '<path d="' + pStr + '" fill="none" stroke="var(--accent)" stroke-width="1.35" />';
+      let thStr = "";
+      arm.thresholds.forEach(function(th, i) {
+        if (th === null) return;
+        const c = Math.max(yMin, Math.min(yMax, th));
+        thStr += (thStr ? "L" : "M") + sx(i).toFixed(1) + "," + sy(c).toFixed(1) + " ";
+      });
+      svg += '<path d="' + thStr + '" fill="none" stroke="var(--green)" stroke-width="1.8" stroke-dasharray="5 3" />';
+      arm.alarms.forEach(function(a, i) {
+        if (a) svg += '<circle cx="' + sx(i).toFixed(1) + '" cy="' + sy(scores[i]).toFixed(1) + '" r="3" fill="var(--red)" />';
+      });
+      svg += '<text x="' + (W / 2) + '" y="' + (H - 6) + '" text-anchor="middle" fill="var(--muted)" font-size="11">' + escHtml(ch.label) + ' &mdash; ' + arm.n_alarms + ' alarms (' + (arm.flag_rate * 100).toFixed(1) + '% flag rate over ' + n + ' stream steps after ' + ch.warmup_len + '-step warmup)</text>';
+      svg += "</svg>";
+      wrap.innerHTML = svg;
+    }
+
+    selEl.onchange = function() { wbActiveEvtChanIdx = Number(selEl.value) || 0; drawEvt(); };
+    document.querySelectorAll("[data-wb-arm]").forEach(function(btn) {
+      btn.onclick = function() {
+        wbActiveEvtArm = btn.getAttribute("data-wb-arm");
+        document.querySelectorAll("[data-wb-arm]").forEach(function(x) { x.classList.remove("active"); });
+        btn.classList.add("active");
+        drawEvt();
+      };
+    });
+    drawEvt();
+
+    const tbody = document.getElementById("wbTailBody");
+    tbody.innerHTML = "";
+    tails.forEach(function(tp) {
+      const tr = document.createElement("tr");
+      const rCls = tp.regime.indexOf("infinite") >= 0 ? "red" : (tp.regime.indexOf("heavy") >= 0 ? "amber" : "green");
+      tr.innerHTML =
+        "<td class='mono'>" + escHtml(tp.table + "." + tp.column) + "</td>" +
+        "<td><span class='badge " + rCls + "'>" + escHtml(tp.regime) + "</span></td>" +
+        "<td class='mono'>" + tp.kappa + "</td>" +
+        "<td class='mono'>" + tp.gpd_xi + "</td>" +
+        "<td class='mono'>" + tp.n_exceedances + "</td>" +
+        "<td class='mono'>" + tp.min + " / " + tp.median + " / " + tp.max + "</td>";
+      tbody.appendChild(tr);
+    });
+  }
+
+  function renderWorkbenchReport(report) {
+    currentWbReport = report;
+    wbResults.style.display = "flex";
+
+    document.getElementById("wbKpiStrip").innerHTML =
+      '<div class="kpi"><div class="kpi-val accent">' + report.n_tables + '</div><div class="kpi-lbl">Tables discovered</div></div>' +
+      '<div class="kpi"><div class="kpi-val">' + report.n_edges.toLocaleString() + '</div><div class="kpi-lbl">Graph edges</div></div>' +
+      '<div class="kpi"><div class="kpi-val">' + report.n_nodes.toLocaleString() + '</div><div class="kpi-lbl">Unique keyed nodes</div></div>' +
+      '<div class="kpi"><div class="kpi-val ok">' + report.rust_edges_per_sec.toLocaleString() + '/s</div><div class="kpi-lbl">Pure-Rust train_graph</div></div>' +
+      '<div class="kpi"><div class="kpi-val ok">' + String(report.torch_loaded) + '</div><div class="kpi-lbl">torch imported (INV-002)</div></div>' +
+      '<div class="kpi"><div class="kpi-val">' + report.elapsed_ms + ' ms</div><div class="kpi-lbl">End-to-end runtime</div></div>';
+
+    document.getElementById("wbTransportBadge").textContent = report.source_label + " · " + report.transport;
+
+    const sBody = document.getElementById("wbSchemaBody");
+    sBody.innerHTML = "";
+    const previews = document.getElementById("wbPreviews");
+    previews.innerHTML = "";
+    (report.tables || []).forEach(function(t) {
+      const tr = document.createElement("tr");
+      tr.innerHTML =
+        "<td class='mono'><strong>" + escHtml(t.name) + "</strong></td>" +
+        "<td class='mono'>" + Number(t.rows).toLocaleString() + "</td>" +
+        "<td class='mono'>" + escHtml((t.pk || []).join(", ")) + "</td>" +
+        "<td class='mono' style='font-size:11.5px;'>" + escHtml((t.fks || []).join("; ") || "—") + "</td>" +
+        "<td class='mono'>" + escHtml(t.timestamp || "—") + "</td>" +
+        "<td class='mono'>" + escHtml(t.numeric || "—") + "</td>";
+      sBody.appendChild(tr);
+
+      if (t.preview_cols && t.preview_rows && t.preview_rows.length) {
+        const det = document.createElement("details");
+        det.className = "tbl-preview";
+        let htmlTbl = "<summary>Preview first " + t.preview_rows.length + " rows of <code>" + escHtml(t.name) + "</code> (" + t.n_cols + " cols)</summary><div style='overflow-x:auto;margin-top:6px;'><table class='data-table'><thead><tr>" +
+          t.preview_cols.map(function(c) { return "<th>" + escHtml(c) + "</th>"; }).join("") +
+          "</tr></thead><tbody>" +
+          t.preview_rows.map(function(row) {
+            return "<tr>" + row.map(function(cell) { return "<td class='mono' style='font-size:11.5px;'>" + escHtml(cell) + "</td>"; }).join("") + "</tr>";
+          }).join("") +
+          "</tbody></table></div>";
+        det.innerHTML = htmlTbl;
+        previews.appendChild(det);
+      }
+    });
+
+    renderWbGraph(report);
+    renderWbEmbed(report);
+    renderWbEvt(report);
+
+    const htfPanel = document.getElementById("wbHtfPanel");
+    if (report.hypertailflow && report.hypertailflow.top_anomalies && report.hypertailflow.top_anomalies.length) {
+      htfPanel.style.display = "block";
+      document.getElementById("wbHtfBadge").textContent = report.hypertailflow.table + " · " + report.hypertailflow.n_features + " numeric cols · " + report.hypertailflow.backend;
+      const hBody = document.getElementById("wbHtfBody");
+      hBody.innerHTML = "";
+      report.hypertailflow.top_anomalies.forEach(function(r) {
+        const tr = document.createElement("tr");
+        const kv = Object.keys(r.values).map(function(k) { return k + "=" + r.values[k]; }).join(" · ");
+        tr.innerHTML = "<td class='mono'>" + r.row_index + "</td><td class='mono' style='color:var(--red);font-weight:600;'>" + r.anomaly_score + "</td><td class='mono' style='font-size:11.5px;'>" + escHtml(kv) + "</td>";
+        hBody.appendChild(tr);
+      });
+    } else {
+      htfPanel.style.display = "none";
+    }
+
+    const cc = report.causal_check || {};
+    document.getElementById("wbCausalCard").innerHTML =
+      "<h4>Live Causal Truncation Check (INV-007)</h4><p>" +
+      (cc.has_temporal_edges
+        ? "Median cutoff <span class='mono'>" + escHtml(cc.median_cutoff_iso) + "</span>: retained <span class='mono'>" + cc.edges_after_causal_cutoff.toLocaleString() + "</span> / " + cc.raw_edges.toLocaleString() + " edges (<span class='mono'>" + cc.future_edges_blocked.toLocaleString() + "</span> future edges strictly blocked)."
+        : "Timeless dataset (no temporal column detected) &mdash; all <span class='mono'>" + Number(cc.raw_edges || 0).toLocaleString() + "</span> structural edges preserved.") +
+      "</p>";
+
+    const js = report.jepa_summary || {};
+    document.getElementById("wbJepaCard").innerHTML =
+      "<h4>Live DigitalTwin, Materializer &amp; EventJEPA</h4><p>" +
+      "DigitalTwin: <span class='mono'>" + js.twin_tables + "</span> tables / <span class='mono'>" + Number(js.twin_rows || 0).toLocaleString() + "</span> rows &middot; " +
+      "C-Data signatures: <span class='mono'>" + report.col_signatures_computed + "</span> cols &middot; " +
+      (js.materializer_entities > 0
+        ? "EventJEPA materialized <span class='mono'>" + js.materializer_entities + "</span> entity timelines (<span class='mono'>" + js.materializer_events + "</span> events, <span class='mono'>" + js.cube_links + "</span> EmbeddingCube links)."
+        : "Pure tabular / static schema (EventJEPA sequence timelines activate automatically when entity+timestamp columns exist).") +
+      "</p>";
+
+    document.getElementById("wbReproCode").textContent = report.repro_code || "";
+    setWbStatus("Completed live zero-torch analysis of '" + report.source_label + "' in " + report.elapsed_ms + " ms (" + report.n_edges.toLocaleString() + " edges, " + report.n_nodes.toLocaleString() + " nodes).", "ok");
+  }
+
+  async function uploadAndAnalyzeFiles(fileItems, displayLabel) {
+    if (!fileItems || !fileItems.length) return;
+    setWbStatus("Creating upload workspace for " + fileItems.length + " file(s)...", "");
+    try {
+      const sRes = await fetch("/api/session", { method: "POST" });
+      const sJson = await sRes.json();
+      if (!sRes.ok) throw new Error(sJson.error || "Failed to create session");
+      const sid = sJson.session_id;
+
+      for (let i = 0; i < fileItems.length; i++) {
+        const item = fileItems[i];
+        setWbStatus("Uploading (" + (i + 1) + "/" + fileItems.length + "): " + item.relpath + "...", "");
+        const uRes = await fetch("/api/session/" + encodeURIComponent(sid) + "/file?relpath=" + encodeURIComponent(item.relpath), {
+          method: "POST",
+          body: item.file
+        });
+        const uJson = await uRes.json();
+        if (!uRes.ok) throw new Error(uJson.error || ("Upload failed for " + item.relpath));
+      }
+
+      setWbStatus("Running live JCube schema discovery, pure-Rust train_graph, Burst-SPOT EVT & HyperTailFlow...", "");
+      const params = getWbParams();
+      params.label = displayLabel;
+      const aRes = await fetch("/api/session/" + encodeURIComponent(sid) + "/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params)
+      });
+      const aJson = await aRes.json();
+      if (!aRes.ok) throw new Error(aJson.error || "Analysis failed");
+      renderWorkbenchReport(aJson);
+    } catch (err) {
+      setWbStatus("Error: " + (err && err.message ? err.message : String(err)), "err");
+    }
+  }
+
+  async function analyzeLocalTarget(payloadObj, labelText) {
+    setWbStatus("Running live zero-torch JCube pipeline on " + labelText + "...", "");
+    try {
+      const body = Object.assign(getWbParams(), payloadObj);
+      const res = await fetch("/api/analyze-local", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Local analysis failed");
+      renderWorkbenchReport(data);
+    } catch (err) {
+      setWbStatus("Error: " + (err && err.message ? err.message : String(err)), "err");
+    }
+  }
+
+  async function readEntryRecursively(entry, prefix) {
+    if (entry.isFile) {
+      return new Promise(function(resolve) {
+        entry.file(function(f) {
+          resolve([{ file: f, relpath: prefix ? prefix + "/" + f.name : f.name }]);
+        }, function() { resolve([]); });
+      });
+    }
+    if (entry.isDirectory) {
+      const reader = entry.createReader();
+      const all = [];
+      const readAll = function() {
+        return new Promise(function(resolve) {
+          reader.readEntries(function(entries) {
+            if (!entries.length) { resolve(all); return; }
+            Promise.all(entries.map(function(e) {
+              return readEntryRecursively(e, prefix ? prefix + "/" + entry.name : entry.name);
+            })).then(function(nested) {
+              nested.forEach(function(arr) { arr.forEach(function(x) { all.push(x); }); });
+              readAll().then(resolve);
+            });
+          }, function() { resolve(all); });
+        });
+      };
+      return readAll();
+    }
+    return [];
+  }
+
+  if (window.__JCUBE_LIVE_API__) {
+    wbBadge.textContent = "LIVE Backend Connected (Zero Torch)";
+    wbBadge.classList.add("green");
+    wbLive.style.display = "block";
+
+    const dropzone = document.getElementById("wbDropzone");
+    const fileInput = document.getElementById("wbFileInput");
+    const folderInput = document.getElementById("wbFolderInput");
+
+    document.getElementById("wbPickFilesBtn").addEventListener("click", function(ev) {
+      ev.stopPropagation();
+      fileInput.value = "";
+      fileInput.click();
+    });
+    document.getElementById("wbPickFolderBtn").addEventListener("click", function(ev) {
+      ev.stopPropagation();
+      folderInput.value = "";
+      folderInput.click();
+    });
+    dropzone.addEventListener("click", function() {
+      fileInput.value = "";
+      fileInput.click();
+    });
+    fileInput.addEventListener("change", function() {
+      const list = Array.from(fileInput.files || []).map(function(f) { return { file: f, relpath: f.name }; });
+      if (list.length) {
+        const lbl = list.length === 1 ? list[0].relpath : "uploaded (" + list.length + " files)";
+        uploadAndAnalyzeFiles(list, lbl);
+      }
+    });
+    folderInput.addEventListener("change", function() {
+      const list = Array.from(folderInput.files || []).map(function(f) {
+        return { file: f, relpath: f.webkitRelativePath || f.name };
+      });
+      if (list.length) {
+        const topDir = (list[0].relpath.split("/")[0] || "folder");
+        uploadAndAnalyzeFiles(list, topDir + "/ (" + list.length + " files)");
+      }
+    });
+    dropzone.addEventListener("dragover", function(ev) {
+      ev.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+    dropzone.addEventListener("dragleave", function() { dropzone.classList.remove("dragover"); });
+    dropzone.addEventListener("drop", async function(ev) {
+      ev.preventDefault();
+      dropzone.classList.remove("dragover");
+      const items = ev.dataTransfer && ev.dataTransfer.items ? Array.from(ev.dataTransfer.items) : [];
+      if (items.length && typeof items[0].webkitGetAsEntry === "function") {
+        const nested = await Promise.all(items.map(function(it) {
+          const entry = it.webkitGetAsEntry();
+          return entry ? readEntryRecursively(entry, "") : Promise.resolve([]);
+        }));
+        const flat = [];
+        nested.forEach(function(arr) { arr.forEach(function(x) { flat.push(x); }); });
+        if (flat.length) {
+          const lbl = flat.length === 1 ? flat[0].relpath : "dropped (" + flat.length + " files)";
+          uploadAndAnalyzeFiles(flat, lbl);
+          return;
+        }
+      }
+      const fallback = Array.from((ev.dataTransfer && ev.dataTransfer.files) || []).map(function(f) {
+        return { file: f, relpath: f.name };
+      });
+      if (fallback.length) {
+        uploadAndAnalyzeFiles(fallback, fallback.length === 1 ? fallback[0].relpath : "dropped (" + fallback.length + " files)");
+      }
+    });
+
+    document.getElementById("wbRunLocalBtn").addEventListener("click", function() {
+      const p = document.getElementById("wbLocalPath").value.trim();
+      if (!p) { setWbStatus("Enter a local file, database, or folder path first.", "err"); return; }
+      analyzeLocalTarget({ path: p }, p);
+    });
+
+    // Load curated real datasets on disk
+    fetch("/api/presets").then(function(r) { return r.json(); }).then(function(d) {
+      const row = document.getElementById("wbPresetRow");
+      row.innerHTML = "";
+      (d.presets || []).forEach(function(p) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "pill-btn";
+        b.textContent = p.label;
+        b.title = p.description;
+        b.addEventListener("click", function() {
+          document.getElementById("wbLocalPath").value = p.path;
+          analyzeLocalTarget({ preset_id: p.id }, p.label);
+        });
+        row.appendChild(b);
+      });
+      if (d.presets && d.presets.length) {
+        document.getElementById("wbLocalPath").value = d.presets[0].path;
+        analyzeLocalTarget({ preset_id: d.presets[0].id }, d.presets[0].label);
+      }
+    }).catch(function() {});
+  } else {
+    wbBadge.textContent = "Offline Static Mode";
+    wbOffline.style.display = "block";
+  }
 })();
 </script>
 </body>

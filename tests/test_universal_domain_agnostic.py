@@ -865,3 +865,124 @@ def test_visual_capabilities_tutorial_runs_torchless_and_emits_valid_html(tmp_pa
     assert payload["track4_causal_eval"]["ticket_501_leaked_without_scope_col"] is True
     assert payload["track4_causal_eval"]["ticket_501_leaked_with_scope_col"] is False
     assert not re.search(r'<(?:script|link|img)[^>]+(?:src|href)\s*=\s*["\']https?://', text, re.I)
+
+
+def test_folder_of_mixed_datasets_concatenated_ids_and_pure_numeric_fallback(tmp_path: Path) -> None:
+    """Folders of CSV/Parquet/JSONL files mount as relational tables, infer camelCase *id FKs, and bin numeric CSVs."""
+    folder = tmp_path / "telemetry_folder"
+    folder.mkdir()
+    pa_csv.write_csv(
+        pa.table({"deviceid": [1, 2], "zone": ["north", "south"]}),
+        folder / "device.csv",
+    )
+    pq.write_table(
+        pa.table(
+            {
+                "readingid": [10, 11, 12],
+                "deviceid": [1, 1, 2],
+                "recorded_at": ["2026-06-01T00:00:00Z", "2026-06-02T00:00:00Z", "2026-06-03T00:00:00Z"],
+                "temp": [61.2, 85.4, 72.1],
+            }
+        ),
+        folder / "reading.parquet",
+    )
+
+    mat = jc.materialize_database_graph(folder, id_format="scoped")
+    assert mat.n_tables == 2
+    assert mat.n_edges > 0
+    reading_spec = mat.schema.table_map["reading"]
+    assert reading_spec.primary_key == ("readingid",)
+    assert any(fk.from_columns == ("deviceid",) and fk.to_table == "device" for fk in reading_spec.foreign_keys)
+    assert "device:1" in set(mat.edges.column("object_id").to_pylist())
+
+    # Pure-numeric CSV (no ID or categorical cols) synthesizes quartile-binned graph edges cleanly
+    num_csv = tmp_path / "sensors_only.csv"
+    pa_csv.write_csv(
+        pa.table(
+            {
+                "date": ["2026-06-01 00:00:00", "2026-06-01 01:00:00", "2026-06-01 02:00:00", "2026-06-01 03:00:00"],
+                "ch_a": [1.0, 2.5, 4.0, 9.5],
+                "ch_b": [10.0, 11.0, 15.0, 20.0],
+            }
+        ),
+        num_csv,
+    )
+    mat_num = jc.materialize_database_graph(num_csv, id_format="scoped")
+    assert mat_num.n_edges == 8  # 4 rows x 2 numeric quartile-binned channels
+    assert "sensors_only" in mat_num.schema.table_map
+
+
+def test_visual_workbench_http_upload_folder_and_traversal_guard(tmp_path: Path) -> None:
+    """Live workbench server streams uploaded folder files, rejects traversal, and analyzes zero-torch."""
+    import importlib.util
+    import json
+    import threading
+    import urllib.error
+    import urllib.request
+
+    wb_path = Path(__file__).resolve().parent.parent / "examples" / "visual_workbench.py"
+    spec = importlib.util.spec_from_file_location("visual_workbench_test_mod", wb_path)
+    assert spec is not None and spec.loader is not None
+    wb_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wb_mod)
+
+    server = wb_mod.start_workbench_server(host="127.0.0.1", port=0)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        with urllib.request.urlopen(f"{base}/") as resp:
+            page = resp.read().decode("utf-8")
+            assert "__JCUBE_LIVE_API__ = true" in page
+
+        # Create upload session
+        req_s = urllib.request.Request(f"{base}/api/session", method="POST")
+        with urllib.request.urlopen(req_s) as resp:
+            sid = json.loads(resp.read().decode("utf-8"))["session_id"]
+
+        # Reject path traversal strictly
+        bad_req = urllib.request.Request(
+            f"{base}/api/session/{sid}/file?relpath=../../etc/passwd",
+            data=b"nope",
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(bad_req)
+        assert exc_info.value.code == 400
+
+        # Upload a 2-file folder (CSV + SQLite/Parquet) and run full live analysis
+        csv_bytes = b"accountid,tier\n1,gold\n2,silver\n3,gold\n"
+        tx_rows = ["txid,accountid,occurred_at,amount"] + [
+            f"{i},{(i % 3) + 1},2026-06-{(i % 28) + 1:02d}T10:00:00Z,{100.0 + (i * 3.5) + (900.0 if i == 95 else 0.0)}"
+            for i in range(1, 121)
+        ]
+        tx_bytes = ("\n".join(tx_rows) + "\n").encode("utf-8")
+
+        for rel, raw in (("demo_dir/account.csv", csv_bytes), ("demo_dir/tx.csv", tx_bytes)):
+            u_req = urllib.request.Request(
+                f"{base}/api/session/{sid}/file?relpath={rel}",
+                data=raw,
+                method="POST",
+            )
+            with urllib.request.urlopen(u_req) as resp:
+                assert json.loads(resp.read().decode("utf-8"))["ok"] is True
+
+        a_req = urllib.request.Request(
+            f"{base}/api/session/{sid}/analyze",
+            data=json.dumps({"label": "demo_dir/", "max_rows_per_table": 200, "dim": 8, "epochs": 2}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(a_req) as resp:
+            report = json.loads(resp.read().decode("utf-8"))
+        assert report["n_tables"] == 2
+        assert report["n_edges"] > 0
+        assert report["n_nodes"] > 0
+        assert len(report["embed_points"]) > 0
+        assert len(report["tail_profiles"]) >= 1
+        assert len(report["evt_channels"]) >= 1
+        assert report["causal_check"]["has_temporal_edges"] is True
+    finally:
+        server.shutdown()
+        server.server_close()

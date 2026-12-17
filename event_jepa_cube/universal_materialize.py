@@ -101,6 +101,51 @@ _TEXT_NAME_HINTS: tuple[str, ...] = (
     "ds_",
     "nm_",
 )
+_NON_ID_WORDS: frozenset[str] = frozenset(
+    {
+        "valid",
+        "invalid",
+        "paid",
+        "unpaid",
+        "void",
+        "fluid",
+        "acid",
+        "solid",
+        "liquid",
+        "rapid",
+        "humid",
+        "vivid",
+        "rigid",
+        "morbid",
+        "steroid",
+        "thyroid",
+        "opioid",
+        "hybrid",
+        "grid",
+        "candid",
+        "mid",
+        "bid",
+        "aid",
+        "said",
+        "laid",
+        "raid",
+        "maid",
+    }
+)
+
+
+def _is_id_column_name(cname: str) -> bool:
+    """Return True if *cname* follows snake_case, camelCase, or concatenated ID naming conventions."""
+    if _ID_NAME_RE.match(cname):
+        return True
+    low = cname.lower()
+    if len(low) >= 4 and low.endswith("id") and low not in _NON_ID_WORDS:
+        # Avoid matching ordinary multi-word prose headers containing spaces
+        if " " not in low and not any(low.endswith(w) for w in ("valid", "acid", "fluid", "steroid", "opioid")):
+            return True
+    return False
+
+
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$")
 _DEFAULT_TEXT_AVG_THRESHOLD = 64.0
 _EDGES_SCHEMA = pa.schema(
@@ -354,6 +399,150 @@ def _format_entity_id(
     return f"{prefix}{table_label}:{val_str}"
 
 
+_DB_FILE_EXTS = {".duckdb", ".db", ".sqlite", ".sqlite3"}
+_PARQUET_EXTS = {".parquet", ".pq"}
+_CSV_EXTS = {".csv", ".tsv"}
+_JSON_EXTS = {".json", ".jsonl", ".ndjson"}
+_ARROW_EXTS = {".arrow", ".ipc", ".feather"}
+
+
+def _clean_table_stem(file_path: Path, existing: set[str]) -> str:
+    """Derive a clean, unique SQL table name from *file_path* (stripping compound .csv.gz extensions)."""
+    name = file_path.name
+    low = name.lower()
+    for compound in (".csv.gz", ".tsv.gz", ".jsonl.gz", ".ndjson.gz", ".json.gz"):
+        if low.endswith(compound):
+            name = name[: -len(compound)]
+            break
+    else:
+        name = file_path.stem
+    cleaned = re.sub(r"[^A-Za-z0-9_]+", "_", name).strip("_") or "table"
+    if cleaned[0].isdigit():
+        cleaned = f"t_{cleaned}"
+    candidate = cleaned
+    idx = 2
+    while candidate.lower() in existing:
+        candidate = f"{cleaned}_{idx}"
+        idx += 1
+    existing.add(candidate.lower())
+    return candidate
+
+
+def _register_file_in_duckdb(con: Any, file_path: Path, table_name: str) -> bool:
+    """Mount a single Parquet/CSV/TSV/JSON/Arrow file into an open DuckDB connection."""
+    low = file_path.name.lower()
+    ext = file_path.suffix.lower()
+    q_tbl = '"' + table_name.replace('"', '""') + '"'
+    esc_path = str(file_path.resolve()).replace("'", "''")
+
+    if ext in _PARQUET_EXTS:
+        con.execute(f"CREATE VIEW {q_tbl} AS SELECT * FROM read_parquet('{esc_path}')")
+        return True
+    if ext in _CSV_EXTS or low.endswith((".csv.gz", ".tsv.gz")):
+        con.execute(f"CREATE VIEW {q_tbl} AS SELECT * FROM read_csv_auto('{esc_path}', ignore_errors=true)")
+        return True
+    if ext in _JSON_EXTS or low.endswith((".json.gz", ".jsonl.gz", ".ndjson.gz")):
+        con.execute(f"CREATE VIEW {q_tbl} AS SELECT * FROM read_json_auto('{esc_path}')")
+        return True
+    if ext in _ARROW_EXTS:
+        import pyarrow.ipc as pa_ipc
+
+        try:
+            with pa.memory_map(str(file_path), "r") as src:
+                arrow_tbl = pa_ipc.open_file(src).read_all()
+        except pa.ArrowInvalid:
+            with pa.memory_map(str(file_path), "r") as src:
+                arrow_tbl = pa_ipc.open_stream(src).read_all()
+        tmp_name = f"_jcube_ipc_{table_name}"
+        con.register(tmp_name, arrow_tbl)
+        try:
+            q_tmp = '"' + tmp_name.replace('"', '""') + '"'
+            con.execute(f"CREATE TABLE {q_tbl} AS SELECT * FROM {q_tmp}")
+        finally:
+            con.unregister(tmp_name)
+        return True
+    return False
+
+
+def _open_folder_or_dataset_file(path: Path) -> tuple[DatabaseConnector, str, str]:
+    """Mount a data folder (or single .csv.gz/.tsv/.json/.jsonl file) into a DuckDB-Arrow connector."""
+    import duckdb
+
+    if path.is_file():
+        con = duckdb.connect(":memory:")
+        existing: set[str] = set()
+        tname = _clean_table_stem(path, existing)
+        if not _register_file_in_duckdb(con, path, tname):
+            con.close()
+            raise ValueError(f"Unsupported dataset file format: {path.name!r}")
+        db = DatabaseConnector(
+            uri=str(path),
+            scheme="duckdb-folder",
+            transport="duckdb-arrow",
+            is_arrow_native=True,
+            backend_handle=con,
+            attempted_transports=("duckdb-arrow",),
+        )
+        return db, "duckdb-arrow", path.name
+
+    # Directory scan (sorted, skip hidden/system entries, depth <= 3)
+    db_files: list[Path] = []
+    data_files: list[Path] = []
+    base_depth = len(path.resolve().parts)
+    for child in sorted(path.resolve().rglob("*")):
+        if not child.is_file():
+            continue
+        if len(child.parts) - base_depth > 3:
+            continue
+        if any(part.startswith(".") or part == "__MACOSX" for part in child.relative_to(path.resolve()).parts):
+            continue
+        low = child.name.lower()
+        ext = child.suffix.lower()
+        if ext in _DB_FILE_EXTS:
+            db_files.append(child)
+        elif ext in (_PARQUET_EXTS | _CSV_EXTS | _JSON_EXTS | _ARROW_EXTS) or low.endswith(
+            (".csv.gz", ".tsv.gz", ".json.gz", ".jsonl.gz", ".ndjson.gz")
+        ):
+            data_files.append(child)
+
+    if len(db_files) == 1 and not data_files:
+        db = connect(str(db_files[0]), read_only=True)
+        return db, db.transport, db_files[0].name
+
+    if not data_files and not db_files:
+        raise ValueError(
+            f"No supported database (.duckdb/.sqlite/.db) or dataset "
+            f"(.parquet/.csv/.csv.gz/.tsv/.json/.jsonl/.arrow) files found in {path}"
+        )
+
+    con = duckdb.connect(":memory:")
+    existing_names: set[str] = set()
+    mounted = 0
+    for fpath in data_files:
+        tname = _clean_table_stem(fpath, existing_names)
+        try:
+            if _register_file_in_duckdb(con, fpath, tname):
+                mounted += 1
+        except Exception:
+            continue
+    if mounted == 0:
+        con.close()
+        if db_files:
+            db = connect(str(db_files[0]), read_only=True)
+            return db, db.transport, db_files[0].name
+        raise ValueError(f"Could not read any supported data files inside folder {path}")
+
+    db = DatabaseConnector(
+        uri=str(path),
+        scheme="duckdb-folder",
+        transport="duckdb-arrow",
+        is_arrow_native=True,
+        backend_handle=con,
+        attempted_transports=("duckdb-arrow",),
+    )
+    return db, "duckdb-folder", path.name or "folder"
+
+
 def _open_source(
     source: str | Path | DatabaseConnector | Mapping[str, pa.Table],
     *,
@@ -374,6 +563,19 @@ def _open_source(
         return source, None, False, source.transport, ns or "db"
 
     uri_str = str(source)
+    if "://" not in uri_str and uri_str != ":memory:" and dbapi_connection is None:
+        local_p = Path(uri_str)
+        low_name = local_p.name.lower()
+        if local_p.is_dir() or (
+            local_p.is_file()
+            and (
+                local_p.suffix.lower() in (_PARQUET_EXTS | _CSV_EXTS | _JSON_EXTS | _ARROW_EXTS)
+                or low_name.endswith((".csv.gz", ".tsv.gz", ".json.gz", ".jsonl.gz", ".ndjson.gz"))
+            )
+        ):
+            db, transport, ns = _open_folder_or_dataset_file(local_p)
+            return db, None, True, transport, ns
+
     db = connect(uri_str, driver=driver, read_only=read_only, dbapi_connection=dbapi_connection)
     ns = Path(uri_str).name if "://" not in uri_str and uri_str != ":memory:" else db.scheme
     return db, None, True, db.transport, ns or "db"
@@ -474,6 +676,9 @@ def _infer_foreign_keys_across_tables(
                 stem_candidate = low[3:]
                 if stem_candidate.startswith("cd_") and len(stem_candidate) > 3:
                     stem_candidate = stem_candidate[3:]
+
+            if stem_candidate is None and len(low) >= 4 and low.endswith("id") and low not in _NON_ID_WORDS:
+                stem_candidate = low[:-2]
 
             if stem_candidate:
                 stem_hit = _pick_target(pk_by_stem.get(stem_candidate, []), tsch, tname)
@@ -657,14 +862,14 @@ def discover_database_schema(
                 elif _is_bool_arrow(dt):
                     role = "categorical"
                 elif _is_int_arrow(dt):
-                    if _ID_NAME_RE.match(cname):
+                    if _is_id_column_name(cname):
                         role = "identifier"
                     else:
                         role = "measure"
                         num_candidates.append((cname, False))
                 elif _is_string_arrow(dt):
                     low = cname.lower()
-                    if _ID_NAME_RE.match(cname):
+                    if _is_id_column_name(cname):
                         role = "identifier"
                     elif avg_len is not None and avg_len > _DEFAULT_TEXT_AVG_THRESHOLD:
                         role = "text"
@@ -679,21 +884,33 @@ def discover_database_schema(
 
                 col_specs.append(ColumnSpec(name=cname, arrow_type=str(dt), role=role, avg_string_len=avg_len))
 
-            # Pick default PK if none declared: prefer `id` / `<table_stem>_id` / first identifier
+            # Pick default PK if none declared: prefer `id` / `<table_stem>[_]id` / stem-prefixed ID / unique ID
             eff_pk = pk_cols
             if not eff_pk:
                 id_cols = [c.name for c in col_specs if c.role == "identifier"]
                 table_stems = _singular_variants(tname)
-                preferred = [
-                    c
-                    for c in id_cols
-                    if c.lower() == "id"
-                    or any(c.lower() in (f"{st}_id", f"id_{st}", f"id_cd_{st}") for st in table_stems)
-                ]
-                if preferred:
-                    eff_pk = (preferred[0],)
-                elif id_cols:
-                    eff_pk = (id_cols[0],)
+
+                if id_cols:
+                    best_pk_score: tuple[int, int, int] | None = None
+                    best_pk_col = id_cols[0]
+                    for id_idx, col_name in enumerate(id_cols):
+                        low_c = col_name.lower()
+                        n_uniq = 0
+                        if sample_tbl.num_rows > 0 and col_name in sample_tbl.column_names:
+                            n_uniq = len({v for v in sample_tbl.column(col_name).to_pylist() if v is not None})
+                        if low_c == "id" or any(
+                            low_c in (f"{st}_id", f"{st}id", f"id_{st}", f"id_cd_{st}") for st in table_stems
+                        ):
+                            tier = 0
+                        elif any(low_c.startswith(st) for st in table_stems):
+                            tier = 1
+                        else:
+                            tier = 2
+                        score = (tier, -n_uniq, id_idx)
+                        if best_pk_score is None or score < best_pk_score:
+                            best_pk_score = score
+                            best_pk_col = col_name
+                    eff_pk = (best_pk_col,)
                 elif col_specs:
                     # Single-table / non-ID-named fallback: pick first non-temporal, non-measure column
                     fallback = [c.name for c in col_specs if c.role in ("categorical", "text")]
@@ -807,6 +1024,7 @@ def materialize_database_graph(
     null_timestamp_policy: Literal["drop", "nan"] = "drop",
     infer_foreign_keys: bool = True,
     include_categorical_edges: bool = True,
+    auto_bin_numeric_tables: bool = True,
     max_rows_per_table: int | None = None,
     driver: str | None = None,
     read_only: bool = True,
@@ -899,8 +1117,14 @@ def materialize_database_graph(
         onto_seen: dict[str, tuple[str, str, str]] = {}
 
         for tspec in db_schema.tables:
+            measure_fallback_cols: list[ColumnSpec] = []
+            use_synthetic_row_pk = False
             if not tspec.primary_key:
-                continue
+                if auto_bin_numeric_tables:
+                    measure_fallback_cols = [c for c in tspec.columns if c.role == "measure"][:8]
+                    use_synthetic_row_pk = bool(measure_fallback_cols)
+                if not use_synthetic_row_pk:
+                    continue
 
             # Determine which target columns produce edges for this table
             fk_covered: set[str] = set()
@@ -923,7 +1147,10 @@ def materialize_database_graph(
                     co_cols.append(cspec)
 
             if not valid_fks and not co_cols and not tspec.text_columns:
-                continue
+                if auto_bin_numeric_tables and not measure_fallback_cols:
+                    measure_fallback_cols = [c for c in tspec.columns if c.role == "measure"][:8]
+                if not measure_fallback_cols:
+                    continue
             if scope_filter and tspec.tenant_column is None and not include_unscoped_tables:
                 continue
 
@@ -974,8 +1201,11 @@ def materialize_database_graph(
                 else [None] * n_rows
             )
 
-            # Pre-extract PK column lists
-            pk_lists = [tbl.column(c).to_pylist() for c in tspec.primary_key]
+            # Pre-extract PK column lists (or synthetic row index for pure-numeric tabular/time-series datasets)
+            eff_pk_cols = ("_row_id",) if use_synthetic_row_pk else tspec.primary_key
+            pk_lists = (
+                [list(range(n_rows))] if use_synthetic_row_pk else [tbl.column(c).to_pylist() for c in eff_pk_cols]
+            )
             row_subject_ids: list[str | None] = [None] * n_rows
             kept_rows = 0
             apply_tenant_filter = bool(scope_filter and tspec.tenant_column is not None)
@@ -985,7 +1215,7 @@ def materialize_database_graph(
                     continue
                 if max_rows_per_table is not None and not sql_filtered and kept_rows >= max_rows_per_table:
                     break
-                vals = tuple(pk_lists[k][i] for k in range(len(tspec.primary_key)))
+                vals = tuple(pk_lists[k][i] for k in range(len(eff_pk_cols)))
                 if any(v is None for v in vals):
                     continue
                 kept_rows += 1
@@ -993,7 +1223,7 @@ def materialize_database_graph(
                     ns,
                     tspec.schema,
                     tspec.name,
-                    tspec.primary_key,
+                    eff_pk_cols,
                     tuple(str(v) for v in vals),
                     id_format=id_format,
                     tenant=t_val,
@@ -1122,6 +1352,51 @@ def materialize_database_graph(
                     objs.append(oid)
                     epochs.append(ep_val)
                     nums.append(num_vals[i])
+                    scopes.append(row_scope_ids[i] or sid)
+
+            # 2b. Pure-numeric tabular / time-series fallback: deterministic quartile bins (q0..q3)
+            for mspec in measure_fallback_cols:
+                m_raw = tbl.column(mspec.name).to_pylist()
+                m_floats: list[float | None] = []
+                for v in m_raw:
+                    if v is None or isinstance(v, bool):
+                        m_floats.append(None)
+                    else:
+                        try:
+                            fv = float(v)
+                            m_floats.append(fv if math.isfinite(fv) else None)
+                        except (TypeError, ValueError):
+                            m_floats.append(None)
+                finite_vals = sorted(v for v in m_floats if v is not None)
+                if not finite_vals:
+                    continue
+                nf = len(finite_vals)
+                q25 = finite_vals[int(0.25 * (nf - 1))]
+                q50 = finite_vals[int(0.50 * (nf - 1))]
+                q75 = finite_vals[int(0.75 * (nf - 1))]
+                pred_label = f"{tspec.qualified_name}.{mspec.name}"
+                for i in range(n_rows):
+                    sid = row_subject_ids[i]
+                    ep_val = t_epochs[i]
+                    mv = m_floats[i]
+                    if sid is None or ep_val is None or mv is None:
+                        continue
+                    q_bin = "q0" if mv <= q25 else ("q1" if mv <= q50 else ("q2" if mv <= q75 else "q3"))
+                    oid = _format_entity_id(
+                        ns,
+                        tspec.schema,
+                        tspec.name,
+                        (mspec.name,),
+                        (q_bin,),
+                        id_format=id_format,
+                        tenant=None,
+                        is_attribute=True,
+                    )
+                    subjs.append(sid)
+                    preds.append(pred_label)
+                    objs.append(oid)
+                    epochs.append(ep_val)
+                    nums.append(mv)
                     scopes.append(row_scope_ids[i] or sid)
 
             # 3. Free-text / descriptive ontology nodes

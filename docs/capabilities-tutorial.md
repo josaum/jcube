@@ -1,7 +1,8 @@
 # JCube Capabilities Visual Tutorial (`v0.8.0`)
 
-> **Interactive Offline Version:** Open [`docs/capabilities-tutorial.html`](capabilities-tutorial.html) directly in any browser (zero external CDNs, live-computed data + interactive SVG charts, causal cutoff slider, 2D embedding explorer, Burst-SPOT lab, and node-ID/SQL dialect sandboxes).  
-> **Reproduce Live:** Run `python examples/visual_capabilities_tutorial.py` (`< 1s`, zero PyTorch loaded, `INV-002`).
+> **Live Uploadable Workbench (Real Data):** Run `python examples/visual_workbench.py --port 8765 --open` (zero PyTorch, stdlib HTTP server) to drag-and-drop **any database** (`.duckdb`, `.sqlite`, `.db`), **dataset** (`.parquet`, `.csv`, `.csv.gz`, `.tsv`, `.json`, `.jsonl`, `.arrow`), or **entire folder of data files** — or click real local datasets — and run pure-Rust embeddings, Burst-SPOT EVT, `HyperTailFlow`, and causal truncation live in your browser.  
+> **Offline Static HTML:** Open [`docs/capabilities-tutorial.html`](capabilities-tutorial.html) directly in any browser (zero external CDNs, live-computed data + interactive SVG charts).  
+> **Regenerate Static HTML:** Run `python examples/visual_capabilities_tutorial.py` (`< 1s`, zero PyTorch loaded, `INV-002`).
 
 ---
 

@@ -1,0 +1,865 @@
+"""Live Zero-Torch JCube Interactive Visual Workbench Server.
+
+Serves the interactive JCube visual capabilities studio over local HTTP
+(``127.0.0.1``) using **only Python stdlib** (``http.server`` — zero FastAPI,
+zero ``python-multipart``, zero PyTorch) so any user can:
+
+- Drag-and-drop or upload a **database** (``.duckdb``, ``.sqlite``, ``.sqlite3``, ``.db``)
+- Drag-and-drop or upload a **dataset file** (``.parquet``, ``.csv``, ``.csv.gz``,
+  ``.tsv``, ``.json``, ``.jsonl``, ``.arrow``, ``.ipc``, ``.feather``)
+- Drag-and-drop or select an **entire folder of data files** (auto-mounted as
+  a relational multi-table database with automatic PK/FK discovery!)
+- Or run immediately on real local datasets / paths without copying large files
+
+and inspect live pure-Rust embeddings, column signatures, heavy-tail profiles,
+Burst-SPOT streaming EVT, zero-torch ``HyperTailFlow`` top anomalies, causal
+graph truncation, DigitalTwin, and Event-JEPA-Cube results in real time.
+
+Usage::
+
+    python examples/visual_workbench.py --port 8765 --open
+"""
+
+from __future__ import annotations
+
+import argparse
+import atexit
+import datetime
+import json
+import math
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import uuid
+import webbrowser
+from collections import OrderedDict
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import numpy as np
+import pyarrow as pa
+import pyarrow.types as pat
+
+import event_jepa_cube as jc
+from event_jepa_cube.digital_twin import DigitalTwin
+from event_jepa_cube.materializer import Materializer
+from event_jepa_cube.universal_materialize import _open_source
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from visual_capabilities_tutorial import (  # noqa: E402
+    _project_2d_svd,
+    build_tutorial_html,
+    run_all_capabilities,
+)
+
+MAX_UPLOAD_BYTES = 512 * 1024 * 1024  # 512 MiB per file
+MAX_SESSION_FILES = 200
+MAX_ACTIVE_SESSIONS = 8
+
+_SESSIONS_LOCK = threading.Lock()
+_SESSIONS: OrderedDict[str, Path] = OrderedDict()
+
+
+def _cleanup_all_sessions() -> None:
+    with _SESSIONS_LOCK:
+        for path in _SESSIONS.values():
+            shutil.rmtree(path, ignore_errors=True)
+        _SESSIONS.clear()
+
+
+atexit.register(_cleanup_all_sessions)
+
+
+def create_upload_session() -> tuple[str, Path]:
+    """Allocate a clean temporary directory for one browser upload session."""
+    sid = uuid.uuid4().hex[:16]
+    root = Path(tempfile.mkdtemp(prefix=f"jcube_wb_{sid}_")).resolve()
+    with _SESSIONS_LOCK:
+        _SESSIONS[sid] = root
+        while len(_SESSIONS) > MAX_ACTIVE_SESSIONS:
+            _, evicted = _SESSIONS.popitem(last=False)
+            shutil.rmtree(evicted, ignore_errors=True)
+    return sid, root
+
+
+def get_upload_session(sid: str) -> Path | None:
+    with _SESSIONS_LOCK:
+        path = _SESSIONS.get(sid)
+        if path is not None and path.is_dir():
+            _SESSIONS.move_to_end(sid)
+            return path
+    return None
+
+
+def safe_session_target(session_dir: Path, relpath: str) -> Path:
+    """Resolve *relpath* strictly inside *session_dir* (rejects traversal/NUL/absolute)."""
+    if not relpath or "\x00" in relpath:
+        raise ValueError("Invalid filename")
+    raw = relpath.replace("\\", "/").lstrip("/")
+    parts = [p for p in raw.split("/") if p not in ("", ".")]
+    if not parts or any(p == ".." for p in parts):
+        raise ValueError(f"Path traversal rejected: {relpath!r}")
+    # Keep nesting shallow and clean
+    if len(parts) > 4:
+        parts = parts[-4:]
+    target = (session_dir / Path(*parts)).resolve()
+    base = session_dir.resolve()
+    if not target.is_relative_to(base) or target == base:
+        raise ValueError(f"Upload path escapes session root: {relpath!r}")
+    return target
+
+
+def discover_local_presets() -> list[dict[str, Any]]:
+    """Discover real local benchmark datasets present in the repository."""
+    presets: list[dict[str, Any]] = []
+    candidates = [
+        (
+            "eicu_demo",
+            "PhysioNet eICU Relational Folder (4 .csv.gz tables)",
+            "Real multi-table clinical folder: auto-discovers PKs + 3 FKs across patient, diagnosis, lab, medication",
+            REPO_ROOT / "data" / "public_benchmarks" / "eicu_demo",
+            "folder",
+        ),
+        (
+            "etth1",
+            "ETTh1 Electricity Transformer Time Series (CSV)",
+            "Real 17,420-row hourly power transformer telemetry (7 numeric channels + timestamps)",
+            REPO_ROOT / "data" / "public_benchmarks" / "ett" / "ETTh1.csv",
+            "dataset",
+        ),
+        (
+            "winequality",
+            "UCI White Wine Quality (CSV)",
+            "Real 4,898-row physicochemical tabular dataset (12 numeric columns)",
+            REPO_ROOT / "data" / "public_benchmarks" / "uci" / "winequality-white.csv",
+            "dataset",
+        ),
+        (
+            "etth2",
+            "ETTh2 Electricity Transformer Time Series (CSV)",
+            "Real 17,420-row second transformer station telemetry",
+            REPO_ROOT / "data" / "public_benchmarks" / "ett" / "ETTh2.csv",
+            "dataset",
+        ),
+    ]
+    for pid, label, desc, path, kind in candidates:
+        if path.exists():
+            presets.append(
+                {
+                    "id": pid,
+                    "label": label,
+                    "description": desc,
+                    "path": str(path),
+                    "kind": kind,
+                }
+            )
+    return presets
+
+
+def _resolve_preset_path(preset_id: str) -> Path | None:
+    for item in discover_local_presets():
+        if item["id"] == preset_id:
+            return Path(item["path"])
+    return None
+
+
+def _safe_float(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        fv = float(val)
+        return fv if math.isfinite(fv) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _serialize_cell(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, float):
+        return f"{val:.4g}" if math.isfinite(val) else "NaN"
+    text = str(val)
+    return text[:60] + ("..." if len(text) > 60 else "")
+
+
+def analyze_user_source(
+    source: str | Path,
+    *,
+    label: str | None = None,
+    max_rows_per_table: int = 400,
+    dim: int = 16,
+    epochs: int = 5,
+    tenant_column: str | None = None,
+    scope_filter: str | None = None,
+) -> dict[str, Any]:
+    """Run all applicable zero-torch JCube capabilities live on ANY user DB, file, or folder."""
+    t0 = time.perf_counter()
+    src_path = Path(source)
+    source_label = label or src_path.name or str(source)
+    max_rows = max(20, min(int(max_rows_per_table), 10_000))
+    emb_dim = max(4, min(int(dim), 64))
+    n_epochs = max(1, min(int(epochs), 12))
+
+    eff_tenant = (tenant_column or "").strip() or None
+    eff_filter = (scope_filter or "").strip() or None
+    if eff_filter and not eff_tenant:
+        raise ValueError("scope_filter requires tenant_column")
+
+    # 1. Universal Schema Discovery & Graph Materialization
+    mat = jc.materialize_database_graph(
+        src_path,
+        id_format="scoped",
+        tenant_column=eff_tenant,
+        scope_filter=eff_filter,
+        max_rows_per_table=max_rows,
+        null_timestamp_policy="drop",
+    )
+    schema = mat.schema
+
+    # Inspect tables, sample rows, column signatures, heavy-tail profiles, and numeric streams
+    db_conn, mem_tables, owns_db, _, _ = _open_source(src_path, read_only=True)
+    table_cards: list[dict[str, Any]] = []
+    tail_profiles: list[dict[str, Any]] = []
+    evt_channels: list[dict[str, Any]] = []
+    htf_summary: dict[str, Any] | None = None
+    col_sig_total = 0
+    placeholders_total = 0
+    candidate_tenant_cols: set[str] = set()
+    distinct_schemas = {t.schema for t in schema.tables}
+    multi_schema = len(distinct_schemas) > 1 or any(s not in ("", "main", "public") for s in distinct_schemas)
+
+    try:
+        for tspec in schema.tables:
+            for cspec in tspec.columns:
+                if cspec.role in ("categorical", "identifier"):
+                    low = cspec.name.lower()
+                    if any(k in low for k in ("tenant", "org", "source_db", "hospital", "company", "site", "region")):
+                        candidate_tenant_cols.add(cspec.name)
+
+            # Query bounded sample table for live analytics
+            sample_tbl: pa.Table
+            if mem_tables is not None:
+                sample_tbl = mem_tables[tspec.name].slice(0, max_rows)
+            else:
+                assert db_conn is not None
+                use_sch = multi_schema and db_conn.scheme not in ("sqlite", "duckdb-file")
+                sql_ref = db_conn.sql_table_ref(tspec.name, schema=tspec.schema if use_sch else None)
+                order_sql = ""
+                if tspec.timestamp_column:
+                    q_ts = db_conn.quote_identifier(tspec.timestamp_column)
+                    order_sql = f" ORDER BY {q_ts}"
+                try:
+                    sample_tbl = db_conn.query(f"SELECT * FROM {sql_ref}{order_sql} LIMIT {max_rows}")
+                except Exception:
+                    sample_tbl = db_conn.query(f"SELECT * FROM {sql_ref} LIMIT {max_rows}")
+
+            # Preview rows (first 5 rows, up to 8 columns)
+            preview_cols = sample_tbl.column_names[:8]
+            preview_rows = [
+                [_serialize_cell(sample_tbl.column(c)[i].as_py()) for c in preview_cols]
+                for i in range(min(5, sample_tbl.num_rows))
+            ]
+
+            table_cards.append(
+                {
+                    "name": tspec.qualified_name,
+                    "rows": tspec.row_count if tspec.row_count is not None else sample_tbl.num_rows,
+                    "sampled_rows": sample_tbl.num_rows,
+                    "pk": list(tspec.primary_key) or ["(row_id)"],
+                    "fks": [
+                        f"{','.join(fk.from_columns)} -> {fk.to_table}"
+                        + (" (declared)" if fk.declared else " (inferred)")
+                        for fk in tspec.foreign_keys
+                    ],
+                    "timestamp": tspec.timestamp_column,
+                    "numeric": tspec.numeric_column,
+                    "text_cols": list(tspec.text_columns),
+                    "n_cols": len(tspec.columns),
+                    "preview_cols": preview_cols,
+                    "preview_rows": preview_rows,
+                }
+            )
+
+            # Pure-Rust Arrow C-Data 12-dim column signatures
+            if sample_tbl.num_rows >= 4:
+                try:
+                    sigs = jc.table_column_signatures(sample_tbl)
+                    if sigs:
+                        col_sig_total += len(sigs)
+                except Exception:
+                    pass
+
+            # Pure-Rust heavy-tail profiles & streaming Burst-SPOT channels on real numeric columns
+            num_cols_in_tbl: list[str] = []
+            for fobj in sample_tbl.schema:
+                dt = fobj.type
+                if pat.is_floating(dt) or pat.is_integer(dt) or pat.is_decimal(dt):
+                    if fobj.name not in tspec.primary_key:
+                        num_cols_in_tbl.append(fobj.name)
+
+            for col_n in num_cols_in_tbl[:6]:
+                raw_vals = [_safe_float(v) for v in sample_tbl.column(col_n).to_pylist()]
+                finite = [v for v in raw_vals if v is not None]
+                if len(finite) < 30:
+                    continue
+                if sum(1 for v in finite if v > 0.0) >= 30 and len(tail_profiles) < 12:
+                    try:
+                        tp = jc.tail_profile_native(finite)
+                    except Exception:
+                        tp = None
+                    if tp is not None:
+                        tail_profiles.append(
+                            {
+                                "table": tspec.qualified_name,
+                                "column": col_n,
+                                "n": len(finite),
+                                "regime": str(tp.get("regime", "unknown")),
+                                "kappa": round(float(tp.get("kappa", 0.0)), 4),
+                                "gpd_xi": round(float(tp.get("gpd_xi", 0.0)), 4),
+                                "n_exceedances": int(tp.get("n_exceedances", 0)),
+                                "min": round(min(finite), 3),
+                                "median": round(float(np.median(finite)), 3),
+                                "max": round(max(finite), 3),
+                            }
+                        )
+
+                # Build live Streaming EVT trace (warmup first 32%, stream remaining 68%)
+                if len(finite) >= 80 and len(set(finite)) > 5 and len(evt_channels) < 6:
+                    # Cap visualization points cleanly at 360 while preserving order
+                    series = finite[:360]
+                    split_i = max(40, int(0.32 * len(series)))
+                    warm = series[:split_i]
+                    stream = series[split_i:]
+                    win_sz = min(160, max(40, len(warm)))
+                    arms_out: dict[str, Any] = {}
+                    for arm_key, kw in (
+                        (
+                            "burst_spot",
+                            {
+                                "exclude_anomalies": True,
+                                "exclude_alpha": 0.02,
+                                "min_consecutive_to_exclude": 3,
+                                "winsorize_alpha": 0.01,
+                                "max_consecutive_exclusions": max(20, win_sz // 2),
+                            },
+                        ),
+                        ("baseline_noex", {"exclude_anomalies": False}),
+                        (
+                            "legacy_hard_spot",
+                            {"exclude_anomalies": True, "exclude_alpha": 0.05, "min_consecutive_to_exclude": 1},
+                        ),
+                    ):
+                        try:
+                            evt_r = jc.rolling_evt_calibrate_native(
+                                warm,
+                                stream,
+                                window_size=win_sz,
+                                refit_stride=16,
+                                threshold_quantile=0.95,
+                                alarm_alpha=0.05,
+                                **kw,
+                            )
+                        except Exception:
+                            evt_r = None
+                        if evt_r is not None:
+                            alarms = [1 if float(p) < 0.05 else 0 for p in evt_r["exceedance_probs"]]
+                            ths = [
+                                round(float(x), 3) if math.isfinite(float(x)) else None
+                                for x in evt_r["alarm_thresholds"]
+                            ]
+                            arms_out[arm_key] = {
+                                "thresholds": ths,
+                                "alarms": alarms,
+                                "n_alarms": int(sum(alarms)),
+                                "flag_rate": round(sum(alarms) / max(len(alarms), 1), 4),
+                            }
+                    if arms_out:
+                        evt_channels.append(
+                            {
+                                "label": f"{tspec.qualified_name}.{col_n}",
+                                "warmup_len": len(warm),
+                                "stream_scores": [round(v, 3) for v in stream],
+                                "arms": arms_out,
+                            }
+                        )
+
+            # Zero-torch HyperTailFlow scoring on the first table with >= 2 numeric columns & >= 40 rows
+            if htf_summary is None and len(num_cols_in_tbl) >= 2 and sample_tbl.num_rows >= 40:
+                try:
+                    htf_cols = num_cols_in_tbl[:8]
+                    htf_dict: dict[str, pa.Array] = {}
+                    for cn in htf_cols:
+                        vals_f = [_safe_float(v) for v in sample_tbl.column(cn).to_pylist()]
+                        finite_cn = [v for v in vals_f if v is not None]
+                        med = float(np.median(finite_cn)) if finite_cn else 0.0
+                        htf_dict[cn] = pa.array([v if v is not None else med for v in vals_f], type=pa.float64())
+                    htf_tbl = pa.table(htf_dict)
+                    htf = jc.HyperTailFlow().meta_fit(synthetic_steps=160, seed=42)
+                    scores_arr = htf.score_table(htf_tbl)
+                    scores_list = [
+                        float(x) if x is not None and math.isfinite(float(x)) else 0.0 for x in scores_arr.to_pylist()
+                    ]
+                    top_idx = np.argsort(-np.asarray(scores_list))[:8]
+                    top_rows = []
+                    for r_i in top_idx:
+                        ri = int(r_i)
+                        row_preview = {
+                            c: _serialize_cell(sample_tbl.column(c)[ri].as_py()) for c in sample_tbl.column_names[:5]
+                        }
+                        top_rows.append(
+                            {
+                                "row_index": ri,
+                                "anomaly_score": round(scores_list[ri], 4),
+                                "values": row_preview,
+                            }
+                        )
+                    htf_summary = {
+                        "table": tspec.qualified_name,
+                        "backend": htf.backend,
+                        "n_rows": sample_tbl.num_rows,
+                        "n_features": len(htf_cols),
+                        "features": htf_cols,
+                        "top_anomalies": top_rows,
+                    }
+                except Exception:
+                    pass
+
+            # Placeholder detection across categorical columns
+            cat_cols = [c.name for c in tspec.columns if c.role == "categorical"]
+            if len(cat_cols) >= 2 and sample_tbl.num_rows >= 20:
+                try:
+                    ph = jc.detect_placeholders_native(sample_tbl.column(cat_cols[0]), sample_tbl.column(cat_cols[1]))
+                    if ph is not None:
+                        placeholders_total += int(ph.num_rows)
+                except Exception:
+                    pass
+
+        # DigitalTwin + Materializer + EventJEPA (graceful on non-temporal tabular files)
+        jepa_summary: dict[str, Any] = {
+            "twin_tables": len(schema.tables),
+            "twin_rows": sum(c["rows"] for c in table_cards),
+            "twin_fks": sum(len(t.foreign_keys) for t in schema.tables),
+            "materializer_entities": 0,
+            "materializer_events": 0,
+            "jepa_repr_dim": 0,
+            "cube_links": 0,
+        }
+        if db_conn is not None:
+            if db_conn.scheme != "duckdb-folder":
+                try:
+                    with DigitalTwin(db_conn, tenant_column=eff_tenant) as twin:
+                        snap = twin.build(profile_columns=False, discover_fks=False)
+                        jepa_summary["twin_tables"] = snap.total_tables
+                        jepa_summary["twin_rows"] = snap.total_rows
+                except Exception:
+                    pass
+            try:
+                with Materializer(db_conn, embedding_dim=16, tenant_column=eff_tenant) as mseq:
+                    ttables = mseq.scan()
+                    if ttables:
+                        etype = ttables[0].entity_type
+                        sres = mseq.materialize(etype, limit_entities=8, scope_filter=eff_filter)
+                        jepa_summary["materializer_entities"] = sres.entities_found
+                        jepa_summary["materializer_events"] = sres.total_events
+                        if sres.timelines:
+                            jepa = jc.EventJEPA(embedding_dim=16, num_levels=2)
+                            cube = jc.EmbeddingCube()
+                            cids: list[str] = []
+                            for cid_k, tl_obj in list(sres.timelines.items())[:8]:
+                                rep = jepa.process(tl_obj.sequence)
+                                jepa_summary["jepa_repr_dim"] = len(rep)
+                                cube.add_entity(jc.Entity(id=str(cid_k), embeddings={"timeline": rep}))
+                                cids.append(str(cid_k))
+                            rels = cube.discover_relationships(cids, threshold=0.3)
+                            jepa_summary["cube_links"] = sum(len(v) for v in rels.values())
+            except Exception:
+                pass
+    finally:
+        if owns_db and db_conn is not None:
+            db_conn.close()
+
+    # 2. Pure-Rust train_graph + 2D SVD Embedding Projection
+    fit_ms = 0.0
+    embed_points: list[dict[str, Any]] = []
+    if mat.n_edges > 0:
+        t_fit0 = time.perf_counter()
+        fit = jc.train_graph(mat.edges, dim=emb_dim, epochs=n_epochs, seed=42)
+        fit_ms = round((time.perf_counter() - t_fit0) * 1000.0, 2)
+        emb_node_ids: list[str] = fit.embeddings.column("node_id").to_pylist()
+        emb_mat = np.asarray(fit.embeddings.column("embedding").to_pylist(), dtype=np.float64)
+        coords_2d = _project_2d_svd(emb_mat)
+        norms = np.linalg.norm(emb_mat, axis=1, keepdims=True)
+        norms = np.where(norms > 1e-8, norms, 1.0)
+        normed = emb_mat / norms
+        centroid = emb_mat.mean(axis=0, keepdims=True)
+        dists = np.linalg.norm(emb_mat - centroid, axis=1)
+        z_scores = (dists - dists.mean()) / max(float(dists.std()), 1e-8)
+
+        onto_map = {r["node_id"]: r["text_payload"] for r in mat.ontology.to_pylist()}
+        # Keep up to 200 nodes (top-60 highest-z anomalies + evenly strided sample across types)
+        n_total = len(emb_node_ids)
+        if n_total <= 200:
+            chosen_idx = list(range(n_total))
+        else:
+            top_anom = set(int(i) for i in np.argsort(-z_scores)[:60])
+            step = max(1, n_total // 140)
+            strided = set(range(0, n_total, step))
+            chosen_idx = sorted(top_anom | strided)[:200]
+
+        sub_normed = normed[chosen_idx]
+        sim_mat = sub_normed @ sub_normed.T
+        for local_i, orig_i in enumerate(chosen_idx):
+            nid = emb_node_ids[orig_i]
+            parsed = jc.parse_node_id(nid)
+            etype = parsed.entity_type or "NODE"
+            sims = sim_mat[local_i].copy()
+            sims[local_i] = -2.0
+            top_nb = np.argsort(-sims)[:3]
+            neighbors = [
+                {"id": emb_node_ids[chosen_idx[int(j)]], "cos": round(float(sims[int(j)]), 3)}
+                for j in top_nb
+                if int(j) != local_i
+            ]
+            embed_points.append(
+                {
+                    "id": nid,
+                    "type": etype,
+                    "x": round(float(coords_2d[orig_i, 0]), 4),
+                    "y": round(float(coords_2d[orig_i, 1]), 4),
+                    "z": round(float(z_scores[orig_i]), 2),
+                    "neighbors": neighbors,
+                    "text": onto_map.get(nid, "")[:140],
+                }
+            )
+
+    # 3. Interactive Graph Sample (up to 140 clean edges for SVG rendering)
+    edges_py = mat.edges.to_pylist()
+    # Prefer FK edges when present
+    fk_pred_names = {fk.name for t in schema.tables for fk in t.foreign_keys if fk.name}
+    fk_only = [e for e in edges_py if e["predicate"] in fk_pred_names]
+    graph_pool = fk_only if len(fk_only) >= 5 else edges_py
+    step_e = max(1, len(graph_pool) // 140)
+    sampled_edges = graph_pool[::step_e][:140]
+    interactive_edges = []
+    for row in sampled_edges:
+        sp = jc.parse_node_id(row["subject_id"])
+        op = jc.parse_node_id(row["object_id"])
+        interactive_edges.append(
+            {
+                "s": row["subject_id"],
+                "p": row["predicate"],
+                "o": row["object_id"],
+                "t": round(float(row["t_epoch"]), 1) if math.isfinite(float(row["t_epoch"])) else 0.0,
+                "num": round(float(row["numeric_value"]), 2) if math.isfinite(float(row["numeric_value"])) else 0.0,
+                "scope": row["scope_id"],
+                "s_type": sp.entity_type or "ENTITY",
+                "o_type": op.entity_type or "ATTR",
+            }
+        )
+
+    # 4. Live Causal Graph Truncation Check (median timestamp cutoff when temporal edges exist)
+    all_pos_times = sorted(
+        float(t) for t in mat.edges.column("t_epoch").to_pylist() if t is not None and float(t) > 0.0
+    )
+    causal_check: dict[str, Any] = {
+        "has_temporal_edges": bool(all_pos_times),
+        "raw_edges": mat.n_edges,
+        "median_cutoff_iso": None,
+        "edges_after_causal_cutoff": mat.n_edges,
+        "future_edges_blocked": 0,
+    }
+    if all_pos_times:
+        med_t = all_pos_times[len(all_pos_times) // 2]
+        trunc = jc.truncate_graph_at_cutoffs(
+            mat.edges,
+            {},
+            max_global_time=med_t,
+            require_finite_time=True,
+        )
+        causal_check = {
+            "has_temporal_edges": True,
+            "raw_edges": mat.n_edges,
+            "median_cutoff_iso": datetime.datetime.fromtimestamp(med_t, tz=datetime.UTC).strftime("%Y-%m-%d %H:%M UTC"),
+            "edges_after_causal_cutoff": int(trunc.num_rows),
+            "future_edges_blocked": int(mat.n_edges - trunc.num_rows),
+        }
+
+    # 5. Reproducible Python snippet tailored to this exact user source
+    tenant_kw = f",\n    tenant_column={eff_tenant!r}" if eff_tenant else ""
+    filter_kw = f",\n    scope_filter={eff_filter!r}" if eff_filter else ""
+    repro_code = (
+        "import event_jepa_cube as jc\n\n"
+        f"# Reproduce this live run on {source_label!r} (zero PyTorch required)\n"
+        f"mat = jc.materialize_database_graph(\n"
+        f"    {source_label!r},\n"
+        f"    id_format='scoped',\n"
+        f"    max_rows_per_table={max_rows}{tenant_kw}{filter_kw},\n"
+        f")\n"
+        f"fit = jc.train_graph(mat.edges, dim={emb_dim}, epochs={n_epochs}, seed=42)\n"
+        "print(f'Materialized {mat.n_edges:,} edges / {mat.n_nodes:,} nodes; '\n"
+        "      f'trained {fit.embeddings.num_rows:,} keyed Rust embeddings')"
+    )
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    return {
+        "source_label": source_label,
+        "transport": mat.transport,
+        "elapsed_ms": elapsed_ms,
+        "torch_loaded": "torch" in sys.modules,
+        "rust_loaded": bool(jc.backend_info().get("rust_loaded")),
+        "n_tables": mat.n_tables,
+        "n_edges": mat.n_edges,
+        "n_nodes": mat.n_nodes,
+        "n_ontology_nodes": int(mat.ontology.num_rows),
+        "fit_ms": fit_ms,
+        "rust_edges_per_sec": round(mat.n_edges / max(fit_ms / 1000.0, 1e-4)) if fit_ms > 0 else 0,
+        "dim": emb_dim,
+        "epochs": n_epochs,
+        "col_signatures_computed": col_sig_total,
+        "placeholders_detected": placeholders_total,
+        "candidate_tenant_cols": sorted(candidate_tenant_cols),
+        "tables": table_cards,
+        "interactive_edges": interactive_edges,
+        "embed_points": embed_points,
+        "tail_profiles": tail_profiles,
+        "evt_channels": evt_channels,
+        "hypertailflow": htf_summary,
+        "causal_check": causal_check,
+        "jepa_summary": jepa_summary,
+        "repro_code": repro_code,
+    }
+
+
+def _make_handler(page_html_bytes: bytes) -> type[BaseHTTPRequestHandler]:
+    class _WorkbenchHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            sys.stderr.write(f"[jcube-wb] {self.address_string()} - {format % args}\n")
+
+        def _send_json(self, payload: dict[str, Any], status: int = HTTPStatus.OK) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _read_json_body(self) -> dict[str, Any]:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length <= 0:
+                return {}
+            if length > 2 * 1024 * 1024:
+                raise ValueError("JSON request body too large")
+            raw = self.rfile.read(length)
+            parsed = json.loads(raw.decode("utf-8"))
+            if not isinstance(parsed, dict):
+                raise ValueError("Expected JSON object")
+            return parsed
+
+        def do_GET(self) -> None:  # noqa: N802
+            parsed = urllib.parse.urlsplit(self.path)
+            if parsed.path in ("/", "/index.html"):
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page_html_bytes)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(page_html_bytes)
+                return
+
+            if parsed.path == "/api/health":
+                self._send_json(
+                    {
+                        "ok": True,
+                        "live_backend": True,
+                        "version": jc.__version__,
+                        "rust_loaded": bool(jc.backend_info().get("rust_loaded")),
+                        "torch_loaded": "torch" in sys.modules,
+                    }
+                )
+                return
+
+            if parsed.path == "/api/presets":
+                self._send_json({"presets": discover_local_presets()})
+                return
+
+            self._send_json({"error": f"Not found: {parsed.path}"}, status=HTTPStatus.NOT_FOUND)
+
+        def do_POST(self) -> None:  # noqa: N802
+            parsed = urllib.parse.urlsplit(self.path)
+            parts = [p for p in parsed.path.split("/") if p]
+
+            try:
+                # POST /api/session -> allocate fresh upload workspace
+                if parsed.path == "/api/session":
+                    sid, _ = create_upload_session()
+                    self._send_json({"session_id": sid})
+                    return
+
+                # POST /api/session/<sid>/file?relpath=... -> raw binary streaming upload
+                if len(parts) == 4 and parts[0] == "api" and parts[1] == "session" and parts[3] == "file":
+                    sid = parts[2]
+                    session_dir = get_upload_session(sid)
+                    if session_dir is None:
+                        self._send_json({"error": "Unknown or expired upload session"}, status=HTTPStatus.NOT_FOUND)
+                        return
+                    existing_count = sum(1 for p in session_dir.rglob("*") if p.is_file())
+                    if existing_count >= MAX_SESSION_FILES:
+                        self._send_json(
+                            {"error": f"Session file limit ({MAX_SESSION_FILES}) exceeded"},
+                            status=HTTPStatus.BAD_REQUEST,
+                        )
+                        return
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    relpath = (qs.get("relpath") or [self.headers.get("X-Filename", "")])[0]
+                    target = safe_session_target(session_dir, relpath)
+                    length = int(self.headers.get("Content-Length", "0") or "0")
+                    if length <= 0:
+                        self._send_json({"error": "Empty upload body"}, status=HTTPStatus.BAD_REQUEST)
+                        return
+                    if length > MAX_UPLOAD_BYTES:
+                        self._send_json(
+                            {"error": f"File exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MiB upload cap"},
+                            status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                        )
+                        return
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    remaining = length
+                    with target.open("wb") as out_f:
+                        while remaining > 0:
+                            chunk = self.rfile.read(min(remaining, 1024 * 1024))
+                            if not chunk:
+                                break
+                            out_f.write(chunk)
+                            remaining -= len(chunk)
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "relpath": str(target.relative_to(session_dir.resolve())),
+                            "bytes": target.stat().st_size,
+                        }
+                    )
+                    return
+
+                # POST /api/session/<sid>/analyze -> run live JCube on uploaded DB / dataset / folder
+                if len(parts) == 4 and parts[0] == "api" and parts[1] == "session" and parts[3] == "analyze":
+                    sid = parts[2]
+                    session_dir = get_upload_session(sid)
+                    if session_dir is None:
+                        self._send_json({"error": "Unknown or expired upload session"}, status=HTTPStatus.NOT_FOUND)
+                        return
+                    body = self._read_json_body()
+                    uploaded_files = [p for p in sorted(session_dir.rglob("*")) if p.is_file()]
+                    if not uploaded_files:
+                        self._send_json({"error": "No files uploaded in this session"}, status=HTTPStatus.BAD_REQUEST)
+                        return
+                    # Single uploaded file -> analyze directly (preserving filename label); multiple -> folder
+                    target_src = uploaded_files[0] if len(uploaded_files) == 1 else session_dir
+                    default_lbl = (
+                        uploaded_files[0].name
+                        if len(uploaded_files) == 1
+                        else str(body.get("label") or f"uploaded-folder ({len(uploaded_files)} files)")
+                    )
+                    report = analyze_user_source(
+                        target_src,
+                        label=str(body.get("label") or default_lbl),
+                        max_rows_per_table=int(body.get("max_rows_per_table", 400)),
+                        dim=int(body.get("dim", 16)),
+                        epochs=int(body.get("epochs", 5)),
+                        tenant_column=body.get("tenant_column") or None,
+                        scope_filter=body.get("scope_filter") or None,
+                    )
+                    self._send_json(report)
+                    return
+
+                # POST /api/analyze-local -> run live JCube on a curated preset or local path/folder
+                if parsed.path == "/api/analyze-local":
+                    body = self._read_json_body()
+                    preset_id = str(body.get("preset_id") or "").strip()
+                    local_path_raw = str(body.get("path") or "").strip()
+                    if preset_id:
+                        resolved = _resolve_preset_path(preset_id)
+                        if resolved is None or not resolved.exists():
+                            self._send_json({"error": f"Unknown preset: {preset_id!r}"}, status=HTTPStatus.NOT_FOUND)
+                            return
+                        lbl = next((p["label"] for p in discover_local_presets() if p["id"] == preset_id), preset_id)
+                    elif local_path_raw:
+                        resolved = Path(local_path_raw).expanduser().resolve()
+                        if not resolved.exists():
+                            self._send_json(
+                                {"error": f"Path does not exist: {local_path_raw}"}, status=HTTPStatus.NOT_FOUND
+                            )
+                            return
+                        lbl = resolved.name or str(resolved)
+                    else:
+                        self._send_json({"error": "Provide 'preset_id' or 'path'"}, status=HTTPStatus.BAD_REQUEST)
+                        return
+
+                    report = analyze_user_source(
+                        resolved,
+                        label=lbl,
+                        max_rows_per_table=int(body.get("max_rows_per_table", 400)),
+                        dim=int(body.get("dim", 16)),
+                        epochs=int(body.get("epochs", 5)),
+                        tenant_column=body.get("tenant_column") or None,
+                        scope_filter=body.get("scope_filter") or None,
+                    )
+                    self._send_json(report)
+                    return
+
+                self._send_json({"error": f"Not found: {parsed.path}"}, status=HTTPStatus.NOT_FOUND)
+            except Exception as exc:
+                self._send_json({"error": f"{type(exc).__name__}: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+
+    return _WorkbenchHandler
+
+
+def start_workbench_server(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
+    """Build the tutorial HTML once and start the live loopback workbench server."""
+    payload = run_all_capabilities()
+    html_str = build_tutorial_html(payload)
+    # Inject live backend flag right before the closing </head>
+    live_flag = "<script>window.__JCUBE_LIVE_API__ = true;</script>\n</head>"
+    html_live = html_str.replace("</head>", live_flag, 1)
+    handler_cls = _make_handler(html_live.encode("utf-8"))
+    server = ThreadingHTTPServer((host, port), handler_cls)
+    return server
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Start live zero-torch JCube interactive visual workbench.")
+    parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1 loopback only)")
+    parser.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
+    parser.add_argument("--open", action="store_true", help="Open the live workbench in the default browser")
+    args = parser.parse_args(argv)
+
+    server = start_workbench_server(host=args.host, port=args.port)
+    actual_port = server.server_address[1]
+    url = f"http://{args.host}:{actual_port}/"
+    print(
+        f"JCube Live Visual Workbench running at {url} "
+        f"[torch_loaded={'torch' in sys.modules}, duckdb={duckdb.__version__}, pyarrow={pa.__version__}]",
+        flush=True,
+    )
+    if args.open:
+        threading.Timer(0.4, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down JCube Live Visual Workbench...")
+    finally:
+        server.server_close()
+        _cleanup_all_sessions()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
