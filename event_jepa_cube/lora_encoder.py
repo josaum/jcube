@@ -43,9 +43,16 @@ class RowSerializer:
 
     MAX_VAL_LEN = 48
 
-    @staticmethod
-    def shorten_table(name: str) -> str:
-        return name.replace("agg_tb_", "")
+    DEFAULT_TABLE_PREFIXES: tuple[str, ...] = ("agg_tb_", "tb_", "tbl_", "dim_", "fact_", "stg_", "raw_")
+
+    @classmethod
+    def shorten_table(cls, name: str, *, strip_prefixes: tuple[str, ...] | None = None) -> str:
+        prefixes = cls.DEFAULT_TABLE_PREFIXES if strip_prefixes is None else strip_prefixes
+        low = name.lower()
+        for prefix in prefixes:
+            if low.startswith(prefix.lower()) and len(name) > len(prefix):
+                return name[len(prefix) :]
+        return name
 
     @staticmethod
     def format_ts(value: Any) -> str:

@@ -4,13 +4,26 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Callable, Mapping, Sequence
-from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-from event_jepa_cube.evaluation import chronological_entity_split
+from event_jepa_cube.evaluation import (
+    evaluate_temporal_probe,
+    paired_bootstrap_ci,
+    pr_auc_exact,
+    roc_auc_exact,
+)
+
+__all__ = [
+    "POST_ADMISSION_LEAK_PREDICATES",
+    "evaluate_admission_probe",
+    "evaluate_temporal_probe",
+    "paired_bootstrap_ci",
+    "pr_auc_exact",
+    "roc_auc_exact",
+    "run_hospital_probes",
+]
 
 try:
     import modal
@@ -49,278 +62,7 @@ POST_ADMISSION_LEAK_PREDICATES: frozenset[str] = frozenset(
 )
 
 
-def roc_auc_exact(y_true: NDArray[np.float64], scores: NDArray[np.float64]) -> float:
-    """Compute exact Mann-Whitney / rank-based ROC-AUC with tie handling (zero sklearn)."""
-    y = np.asarray(y_true, dtype=np.float64).reshape(-1)
-    s = np.asarray(scores, dtype=np.float64).reshape(-1)
-    if len(y) != len(s):
-        raise ValueError(f"y_true and scores must have equal length, got {len(y)} vs {len(s)}")
-    if len(y) == 0 or not (bool(np.all(np.isfinite(y))) and bool(np.all(np.isfinite(s)))):
-        return float("nan")
-    pos = y > 0.5
-    n_pos = int(np.sum(pos))
-    n_neg = int(len(y) - n_pos)
-    if n_pos == 0 or n_neg == 0:
-        return float("nan")
-    order = np.argsort(s, kind="mergesort")
-    s_sorted = s[order]
-    ranks = np.empty(len(s), dtype=np.float64)
-    i = 0
-    while i < len(s):
-        j = i + 1
-        while j < len(s) and s_sorted[j] == s_sorted[i]:
-            j += 1
-        avg_rank = 0.5 * (i + j - 1) + 1.0
-        ranks[order[i:j]] = avg_rank
-        i = j
-    sum_pos_ranks = float(np.sum(ranks[pos]))
-    return float((sum_pos_ranks - 0.5 * n_pos * (n_pos + 1)) / (n_pos * n_neg))
-
-
-def pr_auc_exact(y_true: NDArray[np.float64], scores: NDArray[np.float64]) -> float:
-    """Compute exact step-wise average precision (PR-AUC) with tie handling (zero sklearn)."""
-    y = np.asarray(y_true, dtype=np.float64).reshape(-1)
-    s = np.asarray(scores, dtype=np.float64).reshape(-1)
-    if len(y) != len(s):
-        raise ValueError(f"y_true and scores must have equal length, got {len(y)} vs {len(s)}")
-    if len(y) == 0 or not (bool(np.all(np.isfinite(y))) and bool(np.all(np.isfinite(s)))):
-        return float("nan")
-    pos_total = int(np.sum(y > 0.5))
-    if pos_total == 0:
-        return float("nan")
-    order = np.argsort(-s, kind="mergesort")
-    y_ord = (y[order] > 0.5).astype(np.float64)
-    s_ord = s[order]
-    # Group exact score ties together before computing step precision/recall.
-    change_idx = np.flatnonzero(s_ord[1:] != s_ord[:-1]) + 1
-    group_ends = np.append(change_idx, len(s_ord))
-    tp = np.cumsum(y_ord)[group_ends - 1]
-    fp = group_ends - tp
-    recall = tp / float(pos_total)
-    precision = tp / np.maximum(tp + fp, 1.0)
-    prev_recall = np.concatenate(([0.0], recall[:-1]))
-    return float(np.sum((recall - prev_recall) * precision))
-
-
-def paired_bootstrap_ci(
-    y_true: NDArray[np.float64],
-    pred_a: NDArray[np.float64],
-    pred_b: NDArray[np.float64] | None,
-    metric_fn: Callable[[NDArray[np.float64], NDArray[np.float64]], float],
-    *,
-    n_bootstrap: int = 2000,
-    seed: int = 42,
-) -> dict[str, float]:
-    """Compute point estimate and paired percentile 95% CI (for `metric(a)` or `metric(a) - metric(b)`)."""
-    y = np.asarray(y_true, dtype=np.float64).reshape(-1)
-    a = np.asarray(pred_a, dtype=np.float64).reshape(-1)
-    b = np.asarray(pred_b, dtype=np.float64).reshape(-1) if pred_b is not None else None
-    n = len(y)
-    point_a = float(metric_fn(y, a))
-    point = point_a if b is None else float(point_a - float(metric_fn(y, b)))
-
-    rng = np.random.default_rng(seed)
-    draws: list[float] = []
-    for _ in range(n_bootstrap):
-        idx = rng.integers(0, n, size=n)
-        va = float(metric_fn(y[idx], a[idx]))
-        if not math.isfinite(va):
-            continue
-        if b is None:
-            draws.append(va)
-        else:
-            vb = float(metric_fn(y[idx], b[idx]))
-            if math.isfinite(vb):
-                draws.append(va - vb)
-
-    if not draws:
-        return {"point": point, "ci_low": float("nan"), "ci_high": float("nan"), "n_valid_draws": 0.0}
-    arr = np.asarray(draws, dtype=np.float64)
-    lo, hi = np.quantile(arr, [0.025, 0.975])
-    return {
-        "point": point,
-        "ci_low": float(lo),
-        "ci_high": float(hi),
-        "n_valid_draws": float(len(draws)),
-    }
-
-
-def _fit_predict_linear_cls(
-    x_tr: NDArray[np.float64],
-    y_tr: NDArray[np.float64],
-    x_te: NDArray[np.float64],
-    *,
-    l2: float = 1.0,
-    max_iter: int = 50,
-) -> NDArray[np.float64]:
-    """Deterministic L2-regularized Newton-IRLS logistic regression (zero sklearn/lightgbm)."""
-    mu = np.mean(x_tr, axis=0, keepdims=True)
-    sd = np.where(np.std(x_tr, axis=0, keepdims=True) > 1e-8, np.std(x_tr, axis=0, keepdims=True), 1.0)
-    z_tr = np.hstack([np.ones((len(x_tr), 1), dtype=np.float64), (x_tr - mu) / sd])
-    z_te = np.hstack([np.ones((len(x_te), 1), dtype=np.float64), (x_te - mu) / sd])
-    d = z_tr.shape[1]
-    w = np.zeros(d, dtype=np.float64)
-    reg = np.diag([0.0] + [l2] * (d - 1))
-    for _ in range(max_iter):
-        logits = np.clip(z_tr @ w, -30.0, 30.0)
-        p = 1.0 / (1.0 + np.exp(-logits))
-        grad = z_tr.T @ (p - y_tr) + reg @ w
-        weights = np.clip(p * (1.0 - p), 1e-6, 0.25)
-        hess = (z_tr.T * weights) @ z_tr + reg + 1e-6 * np.eye(d)
-        step = np.linalg.solve(hess, grad)
-        w -= step
-        if float(np.linalg.norm(step)) < 1e-6:
-            break
-    return np.asarray(1.0 / (1.0 + np.exp(-np.clip(z_te @ w, -30.0, 30.0))), dtype=np.float64)
-
-
-def _fit_predict_linear_reg(
-    x_tr: NDArray[np.float64],
-    y_tr: NDArray[np.float64],
-    x_te: NDArray[np.float64],
-    *,
-    l2: float = 1.0,
-) -> NDArray[np.float64]:
-    """Deterministic log1p L2-regularized Ridge regression (zero sklearn/lightgbm)."""
-    mu = np.mean(x_tr, axis=0, keepdims=True)
-    sd = np.where(np.std(x_tr, axis=0, keepdims=True) > 1e-8, np.std(x_tr, axis=0, keepdims=True), 1.0)
-    z_tr = np.hstack([np.ones((len(x_tr), 1), dtype=np.float64), (x_tr - mu) / sd])
-    z_te = np.hstack([np.ones((len(x_te), 1), dtype=np.float64), (x_te - mu) / sd])
-    d = z_tr.shape[1]
-    reg = np.diag([0.0] + [l2] * (d - 1))
-    target = np.log1p(np.maximum(y_tr, 0.0))
-    w = np.linalg.solve(z_tr.T @ z_tr + reg + 1e-6 * np.eye(d), z_tr.T @ target)
-    return np.asarray(np.expm1(np.clip(z_te @ w, -10.0, 15.0)), dtype=np.float64)
-
-
-def evaluate_admission_probe(
-    entity_ids: Sequence[str],
-    admission_times: Sequence[float],
-    labels: Sequence[float],
-    embeddings_by_id: Mapping[str, NDArray[np.float64]],
-    *,
-    task: str = "classification",
-    backend: str = "auto",
-    train_fraction: float = 0.8,
-    n_bootstrap: int = 1000,
-    seed: int = 42,
-) -> dict[str, Any]:
-    """Run a chronological probe over keyed admission embeddings with bootstrap 95% CIs."""
-    if backend not in ("auto", "lightgbm", "linear"):
-        raise ValueError(f"Unsupported backend: {backend!r} (expected 'auto', 'lightgbm', or 'linear')")
-
-    use_lgb = False
-    lgb_mod: Any = None
-    if backend in ("auto", "lightgbm"):
-        try:
-            import lightgbm as lgb_imported
-
-            lgb_mod = lgb_imported
-            use_lgb = True
-        except ImportError:
-            if backend == "lightgbm":
-                raise
-
-    matched_ids: list[str] = []
-    matched_times: list[float] = []
-    matched_labels: dict[str, float] = {}
-    matched_embs: dict[str, NDArray[np.float64]] = {}
-    for eid, ts, y in zip(entity_ids, admission_times, labels, strict=True):
-        if eid in embeddings_by_id and math.isfinite(float(ts)) and math.isfinite(float(y)):
-            vec = np.asarray(embeddings_by_id[eid], dtype=np.float64)
-            if vec.ndim != 1 or vec.size == 0 or not bool(np.all(np.isfinite(vec))):
-                raise ValueError(f"Non-finite or invalid embedding vector for entity {eid!r}")
-            matched_ids.append(eid)
-            matched_times.append(float(ts))
-            matched_labels[eid] = float(y)
-            matched_embs[eid] = vec
-
-    if len(matched_ids) < 20:
-        raise ValueError(f"Need at least 20 matched admissions for causal probe, got {len(matched_ids)}")
-
-    train_ids, test_ids, split_time = chronological_entity_split(
-        matched_ids, matched_times, train_fraction=train_fraction
-    )
-    x_tr = np.vstack([matched_embs[eid] for eid in train_ids]).astype(np.float64)
-    y_tr = np.asarray([matched_labels[eid] for eid in train_ids], dtype=np.float64)
-    x_te = np.vstack([matched_embs[eid] for eid in test_ids]).astype(np.float64)
-    y_te = np.asarray([matched_labels[eid] for eid in test_ids], dtype=np.float64)
-
-    if task == "classification":
-        if use_lgb:
-            dtrain = lgb_mod.Dataset(x_tr, label=y_tr.astype(np.float64))
-            booster = lgb_mod.train(
-                {
-                    "objective": "binary",
-                    "learning_rate": 0.05,
-                    "max_depth": 6,
-                    "num_leaves": 31,
-                    "is_unbalance": True,
-                    "seed": seed,
-                    "verbosity": -1,
-                    "n_jobs": -1,
-                },
-                dtrain,
-                num_boost_round=250,
-            )
-            preds = np.asarray(booster.predict(x_te), dtype=np.float64)
-        else:
-            preds = _fit_predict_linear_cls(x_tr, y_tr, x_te)
-        return {
-            "task": "classification",
-            "backend": "lightgbm" if use_lgb else "linear",
-            "n_train": len(train_ids),
-            "n_test": len(test_ids),
-            "split_time": split_time,
-            "pos_rate_test": float(np.mean(y_te > 0.5)),
-            "roc_auc": paired_bootstrap_ci(y_te, preds, None, roc_auc_exact, n_bootstrap=n_bootstrap, seed=seed),
-            "pr_auc": paired_bootstrap_ci(y_te, preds, None, pr_auc_exact, n_bootstrap=n_bootstrap, seed=seed),
-            "test_ids": test_ids,
-            "y_test": y_te,
-            "preds": preds,
-        }
-
-    if task == "regression":
-        if use_lgb:
-            dtrain = lgb_mod.Dataset(x_tr, label=np.log1p(np.maximum(y_tr, 0.0)))
-            booster = lgb_mod.train(
-                {
-                    "objective": "regression",
-                    "learning_rate": 0.05,
-                    "max_depth": 6,
-                    "num_leaves": 31,
-                    "seed": seed,
-                    "verbosity": -1,
-                    "n_jobs": -1,
-                },
-                dtrain,
-                num_boost_round=250,
-            )
-            preds = np.expm1(np.asarray(booster.predict(x_te), dtype=np.float64))
-        else:
-            preds = _fit_predict_linear_reg(x_tr, y_tr, x_te)
-        mae_fn = lambda yt, yp: float(np.mean(np.abs(yt - yp)))  # noqa: E731
-        r2_fn = lambda yt, yp: float(1.0 - np.sum((yt - yp) ** 2) / max(float(np.sum((yt - np.mean(yt)) ** 2)), 1e-12))  # noqa: E731
-        p90_thr = float(np.quantile(y_tr, 0.90))
-        y_te_p90 = (y_te > p90_thr).astype(np.float64)
-        return {
-            "task": "regression",
-            "backend": "lightgbm" if use_lgb else "linear",
-            "n_train": len(train_ids),
-            "n_test": len(test_ids),
-            "split_time": split_time,
-            "p90_threshold_train": p90_thr,
-            "mae": paired_bootstrap_ci(y_te, preds, None, mae_fn, n_bootstrap=n_bootstrap, seed=seed),
-            "r2": paired_bootstrap_ci(y_te, preds, None, r2_fn, n_bootstrap=n_bootstrap, seed=seed),
-            "extreme_p90_auc": paired_bootstrap_ci(
-                y_te_p90, preds, None, roc_auc_exact, n_bootstrap=n_bootstrap, seed=seed
-            ),
-            "test_ids": test_ids,
-            "y_test": y_te,
-            "preds": preds,
-        }
-
-    raise ValueError(f"Unsupported probe task: {task!r} (expected 'classification' or 'regression')")
+evaluate_admission_probe = evaluate_temporal_probe
 
 
 @scale_app.function(

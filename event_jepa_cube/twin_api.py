@@ -1,4 +1,4 @@
-"""FastAPI server that builds and serves a digital twin of any DuckDB database.
+"""FastAPI server that builds and serves a digital twin of any database.
 
 Usage::
 
@@ -33,6 +33,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .digital_twin import DigitalTwin, snapshot_to_dict
+from .identity import matches_entity_type
 from .materializer import Materializer, result_to_dict
 from .tail_analytics import evt_calibrate_scores, spherical_knn_anomaly_scores, tail_profile
 
@@ -158,7 +159,7 @@ def configure_runtime(
 
 
 def _validate_db_path_access(db_path: str) -> str:
-    """Validate path access against configured allowed roots."""
+    """Validate local filesystem database path access against configured allowed roots."""
     resolved = os.path.realpath(db_path)
     roots = _state().config.allowed_db_roots
     if not roots:
@@ -926,7 +927,11 @@ async def find_similar(
     nq = float(np.linalg.norm(query_vec).clip(min=1e-8))
 
     if entity_type:
-        candidates = [i for i, name in enumerate(node_names) if entity_type in str(name) and i != idx]
+        from .identity import matches_entity_type
+
+        candidates = [
+            i for i, name in enumerate(node_names) if matches_entity_type(str(name), entity_type) and i != idx
+        ]
         if not candidates:
             return {"query": node_id, "matches": [], "note": f"No nodes matching type '{entity_type}'"}
         candidate_idx = np.array(candidates)
@@ -961,7 +966,8 @@ async def find_similar(
 async def find_anomalies(
     entity_type: str,
     top: int = Query(default=10, ge=1, le=500),
-    source_db: str = Query(default="", description="Filter by hospital/source prefix"),
+    source_db: str = Query(default="", description="Filter by scope/source prefix (alias for scope)"),
+    scope: str = Query(default="", description="Filter by tenant/namespace/source prefix"),
     method: str = Query(
         default="evt_knn",
         pattern="^(evt_knn|centroid_zscore)$",
@@ -971,6 +977,8 @@ async def find_anomalies(
     threshold_quantile: float = Query(default=0.95, ge=0.5, le=0.995, description="POT tail quantile for GPD fit"),
 ) -> dict[str, Any]:
     """Find top anomalous nodes using causal spherical k-NN + radial EVT calibration or centroid z-score."""
+    from .identity import matches_entity_type
+
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, _ensure_embeddings)
 
@@ -978,12 +986,13 @@ async def find_anomalies(
     embeddings: np.ndarray = emb_data["embeddings"]
     node_names: np.ndarray = emb_data["node_names"]
 
+    scope_filter = scope or source_db
     matches = []
     for i, name in enumerate(node_names):
         s = str(name)
-        if f"_CD_{entity_type}_" not in s and f"_{entity_type}_" not in s:
+        if not matches_entity_type(s, entity_type):
             continue
-        if source_db and source_db not in s:
+        if scope_filter and scope_filter not in s:
             continue
         matches.append(i)
 
@@ -1064,7 +1073,8 @@ async def find_anomalies(
 
     response: dict[str, Any] = {
         "entity_type": entity_type,
-        "source_db": source_db or "all",
+        "source_db": scope_filter or "all",
+        "scope": scope_filter or "all",
         "method": effective_method,
         "total_nodes": len(matches),
         "mean_dist": round(mean_d, 4),
@@ -1098,7 +1108,7 @@ async def search_by_vector(req: VectorSearchRequest) -> dict[str, Any]:
     nq = float(np.linalg.norm(query_vec).clip(min=1e-8))
 
     if req.entity_type:
-        candidates = [i for i, name in enumerate(node_names) if req.entity_type in str(name)]
+        candidates = [i for i, name in enumerate(node_names) if matches_entity_type(str(name), req.entity_type)]
         if not candidates:
             return {"matches": [], "note": f"No nodes matching entity_type '{req.entity_type}'"}
         candidate_idx = np.array(candidates)
@@ -1160,6 +1170,7 @@ async def _find_anomalies_alias(
     entity_type: str,
     top: int = Query(default=20, ge=1, le=500),
     source_db: str = Query(default=""),
+    scope: str = Query(default=""),
     method: str = Query(default="evt_knn", pattern="^(evt_knn|centroid_zscore)$"),
     k: int = Query(default=15, ge=2, le=100),
     threshold_quantile: float = Query(default=0.95, ge=0.5, le=0.995),
@@ -1169,6 +1180,7 @@ async def _find_anomalies_alias(
         entity_type,
         top=top,
         source_db=source_db,
+        scope=scope,
         method=method,
         k=k,
         threshold_quantile=threshold_quantile,
