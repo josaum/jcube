@@ -37,7 +37,12 @@ from event_jepa_cube.digital_twin import DigitalTwin
 from event_jepa_cube.materializer import Materializer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from zeroshot_pillars import (  # noqa: E402
+    run_zeroshot_classification,
+    run_zeroshot_density_estimation,
+    run_zeroshot_forecasting,
+)
 
 # ---------------------------------------------------------------------------
 # Live Multi-Domain Fixtures (zero healthcare hardcoding)
@@ -266,6 +271,76 @@ def _load_audited_benchmarks() -> dict[str, Any]:
             "eq8_cert_bound_verified": bool(p3["eq8_cert_bound_verified"]),
             "eq8_trust_region_passes": bool(p3["eq8_trust_region_passes"]),
         }
+
+    htf_tr_path = REPO_ROOT / "docs" / "benchmarks" / "hyper-tailflow-transfer.json"
+    if htf_tr_path.exists():
+        htf_tr = json.loads(htf_tr_path.read_text(encoding="utf-8"))
+        uci_rows = []
+        for ds_name, ds_val in htf_tr.get("uci_transfer", {}).items():
+            meths = ds_val.get("methods", {})
+            hz = meths.get("hyper_zeroshot", {})
+            fg = meths.get("ref_full_gaussian", {})
+            tf = meths.get("ref_tailflow_unified", {})
+            lgb = meths.get("ref_lightgbm", {})
+            uci_rows.append(
+                {
+                    "dataset": ds_name,
+                    "n": int(ds_val.get("n", 0)),
+                    "dim": int(ds_val.get("dim", 0)),
+                    "zs_auc": round(float(hz["roc_auc"]["mean"]), 4) if "roc_auc" in hz else None,
+                    "zs_acc": round(float(hz["accuracy"]["mean"]), 4) if "accuracy" in hz else None,
+                    "zs_ece": round(float(hz["ece"]["mean"]), 4) if "ece" in hz else None,
+                    "zs_nll": round(float(hz["nll"]["mean"]), 2) if "nll" in hz else None,
+                    "gauss_nll": round(float(fg["nll"]["mean"]), 2) if "nll" in fg else None,
+                    "zs_ms": round(float(hz["compile_ms"]["mean"]), 1) if "compile_ms" in hz else None,
+                    "tf_auc": round(float(tf["roc_auc"]["mean"]), 4) if "roc_auc" in tf else None,
+                    "lgb_auc": round(float(lgb["roc_auc"]["mean"]), 4) if "roc_auc" in lgb else None,
+                }
+            )
+        ad_rows = []
+        for ds_name, ds_val in htf_tr.get("adbench_transfer", {}).items():
+            meths = ds_val.get("methods", {})
+            hz = meths.get("hyper_zeroshot", {})
+            ecod = meths.get("ref_ecod", {})
+            ad_rows.append(
+                {
+                    "dataset": ds_name,
+                    "n": int(ds_val.get("n", 0)),
+                    "dim": int(ds_val.get("dim", 0)),
+                    "zs_auc": round(float(hz["roc_auc"]["mean"]), 4) if "roc_auc" in hz else None,
+                    "zs_pr": round(float(hz["pr_auc"]["mean"]), 4) if "pr_auc" in hz else None,
+                    "zs_ms": round(float(hz["compile_ms"]["mean"]), 1) if "compile_ms" in hz else None,
+                    "ecod_auc": round(float(ecod["roc_auc"]["mean"]), 4) if "roc_auc" in ecod else None,
+                }
+            )
+        out["hyper_tailflow_transfer"] = {
+            "meta_train_source": htf_tr.get("protocol", {}).get("meta_train_source", "pure_synthetic_variable_D"),
+            "uci": uci_rows,
+            "adbench": ad_rows,
+        }
+
+    sota_path = REPO_ROOT / "docs" / "benchmarks" / "unified-sota-benchmark.json"
+    if sota_path.exists():
+        sota = json.loads(sota_path.read_text(encoding="utf-8"))
+        fc_data = sota.get("pillars", {}).get("forecasting", {})
+        fc_rows = []
+        for ds_name in ("ETTh1", "ETTh2"):
+            for horizon_key in ("H=24", "H=96"):
+                block = fc_data.get(ds_name, {}).get(horizon_key)
+                if not block:
+                    continue
+                fc_rows.append(
+                    {
+                        "series": f"{ds_name} ({horizon_key})",
+                        "tailflow_crps": round(float(block["tailflow_unified"]["crps"]), 4),
+                        "tailflow_pinball": round(float(block["tailflow_unified"]["pinball"]), 4),
+                        "tailflow_mae": round(float(block["tailflow_unified"]["mae"]), 4),
+                        "dlinear_crps": round(float(block["dlinear"]["crps"]), 4),
+                        "lgb_crps": round(float(block["lightgbm_quantile"]["crps"]), 4),
+                        "naive_crps": round(float(block["seasonal_naive_24"]["crps"]), 4),
+                    }
+                )
+        out["unified_sota_forecasting"] = fc_rows
     return out
 
 
@@ -487,6 +562,61 @@ def run_all_capabilities() -> dict[str, Any]:
         htf_scores = [float(x) for x in htf_scored.to_pylist()]
         htf_top5_hits = sum(1 for i in np.argsort(htf_scores)[-5:] if int(i) >= 195)
 
+        # ── Track 3b: Live Zero-Torch 0-Shot Density Estimation, Classification & Forecasting ──
+        # Build a realistic 3-regime heavy-tailed telemetry dataset (Student-t df=3.0, zero domain lock-in)
+        n_per_cls = 160
+        cls_specs = [
+            ("nominal", np.array([0.0, 0.0, 0.0, 0.0, 0.0]), 0.85),
+            ("elevated", np.array([2.1, 1.5, -1.2, 0.9, 1.4]), 1.05),
+            ("critical", np.array([4.0, -2.0, 2.3, 2.4, -1.6]), 1.35),
+        ]
+        xs_blocks, ys_blocks = [], []
+        for cname, center, sc in cls_specs:
+            block = rng.standard_t(df=3.0, size=(n_per_cls, 5)) * sc + center
+            xs_blocks.append(block)
+            ys_blocks.extend([cname] * n_per_cls)
+        x_pillars = np.vstack(xs_blocks)
+        perm_p = rng.permutation(len(ys_blocks))
+        x_pillars = x_pillars[perm_p]
+        y_pillars = [ys_blocks[int(i)] for i in perm_p]
+        pillars_tbl = pa.table(
+            {
+                "load_mw": pa.array(x_pillars[:, 0], type=pa.float64()),
+                "thermal_c": pa.array(x_pillars[:, 1], type=pa.float64()),
+                "vibration_g": pa.array(x_pillars[:, 2], type=pa.float64()),
+                "voltage_kv": pa.array(x_pillars[:, 3], type=pa.float64()),
+                "flux_ratio": pa.array(x_pillars[:, 4], type=pa.float64()),
+                "regime": pa.array(y_pillars, type=pa.string()),
+            }
+        )
+        pillar_density = run_zeroshot_density_estimation(
+            pillars_tbl,
+            ["load_mw", "thermal_c", "vibration_g", "voltage_kv", "flux_ratio"],
+            table_label="heavy_tail_telemetry",
+            seed=42,
+        )
+        pillar_classif = run_zeroshot_classification(
+            pillars_tbl,
+            target_column="regime",
+            table_label="heavy_tail_telemetry",
+            seed=42,
+        )
+        # Heavy-tailed trending + periodic telemetry series for 0-shot probabilistic forecasting
+        t_idx = np.arange(260, dtype=np.float64)
+        fc_series = (
+            18.0
+            + 0.035 * t_idx
+            + 3.2 * np.sin(2.0 * math.pi * t_idx / 24.0)
+            + 1.1 * np.cos(2.0 * math.pi * t_idx / 12.0)
+            + rng.standard_t(df=4.0, size=len(t_idx)) * 0.45
+        ).tolist()
+        pillar_forecast = run_zeroshot_forecasting(
+            fc_series,
+            channel_label="substation.load_mw",
+            horizon=24,
+            seed=42,
+        )
+
         # ── Track 4: Zero-Lookahead Causal Graph Truncation & Temporal Probes ──
         # Pick order 101's timestamp as cutoff and compare unscoped vs scope_col="scope_id"
         order_101_edges = [e for e in fk_edges_interactive if e["s"] == "acme/orders:101"]
@@ -663,6 +793,11 @@ def run_all_capabilities() -> dict[str, Any]:
             "hypertailflow_n_rows": htf_tbl.num_rows,
             "hypertailflow_top5_outlier_hits": int(htf_top5_hits),
         },
+        "track3b_zeroshot_pillars": {
+            "density": pillar_density,
+            "classification": pillar_classif,
+            "forecast": pillar_forecast,
+        },
         "track4_causal_eval": {
             "cutoff_order": "acme/orders:101",
             "cutoff_epoch": cutoff_101,
@@ -778,6 +913,20 @@ def build_tutorial_html(payload: dict[str, Any]) -> str:
         "# Native zero-torch HyperTailFlow (schema-agnostic heavy-tail anomaly & density scoring)\n"
         "htf = jc.HyperTailFlow().meta_fit(synthetic_steps=200, seed=42)\n"
         "anomaly_scores_arrow = htf.score_table(heavy_tailed_arrow_table)"
+    )
+    code_ch3b = esc(
+        "import event_jepa_cube as jc\n\n"
+        "# 1. Zero-Torch 0-Shot Density & Anomaly Scoring (pure-Rust CalibratedTailFlow)\n"
+        "htf = jc.HyperTailFlow().meta_fit(synthetic_steps=160, seed=42)\n"
+        "nll_scores = htf.score_table(arrow_table)              # zero gradient steps on target\n"
+        "health = jc.representation_health(latent_arrow_table)  # pure-Rust effective_rank & SIGReg\n\n"
+        "# 2. Zero-Torch 0-Shot Probabilistic Forecasting (pure-Rust Arrow IPC sequence kernel)\n"
+        "forecast_tbl = jc.predict_sequence(history_table, context_length=8, num_steps=24, epochs=8)\n\n"
+        "# 3. Optional Lazy-PyTorch Exact Invertible Bijection (PEP 562, loaded only when accessed)\n"
+        "flow = jc.TailFlow(num_blocks=2, hidden_dim=32, max_epochs=25).fit(X_train, y_train)\n"
+        "log_p = flow.log_prob(X_test)                          # exact heavy-tail density\n"
+        "probs = flow.predict_proba(X_test)                     # exact Bayes posteriors\n"
+        "quantiles = flow.forecast(X_history, num_samples=128)  # P05/P50/P95 probabilistic fan"
     )
     code_ch4 = esc(
         "import event_jepa_cube as jc\n\n"
@@ -933,6 +1082,7 @@ def build_tutorial_html(payload: dict[str, Any]) -> str:
         "__SLOT_70__": str(esc(", ".join(t8["dbx_drivers_available"]) or "urllib-rest-arrow")),
         "__SLOT_71__": str(code_ch8),
         "__SLOT_72__": str(data_json),
+        "__SLOT_73__": str(code_ch3b),
     }
     rendered = tpl
     for token, value in slots.items():

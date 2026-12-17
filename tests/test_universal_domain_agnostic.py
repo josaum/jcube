@@ -864,6 +864,11 @@ def test_visual_capabilities_tutorial_runs_torchless_and_emits_valid_html(tmp_pa
     assert payload["meta"]["torch_loaded"] is False
     assert payload["track4_causal_eval"]["ticket_501_leaked_without_scope_col"] is True
     assert payload["track4_causal_eval"]["ticket_501_leaked_with_scope_col"] is False
+    p3b = payload["track3b_zeroshot_pillars"]
+    assert p3b["density"] is not None and len(p3b["density"]["pit_bins"]) == 10
+    assert p3b["classification"] is not None and p3b["classification"]["accuracy"] > 0.5
+    assert p3b["forecast"] is not None and len(p3b["forecast"]["q50"]) == p3b["forecast"]["horizon"]
+    assert 'id="ch3b"' in text and "__SLOT_" not in text
     assert not re.search(r'<(?:script|link|img)[^>]+(?:src|href)\s*=\s*["\']https?://', text, re.I)
 
 
@@ -951,10 +956,15 @@ def test_visual_workbench_http_upload_folder_and_traversal_guard(tmp_path: Path)
             urllib.request.urlopen(bad_req)
         assert exc_info.value.code == 400
 
-        # Upload a 2-file folder (CSV + SQLite/Parquet) and run full live analysis
+        # Upload a 2-file folder (CSV + CSV with numeric measures & label) and run full live analysis
         csv_bytes = b"accountid,tier\n1,gold\n2,silver\n3,gold\n"
-        tx_rows = ["txid,accountid,occurred_at,amount"] + [
-            f"{i},{(i % 3) + 1},2026-06-{(i % 28) + 1:02d}T10:00:00Z,{100.0 + (i * 3.5) + (900.0 if i == 95 else 0.0)}"
+        tx_rows = ["txid,accountid,occurred_at,amount,fee,status"] + [
+            (
+                f"{i},{(i % 3) + 1},2026-06-{(i % 28) + 1:02d}T10:00:00Z,"
+                f"{100.0 + (i * 3.5) + (900.0 if i == 95 else 0.0)},"
+                f"{2.5 + (i % 7) * 0.8 + (35.0 if i % 4 == 0 else 0.0)},"
+                f"{'flagged' if (i % 4 == 0) else 'settled'}"
+            )
             for i in range(1, 121)
         ]
         tx_bytes = ("\n".join(tx_rows) + "\n").encode("utf-8")
@@ -983,6 +993,32 @@ def test_visual_workbench_http_upload_folder_and_traversal_guard(tmp_path: Path)
         assert len(report["tail_profiles"]) >= 1
         assert len(report["evt_channels"]) >= 1
         assert report["causal_check"]["has_temporal_edges"] is True
+        # All 3 zero-shot ML pillars execute live on the uploaded folder (zero torch)
+        assert report["zeroshot_density"] is not None
+        assert len(report["zeroshot_density"]["pdf_heavy"]) == 60
+        assert report["zeroshot_classification"] is not None
+        assert report["zeroshot_classification"]["target_column"] == "status"
+        assert report["zeroshot_classification"]["roc_auc"] is not None
+        assert len(report["classification_targets"]) >= 1
+        assert len(report["zeroshot_forecasts"]) >= 1
+        assert len(report["zeroshot_forecasts"][0]["q50"]) == report["zeroshot_forecasts"][0]["horizon"]
+        assert len(report["forecast_channels"]) >= 1
+        # Verify server /api/health reports cleanly and fresh workbench import stays strictly torchless (INV-002)
+        with urllib.request.urlopen(f"{base}/api/health") as resp:
+            health = json.loads(resp.read().decode("utf-8"))
+            assert health["ok"] is True and health["live_backend"] is True
     finally:
         server.shutdown()
         server.server_close()
+
+    # Subprocess check: importing & initializing workbench never loads torch (even though earlier pytest tests did)
+    torchless_check = (
+        "import sys; from pathlib import Path; "
+        f"sys.path.insert(0, {str(wb_path.parent)!r}); "
+        "import visual_workbench as wb; "
+        "assert 'torch' not in sys.modules; "
+        "assert wb.discover_local_presets() is not None; "
+        "assert 'torch' not in sys.modules"
+    )
+    proc = subprocess.run([sys.executable, "-c", torchless_check], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"Workbench loaded torch unexpectedly:\n{proc.stderr}"

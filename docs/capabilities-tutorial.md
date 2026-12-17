@@ -1,8 +1,8 @@
 # JCube Capabilities Visual Tutorial (`v0.8.0`)
 
-> **Live Uploadable Workbench (Real Data):** Run `python examples/visual_workbench.py --port 8765 --open` (zero PyTorch, stdlib HTTP server) to drag-and-drop **any database** (`.duckdb`, `.sqlite`, `.db`), **dataset** (`.parquet`, `.csv`, `.csv.gz`, `.tsv`, `.json`, `.jsonl`, `.arrow`), or **entire folder of data files** — or click real local datasets — and run pure-Rust embeddings, Burst-SPOT EVT, `HyperTailFlow`, and causal truncation live in your browser.  
+> **Live Uploadable Workbench (Real Data):** Run `python examples/visual_workbench.py --port 8765 --open` (zero PyTorch, stdlib HTTP server) to drag-and-drop **any database** (`.duckdb`, `.sqlite`, `.db`), **dataset** (`.parquet`, `.csv`, `.csv.gz`, `.tsv`, `.json`, `.jsonl`, `.arrow`), or **entire folder of data files** — or click real local datasets (`eicu_demo/`, `ETTh1.csv`, `winequality-white.csv`, `ETTh2.csv`) — and run live **0-shot density estimation**, **0-shot classification** (with interactive target selector), **0-shot probabilistic forecasting** (P05–P95 fan charts with channel selector), optional lazy-PyTorch **exact neural `TailFlow` bijections** (isolated subprocess), pure-Rust graph embeddings, Burst-SPOT EVT, and causal truncation in your browser.  
 > **Offline Static HTML:** Open [`docs/capabilities-tutorial.html`](capabilities-tutorial.html) directly in any browser (zero external CDNs, live-computed data + interactive SVG charts).  
-> **Regenerate Static HTML:** Run `python examples/visual_capabilities_tutorial.py` (`< 1s`, zero PyTorch loaded, `INV-002`).
+> **Regenerate Static HTML:** Run `python examples/visual_capabilities_tutorial.py` (`~1.2s`, zero PyTorch loaded, `INV-002`).
 
 ---
 
@@ -57,7 +57,8 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **01** | **Any DB & Domain &rarr; Temporal Knowledge Graph** | `jc.connect()`, `discover_database_schema()`, `materialize_database_graph()`, `parse_node_id()` | `INV-002`, `INV-007`, `INV-013`, `INV-015` |
 | **02** | **Pure-Rust Arrow C-Data & IPC Kernels** | `train_graph()`, `jcube-fit`, `table_column_signatures()`, `tail_profile_native()`, `score_edge_native()`, `detect_placeholders_native()` | `INV-003`, `INV-005`, `INV-008`, `INV-010`, `INV-014` |
-| **03** | **Heavy-Tail EVT, Burst-SPOT & `HyperTailFlow`** | `HyperTailFlow`, `StreamingEVTDetector.burst_spot()`, `rolling_evt_calibrate_native()`, `TailFlow` *(lazy `torch`)* | `INV-004`, `INV-007` |
+| **03** | **Heavy-Tail EVT, Burst-SPOT & `HyperTailFlow`** | `HyperTailFlow`, `StreamingEVTDetector.burst_spot()`, `rolling_evt_calibrate_native()` | `INV-004`, `INV-007` |
+| **03b** | **0-Shot Density, Classification & Probabilistic Forecasting** | `HyperTailFlow`, `representation_health()`, `predict_sequence()`, `roc_auc_exact()`, `pr_auc_exact()`, `TailFlow` *(lazy `torch`)* | `INV-002`, `INV-004`, `INV-007` |
 | **04** | **Zero-Lookahead Causal Truncation & Probes** | `truncate_graph_at_cutoffs(..., scope_col=...)`, `chronological_entity_split()`, `evaluate_temporal_probe()`, `paired_bootstrap_ci()` | `INV-007` |
 | **05** | **Event-JEPA-Cube, Digital Twin & Streaming** | `DigitalTwin`, `Materializer`, `EventJEPA`, `StreamingJEPA`, `EmbeddingCube`, `twin_api` | `INV-005`, `INV-013` |
 | **06** | **TBox/ABox Ontology & `RelationEncoder`** | `load_tbox()`, `bind_ontology()`, `parse_tbox_native()`, Rust `RelationEncoder`, `decision::DecisionAudit` | `INV-003`, `INV-014` |

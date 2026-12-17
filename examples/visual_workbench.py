@@ -28,6 +28,7 @@ import datetime
 import json
 import math
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -44,6 +45,7 @@ from typing import Any
 import duckdb
 import numpy as np
 import pyarrow as pa
+import pyarrow.ipc as pa_ipc
 import pyarrow.types as pat
 
 import event_jepa_cube as jc
@@ -58,6 +60,12 @@ from visual_capabilities_tutorial import (  # noqa: E402
     _project_2d_svd,
     build_tutorial_html,
     run_all_capabilities,
+)
+from zeroshot_pillars import (  # noqa: E402
+    discover_classification_targets,
+    run_zeroshot_classification,
+    run_zeroshot_density_estimation,
+    run_zeroshot_forecasting,
 )
 
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024  # 512 MiB per file
@@ -124,28 +132,28 @@ def discover_local_presets() -> list[dict[str, Any]]:
         (
             "eicu_demo",
             "PhysioNet eICU Relational Folder (4 .csv.gz tables)",
-            "Real multi-table clinical folder: auto-discovers PKs + 3 FKs across patient, diagnosis, lab, medication",
+            "Multi-table clinical DB: auto PK/FK graph + 0-shot mortality classification + heavy-tail density & labs",
             REPO_ROOT / "data" / "public_benchmarks" / "eicu_demo",
             "folder",
         ),
         (
             "etth1",
             "ETTh1 Electricity Transformer Time Series (CSV)",
-            "Real 17,420-row hourly power transformer telemetry (7 numeric channels + timestamps)",
+            "17,420-row hourly power telemetry: 0-shot probabilistic forecasting (7 channels) + Burst-SPOT + density",
             REPO_ROOT / "data" / "public_benchmarks" / "ett" / "ETTh1.csv",
             "dataset",
         ),
         (
             "winequality",
             "UCI White Wine Quality (CSV)",
-            "Real 4,898-row physicochemical tabular dataset (12 numeric columns)",
+            "4,898-row tabular benchmark: 0-shot multi-class classification (quality) + heavy-tail Student-t density",
             REPO_ROOT / "data" / "public_benchmarks" / "uci" / "winequality-white.csv",
             "dataset",
         ),
         (
             "etth2",
             "ETTh2 Electricity Transformer Time Series (CSV)",
-            "Real 17,420-row second transformer station telemetry",
+            "17,420-row second transformer station: 0-shot probabilistic forecasting + EVT regime profiling",
             REPO_ROOT / "data" / "public_benchmarks" / "ett" / "ETTh2.csv",
             "dataset",
         ),
@@ -199,17 +207,23 @@ def analyze_user_source(
     epochs: int = 5,
     tenant_column: str | None = None,
     scope_filter: str | None = None,
+    target_column: str | None = None,
+    forecast_column: str | None = None,
 ) -> dict[str, Any]:
     """Run all applicable zero-torch JCube capabilities live on ANY user DB, file, or folder."""
     t0 = time.perf_counter()
     src_path = Path(source)
     source_label = label or src_path.name or str(source)
     max_rows = max(20, min(int(max_rows_per_table), 10_000))
+    ml_rows = max(max_rows, 1200)
+    ml_rows = min(ml_rows, 2000)
     emb_dim = max(4, min(int(dim), 64))
     n_epochs = max(1, min(int(epochs), 12))
 
     eff_tenant = (tenant_column or "").strip() or None
     eff_filter = (scope_filter or "").strip() or None
+    eff_target = (target_column or "").strip() or None
+    eff_forecast = (forecast_column or "").strip() or None
     if eff_filter and not eff_tenant:
         raise ValueError("scope_filter requires tenant_column")
 
@@ -230,6 +244,7 @@ def analyze_user_source(
     tail_profiles: list[dict[str, Any]] = []
     evt_channels: list[dict[str, Any]] = []
     htf_summary: dict[str, Any] | None = None
+    ml_tables_pool: list[tuple[str, pa.Table, list[str], bool]] = []
     col_sig_total = 0
     placeholders_total = 0
     candidate_tenant_cols: set[str] = set()
@@ -244,10 +259,10 @@ def analyze_user_source(
                     if any(k in low for k in ("tenant", "org", "source_db", "hospital", "company", "site", "region")):
                         candidate_tenant_cols.add(cspec.name)
 
-            # Query bounded sample table for live analytics
+            # Query bounded sample table for live analytics (larger slice for ML pillars)
             sample_tbl: pa.Table
             if mem_tables is not None:
-                sample_tbl = mem_tables[tspec.name].slice(0, max_rows)
+                sample_tbl = mem_tables[tspec.name].slice(0, ml_rows)
             else:
                 assert db_conn is not None
                 use_sch = multi_schema and db_conn.scheme not in ("sqlite", "duckdb-file")
@@ -257,9 +272,9 @@ def analyze_user_source(
                     q_ts = db_conn.quote_identifier(tspec.timestamp_column)
                     order_sql = f" ORDER BY {q_ts}"
                 try:
-                    sample_tbl = db_conn.query(f"SELECT * FROM {sql_ref}{order_sql} LIMIT {max_rows}")
+                    sample_tbl = db_conn.query(f"SELECT * FROM {sql_ref}{order_sql} LIMIT {ml_rows}")
                 except Exception:
-                    sample_tbl = db_conn.query(f"SELECT * FROM {sql_ref} LIMIT {max_rows}")
+                    sample_tbl = db_conn.query(f"SELECT * FROM {sql_ref} LIMIT {ml_rows}")
 
             # Preview rows (first 5 rows, up to 8 columns)
             preview_cols = sample_tbl.column_names[:8]
@@ -304,6 +319,9 @@ def analyze_user_source(
                 if pat.is_floating(dt) or pat.is_integer(dt) or pat.is_decimal(dt):
                     if fobj.name not in tspec.primary_key:
                         num_cols_in_tbl.append(fobj.name)
+
+            if sample_tbl.num_rows >= 24 and num_cols_in_tbl:
+                ml_tables_pool.append((tspec.qualified_name, sample_tbl, num_cols_in_tbl, bool(tspec.timestamp_column)))
 
             for col_n in num_cols_in_tbl[:6]:
                 raw_vals = [_safe_float(v) for v in sample_tbl.column(col_n).to_pylist()]
@@ -486,6 +504,108 @@ def analyze_user_source(
         if owns_db and db_conn is not None:
             db_conn.close()
 
+    # 1b. Zero-Torch 0-Shot ML Pillars (Density Estimation, Classification, Probabilistic Forecasting)
+    zeroshot_density: dict[str, Any] | None = None
+    zeroshot_classification: dict[str, Any] | None = None
+    classification_targets: list[dict[str, Any]] = []
+    zeroshot_forecasts: list[dict[str, Any]] = []
+    forecast_channels: list[str] = []
+
+    if ml_tables_pool:
+        # Pillar 1: 0-Shot Heavy-Tail Density Estimation on the richest numeric table
+        density_ranked = sorted(
+            ml_tables_pool,
+            key=lambda item: (len(item[2]), item[1].num_rows),
+            reverse=True,
+        )
+        for d_tname, d_tbl, d_ncols, _ in density_ranked:
+            try:
+                zeroshot_density = run_zeroshot_density_estimation(d_tbl, d_ncols, table_label=d_tname)
+                if zeroshot_density is not None:
+                    break
+            except Exception:
+                continue
+
+        # Pillar 2: 0-Shot Classification across all tables (natural labels first, binarized fallback)
+        tbl_by_name = {tname: tbl for tname, tbl, _, _ in ml_tables_pool}
+        target_pool: list[tuple[tuple[int, int, str], dict[str, Any]]] = []
+        for c_tname, c_tbl, c_ncols, _ in ml_tables_pool:
+            if len(c_ncols) < 1:
+                continue
+            for cand in discover_classification_targets(c_tbl):
+                feat_cnt = sum(1 for c in c_ncols if c != cand["column"])
+                if feat_cnt < 1:
+                    continue
+                tid = f"{c_tname}.{cand['column']}"
+                entry = {
+                    "id": tid,
+                    "table": c_tname,
+                    "column": cand["column"],
+                    "n_classes": cand["n_classes"],
+                    "binarized": cand["binarized"],
+                }
+                prio = (1 if cand["binarized"] else 0, -min(feat_cnt, 10), tid)
+                target_pool.append((prio, entry))
+        target_pool.sort(key=lambda pair: pair[0])
+        classification_targets = [entry for _, entry in target_pool[:16]]
+
+        if classification_targets:
+            chosen_t = classification_targets[0]
+            if eff_target:
+                for cand_t in classification_targets:
+                    if eff_target in (cand_t["id"], cand_t["column"]):
+                        chosen_t = cand_t
+                        break
+            try:
+                zeroshot_classification = run_zeroshot_classification(
+                    tbl_by_name[chosen_t["table"]],
+                    target_column=chosen_t["column"],
+                    table_label=chosen_t["table"],
+                )
+            except Exception:
+                zeroshot_classification = None
+
+        # Pillar 3: 0-Shot Probabilistic Forecasting (prefer timestamp-ordered tables & real continuous measures)
+        fc_candidates: list[tuple[tuple[int, int, str], str, list[float]]] = []
+        fc_ranked = sorted(ml_tables_pool, key=lambda item: (0 if item[3] else 1, -item[1].num_rows))
+        for tbl_rank, (f_tname, f_tbl, f_ncols, _) in enumerate(fc_ranked):
+            non_id_cols = [
+                c for c in f_ncols if c.lower() not in ("id", "pk") and not c.lower().endswith(("_id", "id"))
+            ]
+            # Put last numeric measure (often target channel like ETTh1.OT) + leading non-offset measures first
+            ordered_cols = list(non_id_cols)
+            if len(ordered_cols) > 4:
+                ordered_cols = [ordered_cols[-1]] + ordered_cols[:-1]
+            for col_i, cname in enumerate(ordered_cols[:8]):
+                vals_fc = [_safe_float(v) for v in f_tbl.column(cname).to_pylist()]
+                finite_fc = [v for v in vals_fc if v is not None]
+                if len(finite_fc) >= 48 and len(set(finite_fc)) >= 6:
+                    ch_id = f"{f_tname}.{cname}"
+                    low_c = cname.lower()
+                    is_meta_num = 1 if any(tok in low_c for tok in ("offset", "year", "code", "zip")) else 0
+                    fc_candidates.append(((is_meta_num, tbl_rank * 10 + col_i, ch_id), ch_id, finite_fc[:1200]))
+                if len(fc_candidates) >= 20:
+                    break
+            if len(fc_candidates) >= 20:
+                break
+
+        fc_candidates.sort(key=lambda item: item[0])
+        forecast_channels = [ch_id for _, ch_id, _ in fc_candidates[:16]]
+        if eff_forecast and fc_candidates:
+            fc_candidates.sort(
+                key=lambda item: (
+                    0 if (item[1] == eff_forecast or item[1].endswith(f".{eff_forecast}")) else 1,
+                    item[0],
+                )
+            )
+        for _, ch_id, ch_vals in fc_candidates[:4]:
+            try:
+                fc_res = run_zeroshot_forecasting(ch_vals, channel_label=ch_id)
+                if fc_res is not None:
+                    zeroshot_forecasts.append(fc_res)
+            except Exception:
+                continue
+
     # 2. Pure-Rust train_graph + 2D SVD Embedding Projection
     fit_ms = 0.0
     embed_points: list[dict[str, Any]] = []
@@ -632,10 +752,101 @@ def analyze_user_source(
         "tail_profiles": tail_profiles,
         "evt_channels": evt_channels,
         "hypertailflow": htf_summary,
+        "zeroshot_density": zeroshot_density,
+        "zeroshot_classification": zeroshot_classification,
+        "classification_targets": classification_targets,
+        "zeroshot_forecasts": zeroshot_forecasts,
+        "forecast_channels": forecast_channels,
         "causal_check": causal_check,
         "jepa_summary": jepa_summary,
         "repro_code": repro_code,
     }
+
+
+def run_neural_tailflow_on_source(
+    source: str | Path,
+    *,
+    target_column: str | None = None,
+    max_rows_per_table: int = 800,
+) -> dict[str, Any]:
+    """Run opt-in lazy-PyTorch ``jc.TailFlow`` exact bijection in an isolated subprocess.
+
+    Running in a child Python process guarantees the main workbench server
+    strictly preserves ``torch_loaded == False`` (``INV-002``).
+    """
+    src_path = Path(source)
+    limit = max(60, min(int(max_rows_per_table), 1000))
+    schema = jc.discover_database_schema(src_path)
+    db_conn, mem_tables, owns_db, _, _ = _open_source(src_path, read_only=True)
+    chosen_tbl: pa.Table | None = None
+    chosen_cols: list[str] = []
+    chosen_tname = ""
+    chosen_target = ""
+
+    eff_tcol = (target_column or "").strip()
+    distinct_schemas = {t.schema for t in schema.tables}
+    multi_schema = len(distinct_schemas) > 1 or any(s not in ("", "main", "public") for s in distinct_schemas)
+    try:
+        candidates: list[tuple[int, str, pa.Table, list[str], str]] = []
+        for tspec in schema.tables:
+            if mem_tables is not None:
+                tbl = mem_tables[tspec.name].slice(0, limit)
+            else:
+                assert db_conn is not None
+                use_sch = multi_schema and db_conn.scheme not in ("sqlite", "duckdb-file")
+                sql_ref = db_conn.sql_table_ref(tspec.name, schema=tspec.schema if use_sch else None)
+                tbl = db_conn.query(f"SELECT * FROM {sql_ref} LIMIT {limit}")
+            ncols = [
+                f.name
+                for f in tbl.schema
+                if (pat.is_floating(f.type) or pat.is_integer(f.type) or pat.is_decimal(f.type))
+                and f.name not in tspec.primary_key
+                and not f.name.lower().endswith(("_id", "id"))
+            ]
+            if tbl.num_rows >= 40 and len(ncols) >= 2:
+                matched_target = ""
+                if eff_tcol:
+                    if eff_tcol == f"{tspec.qualified_name}.{eff_tcol.split('.')[-1]}":
+                        cand_c = eff_tcol.split(".")[-1]
+                        if cand_c in tbl.column_names:
+                            matched_target = cand_c
+                    elif eff_tcol in tbl.column_names:
+                        matched_target = eff_tcol
+                score = (100 if matched_target else 0) + len(ncols)
+                candidates.append((score, tspec.qualified_name, tbl, ncols, matched_target))
+        if not candidates:
+            raise ValueError("No table with >= 40 rows and >= 2 numeric columns for neural TailFlow")
+        candidates.sort(key=lambda item: (item[0], item[2].num_rows), reverse=True)
+        _, chosen_tname, chosen_tbl, chosen_cols, chosen_target = candidates[0]
+        if chosen_target and chosen_target in chosen_cols:
+            chosen_cols = [c for c in chosen_cols if c != chosen_target]
+    finally:
+        if owns_db and db_conn is not None:
+            db_conn.close()
+
+    assert chosen_tbl is not None
+    with tempfile.TemporaryDirectory(prefix="jcube_ntf_") as tmpd:
+        ipc_path = Path(tmpd) / "table.arrow"
+        with ipc_path.open("wb") as sink, pa_ipc.new_file(sink, chosen_tbl.schema) as writer:
+            writer.write_table(chosen_tbl)
+        cmd = [
+            sys.executable,
+            str(Path(__file__).resolve().parent / "zeroshot_pillars.py"),
+            "--arrow-ipc",
+            str(ipc_path),
+            "--cols",
+            json.dumps(chosen_cols[:8]),
+            "--target",
+            chosen_target,
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90, check=False)
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or "Subprocess failed").strip().splitlines()[-1]
+            raise RuntimeError(f"Neural TailFlow unavailable or failed: {err}")
+        result = json.loads(proc.stdout.strip().splitlines()[-1])
+        result["table"] = chosen_tname
+        result["parent_torch_loaded"] = "torch" in sys.modules
+        return dict(result)
 
 
 def _make_handler(page_html_bytes: bytes) -> type[BaseHTTPRequestHandler]:
@@ -776,6 +987,8 @@ def _make_handler(page_html_bytes: bytes) -> type[BaseHTTPRequestHandler]:
                         epochs=int(body.get("epochs", 5)),
                         tenant_column=body.get("tenant_column") or None,
                         scope_filter=body.get("scope_filter") or None,
+                        target_column=body.get("target_column") or None,
+                        forecast_column=body.get("forecast_column") or None,
                     )
                     self._send_json(report)
                     return
@@ -811,8 +1024,53 @@ def _make_handler(page_html_bytes: bytes) -> type[BaseHTTPRequestHandler]:
                         epochs=int(body.get("epochs", 5)),
                         tenant_column=body.get("tenant_column") or None,
                         scope_filter=body.get("scope_filter") or None,
+                        target_column=body.get("target_column") or None,
+                        forecast_column=body.get("forecast_column") or None,
                     )
                     self._send_json(report)
+                    return
+
+                # POST /api/neural-tailflow -> opt-in lazy-PyTorch exact bijection runner (isolated subprocess)
+                if parsed.path == "/api/neural-tailflow":
+                    body = self._read_json_body()
+                    sid = str(body.get("session_id") or "").strip()
+                    preset_id = str(body.get("preset_id") or "").strip()
+                    local_path_raw = str(body.get("path") or "").strip()
+                    if sid:
+                        session_dir = get_upload_session(sid)
+                        if session_dir is None:
+                            self._send_json({"error": "Unknown or expired upload session"}, status=HTTPStatus.NOT_FOUND)
+                            return
+                        up_files = [p for p in sorted(session_dir.rglob("*")) if p.is_file()]
+                        if not up_files:
+                            self._send_json({"error": "No files uploaded in session"}, status=HTTPStatus.BAD_REQUEST)
+                            return
+                        src_ntf: Path = up_files[0] if len(up_files) == 1 else session_dir
+                    elif preset_id:
+                        resolved_ntf = _resolve_preset_path(preset_id)
+                        if resolved_ntf is None or not resolved_ntf.exists():
+                            self._send_json({"error": f"Unknown preset: {preset_id!r}"}, status=HTTPStatus.NOT_FOUND)
+                            return
+                        src_ntf = resolved_ntf
+                    elif local_path_raw:
+                        src_ntf = Path(local_path_raw).expanduser().resolve()
+                        if not src_ntf.exists():
+                            self._send_json(
+                                {"error": f"Path does not exist: {local_path_raw}"}, status=HTTPStatus.NOT_FOUND
+                            )
+                            return
+                    else:
+                        self._send_json(
+                            {"error": "Provide 'session_id', 'preset_id', or 'path'"}, status=HTTPStatus.BAD_REQUEST
+                        )
+                        return
+
+                    ntf_res = run_neural_tailflow_on_source(
+                        src_ntf,
+                        target_column=body.get("target_column") or None,
+                        max_rows_per_table=int(body.get("max_rows_per_table", 800)),
+                    )
+                    self._send_json(ntf_res)
                     return
 
                 self._send_json({"error": f"Not found: {parsed.path}"}, status=HTTPStatus.NOT_FOUND)

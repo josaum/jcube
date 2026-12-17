@@ -513,6 +513,7 @@ details.tbl-preview summary {
       <a class="nav-link" href="#ch1"><span class="nav-num">01</span>Any DB &rarr; Graph</a>
       <a class="nav-link" href="#ch2"><span class="nav-num">02</span>Pure-Rust Arrow Kernels</a>
       <a class="nav-link" href="#ch3"><span class="nav-num">03</span>Heavy-Tail EVT &amp; TailFlow</a>
+      <a class="nav-link" href="#ch3b"><span class="nav-num">03b</span>0-Shot Clf / Forecast / Density</a>
       <a class="nav-link" href="#ch4"><span class="nav-num">04</span>Causal Truncation &amp; Probes</a>
       <a class="nav-link" href="#ch5"><span class="nav-num">05</span>Event-JEPA &amp; Digital Twin</a>
       <a class="nav-link" href="#ch6"><span class="nav-num">06</span>Ontology &amp; RelationEncoder</a>
@@ -611,6 +612,66 @@ details.tbl-preview summary {
 
         <div id="wbResults" class="wb-results" style="display:none;">
           <div class="kpi-strip" id="wbKpiStrip"></div>
+
+          <!-- Live 0-Shot ML Pillars Showcase (Density / Classification / Forecasting) -->
+          <div class="panel" style="margin:0;" id="wbZeroShotPanel">
+            <div class="panel-head">
+              <span class="panel-title">Live 0-Shot Capabilities on Your Data &mdash; Density Estimation, Classification &amp; Probabilistic Forecasting</span>
+              <div class="controls">
+                <button class="pill-btn active" type="button" data-wb-pillar="all">All 3 Pillars</button>
+                <button class="pill-btn" type="button" data-wb-pillar="density">0-Shot Density</button>
+                <button class="pill-btn" type="button" data-wb-pillar="classification">0-Shot Classification</button>
+                <button class="pill-btn" type="button" data-wb-pillar="forecast">0-Shot Forecasting</button>
+                <button class="pill-btn" type="button" id="wbNeuralTailflowBtn" title="Opt-in lazy PyTorch jc.TailFlow exact invertible bijection in an isolated child process">Run Exact Neural TailFlow (PyTorch)</button>
+              </div>
+            </div>
+            <div id="wbNeuralResult" class="wb-status" style="display:none;margin-top:0;margin-bottom:12px;"></div>
+
+            <!-- Pillar 1: 0-Shot Heavy-Tail Density Estimation -->
+            <div id="wbPillarDensity" style="margin-bottom:16px;">
+              <div class="panel-head" style="margin-bottom:8px;">
+                <span class="panel-title" style="font-size:13px;">Pillar 1 &middot; 0-Shot Heavy-Tail Density Estimation (<code>HyperTailFlow</code> + Student-<em>t</em><sub>&nu;</sub> vs Gaussian)</span>
+                <span class="badge green" id="wbDensityBadge"></span>
+              </div>
+              <div class="kpi-strip" id="wbDensityKpis" style="margin-top:0;margin-bottom:10px;"></div>
+              <div class="grid-2" style="align-items:start;">
+                <div class="svg-stage" id="wbDensityPdfSvg"></div>
+                <div class="svg-stage" id="wbDensityPitSvg"></div>
+              </div>
+            </div>
+
+            <!-- Pillar 2: 0-Shot Generative Bayes Classification -->
+            <div id="wbPillarClassif" style="margin-bottom:16px;padding-top:14px;border-top:1px solid var(--border);">
+              <div class="panel-head" style="margin-bottom:8px;">
+                <span class="panel-title" style="font-size:13px;">Pillar 2 &middot; 0-Shot Generative Bayes Classification (0 Gradient Steps, Calibrated Heavy-Tail Posteriors)</span>
+                <div class="controls">
+                  <label for="wbTargetSelect" style="font-size:11.5px;color:var(--muted);">Target:</label>
+                  <select id="wbTargetSelect" aria-label="Select classification target column" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:12px;"></select>
+                  <span class="badge accent" id="wbClassifBadge"></span>
+                </div>
+              </div>
+              <div class="kpi-strip" id="wbClassifKpis" style="margin-top:0;margin-bottom:10px;"></div>
+              <div class="grid-3" style="align-items:start;">
+                <div class="svg-stage" id="wbClassifRocSvg"></div>
+                <div class="svg-stage" id="wbClassifCalSvg"></div>
+                <div style="overflow-x:auto;" id="wbClassifConfWrap"></div>
+              </div>
+            </div>
+
+            <!-- Pillar 3: 0-Shot Probabilistic Forecasting -->
+            <div id="wbPillarForecast" style="padding-top:14px;border-top:1px solid var(--border);">
+              <div class="panel-head" style="margin-bottom:8px;">
+                <span class="panel-title" style="font-size:13px;">Pillar 3 &middot; 0-Shot Probabilistic Forecasting (Pure-Rust <code>jc.predict_sequence</code> + Heavy-Tail P05&ndash;P95 Fan)</span>
+                <div class="controls">
+                  <label for="wbForecastSelect" style="font-size:11.5px;color:var(--muted);">Channel:</label>
+                  <select id="wbForecastSelect" aria-label="Select forecast numeric channel" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:12px;"></select>
+                  <span class="badge accent" id="wbForecastBadge"></span>
+                </div>
+              </div>
+              <div class="kpi-strip" id="wbForecastKpis" style="margin-top:0;margin-bottom:10px;"></div>
+              <div class="svg-stage" id="wbForecastSvg"></div>
+            </div>
+          </div>
 
           <div class="panel" style="margin:0;">
             <div class="panel-head">
@@ -873,6 +934,72 @@ details.tbl-preview summary {
       <div class="code-wrap">
         <div class="code-bar"><span>python &middot; pure-Rust Burst-SPOT streaming EVT &amp; zero-torch HyperTailFlow</span><button class="copy-btn" type="button">Copy</button></div>
         <pre><code>__SLOT_32__</code></pre>
+      </div>
+    </section>
+
+    <!-- Chapter 3b: 0-Shot Density Estimation, Classification & Probabilistic Forecasting -->
+    <section class="chapter" id="ch3b">
+      <div class="ch-eyebrow">Chapter 03b &middot; Unified Probabilistic Pillars (Zero-Torch Core + Lazy Exact TailFlow)</div>
+      <h2>0-Shot Density Estimation, Classification &amp; Probabilistic Forecasting</h2>
+      <p class="ch-desc">
+        One heavy-tailed probabilistic architecture powers all three downstream tasks without per-dataset gradient
+        descent: <strong>0-shot density estimation</strong> (calibrated Student-<em>t</em><sub>&nu;</sub> avoiding Lean 4 Theorem 2
+        Gaussian tail collapse), <strong>0-shot generative Bayes classification</strong> (well-calibrated probabilities in
+        0 gradient steps), and <strong>0-shot probabilistic forecasting</strong> (pure-Rust Arrow IPC sequence rollout with
+        causally calibrated P05&ndash;P95 heavy-tail quantile fans). When exact invertible neural bijections are needed,
+        <code>jc.TailFlow</code> loads lazily via PEP 562 (<code>INV-002</code>).
+      </p>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Live 0-Shot Density Estimation (Heavy-Tail Student-<em>t</em><sub>&nu;</sub> vs Gaussian + PIT Uniformity)</span>
+          <span class="badge green" id="ch3bDensityBadge"></span>
+        </div>
+        <div class="kpi-strip" id="ch3bDensityKpis" style="margin-top:0;margin-bottom:10px;"></div>
+        <div class="grid-2" style="align-items:start;">
+          <div class="svg-stage" id="ch3bDensityPdfSvg"></div>
+          <div class="svg-stage" id="ch3bDensityPitSvg"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Live 0-Shot Multi-Class Classification (0 Gradient Steps, ROC + Reliability + Confusion)</span>
+          <span class="badge accent" id="ch3bClassifBadge"></span>
+        </div>
+        <div class="kpi-strip" id="ch3bClassifKpis" style="margin-top:0;margin-bottom:10px;"></div>
+        <div class="grid-3" style="align-items:start;">
+          <div class="svg-stage" id="ch3bClassifRocSvg"></div>
+          <div class="svg-stage" id="ch3bClassifCalSvg"></div>
+          <div style="overflow-x:auto;" id="ch3bClassifConfWrap"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Live 0-Shot Probabilistic Forecasting (Pure-Rust <code>jc.predict_sequence</code> + Heavy-Tail Quantile Fan)</span>
+          <span class="badge accent" id="ch3bForecastBadge"></span>
+        </div>
+        <div class="kpi-strip" id="ch3bForecastKpis" style="margin-top:0;margin-bottom:10px;"></div>
+        <div class="svg-stage" id="ch3bForecastSvg"></div>
+      </div>
+
+      <div class="panel" id="ch3bBenchPanel">
+        <div class="panel-head">
+          <span class="panel-title">Audited 0-Shot Transfer &amp; Forecasting Receipts (<code>hyper-tailflow-transfer.json</code> &amp; <code>unified-sota-benchmark.json</code>)</span>
+          <div class="controls" id="ch3bBenchTabs">
+            <button class="pill-btn active" type="button" data-b3="uci">UCI 0-Shot Clf &amp; Density</button>
+            <button class="pill-btn" type="button" data-b3="adbench">ADBench 0-Shot Anomaly</button>
+            <button class="pill-btn" type="button" data-b3="forecast">ETTh1/ETTh2 Forecasting CRPS</button>
+          </div>
+        </div>
+        <div class="svg-stage" id="ch3bBenchSvg"></div>
+        <div style="overflow-x:auto;margin-top:10px;" id="ch3bBenchTable"></div>
+      </div>
+
+      <div class="code-wrap">
+        <div class="code-bar"><span>python &middot; 0-shot density, classification, probabilistic forecasting &amp; lazy exact TailFlow</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre><code>__SLOT_73__</code></pre>
       </div>
     </section>
 
@@ -1619,7 +1746,7 @@ details.tbl-preview summary {
   });
   renderInvariants("all");
 
-  // ── 9. Live Real-Data Workbench (Uploads, Folders, Local Presets) ─────────
+  // ── 9. Shared Zero-Shot SVG Renderers (Density, Classification, Forecasting)
   function escHtml(val) {
     return String(val === null || val === undefined ? "" : val)
       .replace(/&/g, "&amp;")
@@ -1628,6 +1755,442 @@ details.tbl-preview summary {
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
   }
+
+  function renderDensityPanel(prefix, d) {
+    const badge = document.getElementById(prefix + "DensityBadge");
+    const kpis = document.getElementById(prefix + "DensityKpis");
+    const pdfWrap = document.getElementById(prefix + "DensityPdfSvg");
+    const pitWrap = document.getElementById(prefix + "DensityPitSvg");
+    if (!d) {
+      if (badge) badge.textContent = "Not applicable (need >=30 numeric rows)";
+      if (kpis) kpis.innerHTML = "";
+      if (pdfWrap) pdfWrap.innerHTML = "";
+      if (pitWrap) pitWrap.innerHTML = "";
+      return;
+    }
+    if (badge) {
+      badge.textContent = d.table + " · " + d.dim + "D · nu=" + d.calibrated_nu + " · " + d.elapsed_ms + " ms";
+    }
+    const rh = d.representation_health || {};
+    const deltaSign = d.delta_nll_vs_gaussian >= 0 ? "+" : "";
+    const tailSign = d.extreme_tail_ll_gain >= 0 ? "+" : "";
+    if (kpis) {
+      kpis.innerHTML =
+        '<div class="kpi"><div class="kpi-val ok">' + d.heavy_tail_nll + '</div><div class="kpi-lbl">Heavy-Tail NLL (nu=' + d.calibrated_nu + ')</div></div>' +
+        '<div class="kpi"><div class="kpi-val">' + d.gaussian_nll + '</div><div class="kpi-lbl">Gaussian Baseline NLL</div></div>' +
+        '<div class="kpi"><div class="kpi-val ' + (d.delta_nll_vs_gaussian >= 0 ? 'ok' : '') + '">' + deltaSign + d.delta_nll_vs_gaussian + '</div><div class="kpi-lbl">&Delta;LL vs Gaussian (nats)</div></div>' +
+        '<div class="kpi"><div class="kpi-val accent">' + tailSign + d.extreme_tail_ll_gain + '</div><div class="kpi-lbl">Extreme-Tail Top-10% Gain</div></div>' +
+        '<div class="kpi"><div class="kpi-val">' + d.pit_ks_uniformity + '</div><div class="kpi-lbl">PIT KS Uniformity</div></div>' +
+        (rh.effective_rank !== undefined
+          ? '<div class="kpi"><div class="kpi-val">' + rh.effective_rank + '</div><div class="kpi-lbl">Rust Eff. Rank (SIGReg ' + rh.sigreg + ')</div></div>'
+          : '<div class="kpi"><div class="kpi-val">' + d.mean_surprise_bits + ' b</div><div class="kpi-lbl">Mean Surprise (bits)</div></div>');
+    }
+
+    // Left SVG: Empirical Histogram + Student-t PDF vs Gaussian PDF
+    if (pdfWrap && d.grid_x && d.grid_x.length) {
+      const W = 430, H = 225, pl = 42, pr = 14, pt = 24, pb = 30;
+      const gx = d.grid_x;
+      const xMin = gx[0], xMax = gx[gx.length - 1];
+      const maxY = Math.max(
+        Math.max.apply(null, d.hist_density || [0.01]),
+        Math.max.apply(null, d.pdf_heavy || [0.01]),
+        Math.max.apply(null, d.pdf_gauss || [0.01]),
+        1e-6
+      ) * 1.12;
+      function sx(v) { return pl + ((v - xMin) / Math.max(xMax - xMin, 1e-9)) * (W - pl - pr); }
+      function sy(v) { return H - pb - (Math.max(0, v) / maxY) * (H - pt - pb); }
+
+      let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Heavy-tail Student-t vs Gaussian density">';
+      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="4" stroke="var(--border)" />';
+      // Histogram bars
+      const hc = d.hist_centers || [];
+      const hd = d.hist_density || [];
+      const bw = Math.max(4, (W - pl - pr) / Math.max(hc.length, 1) - 2);
+      hc.forEach(function(cx, i) {
+        const bh = (H - pb) - sy(hd[i] || 0);
+        svg += '<rect x="' + (sx(cx) - bw / 2).toFixed(1) + '" y="' + sy(hd[i] || 0).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, bh).toFixed(1) + '" fill="var(--accent)" fill-opacity="0.22" rx="2" />';
+      });
+      // Gaussian dashed curve
+      const pG = gx.map(function(x, i) { return (i === 0 ? "M" : "L") + sx(x).toFixed(1) + "," + sy(d.pdf_gauss[i]).toFixed(1); }).join(" ");
+      svg += '<path d="' + pG + '" fill="none" stroke="var(--amber)" stroke-width="1.8" stroke-dasharray="5 3" />';
+      // Heavy-tail Student-t curve
+      const pH = gx.map(function(x, i) { return (i === 0 ? "M" : "L") + sx(x).toFixed(1) + "," + sy(d.pdf_heavy[i]).toFixed(1); }).join(" ");
+      svg += '<path d="' + pH + '" fill="none" stroke="var(--green)" stroke-width="2.3" />';
+      // Legend & title
+      svg += '<text x="' + (pl + 6) + '" y="15" fill="var(--text)" font-size="11" font-weight="600">Marginal PDF: ' + escHtml(d.plot_feature) + '</text>';
+      svg += '<line x1="' + (W - 185) + '" y1="12" x2="' + (W - 168) + '" y2="12" stroke="var(--green)" stroke-width="2.3" />';
+      svg += '<text x="' + (W - 164) + '" y="15" fill="var(--muted)" font-size="10">Student-t</text>';
+      svg += '<line x1="' + (W - 102) + '" y1="12" x2="' + (W - 85) + '" y2="12" stroke="var(--amber)" stroke-width="1.8" stroke-dasharray="4 2" />';
+      svg += '<text x="' + (W - 81) + '" y="15" fill="var(--muted)" font-size="10">Gaussian</text>';
+      svg += '<text x="' + pl + '" y="' + (H - 8) + '" fill="var(--muted)" font-size="10" class="svg-mono">' + xMin.toFixed(2) + '</text>';
+      svg += '<text x="' + (W - pr) + '" y="' + (H - 8) + '" text-anchor="end" fill="var(--muted)" font-size="10" class="svg-mono">' + xMax.toFixed(2) + '</text>';
+      svg += "</svg>";
+      pdfWrap.innerHTML = svg;
+    }
+
+    // Right SVG: 10-bin PIT uniformity histogram
+    if (pitWrap && d.pit_bins && d.pit_bins.length) {
+      const W = 430, H = 225, pl = 42, pr = 14, pt = 24, pb = 30;
+      const bins = d.pit_bins;
+      const maxP = Math.max(0.22, Math.max.apply(null, bins) * 1.15);
+      function sy(v) { return H - pb - (v / maxP) * (H - pt - pb); }
+      const slotW = (W - pl - pr) / bins.length;
+      let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="PIT uniformity histogram">';
+      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="4" stroke="var(--border)" />';
+      const yUnif = sy(0.10);
+      svg += '<line x1="' + pl + '" y1="' + yUnif.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + yUnif.toFixed(1) + '" stroke="var(--green)" stroke-width="1.5" stroke-dasharray="5 3" />';
+      bins.forEach(function(frac, i) {
+        const bx = pl + i * slotW + 4;
+        const bw = Math.max(6, slotW - 8);
+        const by = sy(frac);
+        const bh = (H - pb) - by;
+        svg += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, bh).toFixed(1) + '" fill="var(--accent)" fill-opacity="0.72" rx="3"><title>Bin ' + (i / 10).toFixed(1) + '-' + ((i + 1) / 10).toFixed(1) + ': ' + (frac * 100).toFixed(1) + '%</title></rect>';
+        svg += '<text x="' + (bx + bw / 2).toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="9.5" class="svg-mono">' + ((i + 0.5) / 10).toFixed(2) + '</text>';
+      });
+      svg += '<text x="' + (pl + 6) + '" y="15" fill="var(--text)" font-size="11" font-weight="600">PIT Calibration u = F(x) (Ideal Uniform = 0.10)</text>';
+      svg += '<text x="' + (W - pr) + '" y="15" text-anchor="end" fill="var(--green)" font-size="10.5" class="svg-mono">KS=' + d.pit_ks_uniformity + '</text>';
+      svg += "</svg>";
+      pitWrap.innerHTML = svg;
+    }
+  }
+
+  function renderClassificationPanel(prefix, c) {
+    const badge = document.getElementById(prefix + "ClassifBadge");
+    const kpis = document.getElementById(prefix + "ClassifKpis");
+    const rocWrap = document.getElementById(prefix + "ClassifRocSvg");
+    const calWrap = document.getElementById(prefix + "ClassifCalSvg");
+    const confWrap = document.getElementById(prefix + "ClassifConfWrap");
+    if (!c) {
+      if (badge) badge.textContent = "No suitable classification target";
+      if (kpis) kpis.innerHTML = "";
+      if (rocWrap) rocWrap.innerHTML = "";
+      if (calWrap) calWrap.innerHTML = "";
+      if (confWrap) confWrap.innerHTML = "";
+      return;
+    }
+    if (badge) {
+      badge.textContent = c.table + "." + c.target_column + " (" + c.classes.length + " classes · 0 grad steps · " + c.elapsed_ms + " ms)";
+    }
+    if (kpis) {
+      kpis.innerHTML =
+        '<div class="kpi"><div class="kpi-val ok">' + (c.accuracy * 100).toFixed(1) + '%</div><div class="kpi-lbl">0-Shot Accuracy (' + c.n_test + ' test)</div></div>' +
+        '<div class="kpi"><div class="kpi-val accent">' + (c.roc_auc !== null ? c.roc_auc.toFixed(4) : "—") + '</div><div class="kpi-lbl">Exact OvR ROC-AUC</div></div>' +
+        '<div class="kpi"><div class="kpi-val">' + c.macro_f1.toFixed(3) + '</div><div class="kpi-lbl">Macro-F1</div></div>' +
+        '<div class="kpi"><div class="kpi-val">' + (c.pr_auc !== null ? c.pr_auc.toFixed(3) : "—") + '</div><div class="kpi-lbl">Exact PR-AUC</div></div>' +
+        '<div class="kpi"><div class="kpi-val ok">' + c.ece.toFixed(4) + '</div><div class="kpi-lbl">Calibration ECE</div></div>' +
+        '<div class="kpi"><div class="kpi-val">' + c.brier.toFixed(4) + '</div><div class="kpi-lbl">Brier Score</div></div>';
+    }
+
+    // ROC Curve SVG
+    if (rocWrap && c.roc_curve && c.roc_curve.length) {
+      const W = 290, H = 220, pl = 38, pr = 14, pt = 24, pb = 28;
+      function sx(v) { return pl + v * (W - pl - pr); }
+      function sy(v) { return H - pb - v * (H - pt - pb); }
+      let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="0-shot ROC curve">';
+      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="4" stroke="var(--border)" />';
+      svg += '<line x1="' + sx(0) + '" y1="' + sy(0) + '" x2="' + sx(1) + '" y2="' + sy(1) + '" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 3" />';
+      const ptsStr = c.roc_curve.map(function(ptObj, i) { return (i === 0 ? "M" : "L") + sx(ptObj.fpr).toFixed(1) + "," + sy(ptObj.tpr).toFixed(1); }).join(" ");
+      const areaStr = ptsStr + " L" + sx(1).toFixed(1) + "," + sy(0).toFixed(1) + " Z";
+      svg += '<path d="' + areaStr + '" fill="var(--accent)" fill-opacity="0.16" />';
+      svg += '<path d="' + ptsStr + '" fill="none" stroke="var(--accent)" stroke-width="2.2" />';
+      svg += '<text x="' + (pl + 4) + '" y="15" fill="var(--text)" font-size="11" font-weight="600">ROC Curve (pos: ' + escHtml(c.positive_class) + ')</text>';
+      svg += '<text x="' + (W - pr - 6) + '" y="' + (H - pb - 10) + '" text-anchor="end" fill="var(--green)" font-size="11" font-weight="600" class="svg-mono">AUC ' + (c.roc_auc !== null ? c.roc_auc.toFixed(3) : "—") + '</text>';
+      svg += '<text x="' + (W / 2) + '" y="' + (H - 6) + '" text-anchor="middle" fill="var(--muted)" font-size="10">False Positive Rate</text>';
+      svg += "</svg>";
+      rocWrap.innerHTML = svg;
+    }
+
+    // Calibration / Reliability Curve SVG
+    if (calWrap) {
+      const W = 290, H = 220, pl = 38, pr = 14, pt = 24, pb = 28;
+      function sx(v) { return pl + v * (W - pl - pr); }
+      function sy(v) { return H - pb - v * (H - pt - pb); }
+      const bins = c.calibration_bins || [];
+      let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Calibration reliability curve">';
+      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="4" stroke="var(--border)" />';
+      svg += '<line x1="' + sx(0) + '" y1="' + sy(0) + '" x2="' + sx(1) + '" y2="' + sy(1) + '" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 3" />';
+      if (bins.length) {
+        const lineStr = bins.map(function(b, i) { return (i === 0 ? "M" : "L") + sx(b.pred).toFixed(1) + "," + sy(b.emp).toFixed(1); }).join(" ");
+        svg += '<path d="' + lineStr + '" fill="none" stroke="var(--green)" stroke-width="2" />';
+        bins.forEach(function(b) {
+          const r = Math.max(3.5, Math.min(7.5, 3 + Math.sqrt(b.count) * 0.45));
+          svg += '<circle cx="' + sx(b.pred).toFixed(1) + '" cy="' + sy(b.emp).toFixed(1) + '" r="' + r.toFixed(1) + '" fill="var(--green)" stroke="var(--surface)" stroke-width="1.2"><title>Pred ' + (b.pred * 100).toFixed(1) + '% vs Emp ' + (b.emp * 100).toFixed(1) + '% (n=' + b.count + ')</title></circle>';
+        });
+      }
+      svg += '<text x="' + (pl + 4) + '" y="15" fill="var(--text)" font-size="11" font-weight="600">Reliability Curve (ECE=' + c.ece.toFixed(3) + ')</text>';
+      svg += '<text x="' + (W / 2) + '" y="' + (H - 6) + '" text-anchor="middle" fill="var(--muted)" font-size="10">Predicted Probability</text>';
+      svg += "</svg>";
+      calWrap.innerHTML = svg;
+    }
+
+    // Confusion Matrix HTML Table
+    if (confWrap && c.confusion_matrix) {
+      const cls = c.classes || [];
+      let tbl = '<div style="font-size:11.5px;font-weight:600;margin-bottom:6px;">Confusion Matrix (Row=Actual, Col=Pred)</div>';
+      tbl += '<table class="data-table"><thead><tr><th>Act \\ Pred</th>';
+      cls.forEach(function(cn) {
+        const shortN = cn.length > 9 ? cn.slice(0, 8) + "…" : cn;
+        tbl += '<th class="mono" title="' + escHtml(cn) + '">' + escHtml(shortN) + '</th>';
+      });
+      tbl += '</tr></thead><tbody>';
+      c.confusion_matrix.forEach(function(row, ri) {
+        const shortR = (cls[ri] || String(ri)).length > 9 ? cls[ri].slice(0, 8) + "…" : (cls[ri] || String(ri));
+        tbl += '<tr><td class="mono" title="' + escHtml(cls[ri] || "") + '"><strong>' + escHtml(shortR) + '</strong></td>';
+        row.forEach(function(val, ci) {
+          const style = ri === ci ? 'background:var(--green-soft);color:var(--green);font-weight:600;' : '';
+          tbl += '<td class="mono" style="' + style + '">' + val + '</td>';
+        });
+        tbl += '</tr>';
+      });
+      tbl += '</tbody></table>';
+      confWrap.innerHTML = tbl;
+    }
+  }
+
+  function renderForecastPanel(prefix, fc) {
+    const badge = document.getElementById(prefix + "ForecastBadge");
+    const kpis = document.getElementById(prefix + "ForecastKpis");
+    const wrap = document.getElementById(prefix + "ForecastSvg");
+    if (!fc) {
+      if (badge) badge.textContent = "Need >=48 numeric steps for forecasting";
+      if (kpis) kpis.innerHTML = "";
+      if (wrap) wrap.innerHTML = "";
+      return;
+    }
+    if (badge) {
+      badge.textContent = fc.channel + " · mode=" + (fc.forecast_mode || "auto") + " · H=" + fc.horizon + " · " + fc.elapsed_ms + " ms";
+    }
+    if (kpis) {
+      const skSign = fc.skill_vs_persistence_pct >= 0 ? "+" : "";
+      kpis.innerHTML =
+        '<div class="kpi"><div class="kpi-val accent">' + fc.mae + '</div><div class="kpi-lbl">Forecast MAE (H=' + fc.horizon + ')</div></div>' +
+        '<div class="kpi"><div class="kpi-val">' + fc.rmse + '</div><div class="kpi-lbl">Forecast RMSE</div></div>' +
+        '<div class="kpi"><div class="kpi-val ' + (fc.skill_vs_persistence_pct >= 0 ? 'ok' : '') + '">' + skSign + fc.skill_vs_persistence_pct + '%</div><div class="kpi-lbl">Skill vs Persistence (' + fc.persistence_mae + ')</div></div>' +
+        '<div class="kpi"><div class="kpi-val ok">' + (fc.coverage_80 * 100).toFixed(0) + '% / ' + (fc.coverage_90 * 100).toFixed(0) + '%</div><div class="kpi-lbl">P80 / P90 Empirical Coverage</div></div>' +
+        '<div class="kpi"><div class="kpi-val">' + fc.mean_pinball_loss + '</div><div class="kpi-lbl">Mean Pinball Loss</div></div>' +
+        '<div class="kpi"><div class="kpi-val">nu=' + fc.calibrated_nu + '</div><div class="kpi-lbl">Heavy-Tail Band Scale</div></div>';
+    }
+
+    if (wrap) {
+      const hist = fc.history_tail || [];
+      const act = fc.actual_future || [];
+      const q05 = fc.q05 || [];
+      const q10 = fc.q10 || [];
+      const q50 = fc.q50 || [];
+      const q90 = fc.q90 || [];
+      const q95 = fc.q95 || [];
+      const pers = fc.persistence || [];
+      const nH = hist.length;
+      const h = q50.length;
+      const totalN = nH + h;
+      const allVals = hist.concat(act, q05, q95);
+      let yMin = Math.min.apply(null, allVals);
+      let yMax = Math.max.apply(null, allVals);
+      if (yMax - yMin < 1e-6) { yMin -= 1; yMax += 1; }
+      const padY = (yMax - yMin) * 0.08;
+      yMin -= padY; yMax += padY;
+
+      const W = 860, H = 250, pl = 52, pr = 18, pt = 26, pb = 30;
+      function sx(idx) { return pl + (idx / Math.max(totalN - 1, 1)) * (W - pl - pr); }
+      function sy(v) { return H - pb - ((v - yMin) / (yMax - yMin)) * (H - pt - pb); }
+
+      let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="0-shot probabilistic forecast fan chart">';
+      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="4" stroke="var(--border)" />';
+
+      // Horizon shaded region + Now vertical line
+      const splitX = sx(Math.max(nH - 1, 0));
+      svg += '<rect x="' + splitX.toFixed(1) + '" y="' + pt + '" width="' + (W - pr - splitX).toFixed(1) + '" height="' + (H - pt - pb) + '" fill="var(--accent)" fill-opacity="0.04" />';
+      svg += '<line x1="' + splitX.toFixed(1) + '" y1="' + pt + '" x2="' + splitX.toFixed(1) + '" y2="' + (H - pb) + '" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="4 3" />';
+
+      // Outer P05-P95 fan polygon
+      if (h > 0 && nH > 0) {
+        const lastH = hist[nH - 1];
+        let poly95 = "M" + splitX.toFixed(1) + "," + sy(lastH).toFixed(1);
+        for (let i = 0; i < h; i++) poly95 += " L" + sx(nH + i).toFixed(1) + "," + sy(q95[i]).toFixed(1);
+        for (let i = h - 1; i >= 0; i--) poly95 += " L" + sx(nH + i).toFixed(1) + "," + sy(q05[i]).toFixed(1);
+        poly95 += " Z";
+        svg += '<path d="' + poly95 + '" fill="var(--accent)" fill-opacity="0.14" />';
+
+        // Inner P10-P90 fan polygon
+        let poly90 = "M" + splitX.toFixed(1) + "," + sy(lastH).toFixed(1);
+        for (let i = 0; i < h; i++) poly90 += " L" + sx(nH + i).toFixed(1) + "," + sy(q90[i]).toFixed(1);
+        for (let i = h - 1; i >= 0; i--) poly90 += " L" + sx(nH + i).toFixed(1) + "," + sy(q10[i]).toFixed(1);
+        poly90 += " Z";
+        svg += '<path d="' + poly90 + '" fill="var(--accent)" fill-opacity="0.26" />';
+      }
+
+      // History line
+      if (nH > 0) {
+        const pHist = hist.map(function(v, i) { return (i === 0 ? "M" : "L") + sx(i).toFixed(1) + "," + sy(v).toFixed(1); }).join(" ");
+        svg += '<path d="' + pHist + '" fill="none" stroke="var(--muted)" stroke-width="1.6" />';
+      }
+
+      // Persistence dashed line
+      if (pers.length && nH > 0) {
+        let pPers = "M" + splitX.toFixed(1) + "," + sy(hist[nH - 1]).toFixed(1);
+        pers.forEach(function(v, i) { pPers += " L" + sx(nH + i).toFixed(1) + "," + sy(v).toFixed(1); });
+        svg += '<path d="' + pPers + '" fill="none" stroke="var(--amber)" stroke-width="1.3" stroke-dasharray="4 3" />';
+      }
+
+      // Forecast P50 median line
+      if (h > 0 && nH > 0) {
+        let p50Str = "M" + splitX.toFixed(1) + "," + sy(hist[nH - 1]).toFixed(1);
+        q50.forEach(function(v, i) { p50Str += " L" + sx(nH + i).toFixed(1) + "," + sy(v).toFixed(1); });
+        svg += '<path d="' + p50Str + '" fill="none" stroke="var(--accent)" stroke-width="2.4" />';
+      }
+
+      // Actual held-out future ground truth
+      if (act.length && nH > 0) {
+        let pAct = "M" + splitX.toFixed(1) + "," + sy(hist[nH - 1]).toFixed(1);
+        act.forEach(function(v, i) { pAct += " L" + sx(nH + i).toFixed(1) + "," + sy(v).toFixed(1); });
+        svg += '<path d="' + pAct + '" fill="none" stroke="var(--green)" stroke-width="2" />';
+        act.forEach(function(v, i) {
+          svg += '<circle cx="' + sx(nH + i).toFixed(1) + '" cy="' + sy(v).toFixed(1) + '" r="2.7" fill="var(--green)"><title>t+' + (i + 1) + ': actual=' + v + ', P50=' + q50[i] + ' [' + q10[i] + ', ' + q90[i] + ']</title></circle>';
+        });
+      }
+
+      // Y ticks + Legend
+      svg += '<text x="' + (pl - 6) + '" y="' + (pt + 9) + '" text-anchor="end" fill="var(--muted)" font-size="10" class="svg-mono">' + yMax.toFixed(1) + '</text>';
+      svg += '<text x="' + (pl - 6) + '" y="' + (H - pb) + '" text-anchor="end" fill="var(--muted)" font-size="10" class="svg-mono">' + yMin.toFixed(1) + '</text>';
+      svg += '<text x="' + (pl + 6) + '" y="16" fill="var(--text)" font-size="11" font-weight="600">' + escHtml(fc.channel) + ' &mdash; Pure-Rust Forecast Fan</text>';
+      svg += '<text x="' + (W - pr) + '" y="16" text-anchor="end" fill="var(--muted)" font-size="10.5"><tspan fill="var(--accent)">&#9473; P50</tspan> &nbsp; <tspan fill="var(--green)">&#9679; Actual</tspan> &nbsp; <tspan fill="var(--amber)">&#9477; Persistence</tspan> &nbsp; Shaded: P10&ndash;P90 / P05&ndash;P95</text>';
+      svg += '<text x="' + splitX.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" fill="var(--muted)" font-size="10" class="svg-mono">Cutoff t=0 (Zero-Lookahead)</text>';
+      svg += "</svg>";
+      wrap.innerHTML = svg;
+    }
+  }
+
+  // ── 9a. Chapter 03b Static Live Pillars + Audited Benchmark Tabs ──────────
+  if (DATA.track3b_zeroshot_pillars) {
+    renderDensityPanel("ch3b", DATA.track3b_zeroshot_pillars.density);
+    renderClassificationPanel("ch3b", DATA.track3b_zeroshot_pillars.classification);
+    renderForecastPanel("ch3b", DATA.track3b_zeroshot_pillars.forecast);
+  }
+
+  let activeCh3bBench = "uci";
+  function renderCh3bBench() {
+    const ab = DATA.audited_benchmarks || {};
+    const svgWrap = document.getElementById("ch3bBenchSvg");
+    const tblWrap = document.getElementById("ch3bBenchTable");
+    const panel = document.getElementById("ch3bBenchPanel");
+    if (!ab.hyper_tailflow_transfer && !ab.unified_sota_forecasting) {
+      if (panel) panel.style.display = "none";
+      return;
+    }
+
+    if (activeCh3bBench === "uci" && ab.hyper_tailflow_transfer && ab.hyper_tailflow_transfer.uci) {
+      const rows = ab.hyper_tailflow_transfer.uci;
+      const W = 860, H = 205, pl = 48, pr = 16, pt = 28, pb = 32;
+      const gW = (W - pl - pr) / Math.max(rows.length, 1);
+      let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="UCI 0-shot transfer ROC-AUC">';
+      svg += '<text x="' + pl + '" y="16" fill="var(--text)" font-size="11.5" font-weight="600">UCI 0-Shot Transfer ROC-AUC (Pure-Synthetic Meta-Trained HyperTailFlow vs Trained TailFlow &amp; LightGBM)</text>';
+      rows.forEach(function(r, i) {
+        const gx = pl + i * gW + 18;
+        const bars = [
+          { v: r.zs_auc || 0, c: "var(--green)", lbl: "0-Shot" },
+          { v: r.tf_auc || 0, c: "var(--accent)", lbl: "TailFlow" },
+          { v: r.lgb_auc || 0, c: "var(--amber)", lbl: "LightGBM" }
+        ];
+        bars.forEach(function(b, bi) {
+          const bh = Math.max(0.05, b.v) * (H - pt - pb - 14);
+          const bx = gx + bi * 46;
+          const by = H - pb - bh;
+          svg += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="38" height="' + bh.toFixed(1) + '" rx="3" fill="' + b.c + '" />';
+          svg += '<text x="' + (bx + 19).toFixed(1) + '" y="' + (by - 4).toFixed(1) + '" text-anchor="middle" fill="var(--text)" font-size="9.5" class="svg-mono">' + b.v.toFixed(3) + '</text>';
+        });
+        svg += '<text x="' + (gx + 65).toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="11" class="svg-mono">' + escHtml(r.dataset) + '</text>';
+      });
+      svg += "</svg>";
+      svgWrap.innerHTML = svg;
+
+      let t = '<table class="data-table"><thead><tr><th>UCI Dataset</th><th>N / D</th><th>0-Shot AUC</th><th>0-Shot Acc</th><th>0-Shot ECE</th><th>0-Shot NLL vs Gaussian</th><th>Compile</th></tr></thead><tbody>';
+      rows.forEach(function(r) {
+        t += '<tr><td class="mono"><strong>' + escHtml(r.dataset) + '</strong></td><td class="mono">' + r.n.toLocaleString() + ' / ' + r.dim + '</td>' +
+          '<td class="mono" style="color:var(--green);font-weight:600;">' + r.zs_auc + '</td><td class="mono">' + (r.zs_acc * 100).toFixed(2) + '%</td>' +
+          '<td class="mono">' + r.zs_ece + '</td><td class="mono">' + r.zs_nll + ' vs ' + r.gauss_nll + '</td><td class="mono">' + r.zs_ms + ' ms</td></tr>';
+      });
+      t += '</tbody></table>';
+      tblWrap.innerHTML = t;
+    } else if (activeCh3bBench === "adbench" && ab.hyper_tailflow_transfer && ab.hyper_tailflow_transfer.adbench) {
+      const rows = ab.hyper_tailflow_transfer.adbench;
+      const W = 860, H = 205, pl = 48, pr = 16, pt = 28, pb = 32;
+      const gW = (W - pl - pr) / Math.max(rows.length, 1);
+      let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="ADBench 0-shot anomaly detection">';
+      svg += '<text x="' + pl + '" y="16" fill="var(--text)" font-size="11.5" font-weight="600">ADBench 0-Shot Anomaly ROC-AUC (HyperTailFlow 0-Shot vs ECOD Reference)</text>';
+      rows.forEach(function(r, i) {
+        const gx = pl + i * gW + 16;
+        const bars = [
+          { v: r.zs_auc || 0, c: "var(--green)" },
+          { v: r.ecod_auc || 0, c: "var(--accent)" }
+        ];
+        bars.forEach(function(b, bi) {
+          const bh = Math.max(0.05, b.v) * (H - pt - pb - 14);
+          const bx = gx + bi * 50;
+          const by = H - pb - bh;
+          svg += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="42" height="' + bh.toFixed(1) + '" rx="3" fill="' + b.c + '" />';
+          svg += '<text x="' + (bx + 21).toFixed(1) + '" y="' + (by - 4).toFixed(1) + '" text-anchor="middle" fill="var(--text)" font-size="9.5" class="svg-mono">' + b.v.toFixed(3) + '</text>';
+        });
+        svg += '<text x="' + (gx + 46).toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="11" class="svg-mono">' + escHtml(r.dataset) + '</text>';
+      });
+      svg += "</svg>";
+      svgWrap.innerHTML = svg;
+
+      let t = '<table class="data-table"><thead><tr><th>ADBench Dataset</th><th>N / D</th><th>0-Shot ROC-AUC</th><th>0-Shot PR-AUC</th><th>ECOD ROC-AUC</th><th>Compile Latency</th></tr></thead><tbody>';
+      rows.forEach(function(r) {
+        t += '<tr><td class="mono"><strong>' + escHtml(r.dataset) + '</strong></td><td class="mono">' + r.n.toLocaleString() + ' / ' + r.dim + '</td>' +
+          '<td class="mono" style="color:var(--green);font-weight:600;">' + r.zs_auc + '</td><td class="mono">' + r.zs_pr + '</td>' +
+          '<td class="mono">' + r.ecod_auc + '</td><td class="mono">' + r.zs_ms + ' ms</td></tr>';
+      });
+      t += '</tbody></table>';
+      tblWrap.innerHTML = t;
+    } else if (ab.unified_sota_forecasting && ab.unified_sota_forecasting.length) {
+      const rows = ab.unified_sota_forecasting;
+      const W = 860, H = 205, pl = 48, pr = 16, pt = 28, pb = 32;
+      const gW = (W - pl - pr) / Math.max(rows.length, 1);
+      const maxCrps = Math.max.apply(null, rows.map(function(r) { return Math.max(r.tailflow_crps, r.dlinear_crps, r.lgb_crps, r.naive_crps); })) * 1.15;
+      let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Probabilistic forecasting CRPS benchmark">';
+      svg += '<text x="' + pl + '" y="16" fill="var(--text)" font-size="11.5" font-weight="600">Probabilistic Forecasting CRPS (Lower Is Better &mdash; TailFlow Unified vs DLinear, LightGBM Quantile &amp; Seasonal Naive)</text>';
+      rows.forEach(function(r, i) {
+        const gx = pl + i * gW + 10;
+        const bars = [
+          { v: r.tailflow_crps, c: "var(--green)" },
+          { v: r.dlinear_crps, c: "var(--accent)" },
+          { v: r.lgb_crps, c: "var(--amber)" },
+          { v: r.naive_crps, c: "var(--muted)" }
+        ];
+        bars.forEach(function(b, bi) {
+          const bh = (b.v / maxCrps) * (H - pt - pb - 14);
+          const bx = gx + bi * 38;
+          const by = H - pb - bh;
+          svg += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="32" height="' + bh.toFixed(1) + '" rx="3" fill="' + b.c + '" />';
+          svg += '<text x="' + (bx + 16).toFixed(1) + '" y="' + (by - 4).toFixed(1) + '" text-anchor="middle" fill="var(--text)" font-size="9" class="svg-mono">' + b.v.toFixed(3) + '</text>';
+        });
+        svg += '<text x="' + (gx + 73).toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="10.5" class="svg-mono">' + escHtml(r.series) + '</text>';
+      });
+      svg += "</svg>";
+      svgWrap.innerHTML = svg;
+
+      let t = '<table class="data-table"><thead><tr><th>Benchmark</th><th>TailFlow CRPS</th><th>TailFlow Pinball</th><th>DLinear CRPS</th><th>LightGBM-Q CRPS</th><th>Seasonal Naive CRPS</th></tr></thead><tbody>';
+      rows.forEach(function(r) {
+        t += '<tr><td class="mono"><strong>' + escHtml(r.series) + '</strong></td>' +
+          '<td class="mono" style="color:var(--green);font-weight:600;">' + r.tailflow_crps + '</td><td class="mono">' + r.tailflow_pinball + '</td>' +
+          '<td class="mono">' + r.dlinear_crps + '</td><td class="mono">' + r.lgb_crps + '</td><td class="mono">' + r.naive_crps + '</td></tr>';
+      });
+      t += '</tbody></table>';
+      tblWrap.innerHTML = t;
+    }
+  }
+  document.querySelectorAll("#ch3bBenchTabs .pill-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      activeCh3bBench = btn.getAttribute("data-b3");
+      document.querySelectorAll("#ch3bBenchTabs .pill-btn").forEach(function(x) { x.classList.remove("active"); });
+      btn.classList.add("active");
+      renderCh3bBench();
+    });
+  });
+  renderCh3bBench();
+
+  // ── 9b. Live Real-Data Workbench (Uploads, Folders, Local Presets) ─────────
 
   const wbBadge = document.getElementById("wbModeBadge");
   const wbOffline = document.getElementById("wbOfflineBanner");
@@ -1652,10 +2215,82 @@ details.tbl-preview summary {
   }
 
   let currentWbReport = null;
+  let currentWbSource = null;
+  let wbActivePillar = "all";
   let wbActiveType = "ALL";
   let wbSelectedNode = null;
   let wbActiveEvtArm = "burst_spot";
   let wbActiveEvtChanIdx = 0;
+
+  function applyWbPillarFilter() {
+    const pD = document.getElementById("wbPillarDensity");
+    const pC = document.getElementById("wbPillarClassif");
+    const pF = document.getElementById("wbPillarForecast");
+    if (pD) pD.style.display = (wbActivePillar === "all" || wbActivePillar === "density") ? "block" : "none";
+    if (pC) pC.style.display = (wbActivePillar === "all" || wbActivePillar === "classification") ? "block" : "none";
+    if (pF) pF.style.display = (wbActivePillar === "all" || wbActivePillar === "forecast") ? "block" : "none";
+  }
+
+  function renderWbZeroShot(report) {
+    const panel = document.getElementById("wbZeroShotPanel");
+    const hasAny = Boolean(report.zeroshot_density || report.zeroshot_classification || (report.zeroshot_forecasts && report.zeroshot_forecasts.length));
+    if (!panel) return;
+    panel.style.display = hasAny ? "block" : "none";
+    if (!hasAny) return;
+
+    const ntfBox = document.getElementById("wbNeuralResult");
+    if (ntfBox) ntfBox.style.display = "none";
+
+    // Pillar 1: Density
+    renderDensityPanel("wb", report.zeroshot_density);
+
+    // Pillar 2: Classification + Target Column Selector
+    const tSel = document.getElementById("wbTargetSelect");
+    if (tSel) {
+      tSel.innerHTML = "";
+      const targets = report.classification_targets || [];
+      targets.forEach(function(t) {
+        const opt = document.createElement("option");
+        opt.value = t.id;
+        opt.textContent = t.id + " (" + t.n_classes + " cls" + (t.binarized ? ", binned" : "") + ")";
+        tSel.appendChild(opt);
+      });
+      if (report.zeroshot_classification) {
+        const curId = report.zeroshot_classification.table + "." + report.zeroshot_classification.target_column;
+        tSel.value = curId;
+      }
+      tSel.onchange = function() {
+        rerunCurrentWbSource({ target_column: tSel.value });
+      };
+    }
+    renderClassificationPanel("wb", report.zeroshot_classification);
+
+    // Pillar 3: Forecasting + Channel Selector
+    const fSel = document.getElementById("wbForecastSelect");
+    const fList = report.zeroshot_forecasts || [];
+    const fByCh = {};
+    fList.forEach(function(item) { fByCh[item.channel] = item; });
+    if (fSel) {
+      fSel.innerHTML = "";
+      (report.forecast_channels || []).forEach(function(ch) {
+        const opt = document.createElement("option");
+        opt.value = ch;
+        opt.textContent = ch + (fByCh[ch] ? "" : " (fetch)");
+        fSel.appendChild(opt);
+      });
+      if (fList.length) fSel.value = fList[0].channel;
+      fSel.onchange = function() {
+        const chosen = fSel.value;
+        if (fByCh[chosen]) {
+          renderForecastPanel("wb", fByCh[chosen]);
+        } else {
+          rerunCurrentWbSource({ forecast_column: chosen });
+        }
+      };
+    }
+    renderForecastPanel("wb", fList.length ? fList[0] : null);
+    applyWbPillarFilter();
+  }
 
   const PALETTE = ["#60a5fa", "#34d399", "#a78bfa", "#fbbf24", "#f87171", "#38bdf8", "#f472b6", "#fb923c"];
   function colorForType(t, typeIndexMap) {
@@ -1963,6 +2598,7 @@ details.tbl-preview summary {
       }
     });
 
+    renderWbZeroShot(report);
     renderWbGraph(report);
     renderWbEmbed(report);
     renderWbEvt(report);
@@ -2025,7 +2661,8 @@ details.tbl-preview summary {
         if (!uRes.ok) throw new Error(uJson.error || ("Upload failed for " + item.relpath));
       }
 
-      setWbStatus("Running live JCube schema discovery, pure-Rust train_graph, Burst-SPOT EVT & HyperTailFlow...", "");
+      setWbStatus("Running live JCube schema discovery, 0-shot ML pillars, pure-Rust train_graph & Burst-SPOT EVT...", "");
+      currentWbSource = { kind: "session", session_id: sid, label: displayLabel };
       const params = getWbParams();
       params.label = displayLabel;
       const aRes = await fetch("/api/session/" + encodeURIComponent(sid) + "/analyze", {
@@ -2042,7 +2679,12 @@ details.tbl-preview summary {
   }
 
   async function analyzeLocalTarget(payloadObj, labelText) {
-    setWbStatus("Running live zero-torch JCube pipeline on " + labelText + "...", "");
+    setWbStatus("Running live zero-torch JCube pipeline (graph + 0-shot density/classification/forecasting) on " + labelText + "...", "");
+    if (payloadObj.preset_id) {
+      currentWbSource = { kind: "preset", preset_id: payloadObj.preset_id, label: labelText };
+    } else if (payloadObj.path) {
+      currentWbSource = { kind: "path", path: payloadObj.path, label: labelText };
+    }
     try {
       const body = Object.assign(getWbParams(), payloadObj);
       const res = await fetch("/api/analyze-local", {
@@ -2052,6 +2694,33 @@ details.tbl-preview summary {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Local analysis failed");
+      renderWorkbenchReport(data);
+    } catch (err) {
+      setWbStatus("Error: " + (err && err.message ? err.message : String(err)), "err");
+    }
+  }
+
+  async function rerunCurrentWbSource(extraParams) {
+    if (!currentWbSource) return;
+    const params = Object.assign(getWbParams(), extraParams || {});
+    setWbStatus("Re-running live 0-shot pillar on '" + currentWbSource.label + "'...", "");
+    try {
+      let url = "/api/analyze-local";
+      if (currentWbSource.kind === "session") {
+        url = "/api/session/" + encodeURIComponent(currentWbSource.session_id) + "/analyze";
+        params.label = currentWbSource.label;
+      } else if (currentWbSource.kind === "preset") {
+        params.preset_id = currentWbSource.preset_id;
+      } else if (currentWbSource.kind === "path") {
+        params.path = currentWbSource.path;
+      }
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Re-run failed");
       renderWorkbenchReport(data);
     } catch (err) {
       setWbStatus("Error: " + (err && err.message ? err.message : String(err)), "err");
@@ -2161,6 +2830,56 @@ details.tbl-preview summary {
       if (!p) { setWbStatus("Enter a local file, database, or folder path first.", "err"); return; }
       analyzeLocalTarget({ path: p }, p);
     });
+
+    document.querySelectorAll("[data-wb-pillar]").forEach(function(btn) {
+      btn.addEventListener("click", function() {
+        wbActivePillar = btn.getAttribute("data-wb-pillar") || "all";
+        document.querySelectorAll("[data-wb-pillar]").forEach(function(x) { x.classList.remove("active"); });
+        btn.classList.add("active");
+        applyWbPillarFilter();
+      });
+    });
+
+    const ntfBtn = document.getElementById("wbNeuralTailflowBtn");
+    if (ntfBtn) {
+      ntfBtn.addEventListener("click", async function() {
+        if (!currentWbSource) return;
+        const ntfBox = document.getElementById("wbNeuralResult");
+        ntfBtn.disabled = true;
+        ntfBox.style.display = "block";
+        ntfBox.className = "wb-status";
+        ntfBox.textContent = "Running opt-in PyTorch jc.TailFlow exact invertible bijection in an isolated child process (main server stays torch_loaded=false)...";
+        try {
+          const body = { max_rows_per_table: Math.min(800, Number(document.getElementById("wbMaxRows").value) || 400) };
+          if (currentWbSource.kind === "session") body.session_id = currentWbSource.session_id;
+          else if (currentWbSource.kind === "preset") body.preset_id = currentWbSource.preset_id;
+          else if (currentWbSource.kind === "path") body.path = currentWbSource.path;
+          const tSel = document.getElementById("wbTargetSelect");
+          if (tSel && tSel.value) body.target_column = tSel.value;
+          const res = await fetch("/api/neural-tailflow", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body)
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Neural TailFlow failed");
+          ntfBox.className = "wb-status ok";
+          ntfBox.innerHTML =
+            "<strong>Exact Neural <code>jc.TailFlow</code> Bijection Verified</strong> (" + escHtml(data.table || "") + ", " + data.elapsed_ms + " ms): " +
+            "Held-out NLL = <span class='mono'>" + data.nll + "</span> &middot; " +
+            "Exact round-trip <code>max|x - f<sup>-1</sup>(f(x))|</code> = <span class='mono'>" + escHtml(String(data.max_bijection_roundtrip_error)) + "</span>" +
+            (data.supervised_accuracy !== undefined
+              ? " &middot; Supervised <code>" + escHtml(data.supervised_target) + "</code> Acc = <span class='mono'>" + (data.supervised_accuracy * 100).toFixed(1) + "%</span>"
+              : "") +
+            " &middot; Main server <code>torch_loaded</code> = <span class='mono'>" + String(data.parent_torch_loaded) + "</span> (INV-002 preserved!).";
+        } catch (err) {
+          ntfBox.className = "wb-status err";
+          ntfBox.textContent = "Neural TailFlow: " + (err && err.message ? err.message : String(err));
+        } finally {
+          ntfBtn.disabled = false;
+        }
+      });
+    }
 
     // Load curated real datasets on disk
     fetch("/api/presets").then(function(r) { return r.json(); }).then(function(d) {
