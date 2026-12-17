@@ -311,37 +311,51 @@ def run_zeroshot_density_estimation(
 # ---------------------------------------------------------------------------
 
 
-def discover_classification_targets(table: pa.Table) -> list[dict[str, Any]]:
-    """Find candidate classification target columns (2..10 classes, or ordinal numeric)."""
+def discover_classification_targets(
+    table: pa.Table,
+    *,
+    fk_lookup_cols: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Find candidate classification targets (2..10 natural classes, low-card FK lookups, or binarized)."""
     out: list[dict[str, Any]] = []
     n = table.num_rows
     if n < 24:
         return out
+    fk_set = fk_lookup_cols or set()
     for fobj in table.schema:
         cname = fobj.name
         low = cname.lower()
-        if low in ("id", "pk", "uuid") or low.endswith(("_id", "id", "_at", "_ts", "date", "time")):
+        is_fk_lookup = cname in fk_set
+        if not is_fk_lookup and (
+            low in ("id", "pk", "uuid") or low.endswith(("_id", "id", "_key", "key", "_at", "_ts", "date", "time"))
+        ):
             continue
         vals = [v for v in table.column(cname).to_pylist() if v is not None and str(v).strip() != ""]
         if len(vals) < max(20, int(0.5 * n)):
             continue
         counts: dict[str, int] = {}
         for v in vals:
-            k = str(v)
+            k = str(v).strip()
             counts[k] = counts.get(k, 0) + 1
         n_uniq = len(counts)
-        if 2 <= n_uniq <= 10:
-            valid_cls = [k for k, c in counts.items() if c >= 4]
-            if len(valid_cls) >= 2:
+        if 2 <= n_uniq <= 25:
+            valid_cls = [k for k, c in sorted(counts.items(), key=lambda kv: -kv[1]) if c >= 4][:6]
+            if len(valid_cls) >= 2 and (n_uniq <= 12 or sum(counts[k] for k in valid_cls) >= 0.45 * len(vals)):
                 # Deprioritize pure calendar years / technical offsets in default ordering (all stay selectable)
-                is_meta = any(tok in low for tok in ("year", "offset", "version", "flag"))
+                is_meta = any(tok in low for tok in ("year", "offset", "version", "flag", "code"))
                 out.append(
                     {
                         "column": cname,
                         "n_classes": len(valid_cls),
                         "classes": sorted(valid_cls)[:8],
                         "binarized": False,
-                        "_sort_priority": (1 if is_meta else 0, abs(len(valid_cls) - 3), cname),
+                        "is_fk_lookup": is_fk_lookup,
+                        "_sort_priority": (
+                            1 if is_meta else 0,
+                            1 if is_fk_lookup else 0,
+                            abs(len(valid_cls) - 3),
+                            cname,
+                        ),
                     }
                 )
     if out:
@@ -351,15 +365,18 @@ def discover_classification_targets(table: pa.Table) -> list[dict[str, Any]]:
         num_cands = [
             f.name
             for f in table.schema
-            if (pat.is_floating(f.type) or pat.is_integer(f.type)) and not f.name.lower().endswith(("_id", "id"))
+            if (pat.is_floating(f.type) or pat.is_integer(f.type) or pat.is_decimal(f.type))
+            and f.name not in fk_set
+            and not f.name.lower().endswith(("_id", "id", "_key", "key"))
         ]
-        if len(num_cands) >= 3:
+        if len(num_cands) >= 2:
             out.append(
                 {
                     "column": num_cands[-1],
                     "n_classes": 2,
                     "classes": ["low (< median)", "high (>= median)"],
                     "binarized": True,
+                    "is_fk_lookup": False,
                 }
             )
     return out
@@ -370,23 +387,28 @@ def run_zeroshot_classification(
     *,
     target_column: str | None = None,
     table_label: str = "dataset",
+    exclude_feature_cols: set[str] | None = None,
+    fk_lookup_cols: set[str] | None = None,
+    label_map: dict[str, str] | None = None,
     seed: int = 42,
 ) -> dict[str, Any] | None:
     """Zero-shot heavy-tail generative Bayes classification (0 gradient steps, zero torch)."""
-    candidates = discover_classification_targets(table)
+    candidates = discover_classification_targets(table, fk_lookup_cols=fk_lookup_cols)
     if not candidates:
         return None
     chosen = next((c for c in candidates if c["column"] == target_column), candidates[0])
     tcol = str(chosen["column"])
     binarized = bool(chosen["binarized"])
+    excl = set(exclude_feature_cols or set())
+    excl.add(tcol)
 
-    # Numeric feature columns excluding target & IDs
+    # Numeric feature columns excluding target, PKs, FKs, and surrogate IDs/keys
     feat_candidates = [
         f.name
         for f in table.schema
-        if f.name != tcol
+        if f.name not in excl
         and (pat.is_floating(f.type) or pat.is_integer(f.type) or pat.is_decimal(f.type))
-        and not f.name.lower().endswith(("_id", "id"))
+        and not f.name.lower().endswith(("_id", "id", "_key", "key"))
     ]
     if not feat_candidates:
         return None
@@ -404,14 +426,22 @@ def run_zeroshot_classification(
         med_y = float(np.median(finite_y))
         labels_str = [("high" if v >= med_y else "low") if v is not None else None for v in floats_y]
     else:
-        labels_str = [str(v).strip() if v is not None and str(v).strip() else None for v in raw_y]
+        lmap = label_map or {}
+        labels_str = []
+        for v in raw_y:
+            if v is not None and str(v).strip():
+                key = str(v).strip()
+                labels_str.append(lmap.get(key, key))
+            else:
+                labels_str.append(None)
 
-    # Filter to valid rows & classes with >= 6 observations
+    # Filter to valid rows & top-6 most frequent classes with >= 6 observations
     cls_counts: dict[str, int] = {}
     for lbl in labels_str:
         if lbl is not None:
             cls_counts[lbl] = cls_counts.get(lbl, 0) + 1
-    valid_classes = sorted(c for c, cnt in cls_counts.items() if cnt >= 6)[:6]
+    top_valid = [c for c, cnt in sorted(cls_counts.items(), key=lambda kv: -kv[1]) if cnt >= 6][:6]
+    valid_classes = sorted(top_valid)
     if len(valid_classes) < 2:
         return None
     cls_to_idx = {c: i for i, c in enumerate(valid_classes)}

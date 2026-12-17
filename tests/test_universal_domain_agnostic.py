@@ -1003,10 +1003,13 @@ def test_visual_workbench_http_upload_folder_and_traversal_guard(tmp_path: Path)
         assert len(report["zeroshot_forecasts"]) >= 1
         assert len(report["zeroshot_forecasts"][0]["q50"]) == report["zeroshot_forecasts"][0]["horizon"]
         assert len(report["forecast_channels"]) >= 1
-        # Dynamic plain-English executive brief populated for any user source
+        # Dynamic plain-English executive brief & multi-table ERP topology populated for any user source
         brief = report["executive_brief"]
         assert brief["headline"] and len(brief["what_happened"]) >= 3 and len(brief["why_it_is_good"]) >= 2
         assert all(k in brief["pillar_notes"] for k in ("density", "classification", "forecast"))
+        topo = report["erp_topology"]
+        assert topo is not None and topo["total_tables"] == 2 and topo["max_join_depth"] >= 1
+        assert len(topo["hub_tables"]) >= 1 and len(topo["top_hub_entities"]) >= 1
         # Verify server /api/health reports cleanly and fresh workbench import stays strictly torchless (INV-002)
         with urllib.request.urlopen(f"{base}/api/health") as resp:
             health = json.loads(resp.read().decode("utf-8"))
@@ -1026,3 +1029,47 @@ def test_visual_workbench_http_upload_folder_and_traversal_guard(tmp_path: Path)
     )
     proc = subprocess.run([sys.executable, "-c", torchless_check], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"Workbench loaded torch unexpectedly:\n{proc.stderr}"
+
+
+def test_legacy_erp_sqlite_resilience_cp1252_tsql_views_and_dynamic_types(tmp_path: Path) -> None:
+    """Real legacy ERP SQLite quirks (T-SQL [...] views, CP1252 bytes, float-in-INTEGER) ingest cleanly."""
+    db_path = tmp_path / "legacy_erp.sqlite"
+    con = sqlite3.connect(str(db_path))
+    con.executescript(
+        """
+        CREATE TABLE "Order Details" (
+            order_id INTEGER NOT NULL,
+            sku_id INTEGER NOT NULL,
+            standard_cost INTEGER NOT NULL,
+            customer_name TEXT NOT NULL,
+            PRIMARY KEY (order_id, sku_id)
+        );
+        CREATE TABLE products (
+            sku_id INTEGER PRIMARY KEY,
+            category TEXT NOT NULL
+        );
+        CREATE VIEW [Alphabetical List] AS SELECT * FROM [Order Details];
+        """
+    )
+    con.execute("INSERT INTO products VALUES (10, 'Industrial'), (20, 'Medical')")
+    # Store float in INTEGER column + raw CP1252 bytes with SQLite TEXT affinity (like AdventureWorks)
+    con.execute(
+        "INSERT INTO \"Order Details\" VALUES (1, 10, 1059.31, CAST(X'4672616ee76f6973204d6f6e7472e9616c' AS TEXT))"
+    )
+    con.execute("INSERT INTO \"Order Details\" VALUES (2, 20, 420.50, CAST(X'4a6f73e92053e36f205061756c6f' AS TEXT))")
+    con.commit()
+    con.close()
+
+    with jc.connect(str(db_path)) as db:
+        entries = db.table_entries()
+        tbl_names = {t for _, t in entries}
+        assert "Order Details" in tbl_names and "products" in tbl_names
+        od = db.query(f"SELECT * FROM {db.sql_table_ref('Order Details')}")
+        assert od.num_rows == 2
+        costs = sorted(float(v) for v in od.column("standard_cost").to_pylist())
+        assert costs == [420.5, 1059.31]
+        names = od.column("customer_name").to_pylist()
+        assert any("François" in str(n) for n in names)
+
+    mat = jc.materialize_database_graph(db_path, id_format="scoped")
+    assert mat.n_tables >= 2 and mat.n_edges > 0

@@ -885,6 +885,31 @@ details.wb-advanced summary {
 
           <div class="kpi-strip" id="wbKpiStrip"></div>
 
+          <!-- Multi-Table ERP Topology & Entity Hub Insights (appears automatically for multi-table DBs & folders) -->
+          <div class="panel" style="margin:0;display:none;" id="wbErpTopoPanel">
+            <div class="panel-head">
+              <span class="panel-title">Cross-Table ERP Topology &amp; Highest-Impact Entity Hubs (All Tables Jointly)</span>
+              <span class="badge green" id="wbErpTopoBadge"></span>
+            </div>
+            <p class="panel-lead"><strong>What's happening:</strong> JCube mapped every table and foreign-key chain across your entire ERP database automatically, locating the central hub tables and highest-concentration entities (top customers, suppliers, SKUs, or accounts). <strong>Why it's good:</strong> Gives executives an instant X-ray of operational concentration and multi-hop dependencies without writing a single SQL JOIN.</p>
+            <div class="grid-2" style="align-items:start;">
+              <div style="overflow-x:auto;">
+                <div style="font-size:11.5px;font-weight:600;margin-bottom:6px;">Core ERP Hub Tables (Most Connected)</div>
+                <table class="data-table">
+                  <thead><tr><th>Table</th><th>Rows</th><th>In / Out FKs</th><th>Total Links</th></tr></thead>
+                  <tbody id="wbErpHubTables"></tbody>
+                </table>
+              </div>
+              <div style="overflow-x:auto;">
+                <div style="font-size:11.5px;font-weight:600;margin-bottom:6px;">Top Cross-Table Hub Entities (Concentration Risk)</div>
+                <table class="data-table">
+                  <thead><tr><th>Entity</th><th>Type</th><th>Cross-Table Links</th></tr></thead>
+                  <tbody id="wbErpHubEntities"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
           <!-- Live 0-Shot ML Pillars Showcase (Density / Classification / Forecasting) -->
           <div class="panel" style="margin:0;" id="wbZeroShotPanel">
             <div class="panel-head">
@@ -3037,10 +3062,50 @@ details.wb-advanced summary {
     });
   }
 
+  function renderWbErpTopology(report) {
+    const panel = document.getElementById("wbErpTopoPanel");
+    if (!panel) return;
+    const topo = report.erp_topology;
+    if (!topo) {
+      panel.style.display = "none";
+      return;
+    }
+    panel.style.display = "block";
+    const spanTxt = topo.temporal_span ? (" · " + topo.temporal_span.start + " → " + topo.temporal_span.end) : "";
+    document.getElementById("wbErpTopoBadge").textContent =
+      topo.total_tables + " tables · " + (topo.declared_fks + topo.inferred_fks) + " FKs · " +
+      topo.max_join_depth + "-hop join depth" + spanTxt;
+
+    const tb = document.getElementById("wbErpHubTables");
+    tb.innerHTML = "";
+    (topo.hub_tables || []).forEach(function(h) {
+      const tr = document.createElement("tr");
+      tr.innerHTML =
+        "<td class='mono'><strong>" + escHtml(h.table) + "</strong></td>" +
+        "<td class='mono'>" + Number(h.rows || 0).toLocaleString() + "</td>" +
+        "<td class='mono'>" + h.in_fks + " in / " + h.out_fks + " out</td>" +
+        "<td class='mono'><span class='badge accent'>" + h.degree + "</span></td>";
+      tb.appendChild(tr);
+    });
+
+    const eb = document.getElementById("wbErpHubEntities");
+    eb.innerHTML = "";
+    (topo.top_hub_entities || []).forEach(function(e) {
+      const tr = document.createElement("tr");
+      tr.innerHTML =
+        "<td class='mono' title='" + escHtml(e.summary || e.node_id) + "'><strong>" + escHtml(e.node_id) + "</strong>" +
+        (e.summary ? "<div style='font-size:11px;color:var(--muted);font-family:var(--sans);'>" + escHtml(e.summary) + "</div>" : "") + "</td>" +
+        "<td><span class='badge green'>" + escHtml(e.type) + "</span></td>" +
+        "<td class='mono'><strong>" + e.links + "</strong></td>";
+      eb.appendChild(tr);
+    });
+  }
+
   function renderWorkbenchReport(report) {
     currentWbReport = report;
     wbResults.style.display = "flex";
     renderWbExecBrief(report);
+    renderWbErpTopology(report);
 
     document.getElementById("wbKpiStrip").innerHTML =
       '<div class="kpi"><div class="kpi-val accent">' + report.n_tables + '</div><div class="kpi-lbl">Tables discovered</div></div>' +
@@ -3400,7 +3465,7 @@ details.wb-advanced summary {
         b.className = "wb-preset-card";
         b.setAttribute("data-preset-id", p.id);
         const badgeText = p.badge || (p.kind === "folder" ? "FOLDER" : "DATASET");
-        const badgeCls = (p.id === "etth1" || p.kind === "folder") ? "green" : "accent";
+        const badgeCls = (p.id === "northwind_erp" || p.kind === "database" || p.kind === "folder") ? "green" : "accent";
         b.innerHTML =
           (p.sector ? '<div class="wb-preset-sector">' + escHtml(p.sector) + '</div>' : '') +
           '<div class="wb-preset-top"><span class="wb-preset-title">' + escHtml(p.label) + '</span><span class="badge ' + badgeCls + '">' + escHtml(badgeText) + '</span></div>' +
