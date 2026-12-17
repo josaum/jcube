@@ -3365,24 +3365,53 @@ def main(
 # CLI for local-only usage
 # ---------------------------------------------------------------------------
 
-if __name__ == "__main__":
+
+def _run_local_cli(argv: list[str] | None = None) -> int:
+    """Local CLI entrypoint for V6 materialization and Modal usage guidance."""
     import argparse
+    import sys
 
     parser = argparse.ArgumentParser(description="V6 Dense Temporal JEPA Pipeline")
     parser.add_argument("--action", choices=["smoke", "materialize", "train", "full"], default="full")
     parser.add_argument("--catalog", default="data/ai_friendly_catalog.json")
-    parser.add_argument("--parquet-path", default="/data/jcube_graph_v6.parquet")
-    parser.add_argument("--ontology-path", default="/data/ontology_nodes.parquet")
+    parser.add_argument("--db-path", default="data/aggregated_fixed_union.db")
+    parser.add_argument("--parquet-path", default="data/jcube_graph_v6.parquet")
+    parser.add_argument("--ontology-path", default="data/ontology_nodes.parquet")
+    parser.add_argument(
+        "--hospital-filter", default="", help="optional source_db substring pushdown during materialize"
+    )
     parser.add_argument("--train-profile", choices=["default", "codebase"], default="default")
-    parser.add_argument("--config", default="", help="JSON config overrides")
-    args = parser.parse_args()
+    parser.add_argument("--config", default="", help="JSON config overrides (Modal train only)")
+    args = parser.parse_args(argv)
 
     if args.action == "materialize":
-        from event_jepa_cube.scale_pipeline import materialize
+        if args.config:
+            print(
+                "Error: --config is not supported with local --action materialize "
+                "(pass --hospital-filter or use `python -m event_jepa_cube.train_local --materialize`).",
+                file=sys.stderr,
+            )
+            return 2
 
-        materialize(catalog_path=args.catalog)
-    else:
-        print(
-            "This action requires Modal. Use: modal run event_jepa_cube/scale_pipeline_v6.py "
-            "--action smoke | --action train [--parquet-path ... --ontology-path ...]"
+        from event_jepa_cube.train_local import materialize_local
+
+        materialize_local(
+            catalog_path=args.catalog,
+            db_path=args.db_path,
+            output_path=args.parquet_path,
+            ontology_output_path=args.ontology_path,
+            hospital_filter=args.hospital_filter,
         )
+        return 0
+
+    print(
+        f"Action --action {args.action} requires Modal (or use `python -m event_jepa_cube.train_local`). "
+        "Modal usage: modal run event_jepa_cube/scale_pipeline_v6.py "
+        "--action smoke | --action train [--parquet-path ... --ontology-path ...]",
+        file=sys.stderr,
+    )
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(_run_local_cli())

@@ -314,3 +314,119 @@ class TestFullGraphCap:
         trainer.n_edges = 1
         with pytest.raises(RuntimeError):
             spv.V6Trainer._create_loader(trainer, None)
+
+
+class TestLocalMaterializeCli:
+    """Verify V6 local CLI materialization routes through train_local.materialize_local (TD-001)."""
+
+    @staticmethod
+    def _seed_mini_warehouse(base_dir: Path) -> tuple[Path, Path]:
+        import duckdb
+
+        data_dir = base_dir / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        db_path = data_dir / "aggregated_fixed_union.db"
+        con = duckdb.connect(str(db_path))
+        try:
+            con.execute(
+                """
+                CREATE TABLE T_ADMISSION (
+                    source_db VARCHAR,
+                    ID_CD_INTERNACAO BIGINT,
+                    ID_CD_CID BIGINT,
+                    DH_INICIO TIMESTAMP,
+                    VL_GLOSA DOUBLE,
+                    VL_TOTAL DOUBLE
+                );
+                INSERT INTO T_ADMISSION VALUES
+                    ('HOSP1', 101, 50, TIMESTAMP '2026-01-10 08:00:00', 12.0, 250.5),
+                    ('HOSP2', 202, 50, TIMESTAMP '2026-01-11 09:00:00', 30.0, 999.0);
+                CREATE TABLE D_CID (
+                    ID_CD_CID BIGINT,
+                    DS_CID VARCHAR
+                );
+                INSERT INTO D_CID VALUES (50, 'Sepsis');
+                """
+            )
+        finally:
+            con.close()
+
+        catalog = {
+            "tables": [
+                {
+                    "name": "T_ADMISSION",
+                    "row_count": 2,
+                    "columns": [
+                        {"name": "source_db", "data_type": "VARCHAR"},
+                        {"name": "ID_CD_INTERNACAO", "data_type": "BIGINT"},
+                        {"name": "ID_CD_CID", "data_type": "BIGINT"},
+                        {"name": "DH_INICIO", "data_type": "TIMESTAMP"},
+                        {"name": "VL_GLOSA", "data_type": "DOUBLE"},
+                        {"name": "VL_TOTAL", "data_type": "DOUBLE"},
+                    ],
+                },
+                {
+                    "name": "D_CID",
+                    "row_count": 1,
+                    "columns": [
+                        {"name": "ID_CD_CID", "data_type": "BIGINT"},
+                        {"name": "DS_CID", "data_type": "VARCHAR"},
+                    ],
+                },
+                # Extra catalog references so D_CID passes fk_usage >= 3 ontology filter
+                {"name": "REF_A", "row_count": 0, "columns": [{"name": "ID_CD_CID", "data_type": "BIGINT"}]},
+            ]
+        }
+        catalog_path = data_dir / "ai_friendly_catalog.json"
+        catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+        return db_path, catalog_path
+
+    def test_materialize_cli_uses_local_default_paths_and_hospital_filter(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        import pyarrow.parquet as pq
+
+        from event_jepa_cube.scale_pipeline_v6 import _run_local_cli
+
+        self._seed_mini_warehouse(tmp_path)
+        monkeypatch.chdir(tmp_path)
+
+        rc = _run_local_cli(["--action", "materialize", "--hospital-filter", "HOSP1"])
+        assert rc == 0
+
+        parquet_path = tmp_path / "data" / "jcube_graph_v6.parquet"
+        ontology_path = tmp_path / "data" / "ontology_nodes.parquet"
+        edges = pq.read_table(parquet_path).to_pylist()
+        assert len(edges) == 1
+        assert edges[0]["subject_id"] == "HOSP1/ID_CD_INTERNACAO_101"
+        assert edges[0]["predicate"] == "HAS_CID_VIA_T_ADMISSION"
+        assert edges[0]["object_id"] == "ID_CD_CID_50"
+        # INV-015: VL_TOTAL wins deterministically over VL_GLOSA
+        assert edges[0]["numeric_value"] == pytest.approx(250.5)
+
+        onto = pq.read_table(ontology_path).to_pylist()
+        assert onto == [
+            {
+                "node_id": "ID_CD_CID_50",
+                "entity_type": "CID",
+                "text_payload": "<CID> DS_CID=Sepsis",
+            }
+        ]
+
+    def test_materialize_rejects_unsupported_config_flag(self, capsys: pytest.CaptureFixture[str]):
+        from event_jepa_cube.scale_pipeline_v6 import _run_local_cli
+
+        rc = _run_local_cli(["--action", "materialize", "--config", '{"hospital_filter": "HOSP1"}'])
+        assert rc == 2
+        err = capsys.readouterr().err
+        assert "--config" in err
+        assert "--hospital-filter" in err
+
+    def test_non_materialize_action_exits_nonzero_with_guidance(self, capsys: pytest.CaptureFixture[str]):
+        from event_jepa_cube.scale_pipeline_v6 import _run_local_cli
+
+        rc = _run_local_cli(["--action", "train"])
+        assert rc == 2
+        err = capsys.readouterr().err
+        assert "train_local" in err
+        assert "modal run" in err

@@ -104,10 +104,6 @@ line-length = 120
 target-version = "py311"
 extend-exclude = [
     "reports",
-    # Retired historical V1/V5/Modal GPU runners (TD-001; scheduled for v0.8.0 archival)
-    "event_jepa_cube/modal_gpu.py",
-    "event_jepa_cube/scale_pipeline.py",
-    "event_jepa_cube/scale_pipeline_v5.py",
 ]
 
 [tool.ruff.lint]
@@ -127,8 +123,6 @@ disallow_untyped_defs = true
 follow_imports = "silent"
 exclude = '''(?x)(
     ^reports/
-  | ^event_jepa_cube/modal_gpu\.py$
-  | ^event_jepa_cube/scale_pipeline(?:_v5)?\.py$
 )'''
 
 [[tool.mypy.overrides]]
