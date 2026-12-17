@@ -94,20 +94,20 @@ Every release date, tag type, and commit SHA below is verified against live git 
 
 ---
 
-### Milestone `v0.8.0+` — Admission-Time Causal Probes & Multi-Table Native Rust Scale *(Future)*
+### Milestone `v0.8.0` — Admission-Time Causal Probes, DDP SharedGraphStore & Complete Technical Debt Paydown *(Ready for Release Cut)*
 
-- **Objective:** Close the remaining causal hospital-probe gap (`TD-009`), evaluate `SharedGraphStore` or pure-Rust `jcube-fit` replacement for 165M-edge multi-rank workloads (`TD-010`), and expand pure-Rust Arrow C Data / Ontology / `jcube-fit` benchmarks (including SPOT-style anomaly-excluding ring buffers addressing [`HYP-007`](../research/HYPOTHESES_AND_DISCOVERIES.md#hyp-007)).
+- **Objective:** Close the remaining causal hospital-probe gap (`TD-009`), wire `SharedGraphStore` into multi-rank DDP loading while codifying the pure-Rust `jcube-fit` vs. GPU DDP scale boundary (`TD-010`, `Y-011`), retire historical V1/V5/Modal runners (`TD-001`, `Y-010`), align `TailFlow` rolling EVT defaults (`TD-012`, `Y-010`), and verify burst-SPOT streaming EVT (`HYP-012`).
 - **Explicit Non-Goals:**
   - Do NOT claim clinical/billing deployment readiness without admission-time truncated embeddings (`INV-007`, `TD-009`).
-- **Dependencies:** `v0.7.0` CI/test hardening complete; access to local hospital DuckDB/Arrow warehouse for causal truncation verification.
+- **Dependencies:** `v0.7.2` published; local hospital DuckDB warehouse verified for causal truncation benchmark (`HYP-013`).
 - **Top Risks & Mitigations:**
-  1. *Metric drop after removing post-admission probe leakage (`TD-009`):* Expected and healthy — log honestly in [`HYPOTHESES_AND_DISCOVERIES.md`](../research/HYPOTHESES_AND_DISCOVERIES.md) rather than tuning on test folds.
-  2. *Ring-buffer contamination on sustained anomaly plateaus (`HYP-007`):* Mitigate with an explicit A/B spike comparing anomaly-excluding SPOT ring updates on SMD `machine-2-2`.
+  1. *Metric drop after removing post-admission probe leakage (`TD-009`):* Expected and healthy — empirically quantified across 3 hospitals (`+10.2pp` to `+21.3pp` extreme-LOS AUC leakage gap) and logged honestly in [`HYPOTHESES_AND_DISCOVERIES.md`](../research/HYPOTHESES_AND_DISCOVERIES.md#hyp-013) (`docs/benchmarks/admission-truncated-hospital-probe.json`).
+  2. *Ring-buffer contamination on sustained anomaly plateaus (`HYP-007`):* Mitigated via `HYP-012` burst-SPOT + pure-Rust `jcube_rolling_evt_calibrate`.
 - **Binary Verifiable Exit Criteria (Definition of Done):**
   - [x] `TD-001` closed: V6 local `--action materialize` routed to `train_local.materialize_local`, retired V1/V5/Modal runners (`modal_gpu.py`, `scale_pipeline.py`, `scale_pipeline_v5.py`) removed under Expand-and-Contract (`Y-010`), and `60/60` (`100%`) package modules enforced under `ruff` + `mypy`.
   - [x] `TD-012` closed: `TailFlow.fit_evt()` and `TailFlow.score_sequence_anomalies()` defaults flipped to `exclude_anomalies=False` (`Y-010`), matching `StreamingEVTDetector` / `rolling_evt_calibrate_*`, with regression tests and `**Breaking:**` migration notes.
-  - [ ] Admission-time truncated hospital probe benchmark executed and recorded with confidence intervals (`TD-009` closed).
-  - [ ] `TD-010` disposition finalized (either `SharedGraphStore` wired into multi-rank loader or legacy DDP loader retired in favor of `jcube-fit`).
+  - [x] `TD-009` closed: Admission-time truncated 3-hospital probe benchmark (`24,957` finalized admissions, `2,000` paired bootstrap draws, billing-date-gated prior glosa, zero-leakage `truncate_graph_at_cutoffs(..., scope_col="scope_id")`) executed and recorded with 95% CIs in [`HYP-013`](../research/HYPOTHESES_AND_DISCOVERIES.md#hyp-013) and [`docs/benchmarks/admission-truncated-hospital-probe.json`](../benchmarks/admission-truncated-hospital-probe.json).
+  - [x] `TD-010` closed: Zero-copy Arrow IPC `SharedGraphStore` (with Arrow IPC `_nodes.arrow` vocab, read-only worker mmaps, global-rank multi-node safety, and exception-safe teardown) wired into `V6Trainer._load_graph` DDP + `train_local.py` (verified by `TestSharedGraphStoreDDP`), and CPU (`jcube-fit` ≤ `32M/dim` nodes) vs. GPU DDP (`V6Trainer`) boundary codified in [`Y-011`](../adr/DECISION_LOG.md#y-011).
   - [x] SPOT anomaly-exclusion spike recorded in [`HYPOTHESES_AND_DISCOVERIES.md`](../research/HYPOTHESES_AND_DISCOVERIES.md#hyp-012) with synthetic 4-regime stress, SMD 6-machine dev + 22-machine held-out (`556,450` events) metrics ([`docs/benchmarks/hyp012-burst-spot-smd28.json`](../benchmarks/hyp012-burst-spot-smd28.json)), opt-in `burst_spot` Python presets, and pure-Rust `jcube_rolling_evt_calibrate` (`823k ev/s`, `45.8×` faster than Python).
 
 ---

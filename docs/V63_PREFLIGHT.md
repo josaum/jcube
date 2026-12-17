@@ -25,21 +25,24 @@ Legacy V6.2 checkpoints still resume: `_clean_state_dict()` strips the old
 `_orig_mod.` (compiled-module) key prefixes, and the legacy
 `checkpoint_latest.pt` is used when no JSON pointer exists.
 
-## Known-open (deliberately not fixed here)
-
-- **Probe leakage:** embeddings see each admission's full history including
-  outcomes, so LOS/Glosa probes partially read the label (V5's 0.690 AUC
-  included). `temporal_probe_split` now provides a tested sample-level builder;
-  production verification still needs embeddings recomputed with edges
-  truncated at admission time.
-- **Per-rank graph loading:** `SharedGraphStore` provides attachable shared
-  storage for worker processes. The full 165M-edge DDP loader still needs to
-  adopt it (~memory-bounded, currently works in the 200GB container).
-
 ## Resolved since the original note
 
 - `onto_projection` is included in the optimizer and checkpoints, so the older
   "fixed random projection" note is resolved.
+- **Probe leakage (`TD-009`, resolved `2026-12-17`):** `event_jepa_cube.evaluation.truncate_graph_at_cutoffs`
+  (with `scope_col` child-row sibling filtering and `POST_ADMISSION_LEAK_PREDICATES`) and
+  `chronological_entity_split` now enforce strict admission-time causal graphs,
+  `run_probe_hospital.py` defaults to chronological splits with loud non-causal caveats,
+  and the 3-hospital admission-truncated benchmark (`HYP-013`,
+  `docs/benchmarks/admission-truncated-hospital-probe.json`) quantified the exact leakage
+  gap (`+10.2pp` to `+21.3pp` extreme-LOS AUC inflation).
+- **Per-rank graph loading (`TD-010`, resolved `2026-12-17`):** `V6Trainer._load_graph`
+  now uses zero-copy Arrow IPC `SharedGraphStore` (`use_shared_graph_store=True`) whenever
+  `world_size > 1` so global rank 0 (shared filesystem) or each node's `LOCAL_RANK == 0`
+  (node-local `/tmp`) publishes `edge_index`, `edge_attr`, `edge_time`, `edge_numeric`, and
+  Arrow IPC `_nodes.arrow` once, while worker ranks attach read-only zero-copy without
+  re-reading Parquet or duplicating host RAM (with exception-safe `close_shared_graph_stores()`
+  in `__init__`, `train()`, `_ddp_worker`, and `train_local.py`).
 
 ## The gate — run in this order, no skipping
 

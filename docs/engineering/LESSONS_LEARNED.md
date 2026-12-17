@@ -32,7 +32,7 @@ Every incident, failed run, withdrawn claim, or silent bug follows a 4-stage com
 
 ## 2. Evergreen Lessons Learned Ledger (`LL-001`–`LL-009`)
 
-Every entry below is anchored to exact repository sources and mapped to canonical [`INV-001`–`INV-015`](INVARIANTS.md) and [`TD-001`–`TD-010`](TECH_DEBT.md) IDs:
+Every entry below is anchored to exact repository sources and mapped to canonical [`INV-001`–`INV-015`](INVARIANTS.md) and [`TD-001`–`TD-012`](TECH_DEBT.md) IDs:
 
 ### `LL-001`
 - **Lesson:** Auxiliary Graph-Reconstruction Losses Conflict with Temporal JEPA Prediction
@@ -86,10 +86,10 @@ Every entry below is anchored to exact repository sources and mapped to canonica
 - **Graduated Guardrail:** Graduated into [`INV-004`](INVARIANTS.md) (identical Python & Rust guards verified by `tests/test_tail_analytics.py:518-532` and `rust/src/tail_analytics.rs:1166-1207`) backed by [`INV-001`](INVARIANTS.md) (`lean/TailFlow/RegularVariation.lean`).
 
 ### `LL-009`
-- **Lesson:** Probe Label Leakage Occurs When Embeddings Observe Full Admission Histories
-- **Source Evidence:** [`docs/V63_PREFLIGHT.md`](../V63_PREFLIGHT.md) (`lines 28–34`)
-- **Quantitative Fact:** V5's `0.690` Glosa AUC and `6.86d` LOS MAE were measured on embeddings that observed each admission's complete post-admission event stream including outcome-correlated events.
-- **Graduated Guardrail:** Partially graduated into [`INV-007`](INVARIANTS.md) (`truncate_sequence_at_time` & `temporal_probe_split` in `event_jepa_cube/evaluation.py`, verified by `tests/test_evaluation.py`); remaining production admission-time graph recomputation is tracked openly in [`TD-009`](TECH_DEBT.md#td-009).
+- **Lesson:** Probe Label Leakage Occurs When Embeddings Observe Full Admission Histories (and Mutable Row Columns / 2-Hop Sibling Edges)
+- **Source Evidence:** [`docs/V63_PREFLIGHT.md`](../V63_PREFLIGHT.md) (`lines 28–34`), [`docs/benchmarks/admission-truncated-hospital-probe.json`](../benchmarks/admission-truncated-hospital-probe.json), [`HYP-013`](../research/HYPOTHESES_AND_DISCOVERIES.md#hyp-013)
+- **Quantitative Fact:** V5's `0.690` Glosa AUC and `6.86d` LOS MAE observed post-admission streams; on 3 live hospitals (`24,957` finalized admissions, `HYP-013`), leaked full-history graphs inflated extreme-LOS (`>p90`) AUC by `+0.1018` to `+0.2126` (all 95% paired bootstrap CIs `> 0`) and Glosa AUC by `+0.0803` to `+0.1325` on 2/3 stationary hospitals (while collapsing to `0.4704` under temporal regime shift on `GHO-MEDTOUR`), and 2-hop child sibling edges (`device -> patient`) leaked `916,724` post-admission edges at `t0` past endpoint-only filters (`439,984` `GHO-UNIMEDVITORIA2`, `411,259` `GHO-REALGRANDEZA`, `65,481` `GHO-MEDTOUR`).
+- **Graduated Guardrail:** Fully graduated into [`INV-007`](INVARIANTS.md) (`truncate_sequence_at_time`, `temporal_probe_split`, `truncate_graph_at_cutoffs` with `scope_col` & `excluded_predicates`, and `chronological_entity_split` in `event_jepa_cube/evaluation.py`; `POST_ADMISSION_LEAK_PREDICATES` & `evaluate_admission_probe` in `event_jepa_cube/run_probe_hospital.py`; verified by `tests/test_evaluation.py` and `tests/test_run_probe_hospital.py`), closing [`TD-009`](TECH_DEBT.md#td-009) (`2026-12-17`).
 
 ---
 
@@ -100,7 +100,7 @@ Existing engineering postmortems and failure analyses preserved in `docs/`:
 | Document | Date | Scope | Key Lessons Extracted |
 | :--- | :--- | :--- | :--- |
 | [`docs/V5_POSTMORTEM.md`](../V5_POSTMORTEM.md) | `2026-03-23` | V5 GraphGPS + VICReg + 8-loss hospital TKG run (`~$78` total, `~$35` lost to OOM/restarts) | `LL-001`, `LL-002`, `LL-003`, `LL-004` |
-| [`docs/V63_PREFLIGHT.md`](../V63_PREFLIGHT.md) | `2026-07-25` | 11 silent DDP/TGN/determinism/checkpoint bugs caught before paid H100 run + 2 known-open debts | `LL-004`, `LL-009`, `TD-009`, `TD-010` |
+| [`docs/V63_PREFLIGHT.md`](../V63_PREFLIGHT.md) | `2026-07-25` | 11 silent DDP/TGN/determinism/checkpoint bugs caught before paid H100 run + 2 debts (`TD-009`, `TD-010`, both resolved `2026-12-17`) | `LL-004`, `LL-009`, `TD-009`, `TD-010` |
 | [`docs/v7-design.md`](../v7-design.md) | `2026-11-12`–`13` | V7 objective withdrawal, verbatim paper-vs-code audit, Attempt 1 collapse (`0.0204`), Attempt 2 SIGReg conflict | `LL-005`, `HYP-003`, `HYP-004` |
 | [`docs/v7-log.md`](../v7-log.md) | `2026-11-12`–`13` | Chronological retraction of mis-scoped `sigreg_statistic` and saved-tensor runs | `LL-005`, `LL-006` |
 | [`docs/v7-quality.md`](../v7-quality.md) | `2026-11-13` | Encoder quality verification exposing near-chance link AUC (`0.469–0.527`) under alignment+SIGReg | `LL-005` |
