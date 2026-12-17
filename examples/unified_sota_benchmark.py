@@ -1087,7 +1087,11 @@ def run_pillar_smd(quick: bool) -> dict[str, Any]:
         s_evt_noex = np.array([a.surprise_bits for a in det_noex.score_batch(l2_te)], dtype=np.float64)
 
         det_spot = StreamingEVTDetector(
-            window_size=1000, refit_stride=64, threshold_quantile=0.95, exclude_anomalies=True
+            window_size=1000,
+            refit_stride=64,
+            threshold_quantile=0.95,
+            exclude_anomalies=True,
+            min_consecutive_to_exclude=1,
         )
         det_spot.warmup(l2_tr[-1000:])
         s_evt_spot = np.array([a.surprise_bits for a in det_spot.score_batch(l2_te)], dtype=np.float64)
@@ -1113,6 +1117,7 @@ def run_pillar_smd(quick: bool) -> dict[str, Any]:
                 seed=42,
             )
         ).fit(tr_n)
+        # Explicit legacy single-step SPOT args for historical benchmark reproduction (TD-012)
         seq_out = tf_smd.score_sequence_anomalies(
             te_n,
             history_seed=tr_n[-1200:],
@@ -1120,6 +1125,7 @@ def run_pillar_smd(quick: bool) -> dict[str, Any]:
             refit_stride=64,
             threshold_quantile=0.95,
             exclude_anomalies=True,
+            min_consecutive_to_exclude=1,
         )
 
         m_res: dict[str, Any] = {}
