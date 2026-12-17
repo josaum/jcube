@@ -537,15 +537,16 @@ def main(argv: list[str] | None = None) -> int:
         dist.init_process_group(backend="nccl", init_method="env://")
         torch.cuda.set_device(local_rank)
 
+    trainer: Any = None
     try:
         nn_modules = _build_nn_modules()
-        trainer = V6Trainer(
-            cfg, nn_modules, cfg.parquet_path, cfg.ontology_path, rank=local_rank, world_size=world_size
-        )
+        trainer = V6Trainer(cfg, nn_modules, cfg.parquet_path, cfg.ontology_path, rank=rank, world_size=world_size)
         if is_main:
             preflight_vram(trainer.num_nodes, cfg)
         result = trainer.train()
     finally:
+        if trainer is not None:
+            trainer.close_shared_graph_stores()
         if world_size > 1:
             dist.destroy_process_group()
 

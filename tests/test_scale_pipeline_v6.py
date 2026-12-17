@@ -430,3 +430,208 @@ class TestLocalMaterializeCli:
         err = capsys.readouterr().err
         assert "train_local" in err
         assert "modal run" in err
+
+
+class TestSharedGraphStoreDDP:
+    """Verify multi-rank V6Trainer shares graph tensors zero-copy via SharedGraphStore (TD-010)."""
+
+    def test_v6_config_round_trip_preserves_shared_graph_settings(self):
+        cfg = V6Config(use_shared_graph_store=False, shared_graph_dir="/tmp/custom_shared")
+        restored = V6Config.from_json(cfg.to_json())
+        assert restored.use_shared_graph_store is False
+        assert restored.shared_graph_dir == "/tmp/custom_shared"
+
+    def test_rank0_publishes_and_worker_rank_attaches_zero_copy_without_reading_parquet(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        torch = pytest.importorskip("torch")
+        from event_jepa_cube import scale_pipeline_v6 as spv
+
+        edges = pa.table(
+            {
+                "subject_id": ["HOSP/p1", "HOSP/p1", "HOSP/p2", "HOSP/p3"],
+                "predicate": ["HAS_H", "HAS_CODE", "HAS_H", "HAS_CODE"],
+                "object_id": ["HOSP/h1", "CODE_A", "HOSP/h1", "CODE_A"],
+                "t_epoch": [1_700_000_000, 1_700_000_100, 1_700_000_200, 1_700_000_300],
+                "numeric_value": [10.5, 0.0, 22.25, 3.75],
+            }
+        )
+        parquet_path = tmp_path / "graph_v6.parquet"
+        pq.write_table(edges, parquet_path)
+        shared_dir = tmp_path / "shared_ipc"
+
+        def _make_stub_trainer(rank: int) -> spv.V6Trainer:
+            trainer = object.__new__(spv.V6Trainer)
+            trainer.cfg = V6Config(use_shared_graph_store=True, shared_graph_dir=str(shared_dir))
+            trainer.rank = rank
+            trainer.local_rank = rank
+            trainer.world_size = 2
+            trainer.is_main = rank == 0
+            trainer._shared_graph_stores = {}
+            trainer._shared_graph_aux_paths = []
+            trainer._shared_graph_is_owner = False
+            return trainer
+
+        rank0 = _make_stub_trainer(rank=0)
+        rank1 = _make_stub_trainer(rank=1)
+
+        # Rank 0 publishes once from Parquet into Arrow IPC SharedGraphStore files
+        rank0._load_graph(str(parquet_path))
+        assert rank0._shared_graph_is_owner is True
+        assert set(rank0._shared_graph_stores) == {"edge_index", "edge_attr", "edge_time", "edge_numeric"}
+        # Node vocabulary is persisted in compact Arrow IPC (not multi-GB JSON)
+        meta_files = list(shared_dir.glob("*_meta.json"))
+        nodes_files = list(shared_dir.glob("*_nodes.arrow"))
+        assert len(meta_files) == 1 and len(nodes_files) == 1
+        meta_json = json.loads(meta_files[0].read_text(encoding="utf-8"))
+        assert meta_json["schema_version"] == 2
+        assert "node_list" not in meta_json
+
+        # Worker rank MUST NOT open or read Parquet at all
+        def _forbid_parquet_read(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("Worker rank must attach to SharedGraphStore without reading Parquet")
+
+        monkeypatch.setattr(pq, "read_table", _forbid_parquet_read)
+        rank1._load_graph(str(parquet_path))
+
+        assert rank1._shared_graph_is_owner is False
+        assert all(st.readonly is True for st in rank1._shared_graph_stores.values())
+        assert rank1.num_nodes == rank0.num_nodes
+        assert rank1.n_edges == rank0.n_edges == 4
+        assert rank1.node_vocab == rank0.node_vocab
+        assert rank1.pred_list == rank0.pred_list
+        assert torch.equal(rank0.edge_index, rank1.edge_index)
+        assert torch.equal(rank0.edge_attr, rank1.edge_attr)
+        assert torch.equal(rank0.edge_time, rank1.edge_time)
+        assert torch.equal(rank0.edge_numeric, rank1.edge_numeric)
+
+        # Prove zero-copy OS page sharing: mutating rank 0's mmap tensor is immediately visible in rank 1
+        rank0.edge_numeric[0] = 777.5
+        rank0._shared_graph_stores["edge_numeric"].flush()
+        assert float(rank1.edge_numeric[0].item()) == pytest.approx(777.5)
+
+        # Clean detach on worker rank, then owner unlink removes all backing Arrow IPC + meta files
+        rank1.close_shared_graph_stores()
+        rank0.close_shared_graph_stores()
+        assert list(shared_dir.iterdir()) == []
+        # Idempotent second close
+        rank0.close_shared_graph_stores()
+
+    def test_exception_unwinding_skips_barrier_handles_exported_buffer_and_unlinks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        pytest.importorskip("torch")
+        from event_jepa_cube import scale_pipeline_v6 as spv
+
+        edges = pa.table(
+            {
+                "subject_id": ["H/p1", "H/p2"],
+                "predicate": ["P1", "P2"],
+                "object_id": ["H/o1", "H/o2"],
+                "t_epoch": [100, 200],
+                "numeric_value": [1.0, 2.0],
+            }
+        )
+        parquet_path = tmp_path / "err_graph.parquet"
+        pq.write_table(edges, parquet_path)
+        shared_dir = tmp_path / "err_shared"
+
+        trainer = object.__new__(spv.V6Trainer)
+        trainer.cfg = V6Config(use_shared_graph_store=True, shared_graph_dir=str(shared_dir))
+        trainer.rank = 0
+        trainer.local_rank = 0
+        trainer.world_size = 2
+        trainer.is_main = True
+        trainer._shared_graph_stores = {}
+        trainer._shared_graph_aux_paths = []
+        trainer._shared_graph_is_owner = False
+        trainer._load_graph(str(parquet_path))
+        assert list(shared_dir.iterdir())
+
+        def _forbid_barrier() -> None:
+            raise AssertionError("dist.barrier() must NOT run while unwinding an exception")
+
+        monkeypatch.setattr(trainer, "_barrier_if_distributed", _forbid_barrier)
+
+        # Simulate a live traceback frame still holding an exported mmap tensor view during OOM.
+        leaked_tensor_ref = trainer.edge_numeric
+        with pytest.raises(RuntimeError, match="simulated CUDA OOM"):
+            try:
+                assert leaked_tensor_ref is not None
+                raise RuntimeError("simulated CUDA OOM")
+            finally:
+                trainer.close_shared_graph_stores()
+
+        # Original exception propagated unmasked and all backing files were unlinked on POSIX.
+        assert list(shared_dir.iterdir()) == []
+        del leaked_tensor_ref
+
+    def test_init_failure_after_load_graph_cleans_up_shared_stores(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        pytest.importorskip("torch")
+        from event_jepa_cube import scale_pipeline_v6 as spv
+
+        edges = pa.table(
+            {
+                "subject_id": ["H/p1", "H/p2"],
+                "predicate": ["P1", "P2"],
+                "object_id": ["H/o1", "H/o2"],
+                "t_epoch": [100, 200],
+                "numeric_value": [1.0, 2.0],
+            }
+        )
+        parquet_path = tmp_path / "init_fail.parquet"
+        pq.write_table(edges, parquet_path)
+        shared_dir = tmp_path / "init_fail_shared"
+
+        def _boom(_self: object) -> None:
+            raise RuntimeError("simulated init failure")
+
+        monkeypatch.setattr(spv.V6Trainer, "_build_vocab_cached", _boom)
+
+        cfg = V6Config(
+            use_shared_graph_store=True,
+            shared_graph_dir=str(shared_dir),
+            artifact_dir=str(tmp_path / "art"),
+        )
+        with pytest.raises(RuntimeError, match="simulated init failure"):
+            spv.V6Trainer(cfg, {}, str(parquet_path), str(tmp_path / "onto.parquet"), rank=0, world_size=1)
+
+        assert list(shared_dir.iterdir()) == []
+
+    def test_multi_node_global_rank_publisher_avoids_write_race(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        from event_jepa_cube import scale_pipeline_v6 as spv
+
+        monkeypatch.setenv("LOCAL_RANK", "0")
+        shared_dir = str(tmp_path / "nfs_shared")
+        parquet_path = str(tmp_path / "graph.parquet")
+
+        def _spec(rank: int, shared: str) -> tuple[str, str, bool]:
+            t = object.__new__(spv.V6Trainer)
+            t.cfg = V6Config(use_shared_graph_store=True, shared_graph_dir=shared, artifact_dir="/art/job1")
+            t.rank = rank
+            t.local_rank = 0
+            t.world_size = 8
+            t.is_main = rank == 0
+            return t._shared_graph_spec(parquet_path)
+
+        # Shared filesystem (shared_graph_dir set): ONLY global rank 0 publishes, even when node 1 has LOCAL_RANK=0
+        dir0, pref0, pub0 = _spec(rank=0, shared=shared_dir)
+        dir4, pref4, pub4 = _spec(rank=4, shared=shared_dir)
+        assert dir0 == dir4
+        assert pref0 == pref4
+        assert pub0 is True and pub4 is False
+
+        # Node-local /tmp (shared_graph_dir empty): each node's LOCAL_RANK=0 publishes locally
+        _, _, local_pub4 = _spec(rank=4, shared="")
+        assert local_pub4 is True
