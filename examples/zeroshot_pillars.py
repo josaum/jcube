@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import time
+from statistics import NormalDist
 from typing import Any
 
 import numpy as np
@@ -70,7 +71,7 @@ def _robust_standardize(
 
 
 def _fit_shrunk_cov(z: np.ndarray, shrink: float = 0.12) -> tuple[np.ndarray, np.ndarray, float]:
-    """Return ``(mean, inv_cov, log_det)`` using Ledoit-style diagonal shrinkage."""
+    """Return ``(mean, inv_cov, log_det)`` using Ledoit-style diagonal shrinkage (Gaussian MLE)."""
     n, d = z.shape
     mu = z.mean(axis=0)
     centered = z - mu
@@ -83,6 +84,56 @@ def _fit_shrunk_cov(z: np.ndarray, shrink: float = 0.12) -> tuple[np.ndarray, np
         _, logdet = np.linalg.slogdet(reg_cov)
     inv_cov = np.linalg.inv(reg_cov)
     return mu, inv_cov, float(logdet)
+
+
+def _fit_student_t_irls(
+    z: np.ndarray,
+    *,
+    nu: float = 4.0,
+    shrink: float = 0.20,
+    iters: int = 5,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Closed-form Student-t IRLS/EM location & scatter (0 gradient steps, Extremistan-robust)."""
+    n, d = z.shape
+    mu = np.median(z, axis=0)
+    zc = np.clip(z - mu, -6.0, 6.0)
+    cov = (zc.T @ zc) / max(n - 1, 1) + 1e-3 * np.eye(d)
+    for _ in range(iters):
+        diag = np.diag(np.maximum(np.diag(cov), 1e-4))
+        reg = (1.0 - shrink) * cov + shrink * diag + 1e-3 * np.eye(d)
+        try:
+            inv_c = np.linalg.inv(reg)
+        except np.linalg.LinAlgError:
+            inv_c = np.linalg.inv(diag + 1e-2 * np.eye(d))
+        diff = z - mu
+        maha = np.maximum(np.einsum("ij,jk,ik->i", diff, inv_c, diff), 0.0)
+        w = (nu + d) / (nu + maha)
+        w_sum = max(float(np.sum(w)), 1e-9)
+        mu = (w[:, None] * z).sum(axis=0) / w_sum
+        diff = z - mu
+        cov = ((w[:, None] * diff).T @ diff) / max(n, 1)
+    diag = np.diag(np.maximum(np.diag(cov), 1e-4))
+    reg_cov = (1.0 - shrink) * cov + shrink * diag + 1e-3 * np.eye(d)
+    sign, logdet = np.linalg.slogdet(reg_cov)
+    if sign <= 0 or not math.isfinite(logdet):
+        reg_cov = diag + 1e-2 * np.eye(d)
+        _, logdet = np.linalg.slogdet(reg_cov)
+    return mu, np.linalg.inv(reg_cov), float(logdet)
+
+
+def _empirical_pit_copula(x_train: np.ndarray, x_eval: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Monotonic empirical Marginal PIT -> probit copula (zero-torch analogue of TailFlow PIT)."""
+    nd = NormalDist()
+    n_tr, d = x_train.shape
+    u_tr = np.empty_like(x_train, dtype=np.float64)
+    u_te = np.empty_like(x_eval, dtype=np.float64)
+    for j in range(d):
+        s_col = np.sort(x_train[:, j])
+        p_tr = np.clip((np.searchsorted(s_col, x_train[:, j], side="right") - 0.5) / max(n_tr, 1), 1e-3, 1.0 - 1e-3)
+        p_te = np.clip((np.searchsorted(s_col, x_eval[:, j], side="right") + 0.5) / float(n_tr + 1), 1e-3, 1.0 - 1e-3)
+        u_tr[:, j] = [nd.inv_cdf(float(p)) for p in p_tr]
+        u_te[:, j] = [nd.inv_cdf(float(p)) for p in p_te]
+    return u_tr, u_te
 
 
 def _mvt_logpdf(
@@ -158,14 +209,24 @@ def run_zeroshot_density_estimation(
         return None
 
     z_tr, z_te, _, _ = _robust_standardize(x_tr, x_te)
-    mu, inv_cov, logdet = _fit_shrunk_cov(z_tr, shrink=0.12)
+    mu_g, inv_g, logdet_g = _fit_shrunk_cov(z_tr, shrink=0.12)
     nu_grid = (2.5, 4.0, 8.0, 16.0)
-    nu = max(nu_grid, key=lambda cand: float(np.mean(_mvt_logpdf(z_tr, mu, inv_cov, logdet, nu=cand))))
-    ll_heavy = _mvt_logpdf(z_te, mu, inv_cov, logdet, nu=nu)
-    ll_gauss = _mvnorm_logpdf(z_te, mu, inv_cov, logdet)
+    best_nu = 4.0
+    best_tr_ll = -1e18
+    mu_t, inv_t, logdet_t = mu_g, inv_g, logdet_g
+    for cand_nu in nu_grid:
+        c_mu, c_inv, c_ld = _fit_student_t_irls(z_tr, nu=cand_nu, shrink=0.14, iters=4)
+        c_ll = float(np.mean(_mvt_logpdf(z_tr, c_mu, c_inv, c_ld, nu=cand_nu)))
+        if math.isfinite(c_ll) and c_ll > best_tr_ll:
+            best_tr_ll = c_ll
+            best_nu = cand_nu
+            mu_t, inv_t, logdet_t = c_mu, c_inv, c_ld
+    nu = best_nu
+    ll_heavy = _mvt_logpdf(z_te, mu_t, inv_t, logdet_t, nu=nu)
+    ll_gauss = _mvnorm_logpdf(z_te, mu_g, inv_g, logdet_g)
 
     # Extreme-tail subset (top 10% largest Mahalanobis radius in held-out test set)
-    radii = np.einsum("ij,jk,ik->i", z_te - mu, inv_cov, z_te - mu)
+    radii = np.einsum("ij,jk,ik->i", z_te - mu_t, inv_t, z_te - mu_t)
     q90_r = float(np.quantile(radii, 0.90))
     tail_mask = radii >= q90_r
     tail_ll_gain = float(np.mean(ll_heavy[tail_mask] - ll_gauss[tail_mask])) if np.any(tail_mask) else 0.0
@@ -384,24 +445,25 @@ def run_zeroshot_classification(
 
     x_tr, y_tr = x_use[tr_idx], y_use[tr_idx]
     x_te, y_te = x_use[te_idx], y_use[te_idx]
-    z_tr, z_te, _, _ = _robust_standardize(x_tr, x_te)
+    # Monotonic empirical Marginal PIT -> probit copula (zero-torch analogue of TailFlow Marginal PIT)
+    z_tr, z_te = _empirical_pit_copula(x_tr, x_te)
 
     # Calibrated Student-t nu from pure-Rust HyperTailFlow + train-only grid (0 gradient steps!)
     htf = jc.HyperTailFlow().meta_fit(synthetic_steps=160, seed=seed)
-    mu_tr, shared_inv, shared_logdet = _fit_shrunk_cov(z_tr, shrink=0.20)
+    mu_tr, shared_inv, shared_logdet = _fit_student_t_irls(z_tr, nu=4.0, shrink=0.22, iters=4)
     nu_grid = (2.5, 4.0, 8.0, 16.0)
     nu = max(nu_grid, key=lambda cand: float(np.mean(_mvt_logpdf(z_tr, mu_tr, shared_inv, shared_logdet, nu=cand))))
 
     n_cls = len(valid_classes)
-    # Closed-form class-conditional heavy-tail log-likelihoods + priors -> exact Bayes posteriors
+    # Closed-form class-conditional Student-t IRLS log-likelihoods + priors -> exact Bayes posteriors
     log_post = np.zeros((len(z_te), n_cls), dtype=np.float64)
     for ci in range(n_cls):
         zc = z_tr[y_tr == ci]
         prior = (len(zc) + 0.5) / (len(z_tr) + 0.5 * n_cls)
-        if len(zc) >= max(8, z_tr.shape[1] + 2):
-            mu_c, inv_c, logdet_c = _fit_shrunk_cov(zc, shrink=0.25)
+        if len(zc) >= max(20, 3 * z_tr.shape[1]):
+            mu_c, inv_c, logdet_c = _fit_student_t_irls(zc, nu=nu, shrink=0.28, iters=4)
         else:
-            mu_c, inv_c, logdet_c = zc.mean(axis=0), shared_inv, shared_logdet
+            mu_c, inv_c, logdet_c = np.median(zc, axis=0), shared_inv, shared_logdet
         log_post[:, ci] = math.log(prior) + _mvt_logpdf(z_te, mu_c, inv_c, logdet_c, nu=nu)
 
     # Temperature-normalized softmax posteriors

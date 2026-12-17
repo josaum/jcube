@@ -526,9 +526,9 @@ def analyze_user_source(
             except Exception:
                 continue
 
-        # Pillar 2: 0-Shot Classification across all tables (natural labels first, binarized fallback)
+        # Pillar 2: 0-Shot Classification across all tables (natural balanced labels first, binarized fallback)
         tbl_by_name = {tname: tbl for tname, tbl, _, _ in ml_tables_pool}
-        target_pool: list[tuple[tuple[int, int, str], dict[str, Any]]] = []
+        target_pool: list[tuple[tuple[int, int, float, str], dict[str, Any]]] = []
         for c_tname, c_tbl, c_ncols, _ in ml_tables_pool:
             if len(c_ncols) < 1:
                 continue
@@ -536,6 +536,18 @@ def analyze_user_source(
                 feat_cnt = sum(1 for c in c_ncols if c != cand["column"])
                 if feat_cnt < 1:
                     continue
+                # Normalized Shannon entropy H / log(K) in [0, 1] prefers balanced targets (domain-agnostic)
+                norm_ent = 0.5
+                if not cand["binarized"]:
+                    raw_col = [str(v).strip() for v in c_tbl.column(cand["column"]).to_pylist() if v is not None]
+                    c_cnts: dict[str, int] = {}
+                    for v in raw_col:
+                        if v:
+                            c_cnts[v] = c_cnts.get(v, 0) + 1
+                    tot_c = sum(c_cnts.values())
+                    if tot_c > 0 and len(c_cnts) >= 2:
+                        ent = -sum((cnt / tot_c) * math.log(cnt / tot_c) for cnt in c_cnts.values())
+                        norm_ent = ent / max(math.log(len(c_cnts)), 1e-9)
                 tid = f"{c_tname}.{cand['column']}"
                 entry = {
                     "id": tid,
@@ -544,7 +556,7 @@ def analyze_user_source(
                     "n_classes": cand["n_classes"],
                     "binarized": cand["binarized"],
                 }
-                prio = (1 if cand["binarized"] else 0, -min(feat_cnt, 10), tid)
+                prio = (1 if cand["binarized"] else 0, -min(feat_cnt, 10), -round(norm_ent, 2), tid)
                 target_pool.append((prio, entry))
         target_pool.sort(key=lambda pair: pair[0])
         classification_targets = [entry for _, entry in target_pool[:16]]
@@ -566,7 +578,7 @@ def analyze_user_source(
                 zeroshot_classification = None
 
         # Pillar 3: 0-Shot Probabilistic Forecasting (prefer timestamp-ordered tables & real continuous measures)
-        fc_candidates: list[tuple[tuple[int, int, str], str, list[float]]] = []
+        fc_candidates: list[tuple[tuple[int, int, int, str], str, list[float]]] = []
         fc_ranked = sorted(ml_tables_pool, key=lambda item: (0 if item[3] else 1, -item[1].num_rows))
         for tbl_rank, (f_tname, f_tbl, f_ncols, _) in enumerate(fc_ranked):
             non_id_cols = [
@@ -579,11 +591,15 @@ def analyze_user_source(
             for col_i, cname in enumerate(ordered_cols[:8]):
                 vals_fc = [_safe_float(v) for v in f_tbl.column(cname).to_pylist()]
                 finite_fc = [v for v in vals_fc if v is not None]
-                if len(finite_fc) >= 48 and len(set(finite_fc)) >= 6:
+                n_distinct = len(set(finite_fc))
+                if len(finite_fc) >= 48 and n_distinct >= 6:
                     ch_id = f"{f_tname}.{cname}"
                     low_c = cname.lower()
                     is_meta_num = 1 if any(tok in low_c for tok in ("offset", "year", "code", "zip")) else 0
-                    fc_candidates.append(((is_meta_num, tbl_rank * 10 + col_i, ch_id), ch_id, finite_fc[:1200]))
+                    is_low_card = 1 if n_distinct < 12 else 0
+                    fc_candidates.append(
+                        ((is_meta_num, is_low_card, tbl_rank * 10 + col_i, ch_id), ch_id, finite_fc[:1200])
+                    )
                 if len(fc_candidates) >= 20:
                     break
             if len(fc_candidates) >= 20:
@@ -715,6 +731,21 @@ def analyze_user_source(
     # 5. Reproducible Python snippet tailored to this exact user source
     tenant_kw = f",\n    tenant_column={eff_tenant!r}" if eff_tenant else ""
     filter_kw = f",\n    scope_filter={eff_filter!r}" if eff_filter else ""
+    extra_lines: list[str] = []
+    if zeroshot_density is not None:
+        extra_lines.append(
+            "\n# 0-Shot Heavy-Tail Density & Anomaly Scoring (pure Rust, zero PyTorch)\n"
+            "htf = jc.HyperTailFlow().meta_fit(synthetic_steps=160, seed=42)\n"
+            f"# Calibrated nu={zeroshot_density['calibrated_nu']} on {zeroshot_density['table']!r} "
+            f"(extreme-tail gain: {zeroshot_density['extreme_tail_ll_gain']:+.2f} nats/row)"
+        )
+    if zeroshot_forecasts:
+        fc0 = zeroshot_forecasts[0]
+        extra_lines.append(
+            f"\n# 0-Shot Probabilistic Forecasting on {fc0['channel']!r} (pure-Rust Arrow IPC)\n"
+            f"# forecast_tbl = jc.predict_sequence(history_arrow_tbl, context_length={fc0['context_length']}, "
+            f"num_steps={fc0['horizon']}, epochs=8)"
+        )
     repro_code = (
         "import event_jepa_cube as jc\n\n"
         f"# Reproduce this live run on {source_label!r} (zero PyTorch required)\n"
@@ -725,7 +756,7 @@ def analyze_user_source(
         f")\n"
         f"fit = jc.train_graph(mat.edges, dim={emb_dim}, epochs={n_epochs}, seed=42)\n"
         "print(f'Materialized {mat.n_edges:,} edges / {mat.n_nodes:,} nodes; '\n"
-        "      f'trained {fit.embeddings.num_rows:,} keyed Rust embeddings')"
+        "      f'trained {fit.embeddings.num_rows:,} keyed Rust embeddings')" + "".join(extra_lines)
     )
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)

@@ -191,9 +191,17 @@ h3 { margin: 16px 0 8px; font-size: 15px; }
 .panel {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 16px 18px;
+  border-radius: 12px;
+  padding: 18px 20px;
   margin-bottom: 16px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+:root[data-theme="light"] .panel {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+button:focus-visible, input:focus-visible, select:focus-visible, .dropzone:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .panel-head {
   display: flex;
@@ -444,14 +452,117 @@ svg .svg-mono { font-family: var(--mono); }
   font-size: 12.5px;
   border: 1px solid var(--border);
   background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .wb-status.ok { border-color: var(--green); background: var(--green-soft); }
 .wb-status.err { border-color: var(--red); background: var(--red-soft); color: var(--red); }
+.wb-status.loading { border-color: var(--accent); background: var(--accent-soft); }
+.pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  display: inline-block;
+  flex-shrink: 0;
+  animation: jcubePulse 1.1s ease-in-out infinite;
+}
+@keyframes jcubePulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
 .wb-preset-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.wb-preset-card {
+  text-align: left;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  cursor: pointer;
+  color: var(--text);
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+.wb-preset-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.wb-preset-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.wb-preset-top {
   display: flex;
-  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
   gap: 6px;
-  margin-top: 10px;
+  margin-bottom: 4px;
+}
+.wb-preset-title { font-size: 12.5px; font-weight: 600; line-height: 1.3; }
+.wb-preset-desc { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+.pillar-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.pillar-card {
+  text-align: left;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 11px 13px;
+  cursor: pointer;
+  color: var(--text);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.pillar-card:hover, .pillar-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.pillar-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+.pillar-card-val {
+  font-family: var(--mono);
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+}
+.pillar-card-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+#svgTooltip {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  display: none;
+  background: rgba(15, 23, 42, 0.94);
+  color: #f8fafc;
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  max-width: 300px;
+  white-space: pre-line;
 }
 .wb-path-row {
   display: flex;
@@ -548,7 +659,10 @@ details.tbl-preview summary {
     <section class="panel" id="workbench" aria-label="Live Real-Data Upload Workbench">
       <div class="panel-head">
         <span class="panel-title">Live Real-Data Workbench &mdash; Drop Any Database, Dataset, or Data Folder</span>
-        <span class="badge" id="wbModeBadge">Checking local runtime...</span>
+        <div class="controls">
+          <button class="pill-btn" id="wbExportJsonBtn" type="button" style="display:none;">Export JSON Report</button>
+          <span class="badge" id="wbModeBadge">Checking local runtime...</span>
+        </div>
       </div>
 
       <div id="wbOfflineBanner" class="wb-status" style="display:none;">
@@ -626,6 +740,7 @@ details.tbl-preview summary {
               </div>
             </div>
             <div id="wbNeuralResult" class="wb-status" style="display:none;margin-top:0;margin-bottom:12px;"></div>
+            <div class="pillar-summary-grid" id="wbPillarSummary"></div>
 
             <!-- Pillar 1: 0-Shot Heavy-Tail Density Estimation -->
             <div id="wbPillarDensity" style="margin-bottom:16px;">
@@ -1201,6 +1316,7 @@ details.tbl-preview summary {
     </section>
   </main>
 </div>
+<div id="svgTooltip" role="tooltip"></div>
 
 <script id="jcube-live-data" type="application/json">__SLOT_72__</script>
 <script>
@@ -1756,6 +1872,27 @@ details.tbl-preview summary {
       .replace(/'/g, "&#39;");
   }
 
+  // Instant floating glass SVG tooltip (shared across all charts)
+  const svgTipEl = document.getElementById("svgTooltip");
+  if (svgTipEl) {
+    document.addEventListener("mousemove", function(ev) {
+      const target = ev.target && ev.target.closest ? ev.target.closest("[data-tip]") : null;
+      if (!target) {
+        svgTipEl.style.display = "none";
+        return;
+      }
+      svgTipEl.textContent = target.getAttribute("data-tip") || "";
+      svgTipEl.style.display = "block";
+      const tw = svgTipEl.offsetWidth || 180;
+      const th = svgTipEl.offsetHeight || 40;
+      const left = Math.min(window.innerWidth - tw - 12, ev.clientX + 14);
+      const top = Math.max(10, ev.clientY - th - 10);
+      svgTipEl.style.left = left + "px";
+      svgTipEl.style.top = top + "px";
+    });
+    document.addEventListener("scroll", function() { svgTipEl.style.display = "none"; }, true);
+  }
+
   function renderDensityPanel(prefix, d) {
     const badge = document.getElementById(prefix + "DensityBadge");
     const kpis = document.getElementById(prefix + "DensityKpis");
@@ -1788,7 +1925,7 @@ details.tbl-preview summary {
 
     // Left SVG: Empirical Histogram + Student-t PDF vs Gaussian PDF
     if (pdfWrap && d.grid_x && d.grid_x.length) {
-      const W = 430, H = 225, pl = 42, pr = 14, pt = 24, pb = 30;
+      const W = 440, H = 232, pl = 44, pr = 14, pt = 26, pb = 30;
       const gx = d.grid_x;
       const xMin = gx[0], xMax = gx[gx.length - 1];
       const maxY = Math.max(
@@ -1796,59 +1933,82 @@ details.tbl-preview summary {
         Math.max.apply(null, d.pdf_heavy || [0.01]),
         Math.max.apply(null, d.pdf_gauss || [0.01]),
         1e-6
-      ) * 1.12;
+      ) * 1.15;
       function sx(v) { return pl + ((v - xMin) / Math.max(xMax - xMin, 1e-9)) * (W - pl - pr); }
       function sy(v) { return H - pb - (Math.max(0, v) / maxY) * (H - pt - pb); }
 
       let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Heavy-tail Student-t vs Gaussian density">';
-      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="4" stroke="var(--border)" />';
-      // Histogram bars
+      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="5" stroke="var(--border)" />';
+      // Horizontal reference gridlines
+      [0.25, 0.5, 0.75, 1.0].forEach(function(frac) {
+        const yv = maxY * frac;
+        const py = sy(yv);
+        svg += '<line x1="' + pl + '" y1="' + py.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + py.toFixed(1) + '" stroke="var(--border)" stroke-opacity="0.55" stroke-dasharray="3 3" />';
+        if (frac === 0.5 || frac === 1.0) {
+          svg += '<text x="' + (pl - 5) + '" y="' + (py + 3).toFixed(1) + '" text-anchor="end" fill="var(--muted)" font-size="9" class="svg-mono">' + (yv >= 10 ? yv.toFixed(1) : yv.toFixed(2)) + '</text>';
+        }
+      });
+      // Histogram bars with instant tooltips
       const hc = d.hist_centers || [];
       const hd = d.hist_density || [];
       const bw = Math.max(4, (W - pl - pr) / Math.max(hc.length, 1) - 2);
       hc.forEach(function(cx, i) {
-        const bh = (H - pb) - sy(hd[i] || 0);
-        svg += '<rect x="' + (sx(cx) - bw / 2).toFixed(1) + '" y="' + sy(hd[i] || 0).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, bh).toFixed(1) + '" fill="var(--accent)" fill-opacity="0.22" rx="2" />';
+        const valH = hd[i] || 0;
+        const bh = (H - pb) - sy(valH);
+        const tip = escHtml(d.plot_feature + " ≈ " + cx.toFixed(2) + "\nEmpirical density: " + valH.toFixed(4));
+        svg += '<rect data-tip="' + tip + '" x="' + (sx(cx) - bw / 2).toFixed(1) + '" y="' + sy(valH).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, bh).toFixed(1) + '" fill="var(--accent)" fill-opacity="0.24" rx="2" />';
       });
       // Gaussian dashed curve
       const pG = gx.map(function(x, i) { return (i === 0 ? "M" : "L") + sx(x).toFixed(1) + "," + sy(d.pdf_gauss[i]).toFixed(1); }).join(" ");
       svg += '<path d="' + pG + '" fill="none" stroke="var(--amber)" stroke-width="1.8" stroke-dasharray="5 3" />';
-      // Heavy-tail Student-t curve
+      // Heavy-tail Student-t shaded area + bold curve
       const pH = gx.map(function(x, i) { return (i === 0 ? "M" : "L") + sx(x).toFixed(1) + "," + sy(d.pdf_heavy[i]).toFixed(1); }).join(" ");
+      const pHArea = pH + " L" + sx(xMax).toFixed(1) + "," + (H - pb).toFixed(1) + " L" + sx(xMin).toFixed(1) + "," + (H - pb).toFixed(1) + " Z";
+      svg += '<path d="' + pHArea + '" fill="var(--green)" fill-opacity="0.10" />';
       svg += '<path d="' + pH + '" fill="none" stroke="var(--green)" stroke-width="2.3" />';
-      // Legend & title
-      svg += '<text x="' + (pl + 6) + '" y="15" fill="var(--text)" font-size="11" font-weight="600">Marginal PDF: ' + escHtml(d.plot_feature) + '</text>';
-      svg += '<line x1="' + (W - 185) + '" y1="12" x2="' + (W - 168) + '" y2="12" stroke="var(--green)" stroke-width="2.3" />';
-      svg += '<text x="' + (W - 164) + '" y="15" fill="var(--muted)" font-size="10">Student-t</text>';
-      svg += '<line x1="' + (W - 102) + '" y1="12" x2="' + (W - 85) + '" y2="12" stroke="var(--amber)" stroke-width="1.8" stroke-dasharray="4 2" />';
-      svg += '<text x="' + (W - 81) + '" y="15" fill="var(--muted)" font-size="10">Gaussian</text>';
-      svg += '<text x="' + pl + '" y="' + (H - 8) + '" fill="var(--muted)" font-size="10" class="svg-mono">' + xMin.toFixed(2) + '</text>';
-      svg += '<text x="' + (W - pr) + '" y="' + (H - 8) + '" text-anchor="end" fill="var(--muted)" font-size="10" class="svg-mono">' + xMax.toFixed(2) + '</text>';
+      // Legend & axis ticks
+      svg += '<text x="' + (pl + 4) + '" y="16" fill="var(--text)" font-size="11" font-weight="600">Marginal PDF: ' + escHtml(d.plot_feature) + '</text>';
+      svg += '<line x1="' + (W - 196) + '" y1="12" x2="' + (W - 180) + '" y2="12" stroke="var(--green)" stroke-width="2.3" />';
+      svg += '<text x="' + (W - 176) + '" y="15.5" fill="var(--muted)" font-size="9.8">Student-t(' + d.calibrated_nu + ')</text>';
+      svg += '<line x1="' + (W - 92) + '" y1="12" x2="' + (W - 76) + '" y2="12" stroke="var(--amber)" stroke-width="1.8" stroke-dasharray="4 2" />';
+      svg += '<text x="' + (W - 72) + '" y="15.5" fill="var(--muted)" font-size="9.8">Gaussian</text>';
+      svg += '<text x="' + pl + '" y="' + (H - 8) + '" fill="var(--muted)" font-size="9.5" class="svg-mono">' + xMin.toFixed(2) + '</text>';
+      svg += '<text x="' + ((pl + W - pr) / 2).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" fill="var(--muted)" font-size="9.5" class="svg-mono">' + ((xMin + xMax) / 2).toFixed(2) + '</text>';
+      svg += '<text x="' + (W - pr) + '" y="' + (H - 8) + '" text-anchor="end" fill="var(--muted)" font-size="9.5" class="svg-mono">' + xMax.toFixed(2) + '</text>';
       svg += "</svg>";
       pdfWrap.innerHTML = svg;
     }
 
     // Right SVG: 10-bin PIT uniformity histogram
     if (pitWrap && d.pit_bins && d.pit_bins.length) {
-      const W = 430, H = 225, pl = 42, pr = 14, pt = 24, pb = 30;
+      const W = 440, H = 232, pl = 44, pr = 14, pt = 26, pb = 30;
       const bins = d.pit_bins;
-      const maxP = Math.max(0.22, Math.max.apply(null, bins) * 1.15);
+      const maxP = Math.max(0.22, Math.max.apply(null, bins) * 1.18);
       function sy(v) { return H - pb - (v / maxP) * (H - pt - pb); }
       const slotW = (W - pl - pr) / bins.length;
       let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="PIT uniformity histogram">';
-      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="4" stroke="var(--border)" />';
-      const yUnif = sy(0.10);
-      svg += '<line x1="' + pl + '" y1="' + yUnif.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + yUnif.toFixed(1) + '" stroke="var(--green)" stroke-width="1.5" stroke-dasharray="5 3" />';
+      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="5" stroke="var(--border)" />';
+      [0.05, 0.10, 0.15, 0.20].forEach(function(lv) {
+        if (lv > maxP) return;
+        const py = sy(lv);
+        const isIdeal = Math.abs(lv - 0.10) < 1e-6;
+        svg += '<line x1="' + pl + '" y1="' + py.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + py.toFixed(1) + '" stroke="' + (isIdeal ? "var(--green)" : "var(--border)") + '" stroke-width="' + (isIdeal ? "1.6" : "1") + '" stroke-opacity="' + (isIdeal ? "0.9" : "0.55") + '" stroke-dasharray="' + (isIdeal ? "5 3" : "3 3") + '" />';
+        if (lv === 0.10 || lv === 0.20) {
+          svg += '<text x="' + (pl - 5) + '" y="' + (py + 3).toFixed(1) + '" text-anchor="end" fill="' + (isIdeal ? "var(--green)" : "var(--muted)") + '" font-size="9" class="svg-mono">' + Math.round(lv * 100) + '%</text>';
+        }
+      });
       bins.forEach(function(frac, i) {
         const bx = pl + i * slotW + 4;
         const bw = Math.max(6, slotW - 8);
         const by = sy(frac);
         const bh = (H - pb) - by;
-        svg += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, bh).toFixed(1) + '" fill="var(--accent)" fill-opacity="0.72" rx="3"><title>Bin ' + (i / 10).toFixed(1) + '-' + ((i + 1) / 10).toFixed(1) + ': ' + (frac * 100).toFixed(1) + '%</title></rect>';
+        const barFill = Math.abs(frac - 0.10) <= 0.045 ? "var(--accent)" : "var(--amber)";
+        const tip = "PIT bin [" + (i / 10).toFixed(1) + ", " + ((i + 1) / 10).toFixed(1) + "]\nObserved: " + (frac * 100).toFixed(1) + "% (ideal: 10.0%)";
+        svg += '<rect data-tip="' + escHtml(tip) + '" x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, bh).toFixed(1) + '" fill="' + barFill + '" fill-opacity="0.78" rx="3" />';
         svg += '<text x="' + (bx + bw / 2).toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="9.5" class="svg-mono">' + ((i + 0.5) / 10).toFixed(2) + '</text>';
       });
-      svg += '<text x="' + (pl + 6) + '" y="15" fill="var(--text)" font-size="11" font-weight="600">PIT Calibration u = F(x) (Ideal Uniform = 0.10)</text>';
-      svg += '<text x="' + (W - pr) + '" y="15" text-anchor="end" fill="var(--green)" font-size="10.5" class="svg-mono">KS=' + d.pit_ks_uniformity + '</text>';
+      svg += '<text x="' + (pl + 4) + '" y="16" fill="var(--text)" font-size="11" font-weight="600">PIT Calibration u = F(x) (Dashed = Ideal 10%)</text>';
+      svg += '<text x="' + (W - pr) + '" y="16" text-anchor="end" fill="var(--green)" font-size="10.5" class="svg-mono">KS=' + d.pit_ks_uniformity + '</text>';
       svg += "</svg>";
       pitWrap.innerHTML = svg;
     }
@@ -1883,42 +2043,60 @@ details.tbl-preview summary {
 
     // ROC Curve SVG
     if (rocWrap && c.roc_curve && c.roc_curve.length) {
-      const W = 290, H = 220, pl = 38, pr = 14, pt = 24, pb = 28;
+      const W = 296, H = 228, pl = 38, pr = 14, pt = 26, pb = 30;
       function sx(v) { return pl + v * (W - pl - pr); }
       function sy(v) { return H - pb - v * (H - pt - pb); }
       let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="0-shot ROC curve">';
-      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="4" stroke="var(--border)" />';
+      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="5" stroke="var(--border)" />';
+      [0.25, 0.5, 0.75].forEach(function(g) {
+        svg += '<line x1="' + pl + '" y1="' + sy(g).toFixed(1) + '" x2="' + (W - pr) + '" y2="' + sy(g).toFixed(1) + '" stroke="var(--border)" stroke-opacity="0.45" stroke-dasharray="3 3" />';
+        svg += '<line x1="' + sx(g).toFixed(1) + '" y1="' + pt + '" x2="' + sx(g).toFixed(1) + '" y2="' + (H - pb) + '" stroke="var(--border)" stroke-opacity="0.45" stroke-dasharray="3 3" />';
+      });
+      [0, 0.5, 1].forEach(function(tk) {
+        svg += '<text x="' + (pl - 5) + '" y="' + (sy(tk) + 3).toFixed(1) + '" text-anchor="end" fill="var(--muted)" font-size="9" class="svg-mono">' + tk.toFixed(1) + '</text>';
+        svg += '<text x="' + sx(tk).toFixed(1) + '" y="' + (H - pb + 12) + '" text-anchor="middle" fill="var(--muted)" font-size="9" class="svg-mono">' + tk.toFixed(1) + '</text>';
+      });
       svg += '<line x1="' + sx(0) + '" y1="' + sy(0) + '" x2="' + sx(1) + '" y2="' + sy(1) + '" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 3" />';
       const ptsStr = c.roc_curve.map(function(ptObj, i) { return (i === 0 ? "M" : "L") + sx(ptObj.fpr).toFixed(1) + "," + sy(ptObj.tpr).toFixed(1); }).join(" ");
       const areaStr = ptsStr + " L" + sx(1).toFixed(1) + "," + sy(0).toFixed(1) + " Z";
       svg += '<path d="' + areaStr + '" fill="var(--accent)" fill-opacity="0.16" />';
-      svg += '<path d="' + ptsStr + '" fill="none" stroke="var(--accent)" stroke-width="2.2" />';
-      svg += '<text x="' + (pl + 4) + '" y="15" fill="var(--text)" font-size="11" font-weight="600">ROC Curve (pos: ' + escHtml(c.positive_class) + ')</text>';
-      svg += '<text x="' + (W - pr - 6) + '" y="' + (H - pb - 10) + '" text-anchor="end" fill="var(--green)" font-size="11" font-weight="600" class="svg-mono">AUC ' + (c.roc_auc !== null ? c.roc_auc.toFixed(3) : "—") + '</text>';
-      svg += '<text x="' + (W / 2) + '" y="' + (H - 6) + '" text-anchor="middle" fill="var(--muted)" font-size="10">False Positive Rate</text>';
+      svg += '<path d="' + ptsStr + '" fill="none" stroke="var(--accent)" stroke-width="2.3" />';
+      svg += '<text x="' + (pl + 2) + '" y="16" fill="var(--text)" font-size="11" font-weight="600">ROC Curve (pos: ' + escHtml(c.positive_class) + ')</text>';
+      svg += '<rect x="' + (W - pr - 82) + '" y="' + (H - pb - 24) + '" width="76" height="19" rx="4" fill="var(--surface)" stroke="var(--border)" />';
+      svg += '<text x="' + (W - pr - 44) + '" y="' + (H - pb - 11) + '" text-anchor="middle" fill="var(--green)" font-size="10.5" font-weight="700" class="svg-mono">AUC ' + (c.roc_auc !== null ? c.roc_auc.toFixed(3) : "—") + '</text>';
+      svg += '<text x="' + (W / 2) + '" y="' + (H - 4) + '" text-anchor="middle" fill="var(--muted)" font-size="9.5">False Positive Rate</text>';
       svg += "</svg>";
       rocWrap.innerHTML = svg;
     }
 
     // Calibration / Reliability Curve SVG
     if (calWrap) {
-      const W = 290, H = 220, pl = 38, pr = 14, pt = 24, pb = 28;
+      const W = 296, H = 228, pl = 38, pr = 14, pt = 26, pb = 30;
       function sx(v) { return pl + v * (W - pl - pr); }
       function sy(v) { return H - pb - v * (H - pt - pb); }
       const bins = c.calibration_bins || [];
       let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Calibration reliability curve">';
-      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="4" stroke="var(--border)" />';
+      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="5" stroke="var(--border)" />';
+      [0.25, 0.5, 0.75].forEach(function(g) {
+        svg += '<line x1="' + pl + '" y1="' + sy(g).toFixed(1) + '" x2="' + (W - pr) + '" y2="' + sy(g).toFixed(1) + '" stroke="var(--border)" stroke-opacity="0.45" stroke-dasharray="3 3" />';
+        svg += '<line x1="' + sx(g).toFixed(1) + '" y1="' + pt + '" x2="' + sx(g).toFixed(1) + '" y2="' + (H - pb) + '" stroke="var(--border)" stroke-opacity="0.45" stroke-dasharray="3 3" />';
+      });
+      [0, 0.5, 1].forEach(function(tk) {
+        svg += '<text x="' + (pl - 5) + '" y="' + (sy(tk) + 3).toFixed(1) + '" text-anchor="end" fill="var(--muted)" font-size="9" class="svg-mono">' + tk.toFixed(1) + '</text>';
+        svg += '<text x="' + sx(tk).toFixed(1) + '" y="' + (H - pb + 12) + '" text-anchor="middle" fill="var(--muted)" font-size="9" class="svg-mono">' + tk.toFixed(1) + '</text>';
+      });
       svg += '<line x1="' + sx(0) + '" y1="' + sy(0) + '" x2="' + sx(1) + '" y2="' + sy(1) + '" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 3" />';
       if (bins.length) {
         const lineStr = bins.map(function(b, i) { return (i === 0 ? "M" : "L") + sx(b.pred).toFixed(1) + "," + sy(b.emp).toFixed(1); }).join(" ");
-        svg += '<path d="' + lineStr + '" fill="none" stroke="var(--green)" stroke-width="2" />';
+        svg += '<path d="' + lineStr + '" fill="none" stroke="var(--green)" stroke-width="2.1" />';
         bins.forEach(function(b) {
-          const r = Math.max(3.5, Math.min(7.5, 3 + Math.sqrt(b.count) * 0.45));
-          svg += '<circle cx="' + sx(b.pred).toFixed(1) + '" cy="' + sy(b.emp).toFixed(1) + '" r="' + r.toFixed(1) + '" fill="var(--green)" stroke="var(--surface)" stroke-width="1.2"><title>Pred ' + (b.pred * 100).toFixed(1) + '% vs Emp ' + (b.emp * 100).toFixed(1) + '% (n=' + b.count + ')</title></circle>';
+          const r = Math.max(3.6, Math.min(7.5, 3 + Math.sqrt(b.count) * 0.45));
+          const tip = "Predicted: " + (b.pred * 100).toFixed(1) + "%\nEmpirical: " + (b.emp * 100).toFixed(1) + "%\nSamples: n=" + b.count;
+          svg += '<circle data-tip="' + escHtml(tip) + '" cx="' + sx(b.pred).toFixed(1) + '" cy="' + sy(b.emp).toFixed(1) + '" r="' + r.toFixed(1) + '" fill="var(--green)" stroke="var(--surface)" stroke-width="1.3" style="cursor:pointer;" />';
         });
       }
-      svg += '<text x="' + (pl + 4) + '" y="15" fill="var(--text)" font-size="11" font-weight="600">Reliability Curve (ECE=' + c.ece.toFixed(3) + ')</text>';
-      svg += '<text x="' + (W / 2) + '" y="' + (H - 6) + '" text-anchor="middle" fill="var(--muted)" font-size="10">Predicted Probability</text>';
+      svg += '<text x="' + (pl + 2) + '" y="16" fill="var(--text)" font-size="11" font-weight="600">Reliability Curve (ECE=' + c.ece.toFixed(3) + ')</text>';
+      svg += '<text x="' + (W / 2) + '" y="' + (H - 4) + '" text-anchor="middle" fill="var(--muted)" font-size="9.5">Predicted Probability</text>';
       svg += "</svg>";
       calWrap.innerHTML = svg;
     }
@@ -1990,19 +2168,30 @@ details.tbl-preview summary {
       const padY = (yMax - yMin) * 0.08;
       yMin -= padY; yMax += padY;
 
-      const W = 860, H = 250, pl = 52, pr = 18, pt = 26, pb = 30;
+      const W = 860, H = 260, pl = 56, pr = 18, pt = 28, pb = 32;
       function sx(idx) { return pl + (idx / Math.max(totalN - 1, 1)) * (W - pl - pr); }
       function sy(v) { return H - pb - ((v - yMin) / (yMax - yMin)) * (H - pt - pb); }
 
       let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="0-shot probabilistic forecast fan chart">';
-      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="4" stroke="var(--border)" />';
+      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="5" stroke="var(--border)" />';
+
+      // Horizontal dashed gridlines & formatted Y ticks
+      [0, 0.25, 0.5, 0.75, 1.0].forEach(function(frac) {
+        const yv = yMin + frac * (yMax - yMin);
+        const py = sy(yv);
+        if (frac > 0 && frac < 1) {
+          svg += '<line x1="' + pl + '" y1="' + py.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + py.toFixed(1) + '" stroke="var(--border)" stroke-opacity="0.5" stroke-dasharray="3 3" />';
+        }
+        const lblY = Math.abs(yv) >= 100 ? yv.toFixed(0) : (Math.abs(yv) >= 10 ? yv.toFixed(1) : yv.toFixed(2));
+        svg += '<text x="' + (pl - 6) + '" y="' + (py + 3.5).toFixed(1) + '" text-anchor="end" fill="var(--muted)" font-size="9.5" class="svg-mono">' + lblY + '</text>';
+      });
 
       // Horizon shaded region + Now vertical line
       const splitX = sx(Math.max(nH - 1, 0));
-      svg += '<rect x="' + splitX.toFixed(1) + '" y="' + pt + '" width="' + (W - pr - splitX).toFixed(1) + '" height="' + (H - pt - pb) + '" fill="var(--accent)" fill-opacity="0.04" />';
+      svg += '<rect x="' + splitX.toFixed(1) + '" y="' + pt + '" width="' + (W - pr - splitX).toFixed(1) + '" height="' + (H - pt - pb) + '" fill="var(--accent)" fill-opacity="0.045" />';
       svg += '<line x1="' + splitX.toFixed(1) + '" y1="' + pt + '" x2="' + splitX.toFixed(1) + '" y2="' + (H - pb) + '" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="4 3" />';
 
-      // Outer P05-P95 fan polygon
+      // Outer P05-P95 & Inner P10-P90 fan polygons
       if (h > 0 && nH > 0) {
         const lastH = hist[nH - 1];
         let poly95 = "M" + splitX.toFixed(1) + "," + sy(lastH).toFixed(1);
@@ -2011,25 +2200,24 @@ details.tbl-preview summary {
         poly95 += " Z";
         svg += '<path d="' + poly95 + '" fill="var(--accent)" fill-opacity="0.14" />';
 
-        // Inner P10-P90 fan polygon
         let poly90 = "M" + splitX.toFixed(1) + "," + sy(lastH).toFixed(1);
         for (let i = 0; i < h; i++) poly90 += " L" + sx(nH + i).toFixed(1) + "," + sy(q90[i]).toFixed(1);
         for (let i = h - 1; i >= 0; i--) poly90 += " L" + sx(nH + i).toFixed(1) + "," + sy(q10[i]).toFixed(1);
         poly90 += " Z";
-        svg += '<path d="' + poly90 + '" fill="var(--accent)" fill-opacity="0.26" />';
+        svg += '<path d="' + poly90 + '" fill="var(--accent)" fill-opacity="0.28" />';
       }
 
       // History line
       if (nH > 0) {
         const pHist = hist.map(function(v, i) { return (i === 0 ? "M" : "L") + sx(i).toFixed(1) + "," + sy(v).toFixed(1); }).join(" ");
-        svg += '<path d="' + pHist + '" fill="none" stroke="var(--muted)" stroke-width="1.6" />';
+        svg += '<path d="' + pHist + '" fill="none" stroke="var(--muted)" stroke-width="1.65" />';
       }
 
       // Persistence dashed line
       if (pers.length && nH > 0) {
         let pPers = "M" + splitX.toFixed(1) + "," + sy(hist[nH - 1]).toFixed(1);
         pers.forEach(function(v, i) { pPers += " L" + sx(nH + i).toFixed(1) + "," + sy(v).toFixed(1); });
-        svg += '<path d="' + pPers + '" fill="none" stroke="var(--amber)" stroke-width="1.3" stroke-dasharray="4 3" />';
+        svg += '<path d="' + pPers + '" fill="none" stroke="var(--amber)" stroke-width="1.35" stroke-dasharray="4 3" />';
       }
 
       // Forecast P50 median line
@@ -2039,22 +2227,24 @@ details.tbl-preview summary {
         svg += '<path d="' + p50Str + '" fill="none" stroke="var(--accent)" stroke-width="2.4" />';
       }
 
-      // Actual held-out future ground truth
+      // Actual held-out future ground truth with instant glass tooltips
       if (act.length && nH > 0) {
         let pAct = "M" + splitX.toFixed(1) + "," + sy(hist[nH - 1]).toFixed(1);
         act.forEach(function(v, i) { pAct += " L" + sx(nH + i).toFixed(1) + "," + sy(v).toFixed(1); });
         svg += '<path d="' + pAct + '" fill="none" stroke="var(--green)" stroke-width="2" />';
         act.forEach(function(v, i) {
-          svg += '<circle cx="' + sx(nH + i).toFixed(1) + '" cy="' + sy(v).toFixed(1) + '" r="2.7" fill="var(--green)"><title>t+' + (i + 1) + ': actual=' + v + ', P50=' + q50[i] + ' [' + q10[i] + ', ' + q90[i] + ']</title></circle>';
+          const in80 = (v >= q10[i] && v <= q90[i]) ? "inside P80" : "outside P80";
+          const tip = "Step t+" + (i + 1) + " (" + in80 + ")\nActual: " + v + "\nP50: " + q50[i] + "\nP10..P90: [" + q10[i] + ", " + q90[i] + "]\nP05..P95: [" + q05[i] + ", " + q95[i] + "]";
+          svg += '<circle data-tip="' + escHtml(tip) + '" cx="' + sx(nH + i).toFixed(1) + '" cy="' + sy(v).toFixed(1) + '" r="3.4" fill="var(--green)" stroke="var(--surface)" stroke-width="1" style="cursor:pointer;" />';
         });
       }
 
-      // Y ticks + Legend
-      svg += '<text x="' + (pl - 6) + '" y="' + (pt + 9) + '" text-anchor="end" fill="var(--muted)" font-size="10" class="svg-mono">' + yMax.toFixed(1) + '</text>';
-      svg += '<text x="' + (pl - 6) + '" y="' + (H - pb) + '" text-anchor="end" fill="var(--muted)" font-size="10" class="svg-mono">' + yMin.toFixed(1) + '</text>';
-      svg += '<text x="' + (pl + 6) + '" y="16" fill="var(--text)" font-size="11" font-weight="600">' + escHtml(fc.channel) + ' &mdash; Pure-Rust Forecast Fan</text>';
-      svg += '<text x="' + (W - pr) + '" y="16" text-anchor="end" fill="var(--muted)" font-size="10.5"><tspan fill="var(--accent)">&#9473; P50</tspan> &nbsp; <tspan fill="var(--green)">&#9679; Actual</tspan> &nbsp; <tspan fill="var(--amber)">&#9477; Persistence</tspan> &nbsp; Shaded: P10&ndash;P90 / P05&ndash;P95</text>';
-      svg += '<text x="' + splitX.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" fill="var(--muted)" font-size="10" class="svg-mono">Cutoff t=0 (Zero-Lookahead)</text>';
+      // Header legend + X ticks
+      svg += '<text x="' + (pl + 4) + '" y="17" fill="var(--text)" font-size="11" font-weight="600">' + escHtml(fc.channel) + ' &mdash; Pure-Rust Forecast Fan (' + escHtml(fc.forecast_mode || "auto") + ')</text>';
+      svg += '<text x="' + (W - pr) + '" y="17" text-anchor="end" fill="var(--muted)" font-size="10.2"><tspan fill="var(--muted)">&#9473; History</tspan> &nbsp; <tspan fill="var(--accent)">&#9473; P50</tspan> &nbsp; <tspan fill="var(--green)">&#9679; Actual</tspan> &nbsp; <tspan fill="var(--amber)">&#9477; Persist</tspan> &nbsp; Fan: P10&ndash;P90 / P05&ndash;P95</text>';
+      svg += '<text x="' + pl + '" y="' + (H - 9) + '" fill="var(--muted)" font-size="9.5" class="svg-mono">t-' + nH + '</text>';
+      svg += '<text x="' + splitX.toFixed(1) + '" y="' + (H - 9) + '" text-anchor="middle" fill="var(--text)" font-size="9.8" font-weight="600" class="svg-mono">Cutoff t=0</text>';
+      svg += '<text x="' + (W - pr) + '" y="' + (H - 9) + '" text-anchor="end" fill="var(--muted)" font-size="9.5" class="svg-mono">t+' + h + '</text>';
       svg += "</svg>";
       wrap.innerHTML = svg;
     }
@@ -2083,19 +2273,21 @@ details.tbl-preview summary {
       const W = 860, H = 205, pl = 48, pr = 16, pt = 28, pb = 32;
       const gW = (W - pl - pr) / Math.max(rows.length, 1);
       let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="UCI 0-shot transfer ROC-AUC">';
-      svg += '<text x="' + pl + '" y="16" fill="var(--text)" font-size="11.5" font-weight="600">UCI 0-Shot Transfer ROC-AUC (Pure-Synthetic Meta-Trained HyperTailFlow vs Trained TailFlow &amp; LightGBM)</text>';
+      svg += '<text x="' + pl + '" y="16" fill="var(--text)" font-size="11.5" font-weight="600">UCI 0-Shot Transfer ROC-AUC</text>';
+      svg += '<text x="' + (W - pr) + '" y="16" text-anchor="end" fill="var(--muted)" font-size="10.2"><tspan fill="var(--green)">&#9632; 0-Shot HyperTailFlow</tspan> &nbsp; <tspan fill="var(--accent)">&#9632; Trained TailFlow</tspan> &nbsp; <tspan fill="var(--amber)">&#9632; LightGBM</tspan></text>';
       rows.forEach(function(r, i) {
         const gx = pl + i * gW + 18;
         const bars = [
-          { v: r.zs_auc || 0, c: "var(--green)", lbl: "0-Shot" },
-          { v: r.tf_auc || 0, c: "var(--accent)", lbl: "TailFlow" },
+          { v: r.zs_auc || 0, c: "var(--green)", lbl: "0-Shot HyperTailFlow" },
+          { v: r.tf_auc || 0, c: "var(--accent)", lbl: "Trained TailFlow" },
           { v: r.lgb_auc || 0, c: "var(--amber)", lbl: "LightGBM" }
         ];
         bars.forEach(function(b, bi) {
           const bh = Math.max(0.05, b.v) * (H - pt - pb - 14);
           const bx = gx + bi * 46;
           const by = H - pb - bh;
-          svg += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="38" height="' + bh.toFixed(1) + '" rx="3" fill="' + b.c + '" />';
+          const tip = r.dataset + " (" + b.lbl + ")\nROC-AUC: " + b.v.toFixed(4);
+          svg += '<rect data-tip="' + escHtml(tip) + '" x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="38" height="' + bh.toFixed(1) + '" rx="3" fill="' + b.c + '" />';
           svg += '<text x="' + (bx + 19).toFixed(1) + '" y="' + (by - 4).toFixed(1) + '" text-anchor="middle" fill="var(--text)" font-size="9.5" class="svg-mono">' + b.v.toFixed(3) + '</text>';
         });
         svg += '<text x="' + (gx + 65).toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="11" class="svg-mono">' + escHtml(r.dataset) + '</text>';
@@ -2116,18 +2308,20 @@ details.tbl-preview summary {
       const W = 860, H = 205, pl = 48, pr = 16, pt = 28, pb = 32;
       const gW = (W - pl - pr) / Math.max(rows.length, 1);
       let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="ADBench 0-shot anomaly detection">';
-      svg += '<text x="' + pl + '" y="16" fill="var(--text)" font-size="11.5" font-weight="600">ADBench 0-Shot Anomaly ROC-AUC (HyperTailFlow 0-Shot vs ECOD Reference)</text>';
+      svg += '<text x="' + pl + '" y="16" fill="var(--text)" font-size="11.5" font-weight="600">ADBench 0-Shot Anomaly ROC-AUC</text>';
+      svg += '<text x="' + (W - pr) + '" y="16" text-anchor="end" fill="var(--muted)" font-size="10.2"><tspan fill="var(--green)">&#9632; 0-Shot HyperTailFlow</tspan> &nbsp; <tspan fill="var(--accent)">&#9632; ECOD Reference</tspan></text>';
       rows.forEach(function(r, i) {
         const gx = pl + i * gW + 16;
         const bars = [
-          { v: r.zs_auc || 0, c: "var(--green)" },
-          { v: r.ecod_auc || 0, c: "var(--accent)" }
+          { v: r.zs_auc || 0, c: "var(--green)", lbl: "0-Shot HyperTailFlow" },
+          { v: r.ecod_auc || 0, c: "var(--accent)", lbl: "ECOD" }
         ];
         bars.forEach(function(b, bi) {
           const bh = Math.max(0.05, b.v) * (H - pt - pb - 14);
           const bx = gx + bi * 50;
           const by = H - pb - bh;
-          svg += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="42" height="' + bh.toFixed(1) + '" rx="3" fill="' + b.c + '" />';
+          const tip = r.dataset + " (" + b.lbl + ")\nROC-AUC: " + b.v.toFixed(4);
+          svg += '<rect data-tip="' + escHtml(tip) + '" x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="42" height="' + bh.toFixed(1) + '" rx="3" fill="' + b.c + '" />';
           svg += '<text x="' + (bx + 21).toFixed(1) + '" y="' + (by - 4).toFixed(1) + '" text-anchor="middle" fill="var(--text)" font-size="9.5" class="svg-mono">' + b.v.toFixed(3) + '</text>';
         });
         svg += '<text x="' + (gx + 46).toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="11" class="svg-mono">' + escHtml(r.dataset) + '</text>';
@@ -2149,20 +2343,22 @@ details.tbl-preview summary {
       const gW = (W - pl - pr) / Math.max(rows.length, 1);
       const maxCrps = Math.max.apply(null, rows.map(function(r) { return Math.max(r.tailflow_crps, r.dlinear_crps, r.lgb_crps, r.naive_crps); })) * 1.15;
       let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Probabilistic forecasting CRPS benchmark">';
-      svg += '<text x="' + pl + '" y="16" fill="var(--text)" font-size="11.5" font-weight="600">Probabilistic Forecasting CRPS (Lower Is Better &mdash; TailFlow Unified vs DLinear, LightGBM Quantile &amp; Seasonal Naive)</text>';
+      svg += '<text x="' + pl + '" y="16" fill="var(--text)" font-size="11.5" font-weight="600">Probabilistic Forecasting CRPS (Lower Is Better)</text>';
+      svg += '<text x="' + (W - pr) + '" y="16" text-anchor="end" fill="var(--muted)" font-size="10.2"><tspan fill="var(--green)">&#9632; TailFlow Unified</tspan> &nbsp; <tspan fill="var(--accent)">&#9632; DLinear</tspan> &nbsp; <tspan fill="var(--amber)">&#9632; LightGBM-Q</tspan> &nbsp; <tspan fill="var(--muted)">&#9632; Seasonal Naive</tspan></text>';
       rows.forEach(function(r, i) {
         const gx = pl + i * gW + 10;
         const bars = [
-          { v: r.tailflow_crps, c: "var(--green)" },
-          { v: r.dlinear_crps, c: "var(--accent)" },
-          { v: r.lgb_crps, c: "var(--amber)" },
-          { v: r.naive_crps, c: "var(--muted)" }
+          { v: r.tailflow_crps, c: "var(--green)", lbl: "TailFlow Unified" },
+          { v: r.dlinear_crps, c: "var(--accent)", lbl: "DLinear" },
+          { v: r.lgb_crps, c: "var(--amber)", lbl: "LightGBM-Q" },
+          { v: r.naive_crps, c: "var(--muted)", lbl: "Seasonal Naive" }
         ];
         bars.forEach(function(b, bi) {
           const bh = (b.v / maxCrps) * (H - pt - pb - 14);
           const bx = gx + bi * 38;
           const by = H - pb - bh;
-          svg += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="32" height="' + bh.toFixed(1) + '" rx="3" fill="' + b.c + '" />';
+          const tip = r.series + " (" + b.lbl + ")\nCRPS: " + b.v.toFixed(4);
+          svg += '<rect data-tip="' + escHtml(tip) + '" x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="32" height="' + bh.toFixed(1) + '" rx="3" fill="' + b.c + '" />';
           svg += '<text x="' + (bx + 16).toFixed(1) + '" y="' + (by - 4).toFixed(1) + '" text-anchor="middle" fill="var(--text)" font-size="9" class="svg-mono">' + b.v.toFixed(3) + '</text>';
         });
         svg += '<text x="' + (gx + 73).toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="10.5" class="svg-mono">' + escHtml(r.series) + '</text>';
@@ -2193,15 +2389,20 @@ details.tbl-preview summary {
   // ── 9b. Live Real-Data Workbench (Uploads, Folders, Local Presets) ─────────
 
   const wbBadge = document.getElementById("wbModeBadge");
+  const wbExportBtn = document.getElementById("wbExportJsonBtn");
   const wbOffline = document.getElementById("wbOfflineBanner");
   const wbLive = document.getElementById("wbLiveArea");
   const wbStatus = document.getElementById("wbStatus");
   const wbResults = document.getElementById("wbResults");
 
   function setWbStatus(msg, kind) {
-    wbStatus.style.display = "block";
+    wbStatus.style.display = "flex";
     wbStatus.className = "wb-status" + (kind ? " " + kind : "");
-    wbStatus.textContent = msg;
+    if (kind === "loading") {
+      wbStatus.innerHTML = '<span class="pulse-dot" aria-hidden="true"></span><span>' + escHtml(msg) + '</span>';
+    } else {
+      wbStatus.textContent = msg;
+    }
   }
 
   function getWbParams() {
@@ -2222,6 +2423,17 @@ details.tbl-preview summary {
   let wbActiveEvtArm = "burst_spot";
   let wbActiveEvtChanIdx = 0;
 
+  function setActiveWbPillar(pillar) {
+    wbActivePillar = pillar || "all";
+    document.querySelectorAll("[data-wb-pillar]").forEach(function(x) {
+      x.classList.toggle("active", x.getAttribute("data-wb-pillar") === wbActivePillar);
+    });
+    document.querySelectorAll(".pillar-card").forEach(function(card) {
+      card.classList.toggle("active", card.getAttribute("data-card-pillar") === wbActivePillar);
+    });
+    applyWbPillarFilter();
+  }
+
   function applyWbPillarFilter() {
     const pD = document.getElementById("wbPillarDensity");
     const pC = document.getElementById("wbPillarClassif");
@@ -2237,9 +2449,43 @@ details.tbl-preview summary {
     if (!panel) return;
     panel.style.display = hasAny ? "block" : "none";
     if (!hasAny) return;
+    if (wbExportBtn) wbExportBtn.style.display = "inline-block";
 
     const ntfBox = document.getElementById("wbNeuralResult");
     if (ntfBox) ntfBox.style.display = "none";
+
+    // Clickable 3-pillar executive summary strip
+    const sumWrap = document.getElementById("wbPillarSummary");
+    if (sumWrap) {
+      const d = report.zeroshot_density;
+      const c = report.zeroshot_classification;
+      const f0 = (report.zeroshot_forecasts && report.zeroshot_forecasts.length) ? report.zeroshot_forecasts[0] : null;
+      const dVal = d ? ((d.extreme_tail_ll_gain >= 0 ? "+" : "") + d.extreme_tail_ll_gain + " nats tail") : "N/A";
+      const dSub = d ? (d.table + " · NLL " + d.heavy_tail_nll + " vs Gauss " + d.gaussian_nll + " (nu=" + d.calibrated_nu + ")") : "Need >=30 numeric rows";
+      const cVal = c ? ((c.roc_auc !== null ? "AUC " + c.roc_auc.toFixed(3) : (c.accuracy * 100).toFixed(1) + "%")) : "N/A";
+      const cSub = c ? (c.table + "." + c.target_column + " · Acc " + (c.accuracy * 100).toFixed(1) + "% · ECE " + c.ece.toFixed(3)) : "No candidate target";
+      const fVal = f0 ? ("P80 " + (f0.coverage_80 * 100).toFixed(0) + "% · MAE " + f0.mae) : "N/A";
+      const fSub = f0 ? (f0.channel + " · " + (f0.forecast_mode || "auto") + " · H=" + f0.horizon) : "Need >=48 numeric steps";
+      sumWrap.innerHTML =
+        '<button type="button" class="pillar-card" data-card-pillar="density">' +
+        '<div class="pillar-card-head"><span>01 &middot; 0-Shot Density</span><span class="badge green">Zero Torch</span></div>' +
+        '<div class="pillar-card-val" style="color:var(--green);">' + escHtml(dVal) + '</div>' +
+        '<div class="pillar-card-sub">' + escHtml(dSub) + '</div></button>' +
+        '<button type="button" class="pillar-card" data-card-pillar="classification">' +
+        '<div class="pillar-card-head"><span>02 &middot; 0-Shot Classification</span><span class="badge accent">0 Grad Steps</span></div>' +
+        '<div class="pillar-card-val" style="color:var(--accent);">' + escHtml(cVal) + '</div>' +
+        '<div class="pillar-card-sub">' + escHtml(cSub) + '</div></button>' +
+        '<button type="button" class="pillar-card" data-card-pillar="forecast">' +
+        '<div class="pillar-card-head"><span>03 &middot; 0-Shot Forecasting</span><span class="badge accent">Pure Rust</span></div>' +
+        '<div class="pillar-card-val">' + escHtml(fVal) + '</div>' +
+        '<div class="pillar-card-sub">' + escHtml(fSub) + '</div></button>';
+      sumWrap.querySelectorAll(".pillar-card").forEach(function(card) {
+        card.addEventListener("click", function() {
+          const targetP = card.getAttribute("data-card-pillar");
+          setActiveWbPillar(wbActivePillar === targetP ? "all" : targetP);
+        });
+      });
+    }
 
     // Pillar 1: Density
     renderDensityPanel("wb", report.zeroshot_density);
@@ -2283,13 +2529,21 @@ details.tbl-preview summary {
         const chosen = fSel.value;
         if (fByCh[chosen]) {
           renderForecastPanel("wb", fByCh[chosen]);
+          const fcCard = document.querySelector(".pillar-card[data-card-pillar='forecast']");
+          if (fcCard) {
+            const fcItem = fByCh[chosen];
+            const valEl = fcCard.querySelector(".pillar-card-val");
+            const subEl = fcCard.querySelector(".pillar-card-sub");
+            if (valEl) valEl.textContent = "P80 " + (fcItem.coverage_80 * 100).toFixed(0) + "% · MAE " + fcItem.mae;
+            if (subEl) subEl.textContent = fcItem.channel + " · " + (fcItem.forecast_mode || "auto") + " · H=" + fcItem.horizon;
+          }
         } else {
           rerunCurrentWbSource({ forecast_column: chosen });
         }
       };
     }
     renderForecastPanel("wb", fList.length ? fList[0] : null);
-    applyWbPillarFilter();
+    setActiveWbPillar(wbActivePillar);
   }
 
   const PALETTE = ["#60a5fa", "#34d399", "#a78bfa", "#fbbf24", "#f87171", "#38bdf8", "#f472b6", "#fb923c"];
@@ -2643,7 +2897,8 @@ details.tbl-preview summary {
 
   async function uploadAndAnalyzeFiles(fileItems, displayLabel) {
     if (!fileItems || !fileItems.length) return;
-    setWbStatus("Creating upload workspace for " + fileItems.length + " file(s)...", "");
+    setWbStatus("Creating upload workspace for " + fileItems.length + " file(s)...", "loading");
+    document.querySelectorAll(".wb-preset-card").forEach(function(c) { c.classList.remove("active"); });
     try {
       const sRes = await fetch("/api/session", { method: "POST" });
       const sJson = await sRes.json();
@@ -2652,7 +2907,7 @@ details.tbl-preview summary {
 
       for (let i = 0; i < fileItems.length; i++) {
         const item = fileItems[i];
-        setWbStatus("Uploading (" + (i + 1) + "/" + fileItems.length + "): " + item.relpath + "...", "");
+        setWbStatus("Uploading (" + (i + 1) + "/" + fileItems.length + "): " + item.relpath + "...", "loading");
         const uRes = await fetch("/api/session/" + encodeURIComponent(sid) + "/file?relpath=" + encodeURIComponent(item.relpath), {
           method: "POST",
           body: item.file
@@ -2661,7 +2916,7 @@ details.tbl-preview summary {
         if (!uRes.ok) throw new Error(uJson.error || ("Upload failed for " + item.relpath));
       }
 
-      setWbStatus("Running live JCube schema discovery, 0-shot ML pillars, pure-Rust train_graph & Burst-SPOT EVT...", "");
+      setWbStatus("Running live JCube schema discovery, 0-shot ML pillars, pure-Rust train_graph & Burst-SPOT EVT...", "loading");
       currentWbSource = { kind: "session", session_id: sid, label: displayLabel };
       const params = getWbParams();
       params.label = displayLabel;
@@ -2679,7 +2934,7 @@ details.tbl-preview summary {
   }
 
   async function analyzeLocalTarget(payloadObj, labelText) {
-    setWbStatus("Running live zero-torch JCube pipeline (graph + 0-shot density/classification/forecasting) on " + labelText + "...", "");
+    setWbStatus("Running live zero-torch JCube pipeline (graph + 0-shot density/classification/forecasting) on " + labelText + "...", "loading");
     if (payloadObj.preset_id) {
       currentWbSource = { kind: "preset", preset_id: payloadObj.preset_id, label: labelText };
     } else if (payloadObj.path) {
@@ -2703,7 +2958,7 @@ details.tbl-preview summary {
   async function rerunCurrentWbSource(extraParams) {
     if (!currentWbSource) return;
     const params = Object.assign(getWbParams(), extraParams || {});
-    setWbStatus("Re-running live 0-shot pillar on '" + currentWbSource.label + "'...", "");
+    setWbStatus("Re-running live 0-shot pillar on '" + currentWbSource.label + "'...", "loading");
     try {
       let url = "/api/analyze-local";
       if (currentWbSource.kind === "session") {
@@ -2779,6 +3034,28 @@ details.tbl-preview summary {
       fileInput.value = "";
       fileInput.click();
     });
+    dropzone.addEventListener("keydown", function(ev) {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        fileInput.value = "";
+        fileInput.click();
+      }
+    });
+    if (wbExportBtn) {
+      wbExportBtn.addEventListener("click", function() {
+        if (!currentWbReport) return;
+        const slug = String(currentWbReport.source_label || "dataset").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "dataset";
+        const blob = new Blob([JSON.stringify(currentWbReport, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "jcube-" + slug + "-report.json";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+      });
+    }
     fileInput.addEventListener("change", function() {
       const list = Array.from(fileInput.files || []).map(function(f) { return { file: f, relpath: f.name }; });
       if (list.length) {
@@ -2833,10 +3110,7 @@ details.tbl-preview summary {
 
     document.querySelectorAll("[data-wb-pillar]").forEach(function(btn) {
       btn.addEventListener("click", function() {
-        wbActivePillar = btn.getAttribute("data-wb-pillar") || "all";
-        document.querySelectorAll("[data-wb-pillar]").forEach(function(x) { x.classList.remove("active"); });
-        btn.classList.add("active");
-        applyWbPillarFilter();
+        setActiveWbPillar(btn.getAttribute("data-wb-pillar") || "all");
       });
     });
 
@@ -2846,9 +3120,9 @@ details.tbl-preview summary {
         if (!currentWbSource) return;
         const ntfBox = document.getElementById("wbNeuralResult");
         ntfBtn.disabled = true;
-        ntfBox.style.display = "block";
-        ntfBox.className = "wb-status";
-        ntfBox.textContent = "Running opt-in PyTorch jc.TailFlow exact invertible bijection in an isolated child process (main server stays torch_loaded=false)...";
+        ntfBox.style.display = "flex";
+        ntfBox.className = "wb-status loading";
+        ntfBox.innerHTML = '<span class="pulse-dot" aria-hidden="true"></span><span>Running opt-in PyTorch jc.TailFlow exact invertible bijection in an isolated child process (main server stays torch_loaded=false)...</span>';
         try {
           const body = { max_rows_per_table: Math.min(800, Number(document.getElementById("wbMaxRows").value) || 400) };
           if (currentWbSource.kind === "session") body.session_id = currentWbSource.session_id;
@@ -2881,23 +3155,33 @@ details.tbl-preview summary {
       });
     }
 
-    // Load curated real datasets on disk
+    // Load curated real datasets on disk as rich selectable cards
     fetch("/api/presets").then(function(r) { return r.json(); }).then(function(d) {
       const row = document.getElementById("wbPresetRow");
       row.innerHTML = "";
+      function setActivePresetCard(pid) {
+        row.querySelectorAll(".wb-preset-card").forEach(function(el) {
+          el.classList.toggle("active", el.getAttribute("data-preset-id") === pid);
+        });
+      }
       (d.presets || []).forEach(function(p) {
         const b = document.createElement("button");
         b.type = "button";
-        b.className = "pill-btn";
-        b.textContent = p.label;
-        b.title = p.description;
+        b.className = "wb-preset-card";
+        b.setAttribute("data-preset-id", p.id);
+        const kindBadge = p.kind === "folder" ? "FOLDER" : "DATASET";
+        b.innerHTML =
+          '<div class="wb-preset-top"><span class="wb-preset-title">' + escHtml(p.label) + '</span><span class="badge ' + (p.kind === "folder" ? "green" : "accent") + '">' + kindBadge + '</span></div>' +
+          '<div class="wb-preset-desc">' + escHtml(p.description) + '</div>';
         b.addEventListener("click", function() {
+          setActivePresetCard(p.id);
           document.getElementById("wbLocalPath").value = p.path;
           analyzeLocalTarget({ preset_id: p.id }, p.label);
         });
         row.appendChild(b);
       });
       if (d.presets && d.presets.length) {
+        setActivePresetCard(d.presets[0].id);
         document.getElementById("wbLocalPath").value = d.presets[0].path;
         analyzeLocalTarget({ preset_id: d.presets[0].id }, d.presets[0].label);
       }
@@ -2905,6 +3189,25 @@ details.tbl-preview summary {
   } else {
     wbBadge.textContent = "Offline Static Mode";
     wbOffline.style.display = "block";
+  }
+
+  // Smooth sidebar active-section scroll-spy
+  if (typeof IntersectionObserver === "function") {
+    const navLinks = Array.from(document.querySelectorAll(".sidebar .nav-link[href^='#']"));
+    const byId = {};
+    navLinks.forEach(function(a) { byId[a.getAttribute("href").slice(1)] = a; });
+    const io = new IntersectionObserver(function(entries) {
+      entries.forEach(function(ent) {
+        if (ent.isIntersecting && byId[ent.target.id]) {
+          navLinks.forEach(function(a) { a.classList.remove("active"); });
+          byId[ent.target.id].classList.add("active");
+        }
+      });
+    }, { rootMargin: "-15% 0px -70% 0px", threshold: 0.01 });
+    Object.keys(byId).forEach(function(id) {
+      const sec = document.getElementById(id);
+      if (sec) io.observe(sec);
+    });
   }
 })();
 </script>
