@@ -263,10 +263,23 @@ from .streaming import StreamBuffer, StreamingJEPA
 __all__ += ["StreamingJEPA", "StreamBuffer"]
 
 # Leakage-aware evaluation and relation-aware graph experiments
-from .evaluation import SharedGraphStore, temporal_probe_split, truncate_sequence_at_time
+from .evaluation import (
+    SharedGraphStore,
+    chronological_entity_split,
+    temporal_probe_split,
+    truncate_graph_at_cutoffs,
+    truncate_sequence_at_time,
+)
 from .masking import relation_aware_mask
 
-__all__ += ["SharedGraphStore", "temporal_probe_split", "truncate_sequence_at_time", "relation_aware_mask"]
+__all__ += [
+    "SharedGraphStore",
+    "chronological_entity_split",
+    "temporal_probe_split",
+    "truncate_graph_at_cutoffs",
+    "truncate_sequence_at_time",
+    "relation_aware_mask",
+]
 
 # Low-level Arrow IPC engine (Rust + PyArrow IPC)
 from .arrow_bridge import (

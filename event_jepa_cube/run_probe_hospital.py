@@ -1,16 +1,326 @@
-"""Single-hospital probe — runs on filtered subgraph embeddings."""
+"""Single-hospital probe — chronological, admission-time leakage-aware evaluation."""
 
+from __future__ import annotations
+
+import math
 import os
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
-import modal
+import numpy as np
+from numpy.typing import NDArray
+
+from event_jepa_cube.evaluation import chronological_entity_split
+
+try:
+    import modal
+except ImportError:
+    from event_jepa_cube.train_local import _install_modal_stub
+
+    _install_modal_stub()
+    import modal
 
 scale_app = modal.App("jcube-probe-hospital")
 cache_volume = modal.Volume.from_name("jepa-cache", create_if_missing=True)
 data_volume = modal.Volume.from_name("jcube-data", create_if_missing=True)
 
 image = modal.Image.debian_slim(python_version="3.12").pip_install(
-    "torch>=2.6", "numpy>=2.0", "pyarrow>=23.0.1", "duckdb>=2.0", "scikit-learn>=1.4", "lightgbm>=4.0"
+    "torch>=2.6", "numpy>=2.0", "pyarrow>=23.0.1", "duckdb>=2.0", "scipy>=1.10", "lightgbm>=4.0"
 )
+
+#: Mutable post-discharge or post-admission outcome predicates that MUST be excluded
+#: from admission-time causal graphs (`TD-009`, `INV-007`).
+POST_ADMISSION_LEAK_PREDICATES: frozenset[str] = frozenset(
+    {
+        "HAS_FINAL_MONITORAMENTO_VIA_agg_tb_capta_internacao_cain",
+        "HAS_SAIDA_VIA_agg_tb_capta_internacao_cain",
+        "HAS_PREST_ALTA_VIA_agg_tb_capta_internacao_cain",
+        "HAS_NEGATIVA_BL_VIA_agg_tb_capta_internacao_cain",
+        "HAS_LOGIN_FEEDBACK_VIA_agg_tb_capta_internacao_cain",
+        "HAS_TIPO_PLANO_TERAPEUTICO_VIA_agg_tb_capta_internacao_cain",
+        "HAS_TIPO_CURATIVO_VIA_agg_tb_capta_internacao_cain",
+        "HAS_TIPO_GRAU_CONSCIENCIA_VIA_agg_tb_capta_internacao_cain",
+        "HAS_PACOTE_VIA_agg_tb_capta_internacao_cain",
+        "HAS_OBJETO_LIMINAR_VIA_agg_tb_capta_internacao_cain",
+        "HAS_TIPO_RECURSO_VIA_agg_tb_capta_internacao_cain",
+        "HAS_LOGIN_CENSO_VIA_agg_tb_capta_internacao_cain",
+        "HAS_GRAU_DEPENDENCIA_NAT_VIA_agg_tb_capta_internacao_cain",
+    }
+)
+
+
+def roc_auc_exact(y_true: NDArray[np.float64], scores: NDArray[np.float64]) -> float:
+    """Compute exact Mann-Whitney / rank-based ROC-AUC with tie handling (zero sklearn)."""
+    y = np.asarray(y_true, dtype=np.float64).reshape(-1)
+    s = np.asarray(scores, dtype=np.float64).reshape(-1)
+    if len(y) != len(s):
+        raise ValueError(f"y_true and scores must have equal length, got {len(y)} vs {len(s)}")
+    if len(y) == 0 or not (bool(np.all(np.isfinite(y))) and bool(np.all(np.isfinite(s)))):
+        return float("nan")
+    pos = y > 0.5
+    n_pos = int(np.sum(pos))
+    n_neg = int(len(y) - n_pos)
+    if n_pos == 0 or n_neg == 0:
+        return float("nan")
+    order = np.argsort(s, kind="mergesort")
+    s_sorted = s[order]
+    ranks = np.empty(len(s), dtype=np.float64)
+    i = 0
+    while i < len(s):
+        j = i + 1
+        while j < len(s) and s_sorted[j] == s_sorted[i]:
+            j += 1
+        avg_rank = 0.5 * (i + j - 1) + 1.0
+        ranks[order[i:j]] = avg_rank
+        i = j
+    sum_pos_ranks = float(np.sum(ranks[pos]))
+    return float((sum_pos_ranks - 0.5 * n_pos * (n_pos + 1)) / (n_pos * n_neg))
+
+
+def pr_auc_exact(y_true: NDArray[np.float64], scores: NDArray[np.float64]) -> float:
+    """Compute exact step-wise average precision (PR-AUC) with tie handling (zero sklearn)."""
+    y = np.asarray(y_true, dtype=np.float64).reshape(-1)
+    s = np.asarray(scores, dtype=np.float64).reshape(-1)
+    if len(y) != len(s):
+        raise ValueError(f"y_true and scores must have equal length, got {len(y)} vs {len(s)}")
+    if len(y) == 0 or not (bool(np.all(np.isfinite(y))) and bool(np.all(np.isfinite(s)))):
+        return float("nan")
+    pos_total = int(np.sum(y > 0.5))
+    if pos_total == 0:
+        return float("nan")
+    order = np.argsort(-s, kind="mergesort")
+    y_ord = (y[order] > 0.5).astype(np.float64)
+    s_ord = s[order]
+    # Group exact score ties together before computing step precision/recall.
+    change_idx = np.flatnonzero(s_ord[1:] != s_ord[:-1]) + 1
+    group_ends = np.append(change_idx, len(s_ord))
+    tp = np.cumsum(y_ord)[group_ends - 1]
+    fp = group_ends - tp
+    recall = tp / float(pos_total)
+    precision = tp / np.maximum(tp + fp, 1.0)
+    prev_recall = np.concatenate(([0.0], recall[:-1]))
+    return float(np.sum((recall - prev_recall) * precision))
+
+
+def paired_bootstrap_ci(
+    y_true: NDArray[np.float64],
+    pred_a: NDArray[np.float64],
+    pred_b: NDArray[np.float64] | None,
+    metric_fn: Callable[[NDArray[np.float64], NDArray[np.float64]], float],
+    *,
+    n_bootstrap: int = 2000,
+    seed: int = 42,
+) -> dict[str, float]:
+    """Compute point estimate and paired percentile 95% CI (for `metric(a)` or `metric(a) - metric(b)`)."""
+    y = np.asarray(y_true, dtype=np.float64).reshape(-1)
+    a = np.asarray(pred_a, dtype=np.float64).reshape(-1)
+    b = np.asarray(pred_b, dtype=np.float64).reshape(-1) if pred_b is not None else None
+    n = len(y)
+    point_a = float(metric_fn(y, a))
+    point = point_a if b is None else float(point_a - float(metric_fn(y, b)))
+
+    rng = np.random.default_rng(seed)
+    draws: list[float] = []
+    for _ in range(n_bootstrap):
+        idx = rng.integers(0, n, size=n)
+        va = float(metric_fn(y[idx], a[idx]))
+        if not math.isfinite(va):
+            continue
+        if b is None:
+            draws.append(va)
+        else:
+            vb = float(metric_fn(y[idx], b[idx]))
+            if math.isfinite(vb):
+                draws.append(va - vb)
+
+    if not draws:
+        return {"point": point, "ci_low": float("nan"), "ci_high": float("nan"), "n_valid_draws": 0.0}
+    arr = np.asarray(draws, dtype=np.float64)
+    lo, hi = np.quantile(arr, [0.025, 0.975])
+    return {
+        "point": point,
+        "ci_low": float(lo),
+        "ci_high": float(hi),
+        "n_valid_draws": float(len(draws)),
+    }
+
+
+def _fit_predict_linear_cls(
+    x_tr: NDArray[np.float64],
+    y_tr: NDArray[np.float64],
+    x_te: NDArray[np.float64],
+    *,
+    l2: float = 1.0,
+    max_iter: int = 50,
+) -> NDArray[np.float64]:
+    """Deterministic L2-regularized Newton-IRLS logistic regression (zero sklearn/lightgbm)."""
+    mu = np.mean(x_tr, axis=0, keepdims=True)
+    sd = np.where(np.std(x_tr, axis=0, keepdims=True) > 1e-8, np.std(x_tr, axis=0, keepdims=True), 1.0)
+    z_tr = np.hstack([np.ones((len(x_tr), 1), dtype=np.float64), (x_tr - mu) / sd])
+    z_te = np.hstack([np.ones((len(x_te), 1), dtype=np.float64), (x_te - mu) / sd])
+    d = z_tr.shape[1]
+    w = np.zeros(d, dtype=np.float64)
+    reg = np.diag([0.0] + [l2] * (d - 1))
+    for _ in range(max_iter):
+        logits = np.clip(z_tr @ w, -30.0, 30.0)
+        p = 1.0 / (1.0 + np.exp(-logits))
+        grad = z_tr.T @ (p - y_tr) + reg @ w
+        weights = np.clip(p * (1.0 - p), 1e-6, 0.25)
+        hess = (z_tr.T * weights) @ z_tr + reg + 1e-6 * np.eye(d)
+        step = np.linalg.solve(hess, grad)
+        w -= step
+        if float(np.linalg.norm(step)) < 1e-6:
+            break
+    return np.asarray(1.0 / (1.0 + np.exp(-np.clip(z_te @ w, -30.0, 30.0))), dtype=np.float64)
+
+
+def _fit_predict_linear_reg(
+    x_tr: NDArray[np.float64],
+    y_tr: NDArray[np.float64],
+    x_te: NDArray[np.float64],
+    *,
+    l2: float = 1.0,
+) -> NDArray[np.float64]:
+    """Deterministic log1p L2-regularized Ridge regression (zero sklearn/lightgbm)."""
+    mu = np.mean(x_tr, axis=0, keepdims=True)
+    sd = np.where(np.std(x_tr, axis=0, keepdims=True) > 1e-8, np.std(x_tr, axis=0, keepdims=True), 1.0)
+    z_tr = np.hstack([np.ones((len(x_tr), 1), dtype=np.float64), (x_tr - mu) / sd])
+    z_te = np.hstack([np.ones((len(x_te), 1), dtype=np.float64), (x_te - mu) / sd])
+    d = z_tr.shape[1]
+    reg = np.diag([0.0] + [l2] * (d - 1))
+    target = np.log1p(np.maximum(y_tr, 0.0))
+    w = np.linalg.solve(z_tr.T @ z_tr + reg + 1e-6 * np.eye(d), z_tr.T @ target)
+    return np.asarray(np.expm1(np.clip(z_te @ w, -10.0, 15.0)), dtype=np.float64)
+
+
+def evaluate_admission_probe(
+    entity_ids: Sequence[str],
+    admission_times: Sequence[float],
+    labels: Sequence[float],
+    embeddings_by_id: Mapping[str, NDArray[np.float64]],
+    *,
+    task: str = "classification",
+    backend: str = "auto",
+    train_fraction: float = 0.8,
+    n_bootstrap: int = 1000,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Run a chronological probe over keyed admission embeddings with bootstrap 95% CIs."""
+    if backend not in ("auto", "lightgbm", "linear"):
+        raise ValueError(f"Unsupported backend: {backend!r} (expected 'auto', 'lightgbm', or 'linear')")
+
+    use_lgb = False
+    lgb_mod: Any = None
+    if backend in ("auto", "lightgbm"):
+        try:
+            import lightgbm as lgb_imported
+
+            lgb_mod = lgb_imported
+            use_lgb = True
+        except ImportError:
+            if backend == "lightgbm":
+                raise
+
+    matched_ids: list[str] = []
+    matched_times: list[float] = []
+    matched_labels: dict[str, float] = {}
+    matched_embs: dict[str, NDArray[np.float64]] = {}
+    for eid, ts, y in zip(entity_ids, admission_times, labels, strict=True):
+        if eid in embeddings_by_id and math.isfinite(float(ts)) and math.isfinite(float(y)):
+            vec = np.asarray(embeddings_by_id[eid], dtype=np.float64)
+            if vec.ndim != 1 or vec.size == 0 or not bool(np.all(np.isfinite(vec))):
+                raise ValueError(f"Non-finite or invalid embedding vector for entity {eid!r}")
+            matched_ids.append(eid)
+            matched_times.append(float(ts))
+            matched_labels[eid] = float(y)
+            matched_embs[eid] = vec
+
+    if len(matched_ids) < 20:
+        raise ValueError(f"Need at least 20 matched admissions for causal probe, got {len(matched_ids)}")
+
+    train_ids, test_ids, split_time = chronological_entity_split(
+        matched_ids, matched_times, train_fraction=train_fraction
+    )
+    x_tr = np.vstack([matched_embs[eid] for eid in train_ids]).astype(np.float64)
+    y_tr = np.asarray([matched_labels[eid] for eid in train_ids], dtype=np.float64)
+    x_te = np.vstack([matched_embs[eid] for eid in test_ids]).astype(np.float64)
+    y_te = np.asarray([matched_labels[eid] for eid in test_ids], dtype=np.float64)
+
+    if task == "classification":
+        if use_lgb:
+            dtrain = lgb_mod.Dataset(x_tr, label=y_tr.astype(np.float64))
+            booster = lgb_mod.train(
+                {
+                    "objective": "binary",
+                    "learning_rate": 0.05,
+                    "max_depth": 6,
+                    "num_leaves": 31,
+                    "is_unbalance": True,
+                    "seed": seed,
+                    "verbosity": -1,
+                    "n_jobs": -1,
+                },
+                dtrain,
+                num_boost_round=250,
+            )
+            preds = np.asarray(booster.predict(x_te), dtype=np.float64)
+        else:
+            preds = _fit_predict_linear_cls(x_tr, y_tr, x_te)
+        return {
+            "task": "classification",
+            "backend": "lightgbm" if use_lgb else "linear",
+            "n_train": len(train_ids),
+            "n_test": len(test_ids),
+            "split_time": split_time,
+            "pos_rate_test": float(np.mean(y_te > 0.5)),
+            "roc_auc": paired_bootstrap_ci(y_te, preds, None, roc_auc_exact, n_bootstrap=n_bootstrap, seed=seed),
+            "pr_auc": paired_bootstrap_ci(y_te, preds, None, pr_auc_exact, n_bootstrap=n_bootstrap, seed=seed),
+            "test_ids": test_ids,
+            "y_test": y_te,
+            "preds": preds,
+        }
+
+    if task == "regression":
+        if use_lgb:
+            dtrain = lgb_mod.Dataset(x_tr, label=np.log1p(np.maximum(y_tr, 0.0)))
+            booster = lgb_mod.train(
+                {
+                    "objective": "regression",
+                    "learning_rate": 0.05,
+                    "max_depth": 6,
+                    "num_leaves": 31,
+                    "seed": seed,
+                    "verbosity": -1,
+                    "n_jobs": -1,
+                },
+                dtrain,
+                num_boost_round=250,
+            )
+            preds = np.expm1(np.asarray(booster.predict(x_te), dtype=np.float64))
+        else:
+            preds = _fit_predict_linear_reg(x_tr, y_tr, x_te)
+        mae_fn = lambda yt, yp: float(np.mean(np.abs(yt - yp)))  # noqa: E731
+        r2_fn = lambda yt, yp: float(1.0 - np.sum((yt - yp) ** 2) / max(float(np.sum((yt - np.mean(yt)) ** 2)), 1e-12))  # noqa: E731
+        p90_thr = float(np.quantile(y_tr, 0.90))
+        y_te_p90 = (y_te > p90_thr).astype(np.float64)
+        return {
+            "task": "regression",
+            "backend": "lightgbm" if use_lgb else "linear",
+            "n_train": len(train_ids),
+            "n_test": len(test_ids),
+            "split_time": split_time,
+            "p90_threshold_train": p90_thr,
+            "mae": paired_bootstrap_ci(y_te, preds, None, mae_fn, n_bootstrap=n_bootstrap, seed=seed),
+            "r2": paired_bootstrap_ci(y_te, preds, None, r2_fn, n_bootstrap=n_bootstrap, seed=seed),
+            "extreme_p90_auc": paired_bootstrap_ci(
+                y_te_p90, preds, None, roc_auc_exact, n_bootstrap=n_bootstrap, seed=seed
+            ),
+            "test_ids": test_ids,
+            "y_test": y_te,
+            "preds": preds,
+        }
+
+    raise ValueError(f"Unsupported probe task: {task!r} (expected 'classification' or 'regression')")
 
 
 @scale_app.function(
@@ -20,18 +330,20 @@ image = modal.Image.debian_slim(python_version="3.12").pip_install(
     cpu=4,
     timeout=3600,
 )
-def run_hospital_probes(hospital: str = "GHO-BRADESCO") -> None:
+def run_hospital_probes(
+    hospital: str = "GHO-BRADESCO",
+    *,
+    chronological: bool = True,
+    causal_graph_verified: bool = False,
+) -> None:
     import time
 
     import duckdb
     import lightgbm as lgb
-    import numpy as np
     import pyarrow as pa
     import pyarrow.compute as pc
     import pyarrow.parquet as pq
     import torch
-    from sklearn.metrics import mean_absolute_error, r2_score, roc_auc_score
-    from sklearn.model_selection import train_test_split
 
     cache_volume.reload()
     data_volume.reload()
@@ -68,6 +380,12 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO") -> None:
     print("=" * 60)
     print(f"JCUBE SINGLE-HOSPITAL PROBE: {hospital}")
     print(f"Weights: {WEIGHTS} ({os.path.getsize(WEIGHTS) / 1e9:.1f} GB)")
+    print(f"Split mode: {'chronological (DH_ADMISSAO_HOSP)' if chronological else 'random (NON-CAUSAL)'}")
+    if not causal_graph_verified:
+        print(
+            "WARNING [NON-CAUSAL CAVEAT]: Embeddings were not verified as admission-time "
+            "truncated (`truncate_graph_at_cutoffs`); treat downstream AUC/MAE as leaked upper bounds."
+        )
     print("=" * 60)
 
     # 1. Load filtered graph vocab
@@ -154,77 +472,151 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO") -> None:
         for _rank, i in enumerate(top10):
             print(f"    {node_names[idx[i]]:50s} z={z_scores[i]:.2f}")
 
-    # 6. Glosa prediction
+    # 6. Glosa prediction (chronological by admission timestamp)
     print(f"\n[PROBE C] GLOSA — LightGBM ({hospital})")
     con = duckdb.connect(DB, read_only=True)
     node_to_idx = {str(n): i for i, n in enumerate(node_names)}
 
     try:
-        rows = con.execute(f"""
-            SELECT CAST(ID_CD_INTERNACAO AS VARCHAR) AS iid,
-                   MAX(CASE WHEN FL_GLOSA = 'S' THEN 1 ELSE 0 END) AS has_glosa
-            FROM agg_tb_fatura_fatu
-            WHERE source_db = '{hospital}' AND ID_CD_INTERNACAO IS NOT NULL
-            GROUP BY ID_CD_INTERNACAO
-        """).fetchall()
-
-        x_rows, y_rows = [], []
-        for iid, glosa in rows:
-            key = f"{hospital}/ID_CD_INTERNACAO_{iid}"
-            if key in node_to_idx:
-                x_rows.append(embeddings[node_to_idx[key]])
-                y_rows.append(glosa)
-
-        X, y = np.array(x_rows), np.array(y_rows)
-        print(f"  Dataset: {len(X):,} admissions, {y.sum():,} with glosa ({100 * y.mean():.1f}%)")
-
-        if len(X) > 100 and y.sum() > 10 and (len(y) - y.sum()) > 10:
-            X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, random_state=42)
-            clf = lgb.LGBMClassifier(
-                n_estimators=300, max_depth=6, learning_rate=0.05, class_weight="balanced", verbose=-1, n_jobs=-1
+        rows = con.execute(
+            """
+            WITH adm AS (
+                SELECT ID_CD_INTERNACAO, EPOCH(MIN(DH_ADMISSAO_HOSP)) AS t_adm
+                FROM agg_tb_capta_internacao_cain
+                WHERE source_db = ? AND DH_ADMISSAO_HOSP IS NOT NULL
+                GROUP BY ID_CD_INTERNACAO
             )
-            clf.fit(X_tr, y_tr)
-            probs = np.asarray(clf.predict_proba(X_te))[:, 1]
-            auc = roc_auc_score(y_te, probs)
-            print(f"  ROC-AUC: {auc:.4f}")
+            SELECT CAST(f.ID_CD_INTERNACAO AS VARCHAR) AS iid,
+                   MAX(CASE WHEN f.FL_GLOSA = 'S' THEN 1 ELSE 0 END) AS has_glosa,
+                   COALESCE(MAX(a.t_adm), EPOCH(MIN(f.DH_CADASTRO))) AS t_adm
+            FROM agg_tb_fatura_fatu f
+            LEFT JOIN adm a ON f.ID_CD_INTERNACAO = a.ID_CD_INTERNACAO
+            WHERE f.source_db = ? AND f.ID_CD_INTERNACAO IS NOT NULL
+            GROUP BY f.ID_CD_INTERNACAO
+            """,
+            [hospital, hospital],
+        ).fetchall()
+
+        keys, times, y_list = [], [], []
+        emb_by_key: dict[str, NDArray[np.float64]] = {}
+        for iid, glosa, t_adm in rows:
+            key = f"{hospital}/ID_CD_INTERNACAO_{iid}"
+            if key in node_to_idx and t_adm is not None and math.isfinite(float(t_adm)):
+                keys.append(key)
+                times.append(float(t_adm))
+                y_list.append(float(glosa))
+                emb_by_key[key] = embeddings[node_to_idx[key]].astype(np.float64)
+
+        y = np.asarray(y_list, dtype=np.float64)
+        glosa_pct = f"{100 * y.mean():.1f}%" if len(y) > 0 else "n/a"
+        print(f"  Dataset: {len(keys):,} admissions, {int(y.sum()):,} with glosa ({glosa_pct})")
+
+        if len(keys) > 100 and y.sum() > 10 and (len(y) - y.sum()) > 10:
+            if chronological:
+                res_c = evaluate_admission_probe(keys, times, y_list, emb_by_key, task="classification")
+                auc_ci = res_c["roc_auc"]
+                print(
+                    f"  Chronological ROC-AUC: {auc_ci['point']:.4f} [{auc_ci['ci_low']:.4f}, {auc_ci['ci_high']:.4f}]"
+                )
+            else:
+                rng = np.random.default_rng(42)
+                perm = rng.permutation(len(keys))
+                cut = int(0.8 * len(keys))
+                x_all = np.vstack([emb_by_key[k] for k in keys])
+                dtrain_rand = lgb.Dataset(x_all[perm[:cut]], label=y[perm[:cut]].astype(np.float64))
+                booster_rand = lgb.train(
+                    {
+                        "objective": "binary",
+                        "learning_rate": 0.05,
+                        "max_depth": 6,
+                        "num_leaves": 31,
+                        "is_unbalance": True,
+                        "seed": 42,
+                        "verbosity": -1,
+                        "n_jobs": -1,
+                    },
+                    dtrain_rand,
+                    num_boost_round=300,
+                )
+                probs = np.asarray(booster_rand.predict(x_all[perm[cut:]]), dtype=np.float64)
+                print(f"  Random ROC-AUC (NON-CAUSAL): {roc_auc_exact(y[perm[cut:]], probs):.4f}")
         else:
             print("  Not enough data for LightGBM")
     except Exception as e:
         print(f"  Error: {e}")
 
-    # 7. LOS prediction
+    # 7. LOS prediction (chronological by admission timestamp; finalized stays only)
     print(f"\n[PROBE D] LOS — LightGBM ({hospital})")
     try:
-        rows = con.execute(f"""
+        rows = con.execute(
+            """
             SELECT CAST(ID_CD_INTERNACAO AS VARCHAR) AS iid,
-                   DATEDIFF('day', DH_ADMISSAO_HOSP, COALESCE(DH_FINALIZACAO, CURRENT_TIMESTAMP)) AS los
+                   DATEDIFF('day', DH_ADMISSAO_HOSP, DH_FINALIZACAO) AS los,
+                   EPOCH(DH_ADMISSAO_HOSP) AS t_adm
             FROM agg_tb_capta_internacao_cain
-            WHERE source_db = '{hospital}'
+            WHERE source_db = ?
               AND DH_ADMISSAO_HOSP IS NOT NULL
-              AND DATEDIFF('day', DH_ADMISSAO_HOSP, COALESCE(DH_FINALIZACAO, CURRENT_TIMESTAMP)) BETWEEN 1 AND 365
-        """).fetchall()
+              AND DH_FINALIZACAO IS NOT NULL
+              AND DATEDIFF('day', DH_ADMISSAO_HOSP, DH_FINALIZACAO) BETWEEN 1 AND 365
+            """,
+            [hospital],
+        ).fetchall()
 
-        x_rows, y_rows = [], []
-        for iid, los in rows:
+        seen_los: set[str] = set()
+        keys_l, times_l, y_list_l = [], [], []
+        emb_by_key_l: dict[str, NDArray[np.float64]] = {}
+        for iid, los, t_adm in rows:
             key = f"{hospital}/ID_CD_INTERNACAO_{iid}"
-            if key in node_to_idx:
-                x_rows.append(embeddings[node_to_idx[key]])
-                y_rows.append(los)
+            if key in node_to_idx and key not in seen_los and t_adm is not None and math.isfinite(float(t_adm)):
+                seen_los.add(key)
+                keys_l.append(key)
+                times_l.append(float(t_adm))
+                y_list_l.append(float(los))
+                emb_by_key_l[key] = embeddings[node_to_idx[key]].astype(np.float64)
 
-        X, y = np.array(x_rows), np.array(y_rows)
-        print(f"  Dataset: {len(X):,} admissions, median LOS={np.median(y):.0f}d")
+        y_l = np.asarray(y_list_l, dtype=np.float64)
+        med_str = f"{np.median(y_l):.0f}d" if len(y_l) > 0 else "n/a"
+        print(f"  Dataset: {len(keys_l):,} finalized admissions, median LOS={med_str}")
 
-        if len(X) > 100:
-            X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, random_state=42)
-            reg = lgb.LGBMRegressor(n_estimators=300, max_depth=6, learning_rate=0.05, verbose=-1, n_jobs=-1)
-            reg.fit(X_tr, np.log1p(y_tr))
-            preds = np.expm1(reg.predict(X_te))
-            mae = mean_absolute_error(y_te, preds)
-            r2 = r2_score(y_te, preds)
-            print(f"  R² = {r2:.4f}")
-            print(f"  MAE = {mae:.1f} days")
+        if len(keys_l) > 100:
+            if chronological:
+                res_r = evaluate_admission_probe(keys_l, times_l, y_list_l, emb_by_key_l, task="regression")
+                mae_ci = res_r["mae"]
+                r2_ci = res_r["r2"]
+                y_te = res_r["y_test"]
+                preds = res_r["preds"]
+                print(f"  Chronological R²  = {r2_ci['point']:.4f} [{r2_ci['ci_low']:.4f}, {r2_ci['ci_high']:.4f}]")
+                print(f"  Chronological MAE = {mae_ci['point']:.2f}d [{mae_ci['ci_low']:.2f}, {mae_ci['ci_high']:.2f}]")
+            else:
+                rng_r = np.random.default_rng(42)
+                perm_r = rng_r.permutation(len(keys_l))
+                cut_r = int(0.8 * len(keys_l))
+                x_all_l = np.vstack([emb_by_key_l[k] for k in keys_l])
+                dtrain_l = lgb.Dataset(x_all_l[perm_r[:cut_r]], label=np.log1p(y_l[perm_r[:cut_r]]))
+                booster_l = lgb.train(
+                    {
+                        "objective": "regression",
+                        "learning_rate": 0.05,
+                        "max_depth": 6,
+                        "num_leaves": 31,
+                        "seed": 42,
+                        "verbosity": -1,
+                        "n_jobs": -1,
+                    },
+                    dtrain_l,
+                    num_boost_round=300,
+                )
+                y_te = y_l[perm_r[cut_r:]]
+                preds = np.expm1(
+                    np.clip(np.asarray(booster_l.predict(x_all_l[perm_r[cut_r:]]), dtype=np.float64), 0, 10)
+                )
+                ss_res = float(np.sum((y_te - preds) ** 2))
+                ss_tot = float(np.sum((y_te - float(np.mean(y_te))) ** 2))
+                r2_rand = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+                mae_rand = float(np.mean(np.abs(y_te - preds)))
+                print(f"  Random R²  (NON-CAUSAL) = {r2_rand:.4f}")
+                print(f"  Random MAE (NON-CAUSAL) = {mae_rand:.2f}d")
 
-            # Bucketed
             for label, lo, hi in [
                 ("Short 1-3d", 1, 3),
                 ("Medium 4-14d", 4, 14),
@@ -233,8 +625,8 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO") -> None:
             ]:
                 mask = (y_te >= lo) & (y_te <= hi)
                 if mask.sum() > 0:
-                    bucket_mae = mean_absolute_error(y_te[mask], preds[mask])
-                    print(f"    {label:15s}: n={mask.sum():>5,}  MAE={bucket_mae:.1f}d")
+                    bucket_mae = float(np.mean(np.abs(y_te[mask] - preds[mask])))
+                    print(f"    {label:15s}: n={int(mask.sum()):>5,}  MAE={bucket_mae:.1f}d")
         else:
             print("  Not enough data")
     except Exception as e:
@@ -242,7 +634,8 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO") -> None:
 
     # 8. Isotropy
     print(f"\n[PROBE E] ISOTROPY ({hospital})")
-    sample_idx = np.random.choice(len(embeddings), min(50000, len(embeddings)), replace=False)
+    rng_iso = np.random.default_rng(42)
+    sample_idx = rng_iso.choice(len(embeddings), min(50000, len(embeddings)), replace=False)
     sample = embeddings[sample_idx]
     var_per_dim = sample.var(axis=0)
     iso = var_per_dim.min() / max(var_per_dim.max(), 1e-12)
