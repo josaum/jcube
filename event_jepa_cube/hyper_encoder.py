@@ -525,6 +525,13 @@ def good_view_lejepa_loss(
             raise ValueError("good_view_lejepa_loss requires at least 2 independent good views")
         views = torch.stack(v_list, dim=0)  # (V, B, D)
 
+    if int(num_knots) < 2:
+        raise ValueError(f"num_knots must be >= 2, got {num_knots}")
+    if int(num_directions) < 1:
+        raise ValueError(f"num_directions must be >= 1, got {num_directions}")
+    if float(t_max) <= 0.0 or not math.isfinite(float(t_max)):
+        raise ValueError(f"t_max must be finite and > 0, got {t_max}")
+
     v_cnt, b_sz, dim = views.shape
     g_cnt = v_cnt if global_view_count is None else max(1, min(int(global_view_count), v_cnt))
     centroid = views[:g_cnt].mean(dim=0, keepdim=True)  # (1, B, D)
@@ -544,9 +551,14 @@ def good_view_lejepa_loss(
     ecf_imag = torch.sin(angles).mean(dim=0)  # (M, K)
     phi = torch.exp(-0.5 * t_grid.pow(2)).unsqueeze(0)  # (1, K)
     err = (ecf_real - phi).pow(2) + ecf_imag.pow(2)
-    # Symmetric trapezoidal integration over [-t_max, t_max] using [0, t_max] + phi weight
+    # Exact symmetric trapezoidal integration over [-t_max, t_max] via explicit weights
+    # (100% identical to 2 * trapezoid(err * phi, t_grid) and avoids slow MPS trapezoid backward)
     integrand = err * phi
-    trap = torch.trapezoid(integrand, t_grid, dim=-1) * 2.0  # (M,)
+    dt = float(t_max) / float(max(int(num_knots) - 1, 1))
+    trap_w = torch.full((int(num_knots),), 2.0 * dt, device=flat.device, dtype=flat.dtype)
+    trap_w[0] = dt
+    trap_w[-1] = dt
+    trap = (integrand * trap_w.unsqueeze(0)).sum(dim=-1)  # (M,)
     sigreg_loss = float(n_pts) * trap.mean()
 
     lam = min(max(float(sigreg_weight), 0.0), 1.0)

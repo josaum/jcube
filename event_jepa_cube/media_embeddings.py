@@ -370,8 +370,8 @@ class _JpegBitReader:
                 if nxt == 0x00:
                     pos += 1  # Stuffed 0xFF data byte
                 else:
-                    # Reached marker (RSTm or EOI) — rewind before marker
-                    pos -= 2
+                    # Reached marker (RSTm or EOI) — rewind onto the 0xFF prefix byte
+                    pos -= 1
                     self.pos, self.buf, self.nbits = pos, buf, nbits
                     return False
             buf = (buf << 8) | b
@@ -403,9 +403,14 @@ class _JpegBitReader:
         self.buf = 0
         self.nbits = 0
         while self.pos + 1 < self.end and self.data[self.pos] == 0xFF:
-            nxt = self.data[self.pos + 1]
+            p = self.pos + 1
+            while p < self.end and self.data[p] == 0xFF:
+                p += 1
+            if p >= self.end:
+                return
+            nxt = self.data[p]
             if 0xD0 <= nxt <= 0xD7:
-                self.pos += 2
+                self.pos = p + 1
                 return
             break
 
@@ -526,6 +531,7 @@ def _decode_jpeg_dc_rgb(data: bytes) -> FloatArray | None:
                 ss_sel, se_sel, ah_al = data[p], data[p + 1], data[p + 2]
             else:
                 ss_sel, se_sel, ah_al = 0, 63, 0
+            ah_sel = ah_al >> 4
             al_shift = ah_al & 0x0F
             sos_start = seg_end
             break
@@ -533,12 +539,14 @@ def _decode_jpeg_dc_rgb(data: bytes) -> FloatArray | None:
 
     if width <= 0 or height <= 0 or sos_start <= 0 or not scan_comps or not frame_comps:
         return None
-    if len(scan_comps) not in (1, 3) or ss_sel != 0:
+    if len(scan_comps) not in (1, 3) or ss_sel != 0 or ah_sel != 0:
+        return None
+    if not all(cid in frame_comps for cid, _, _ in scan_comps):
         return None
     dc_only_scan = se_sel == 0
 
-    h_max = max(frame_comps[cid][0] for cid, _, _ in scan_comps if cid in frame_comps)
-    v_max = max(frame_comps[cid][1] for cid, _, _ in scan_comps if cid in frame_comps)
+    h_max = max(frame_comps[cid][0] for cid, _, _ in scan_comps)
+    v_max = max(frame_comps[cid][1] for cid, _, _ in scan_comps)
     mcu_w = (width + 8 * h_max - 1) // (8 * h_max)
     mcu_h = (height + 8 * v_max - 1) // (8 * v_max)
     if mcu_w <= 0 or mcu_h <= 0 or (mcu_w * mcu_h) > 65_536:
@@ -775,10 +783,12 @@ def _decode_png_rgb(data: bytes) -> FloatArray | None:
                 break
             pos += 12 + clen
 
-        raw = zlib.decompress(b"".join(idat_chunks))
         row_bytes = w * bpp
         stride = 1 + row_bytes
-        if len(raw) < h * stride:
+        expected_raw = h * stride
+        decomp = zlib.decompressobj()
+        raw = decomp.decompress(b"".join(idat_chunks), expected_raw + 1)
+        if len(raw) < expected_raw or len(raw) > expected_raw or decomp.unconsumed_tail:
             return None
 
         # Exact RFC 2083 scanline unfiltering (None=0, Sub=1, Up=2, Average=3, Paeth=4)
@@ -990,6 +1000,104 @@ def _visual_features_from_rgb(rgb: FloatArray) -> FloatArray:
     return np.concatenate([grid16, quad_rgb, hsv12, hog8])
 
 
+def extract_image_good_views(
+    rgb: FloatArray,
+    *,
+    n_views: int = 4,
+) -> FloatArray:
+    """Extract ``n_views >= 2`` independent spatial/photometric good views from an RGB image ``(H, W, 3)``.
+
+    Mirrors ``arXiv:2610.39302v1`` §3 (trimmed/cropped global & local good views) strictly on
+    decoded pixels with zero PyTorch or Pillow: each view varies framing, horizontal parity, and
+    exposure gamma while preserving the underlying depicted object state ``z``.
+    Returns shape ``(n_views, 48)`` of 48D RGB/HSV/HOG perceptual descriptors.
+    """
+    h, w, _ = rgb.shape
+    v_cnt = max(2, int(n_views))
+
+    def _crop(y0_f: float, x0_f: float, h_f: float, w_f: float, flip: bool, gamma: float) -> FloatArray:
+        ch = max(2, int(round(h * h_f)))
+        cw = max(2, int(round(w * w_f)))
+        y0 = min(max(0, int(round((h - ch) * y0_f))), max(0, h - ch))
+        x0 = min(max(0, int(round((w - cw) * x0_f))), max(0, w - cw))
+        patch = rgb[y0 : y0 + ch, x0 : x0 + cw, :]
+        if flip and cw >= 2:
+            patch = patch[:, ::-1, :]
+        if abs(gamma - 1.0) > 1e-6:
+            patch = np.power(np.clip(patch, 1e-6, 1.0), gamma)
+        return _visual_features_from_rgb(patch)
+
+    # Deterministic multi-crop bank: global full, centered flipped, shifted + gamma variants
+    specs = (
+        (0.50, 0.50, 1.00, 1.00, False, 1.00),
+        (0.50, 0.50, 0.86, 0.86, True, 1.00),
+        (0.20, 0.20, 0.80, 0.80, False, 0.90),
+        (0.80, 0.80, 0.80, 0.80, True, 1.12),
+        (0.20, 0.80, 0.78, 0.78, False, 1.08),
+        (0.80, 0.20, 0.78, 0.78, True, 0.92),
+    )
+    feats = [_crop(*specs[i % len(specs)]) for i in range(v_cnt)]
+    return np.vstack(feats)
+
+
+def fit_multiview_media_embeddings(
+    blobs: Sequence[MediaBlobInfo],
+    *,
+    latent_dim: int = 16,
+    n_views: int = 4,
+    reg: float = 1e-2,
+) -> tuple[FloatArray, int, float]:
+    """Fit zero-torch Multi-View Good-View Spectral JEPA across decoded images (``arXiv:2610.39302v1`` Thm. 1).
+
+    Deduplicates identical ``sha256`` assets before spectral fitting so repeated catalog
+    placeholders (e.g. ``no_image_available.gif``) cannot dominate the whitened covariance
+    (Fig. 3c), then encodes every asset via the mean of its multi-view representations.
+
+    Returns ``(embeddings, n_unique_fitted, eigengap)``.
+    """
+    from .platonic import fit_multi_view_spectral_jepa
+
+    if not blobs:
+        return np.zeros((0, max(1, int(latent_dim))), dtype=np.float64), 0, 0.0
+
+    views_per_blob: list[FloatArray | None] = []
+    unique_views: dict[str, FloatArray] = {}
+    for info in blobs:
+        rgb = decode_media_rgb(info)
+        if rgb is None:
+            views_per_blob.append(None)
+            continue
+        v_mat = extract_image_good_views(rgb, n_views=n_views)
+        views_per_blob.append(v_mat)
+        if info.sha256 not in unique_views:
+            unique_views[info.sha256] = v_mat
+
+    def _fallback_vec(b_info: MediaBlobInfo, out_k: int) -> FloatArray:
+        v_raw = encode_media_embedding(b_info, dim=max(8, out_k)).astype(np.float64)[:out_k]
+        v_nrm = float(np.linalg.norm(v_raw))
+        return v_raw / v_nrm if v_nrm > 1e-8 else v_raw
+
+    n_unique = len(unique_views)
+    if n_unique < 4:
+        k_fb = max(1, int(latent_dim))
+        fallback = np.vstack([_fallback_vec(b, k_fb) for b in blobs])
+        return fallback, n_unique, 0.0
+
+    k_eff = max(2, min(int(latent_dim), n_unique - 2, 48))
+    enc = fit_multi_view_spectral_jepa(list(unique_views.values()), latent_dim=k_eff, reg=reg)
+
+    out = np.zeros((len(blobs), k_eff), dtype=np.float64)
+    for idx, (info, v_opt) in enumerate(zip(blobs, views_per_blob, strict=True)):
+        if v_opt is not None:
+            enc_v = enc.encode(v_opt)
+            vec = enc_v.mean(axis=0)
+            nrm = float(np.linalg.norm(vec))
+            out[idx] = vec / nrm if nrm > 1e-8 else vec
+        else:
+            out[idx] = _fallback_vec(info, k_eff)
+    return out, n_unique, float(enc.eigengap)
+
+
 def _get_projection(in_dim: int, out_dim: int) -> FloatArray:
     key = (in_dim, out_dim)
     if key not in _PROJ_CACHE:
@@ -1000,14 +1108,19 @@ def _get_projection(in_dim: int, out_dim: int) -> FloatArray:
     return _PROJ_CACHE[key]
 
 
-def encode_media_embedding(info: MediaBlobInfo, *, dim: int = 32) -> NDArray[np.float32]:
+def encode_media_embedding(
+    info: MediaBlobInfo,
+    *,
+    dim: int = 32,
+    _decoded_rgb: FloatArray | None = None,
+) -> NDArray[np.float32]:
     """Compute a deterministic zero-torch L2-normalized ``float32`` visual embedding from decoded pixels.
 
     Uses true decoded RGB pixels for JPEG/GIF/PNG/BMP (zero container/format nuisance per
     ``arXiv:2610.39302v1`` Theorem 3), and clean content-structure features for non-raster PDFs/BLOBs.
     """
     dim = max(8, int(dim))
-    rgb = decode_media_rgb(info)
+    rgb = _decoded_rgb if _decoded_rgb is not None else decode_media_rgb(info)
     if rgb is not None:
         vis48 = _visual_features_from_rgb(rgb)
         h, w, _ = rgb.shape
@@ -1077,11 +1190,11 @@ def extract_table_media_embeddings(
             if info is None:
                 continue
             eid = str(id_vals[i]) if (id_vals is not None and id_vals[i] is not None) else str(i)
-            nid = f"{table_name}:{eid}"
+            nid = f"{table_name}:{eid}" if len(media_columns) <= 1 else f"{table_name}:{eid}:{mcol}"
             elbl = str(lbl_vals[i]).strip()[:48] if (lbl_vals is not None and lbl_vals[i] is not None) else nid
             rgb = decode_media_rgb(info)
             pixel_decoded = rgb is not None
-            vec = encode_media_embedding(info, dim=dim)
+            vec = encode_media_embedding(info, dim=dim, _decoded_rgb=rgb)
             vec_list = [float(x) for x in vec.tolist()]
 
             node_ids.append(nid)

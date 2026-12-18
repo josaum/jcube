@@ -82,7 +82,7 @@ The package has a layered dependency structure — PyArrow (`>=23.0.1`) and Duck
 - `hyper_encoder.py` — `HyperPlatonicEncoder` (LLM-to-weight schema compiler + Perceiver LoRA + surprise-gated fast-weight memory + `encode_arrow` Angular-Radial/surprise telemetry)
 
 ### Formal Verification Layer (`lean/`, Lean 4 v4.36.0 + Mathlib)
-- `lean/TailFlow.lean` & `lean/TailFlow/{Calculus,MarginalPIT,Bijections,RegularVariation,TemporalMemory,LatentDistillation,Theorems}.lean` — First-principles machine-checked proofs (`0 sorry`, `0 admit`, standard axioms only) for Proposition 1, Theorems 1–3, and Sedenion Latent Distillation (Eq. 8–9, Prop. 1–2, Thm. 5–6); audit via `cd lean && lake build && cd .. && python3 scripts/audit_lean_proofs.py`.
+- `lean/TailFlow.lean` & `lean/TailFlow/{Calculus,MarginalPIT,Bijections,RegularVariation,TemporalMemory,LatentDistillation,Platonic,Theorems}.lean` — First-principles machine-checked proofs (`0 sorry`, `0 admit`, standard axioms only) for Proposition 1, Theorems 1–3, Sedenion Latent Distillation (Eq. 8–9, Prop. 1–2, Thm. 5–6), and Platonic PRH (`arXiv:2610.39302v1`); audit via `cd lean && lake build && cd .. && python3 scripts/audit_lean_proofs.py` (`29` live `#print axioms` theorems).
 
 ### Training Layer (requires explicit `torch` + `transformers` + `duckdb` + `pyarrow`)
 - `lora_encoder.py` — Qwen backbone with LoRA; Phase A: extract/cache hidden states, Phase B: train projection

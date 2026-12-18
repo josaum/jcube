@@ -37,7 +37,25 @@ import pyarrow.types as pat
 
 from .db_connectors import DatabaseConnector, connect
 from .identity import entity_scope
-from .media_embeddings import inspect_media_blob, sample_looks_like_media
+
+
+def _inspect_media_blob_opt(value: Any, *, allow_generic_binary: bool = False) -> Any:
+    """Lazy-import media blob inspection so minimal PyArrow+DuckDB installs need no NumPy."""
+    try:
+        from .media_embeddings import inspect_media_blob
+    except ImportError:
+        return None
+    return inspect_media_blob(value, allow_generic_binary=allow_generic_binary)
+
+
+def _sample_looks_like_media_opt(values: Sequence[Any], *, is_binary_arrow: bool = False) -> bool:
+    """Lazy-import media column sniffer so minimal PyArrow+DuckDB installs need no NumPy."""
+    try:
+        from .media_embeddings import sample_looks_like_media
+    except ImportError:
+        return False
+    return sample_looks_like_media(values, is_binary_arrow=is_binary_arrow)
+
 
 _ID_NAME_RE = re.compile(
     r"^(?:id|pk|uuid|guid|id_.+|.+_id|.+_key|.+_uuid|.+_guid|.+_code|.+_cd|.+_fk|.+_ref|.+_num|.+_nr)$",
@@ -859,7 +877,7 @@ def discover_database_schema(
                 elif cname in fk_col_set:
                     role = "foreign_key"
                 elif is_bin_col:
-                    if col_sample and sample_looks_like_media(col_sample, is_binary_arrow=True):
+                    if col_sample and _sample_looks_like_media_opt(col_sample, is_binary_arrow=True):
                         role = "media"
                         media_cols.append(cname)
                     else:
@@ -885,7 +903,7 @@ def discover_database_schema(
                         num_candidates.append((cname, False))
                 elif _is_string_arrow(dt):
                     low = cname.lower()
-                    if avg_len is not None and avg_len >= 24.0 and sample_looks_like_media(col_sample):
+                    if avg_len is not None and avg_len >= 24.0 and _sample_looks_like_media_opt(col_sample):
                         role = "media"
                         media_cols.append(cname)
                     elif _is_id_column_name(cname):
@@ -1452,7 +1470,7 @@ def materialize_database_graph(
                     ep_val = t_epochs[i]
                     if sid is None or ep_val is None or m_vals[i] is None:
                         continue
-                    info = inspect_media_blob(m_vals[i], allow_generic_binary=is_bin_m)
+                    info = _inspect_media_blob_opt(m_vals[i], allow_generic_binary=is_bin_m)
                     if info is None:
                         continue
                     sh = info.short_hash

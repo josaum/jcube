@@ -1457,6 +1457,37 @@ def test_full_pixel_decoders_pair_free_gw_and_noise_matched_transfer() -> None:
     pf_dup = jc.align_without_pairs(eb_dups, ea_dups, max_dim=4, max_landmarks=64, n_restarts=3, seed=7)
     assert pf_dup.subspace_dim == 4 and np.isfinite(pf_dup.gw_loss)
 
+    # 3. Multi-view zero-torch media & graph encoders (extract_image_good_views / fit_multiview_*)
+    png_red = _make_paeth_png(220, 40, 40)
+    png_grn = _make_paeth_png(40, 210, 50)
+    png_blu = _make_paeth_png(40, 60, 220)
+    png_yel = _make_paeth_png(230, 210, 35)
+    png_cyn = _make_paeth_png(35, 215, 220)
+    png_mag = _make_paeth_png(215, 40, 200)
+    mv_blobs = [jc.inspect_media_blob(b) for b in (png_red, png_grn, png_blu, png_yel, png_cyn, png_mag, png_red)]
+    assert all(b is not None for b in mv_blobs)
+    mv_blobs_clean = [b for b in mv_blobs if b is not None]
+    rgb0 = jc.decode_media_rgb(mv_blobs_clean[0])
+    assert rgb0 is not None
+    views0 = jc.extract_image_good_views(rgb0, n_views=4)
+    assert views0.shape == (4, 48) and np.all(np.isfinite(views0))
+    mv_emb, n_uniq_mv, gap_mv = jc.fit_multiview_media_embeddings(mv_blobs_clean, latent_dim=4, n_views=4)
+    assert mv_emb.shape == (7, 4) and n_uniq_mv == 6 and gap_mv >= 0.0
+    # Identical content blobs (index 0 and index 6) must map to the exact same multi-view embedding
+    assert np.allclose(mv_emb[0], mv_emb[6], atol=1e-6)
+
+    # Multi-view pure-Rust graph encoder aligns independent edge-subsampled views
+    mv_edges = pa.table(
+        {
+            "subject_id": [f"item:{i}" for i in range(18)] + [f"item:{i}" for i in range(18)],
+            "predicate": ["belongs_to"] * 18 + ["co_bought"] * 18,
+            "object_id": [f"cat:{i % 3}" for i in range(18)] + [f"item:{(i + 1) % 18}" for i in range(18)],
+            "t_epoch": [float(1_700_000_000 + i * 3600) for i in range(36)],
+        }
+    )
+    g_ids, g_mat, g_gap = jc.fit_multiview_graph_embeddings(mv_edges, dim=6, n_views=3, keep_frac=0.85, epochs=2)
+    assert len(g_ids) >= 6 and g_mat.shape == (len(g_ids), 6) and g_gap >= 0.0 and np.all(np.isfinite(g_mat))
+
     # Section 5.1 noise-matched cross-modal linear transfer (zero labels on modB!)
     y_all = z_world @ np.array([1.5, -1.0, 0.8, 1.2]) + rng.normal(0.0, 0.2, size=n_states)
     ea_cal = enc_a.encode(np.vstack([v[0] for v in va[:60]]))
@@ -1466,3 +1497,119 @@ def test_full_pixel_decoders_pair_free_gw_and_noise_matched_transfer() -> None:
     mae_tr = float(np.mean(np.abs(tr["predictions"] - y_all[120:])))
     mae_base = float(np.mean(np.abs(np.median(y_all[60:120]) - y_all[120:])))
     assert mae_tr < 0.30 * mae_base, f"Noise-matched transfer MAE {mae_tr} should beat {mae_base}"
+
+
+def test_jpeg_dri_restart_png_zlib_bomb_multiview_edge_cases_and_finite_guards() -> None:
+    """Regression suite for JPEG DRI/RST0 decoding, PNG zlib-bomb cap, multiview edge cases, and NaN/Inf guards."""
+    import struct
+    import zlib
+
+    import numpy as np
+    import pyarrow as pa
+    import pytest
+
+    import event_jepa_cube as jc
+
+    # 1. Construct a valid 16x8 grayscale baseline JPEG (2 MCUs) with DRI=1 and an explicit RST0 (0xFFD0) marker:
+    #    DQT q_dc=8 -> block_val = 128 + DC.
+    #    MCU 0: DC diff = +64 (cat=7, bits=1000000 -> 192/255 ≈ 0.753); EOB (AC sym=0x00)
+    #    RST0 (0xFF 0xD0) resets dc_pred to 0!
+    #    MCU 1: DC diff = -64 (cat=7, bits=0111111 -> 64/255 ≈ 0.251); EOB (AC sym=0x00)
+    #    DC Huffman table (id=0): len 1 -> sym 7 (code 0); AC Huffman table (id=0): len 1 -> sym 0 (code 0).
+    dqt_body = bytes([0]) + bytes([8] * 64)
+    sof0_body = struct.pack(">BHHBBBB", 8, 8, 16, 1, 1, 0x11, 0)
+    dht_dc_body = bytes([0x00, 1] + [0] * 15 + [7])
+    dht_ac_body = bytes([0x10, 1] + [0] * 15 + [0])
+    dri_body = struct.pack(">H", 1)
+    sos_body = bytes([1, 1, 0x00, 0, 63, 0])
+
+    def _seg(marker: bytes, payload: bytes) -> bytes:
+        return marker + struct.pack(">H", len(payload) + 2) + payload
+
+    # MCU 0 bits: DC sym7='0', val(+64)='1000000', AC EOB='0', pad 7 ones -> 01000000 01111111 = 0x40 0x7F
+    # MCU 1 bits: DC sym7='0', val(-64)='0111111', AC EOB='0', pad 7 ones -> 00111111 01111111 = 0x3F 0x7F
+    jpeg_dri = (
+        b"\xff\xd8"
+        + _seg(b"\xff\xdb", dqt_body)
+        + _seg(b"\xff\xc0", sof0_body)
+        + _seg(b"\xff\xc4", dht_dc_body)
+        + _seg(b"\xff\xc4", dht_ac_body)
+        + _seg(b"\xff\xdd", dri_body)
+        + _seg(b"\xff\xda", sos_body)
+        + bytes([0x40, 0x7F, 0xFF, 0xD0, 0x3F, 0x7F])
+        + b"\xff\xd9"
+    )
+    j_info = jc.inspect_media_blob(jpeg_dri)
+    assert j_info is not None and j_info.fmt == "JPEG"
+    j_rgb = jc.decode_media_rgb(j_info)
+    assert j_rgb is not None and j_rgb.shape == (1, 2, 3)
+    assert np.allclose(j_rgb[0, 0], 192.0 / 255.0, atol=0.01)
+    assert np.allclose(j_rgb[0, 1], 64.0 / 255.0, atol=0.01)
+
+    # 2. PNG zlib-bomb guard (IHDR 4x4 expects 52 bytes, IDAT decompresses to 200 KB -> rejected safely)
+    def _chunk(ctype: bytes, payload: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(payload))
+            + ctype
+            + payload
+            + struct.pack(">I", zlib.crc32(ctype + payload) & 0xFFFFFFFF)
+        )
+
+    ihdr = struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0)
+    png_bomb = (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", zlib.compress(b"\x00" * 200_000))
+        + _chunk(b"IEND", b"")
+    )
+    bomb_info = jc.inspect_media_blob(png_bomb)
+    assert bomb_info is not None
+    assert jc.decode_media_rgb(bomb_info) is None
+
+    # 3. fit_multiview_media_embeddings empty input & mixed raster+PDF with latent_dim < 8
+    empty_emb, empty_u, empty_gap = jc.fit_multiview_media_embeddings([], latent_dim=4)
+    assert empty_emb.shape == (0, 4) and empty_u == 0 and empty_gap == 0.0
+
+    def _solid_bmp(r_v: int, g_v: int, b_v: int) -> bytes:
+        pix = (bytes([b_v, g_v, r_v]) * 4) * 4
+        bih = struct.pack("<IIIHHIIIIII", 40, 4, 4, 1, 24, 0, len(pix), 2835, 2835, 0, 0)
+        bfh = struct.pack("<2sIHHI", b"BM", 14 + len(bih) + len(pix), 0, 0, 14 + len(bih))
+        return bfh + bih + pix
+
+    pdf_blob = jc.inspect_media_blob(b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n")
+    mixed_blobs = [
+        jc.inspect_media_blob(_solid_bmp(220, 20, 20)),
+        jc.inspect_media_blob(_solid_bmp(20, 220, 20)),
+        jc.inspect_media_blob(_solid_bmp(20, 20, 220)),
+        jc.inspect_media_blob(_solid_bmp(220, 220, 20)),
+        jc.inspect_media_blob(_solid_bmp(20, 220, 220)),
+        jc.inspect_media_blob(_solid_bmp(220, 20, 220)),
+        pdf_blob,
+    ]
+    assert all(b is not None for b in mixed_blobs)
+    mv_mixed, n_u_m, _ = jc.fit_multiview_media_embeddings([b for b in mixed_blobs if b is not None], latent_dim=4)
+    assert mv_mixed.shape == (7, 4) and n_u_m == 6 and np.all(np.isfinite(mv_mixed))
+
+    # 4. fit_multiview_graph_embeddings dim=1 and full leaf-node preservation (zero degree-1 attrition)
+    star_edges = pa.table(
+        {
+            "subject_id": [f"leaf:{i}" for i in range(20)],
+            "predicate": ["linked_to"] * 20,
+            "object_id": [f"hub:{i % 2}" for i in range(20)],
+            "t_epoch": [float(1_700_000_000 + i * 60) for i in range(20)],
+        }
+    )
+    g1_ids, g1_mat, _ = jc.fit_multiview_graph_embeddings(star_edges, dim=1, n_views=3, keep_frac=0.70, epochs=2)
+    assert len(g1_ids) == 22 and g1_mat.shape == (22, 1) and np.all(np.isfinite(g1_mat))
+
+    # 5. NaN / Inf rejection across platonic.py public APIs (INV-014)
+    bad = np.array([[1.0, np.nan], [0.0, 1.0], [2.0, 3.0], [4.0, 5.0]])
+    good = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0]])
+    with pytest.raises(ValueError, match="finite"):
+        jc.whiten_embeddings(bad)
+    with pytest.raises(ValueError, match="finite"):
+        jc.fit_orthogonal_procrustes(bad, good)
+    with pytest.raises(ValueError, match="finite"):
+        jc.align_without_pairs(bad, good)
+    with pytest.raises(ValueError, match="finite"):
+        jc.foscttm(bad, good)

@@ -34,7 +34,7 @@ flowchart LR
 
     subgraph Proof["5. Enterprise Scale & Machine-Checked Proofs"]
         SCALE["Mycelia Arrow Flight (INV-006)\nSharedGraphStore DDP (INV-014)\n5-Platform Wheels (INV-011)"]
-        LEAN["Lean 4 v4.36.0 (0 sorry)\n18 Headline Theorems (INV-001)"]
+        LEAN["Lean 4 v4.36.0 (0 sorry)\n29 Headline Theorems (INV-001)"]
     end
 
     DB --> CONN --> MAT --> RUST
@@ -147,5 +147,5 @@ open docs/capabilities-tutorial.html
 - [Pure-Rust Arrow Kernels & Ontology Engine](ontology-and-rust-kernels.md) — C Data Interface, TBox/ABox governance, and edge kernels
 - [TailFlow & HyperTailFlow Guide](tailflow-guide.md) — Heavy-tailed normalizing flows & Burst-SPOT EVT
 - [Relational Embeddings & Decision Preservation](relation-encoders.md) — Pure-Rust `RelationEncoder` & `DecisionAudit`
-- [Lean 4 Formal Verification](formal-verification.md) — `v4.36.0`, `0 sorry`, 18 verified headline theorems
+- [Lean 4 Formal Verification](formal-verification.md) — `v4.36.0`, `0 sorry`, 29 verified headline theorems
 - [Living Invariant Registry](engineering/INVARIANTS.md) — 5-Tier `INV-001`–`INV-015` enforcement map

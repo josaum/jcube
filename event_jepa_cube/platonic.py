@@ -33,6 +33,12 @@ from numpy.typing import NDArray
 FloatArray = NDArray[np.float64]
 
 
+def _require_finite(arr: FloatArray, name: str) -> None:
+    """Reject non-finite (NaN / Inf) inputs cleanly at public API boundaries (INV-014)."""
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must contain only finite values (no NaN or Inf)")
+
+
 @dataclass(frozen=True)
 class Whitener:
     """Zero-mean, regularized ZCA whitening transform (``E[h]=0, Cov(h)=I``)."""
@@ -85,6 +91,7 @@ def whiten_embeddings(
     arr = np.asarray(x, dtype=np.float64)
     if arr.ndim != 2 or arr.shape[0] < 2:
         raise ValueError("whiten_embeddings requires a 2D array with at least 2 rows")
+    _require_finite(arr, "x")
     mean = arr.mean(axis=0)
     centered = arr - mean
     cov = (centered.T @ centered) / max(len(arr) - 1, 1)
@@ -114,6 +121,8 @@ def fit_spectral_jepa(
     xr = np.asarray(right, dtype=np.float64)
     if xl.ndim != 2 or xl.shape != xr.shape or len(xl) < 2:
         raise ValueError("left and right must be matching nonempty 2D matrices")
+    _require_finite(xl, "left")
+    _require_finite(xr, "right")
     d_in = xl.shape[1]
     k = int(latent_dim)
     if not 1 <= k <= d_in:
@@ -156,6 +165,8 @@ def fit_orthogonal_procrustes(
     xt = np.asarray(target, dtype=np.float64)
     if xs.ndim != 2 or xt.ndim != 2 or len(xs) != len(xt) or len(xs) < 2:
         raise ValueError("source and target must be 2D arrays with equal row count >= 2")
+    _require_finite(xs, "source")
+    _require_finite(xt, "target")
     src_mean = xs.mean(axis=0) if center else np.zeros(xs.shape[1], dtype=np.float64)
     tgt_mean = xt.mean(axis=0) if center else np.zeros(xt.shape[1], dtype=np.float64)
     xc_s = xs - src_mean
@@ -186,6 +197,8 @@ def mutual_knn(
     ya = np.asarray(y, dtype=np.float64)
     if xa.ndim != 2 or ya.ndim != 2 or len(xa) != len(ya):
         raise ValueError("x and y must be 2D arrays with equal number of rows")
+    _require_finite(xa, "x")
+    _require_finite(ya, "y")
     n = len(xa)
     if n < 3:
         return 0.0
@@ -215,6 +228,8 @@ def unbiased_linear_cka(
     ya = np.asarray(y, dtype=np.float64)
     if xa.ndim != 2 or ya.ndim != 2 or len(xa) != len(ya):
         raise ValueError("x and y must be 2D arrays with equal number of rows")
+    _require_finite(xa, "x")
+    _require_finite(ya, "y")
     n = len(xa)
     if n < 4:
         return 0.0
@@ -261,12 +276,16 @@ def scene_explained_fraction(
     arr = np.asarray(embeddings, dtype=np.float64)
     if arr.ndim != 2 or len(arr) != len(state_ids) or len(arr) < 4:
         raise ValueError("embeddings and state_ids must match with at least 4 rows")
-    w_emb, _ = whiten_embeddings(arr, reg=reg)
-    d = w_emb.shape[1]
+    _require_finite(arr, "embeddings")
+    d = arr.shape[1]
     k_eff = d if k is None else max(1, min(int(k), d))
+    # Project to top-k principal directions BEFORE whitening so k_eff < d is deterministic
+    # rather than selecting an arbitrary roundoff-dependent subspace of isotropic vectors.
     if k_eff < d:
-        _, _, vt = np.linalg.svd(w_emb, full_matrices=False)
-        w_emb = w_emb @ vt[:k_eff].T
+        centered_arr = arr - arr.mean(axis=0, keepdims=True)
+        _, _, vt = np.linalg.svd(centered_arr, full_matrices=False)
+        arr = centered_arr @ vt[:k_eff].T
+    w_emb, _ = whiten_embeddings(arr, reg=reg)
 
     groups: dict[Any, list[int]] = {}
     for idx, sid in enumerate(state_ids):
@@ -452,6 +471,8 @@ def foscttm(
     ya = np.asarray(y, dtype=np.float64)
     if xa.ndim != 2 or ya.ndim != 2 or xa.shape != ya.shape or len(xa) < 2:
         raise ValueError("x and y must be matching 2D arrays with at least 2 rows")
+    _require_finite(xa, "x")
+    _require_finite(ya, "y")
     n = len(xa)
     # Squared Euclidean distance matrix
     sq_x = np.sum(xa * xa, axis=1, keepdims=True)
@@ -511,12 +532,35 @@ def noise_matched_cross_modal_transfer(
     xtt = np.asarray(target_train, dtype=np.float64)
     yt = np.asarray(y_train, dtype=np.float64).reshape(-1)
     xst = np.asarray(source_test, dtype=np.float64)
+    for _arr, _nm in (
+        (xsc, "source_cal"),
+        (xtc, "target_cal"),
+        (xtt, "target_train"),
+        (yt, "y_train"),
+        (xst, "source_test"),
+    ):
+        _require_finite(_arr, _nm)
 
     align = fit_orthogonal_procrustes(xsc, xtc, center=True)
-    mapped_cal = align.map_source(xsc)
-    nc = np.linalg.norm(xtc, axis=1, keepdims=True)
-    nm = np.linalg.norm(mapped_cal, axis=1, keepdims=True)
-    cos_vals = np.sum((xtc / np.where(nc > 1e-12, nc, 1.0)) * (mapped_cal / np.where(nm > 1e-12, nm, 1.0)), axis=1)
+
+    def _pair_cosines(src_eval: FloatArray, tgt_eval: FloatArray, q_map: OrthogonalAlignment) -> FloatArray:
+        mapped = q_map.map_source(src_eval)
+        nc = np.linalg.norm(tgt_eval, axis=1, keepdims=True)
+        nm = np.linalg.norm(mapped, axis=1, keepdims=True)
+        return np.asarray(
+            np.sum((tgt_eval / np.where(nc > 1e-12, nc, 1.0)) * (mapped / np.where(nm > 1e-12, nm, 1.0)), axis=1),
+            dtype=np.float64,
+        )
+
+    # Estimate out-of-sample alignment cosine via 2-fold CV on calibration anchors to avoid
+    # optimistic in-sample Procrustes cosine inflation when N_cal ~ max(d_s, d_t) (INV-007).
+    if len(xsc) >= 6:
+        mid = len(xsc) // 2
+        q_a = fit_orthogonal_procrustes(xsc[:mid], xtc[:mid], center=True)
+        q_b = fit_orthogonal_procrustes(xsc[mid:], xtc[mid:], center=True)
+        cos_vals = np.concatenate((_pair_cosines(xsc[mid:], xtc[mid:], q_a), _pair_cosines(xsc[:mid], xtc[:mid], q_b)))
+    else:
+        cos_vals = _pair_cosines(xsc, xtc, align)
     mean_c = max(float(np.mean(cos_vals)), 0.05)
     sigma = math.sqrt(max(1.0 / (mean_c * mean_c) - 1.0, 0.0))
 
@@ -693,6 +737,8 @@ def align_without_pairs(
     xt = np.asarray(target_cloud, dtype=np.float64)
     if xs.ndim != 2 or xt.ndim != 2 or len(xs) < 4 or len(xt) < 4:
         raise ValueError("source_cloud and target_cloud must be 2D arrays with >= 4 rows")
+    _require_finite(xs, "source_cloud")
+    _require_finite(xt, "target_cloud")
 
     k = max(1, min(int(max_dim), xs.shape[1], xt.shape[1], len(xs) - 1, len(xt) - 1))
 
@@ -834,3 +880,91 @@ def align_without_pairs(
         ot_cost=best_ot,
         n_restarts=n_total,
     )
+
+
+def fit_multiview_graph_embeddings(
+    edges: Any,
+    *,
+    dim: int = 16,
+    n_views: int = 3,
+    keep_frac: float = 0.80,
+    epochs: int = 3,
+    seed: int = 42,
+    reg: float = 1e-2,
+) -> tuple[list[str], FloatArray, float]:
+    """Fit zero-torch Multi-View Good-View Spectral JEPA over pure-Rust relational graph views.
+
+    Generates ``n_views >= 2`` independent edge-subsampled graph views (dropping ``1 - keep_frac``
+    of edges per view with distinct seeds), fits each view independently with ``train_graph``
+    (pure-Rust ``jcube-arrow-ipc``), aligns each view's raw coordinates into one shared orthogonal
+    gauge via ``fit_orthogonal_procrustes``, and extracts the multi-view invariant subspace via
+    ``fit_multi_view_spectral_jepa`` (``arXiv:2610.39302v1`` Prop. 1 & Thm. 1).
+
+    Returns ``(node_ids, embeddings, eigengap)``.
+    """
+    import pyarrow as pa
+
+    from .native_learning import train_graph
+
+    if not isinstance(edges, pa.Table) or edges.num_rows < 4:
+        raise ValueError("edges must be a non-empty PyArrow Table with >= 4 rows")
+
+    v_cnt = max(2, int(n_views))
+    n_edges = edges.num_rows
+    keep_n = max(4, int(round(n_edges * min(max(float(keep_frac), 0.5), 0.98))))
+    rng = np.random.default_rng(seed)
+
+    # Full-graph anchor guarantees 100% node retention (zero silent degree-1 leaf attrition)
+    fit_full = train_graph(edges, dim=dim, epochs=epochs, seed=seed)
+    full_ids = [str(x) for x in fit_full.embeddings.column("node_id").to_pylist()]
+    full_mat = np.asarray(fit_full.embeddings.column("embedding").to_pylist(), dtype=np.float64)
+    full_map = {nid: full_mat[i] for i, nid in enumerate(full_ids)}
+
+    view_maps: list[dict[str, FloatArray]] = []
+    common_ids: set[str] | None = None
+    for v_i in range(v_cnt):
+        idx = np.sort(rng.choice(n_edges, size=keep_n, replace=False))
+        sub_edges = edges.take(pa.array(idx, type=pa.int64()))
+        fit = train_graph(sub_edges, dim=dim, epochs=epochs, seed=seed + 101 * (v_i + 1))
+        nids = fit.embeddings.column("node_id").to_pylist()
+        mat = np.asarray(fit.embeddings.column("embedding").to_pylist(), dtype=np.float64)
+        vmap = {str(nid): mat[i] for i, nid in enumerate(nids)}
+        view_maps.append(vmap)
+        nid_set = set(vmap.keys())
+        common_ids = nid_set if common_ids is None else (common_ids & nid_set)
+
+    anchor_ids = sorted((common_ids or set()) & set(full_map.keys()))
+    if len(anchor_ids) < max(4, int(dim) + 1):
+        return full_ids, full_mat, 0.0
+
+    # Align every subsampled view into full-graph anchor gauge (removes SGD seed rotation)
+    anchor_base = np.vstack([full_map[nid] for nid in anchor_ids])
+    aligned_view_maps: list[dict[str, FloatArray]] = []
+    for v_i in range(v_cnt):
+        v_anchor = np.vstack([view_maps[v_i][nid] for nid in anchor_ids])
+        q_align = fit_orthogonal_procrustes(v_anchor, anchor_base, center=True)
+        all_v_ids = list(view_maps[v_i].keys())
+        all_v_mat = q_align.map_source(np.vstack([view_maps[v_i][nid] for nid in all_v_ids]))
+        aligned_view_maps.append({nid: all_v_mat[i] for i, nid in enumerate(all_v_ids)})
+
+    # Fit closed-form multi-view spectral JEPA on all nodes present across >= 2 views
+    per_node_views: list[FloatArray] = []
+    for nid in full_ids:
+        vecs = [vm[nid] for vm in aligned_view_maps if nid in vm]
+        if len(vecs) >= 2:
+            per_node_views.append(np.vstack(vecs))
+    if len(per_node_views) < max(4, int(dim) + 1):
+        return full_ids, full_mat, 0.0
+
+    k_eff = max(1, min(int(dim), full_mat.shape[1], len(per_node_views) - 2))
+    enc = fit_multi_view_spectral_jepa(per_node_views, latent_dim=k_eff, reg=reg)
+
+    # Encode ALL full_ids (zero leaf drop: average available aligned views, fallback to full_map)
+    mean_rows = []
+    for nid in full_ids:
+        vecs = [vm[nid] for vm in aligned_view_maps if nid in vm]
+        mean_rows.append(np.mean(np.vstack(vecs), axis=0) if vecs else full_map[nid])
+    out = enc.encode(np.vstack(mean_rows))
+    norms = np.linalg.norm(out, axis=1, keepdims=True)
+    out = out / np.where(norms > 1e-8, norms, 1.0)
+    return full_ids, np.asarray(out, dtype=np.float64), float(enc.eigengap)

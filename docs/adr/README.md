@@ -12,7 +12,7 @@ This directory captures the **time evolution** of JCube's architecture using **M
 | [ADR-0001](0001-ecosystem-integration-jcube-atlas-leio-leanbc.md) | Federated Four-Repository Ecosystem Integration (`jcube`, `atlas-brain`, `leio-code`, `leanbc`) | `accepted` | `2026-12-13` |
 | [ADR-0002](0002-always-stable-rust-toolchain.md) | Always Target Stable Rust (`channel = "stable"`) as a Hard Invariant | `accepted` | `2026-12-16` |
 
-- **Tactical & Localized Decisions:** [`DECISION_LOG.md`](DECISION_LOG.md) (`Y-001`–`Y-012`)
+- **Tactical & Localized Decisions:** [`DECISION_LOG.md`](DECISION_LOG.md) (`Y-001`–`Y-013`)
 
 ---
 
