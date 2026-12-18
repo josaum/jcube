@@ -1055,6 +1055,8 @@ def discover_classification_targets(
     fk_set = fk_lookup_cols or set()
     for fobj in table.schema:
         cname = fobj.name
+        if pat.is_binary(fobj.type) or pat.is_large_binary(fobj.type) or pat.is_nested(fobj.type):
+            continue
         low = cname.lower()
         is_fk_lookup = cname in fk_set
         if not is_fk_lookup and (

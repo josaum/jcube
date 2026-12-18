@@ -37,6 +37,7 @@ import pyarrow.types as pat
 
 from .db_connectors import DatabaseConnector, connect
 from .identity import entity_scope
+from .media_embeddings import inspect_media_blob, sample_looks_like_media
 
 _ID_NAME_RE = re.compile(
     r"^(?:id|pk|uuid|guid|id_.+|.+_id|.+_key|.+_uuid|.+_guid|.+_code|.+_cd|.+_fk|.+_ref|.+_num|.+_nr)$",
@@ -174,7 +175,9 @@ class ColumnSpec:
 
     name: str
     arrow_type: str
-    role: Literal["primary_key", "foreign_key", "identifier", "temporal", "measure", "text", "categorical", "other"]
+    role: Literal[
+        "primary_key", "foreign_key", "identifier", "temporal", "measure", "text", "categorical", "media", "other"
+    ]
     avg_string_len: float | None = None
 
 
@@ -202,6 +205,7 @@ class TableSpec:
     timestamp_column: str | None = None
     numeric_column: str | None = None
     text_columns: tuple[str, ...] = ()
+    media_columns: tuple[str, ...] = ()
     tenant_column: str | None = None
     row_count: int | None = None
 
@@ -821,6 +825,7 @@ def discover_database_schema(
             ts_candidates: list[str] = []
             num_candidates: list[tuple[str, bool]] = []
             text_cols: list[str] = []
+            media_cols: list[str] = []
             found_tenant: str | None = None
 
             for field_obj in pa_schema:
@@ -828,12 +833,16 @@ def discover_database_schema(
                 dt = field_obj.type
                 avg_len: float | None = None
                 looks_iso = False
+                col_sample: list[Any] = []
 
                 if tenant_column and cname.lower() == tenant_column.lower():
                     found_tenant = cname
 
-                if _is_string_arrow(dt) and sample_tbl.num_rows > 0:
-                    avg_len, looks_iso = _sample_string_stats(sample_tbl.column(cname).to_pylist())
+                is_bin_col = bool(pat.is_binary(dt) or pat.is_large_binary(dt))
+                if (_is_string_arrow(dt) or is_bin_col) and sample_tbl.num_rows > 0:
+                    col_sample = sample_tbl.column(cname).to_pylist()
+                if _is_string_arrow(dt) and col_sample:
+                    avg_len, looks_iso = _sample_string_stats(col_sample)
 
                 if cname in pk_col_set:
                     role: Literal[
@@ -844,10 +853,17 @@ def discover_database_schema(
                         "measure",
                         "text",
                         "categorical",
+                        "media",
                         "other",
                     ] = "primary_key"
                 elif cname in fk_col_set:
                     role = "foreign_key"
+                elif is_bin_col:
+                    if col_sample and sample_looks_like_media(col_sample, is_binary_arrow=True):
+                        role = "media"
+                        media_cols.append(cname)
+                    else:
+                        role = "other"
                 elif _is_nested_arrow(dt):
                     role = "other"
                 elif _is_temporal_arrow(dt) or looks_iso or (explicit_ts and cname == explicit_ts):
@@ -869,7 +885,10 @@ def discover_database_schema(
                         num_candidates.append((cname, False))
                 elif _is_string_arrow(dt):
                     low = cname.lower()
-                    if _is_id_column_name(cname):
+                    if avg_len is not None and avg_len >= 24.0 and sample_looks_like_media(col_sample):
+                        role = "media"
+                        media_cols.append(cname)
+                    elif _is_id_column_name(cname):
                         role = "identifier"
                     elif avg_len is not None and avg_len > _DEFAULT_TEXT_AVG_THRESHOLD:
                         role = "text"
@@ -951,6 +970,7 @@ def discover_database_schema(
                     "timestamp_column": ts_col,
                     "numeric_column": num_col,
                     "text_columns": tuple(text_cols),
+                    "media_columns": tuple(media_cols),
                     "tenant_column": found_tenant,
                     "row_count": row_count,
                 }
@@ -982,6 +1002,7 @@ def discover_database_schema(
                     timestamp_column=td["timestamp_column"],
                     numeric_column=td["numeric_column"],
                     text_columns=tuple(td["text_columns"]),
+                    media_columns=tuple(td["media_columns"]),
                     tenant_column=td["tenant_column"],
                     row_count=td["row_count"],
                 )
@@ -1413,6 +1434,40 @@ def materialize_database_graph(
                     ]
                     if parts:
                         onto_seen[sid] = (tspec.name.upper(), tspec.qualified_name, " | ".join(parts))
+
+            # 3b. Media / BLOB content-hash deduplication edges (links duplicate/shared images across entities)
+            for mcol in tspec.media_columns:
+                if mcol not in tbl.column_names:
+                    continue
+                is_bin_m = bool(
+                    pat.is_binary(tbl.schema.field(mcol).type) or pat.is_large_binary(tbl.schema.field(mcol).type)
+                )
+                m_vals = tbl.column(mcol).to_pylist()
+                pred_label = f"{tspec.qualified_name}.{mcol}.media_sha256"
+                for i in range(n_rows):
+                    sid = row_subject_ids[i]
+                    ep_val = t_epochs[i]
+                    if sid is None or ep_val is None or m_vals[i] is None:
+                        continue
+                    info = inspect_media_blob(m_vals[i], allow_generic_binary=is_bin_m)
+                    if info is None:
+                        continue
+                    oid = _format_entity_id(
+                        ns,
+                        tspec.schema,
+                        "media_asset",
+                        ("sha256",),
+                        (info.short_hash,),
+                        id_format=id_format,
+                        tenant=None,
+                        is_attribute=True,
+                    )
+                    subjs.append(sid)
+                    preds.append(pred_label)
+                    objs.append(oid)
+                    epochs.append(ep_val)
+                    nums.append(float(info.byte_size))
+                    scopes.append(row_scope_ids[i] or sid)
 
         if subjs:
             edges_table = pa.table(

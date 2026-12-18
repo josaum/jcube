@@ -260,11 +260,20 @@ def _safe_float(val: Any) -> float | None:
         return None
 
 
-def _serialize_cell(val: Any) -> str:
+def _serialize_cell(val: Any) -> Any:
     if val is None:
         return ""
     if isinstance(val, float):
         return f"{val:.4g}" if math.isfinite(val) else "NaN"
+    if isinstance(val, (bytes, bytearray, memoryview)) or (isinstance(val, str) and len(val) >= 24):
+        info = jc.inspect_media_blob(val)
+        if info is not None:
+            uri = info.to_data_uri(max_bytes=64_000)
+            if uri is not None:
+                return {"__media_thumb__": uri, "label": info.summary_label, "sha": info.short_hash}
+            return f"[{info.summary_label} · #{info.short_hash}]"
+        if isinstance(val, (bytes, bytearray, memoryview)):
+            return f"[BINARY · {len(val):,} B]"
     text = str(val)
     return text[:60] + ("..." if len(text) > 60 else "")
 
@@ -327,6 +336,13 @@ def build_executive_brief(report: dict[str, Any]) -> dict[str, Any]:
         what_happened.append(
             f"Probabilistic Forecasting: Rolled out {f0['horizon']} future steps on '{f0['channel']}' "
             f"in pure Rust with causally calibrated P05–P95 uncertainty bands."
+        )
+    mi = report.get("media_intelligence")
+    if mi:
+        cols_txt = ", ".join(mi.get("columns") or [])
+        what_happened.append(
+            f"Multimodal Media Embeddings: Decoded {mi['total_assets']:,} embedded images/BLOBs across "
+            f"{cols_txt} into {mi['embedding_dim']}D zero-torch visual embeddings + SHA-256 content-dedup graph edges."
         )
 
     why_good: list[dict[str, str]] = [
@@ -399,6 +415,30 @@ def build_executive_brief(report: dict[str, Any]) -> dict[str, Any]:
                 ),
             }
         )
+    if mi:
+        top_dup = (mi.get("duplicate_clusters") or [None])[0]
+        if top_dup and int(top_dup["count"]) >= 2:
+            why_good.append(
+                {
+                    "label": "Catalog Image Hygiene & SKU Linking",
+                    "metric": f"{mi['unique_hashes']} unique / {mi['total_assets']} photos",
+                    "detail": (
+                        f"Detected {top_dup['count']} records sharing identical media hash #{top_dup['sha256']} "
+                        f"({top_dup['share_pct']:.1f}% of catalog) plus automatic cross-SKU visual linking—zero GPU."
+                    ),
+                }
+            )
+        else:
+            why_good.append(
+                {
+                    "label": "Zero-Torch Visual Asset Embeddings",
+                    "metric": f"{mi['total_assets']} assets · {mi['embedding_dim']}D vectors",
+                    "detail": (
+                        f"Turned raw binary image BLOBs into {mi['embedding_dim']}D visual similarity vectors and "
+                        f"SHA-256 graph links on CPU with zero PyTorch or external vision dependencies."
+                    ),
+                }
+            )
 
     # Pillar-specific plain-English explainers ("What's happening" + "Why it's good")
     if d:
@@ -551,8 +591,11 @@ def analyze_user_source(
                 except Exception:
                     sample_tbl = db_conn.query(f"SELECT * FROM {sql_ref} LIMIT {ml_rows}")
 
-            # Preview rows (first 5 rows, up to 8 columns)
-            preview_cols = sample_tbl.column_names[:8]
+            # Preview rows (first 5 rows, up to 8 columns, always including detected media columns)
+            preview_cols = list(sample_tbl.column_names[:8])
+            for mc in tspec.media_columns:
+                if mc in sample_tbl.column_names and mc not in preview_cols:
+                    preview_cols.append(mc)
             preview_rows = [
                 [_serialize_cell(sample_tbl.column(c)[i].as_py()) for c in preview_cols]
                 for i in range(min(5, sample_tbl.num_rows))
@@ -572,6 +615,7 @@ def analyze_user_source(
                     "timestamp": tspec.timestamp_column,
                     "numeric": tspec.numeric_column,
                     "text_cols": list(tspec.text_columns),
+                    "media_cols": list(tspec.media_columns),
                     "n_cols": len(tspec.columns),
                     "preview_cols": preview_cols,
                     "preview_rows": preview_rows,
@@ -1152,6 +1196,151 @@ def analyze_user_source(
             "temporal_span": temporal_span,
         }
 
+    # 4c. Multimodal Media Embeddings & Duplicate/Placeholder Image Audit (Zero Torch, Zero Pillow)
+    media_intelligence: dict[str, Any] | None = None
+    all_media_recs: list[dict[str, Any]] = []
+    media_col_labels: list[str] = []
+    for tspec in schema.tables:
+        if not tspec.media_columns:
+            continue
+        m_tbl = all_sample_tables.get(tspec.qualified_name)
+        if m_tbl is None or m_tbl.num_rows == 0:
+            continue
+        id_c = tspec.primary_key[0] if tspec.primary_key else None
+        lbl_c = next(
+            (
+                c.name
+                for c in tspec.columns
+                if c.role in ("categorical", "text")
+                and any(tok in c.name.lower() for tok in ("name", "title", "last", "desc", "label"))
+            ),
+            None,
+        )
+        for mc in tspec.media_columns:
+            media_col_labels.append(f"{tspec.qualified_name}.{mc}")
+        try:
+            _, recs = jc.extract_table_media_embeddings(
+                m_tbl,
+                table_name=tspec.qualified_name,
+                media_columns=tspec.media_columns,
+                id_column=id_c,
+                label_column=lbl_c,
+                dim=32,
+                max_assets=400,
+            )
+            all_media_recs.extend(recs)
+        except Exception:
+            continue
+
+    if all_media_recs:
+        m_vecs = np.vstack([r["_vec"] for r in all_media_recs]).astype(np.float64)
+        m_sims = m_vecs @ m_vecs.T
+        hash_groups: dict[str, list[int]] = {}
+        fmt_counts: dict[str, int] = {}
+        cube_m = jc.EmbeddingCube()
+        cube_m_ids: list[str] = []
+        for idx, rec in enumerate(all_media_recs):
+            hash_groups.setdefault(rec["sha256"], []).append(idx)
+            fmt_counts[rec["fmt"]] = fmt_counts.get(rec["fmt"], 0) + 1
+            if idx < 80:
+                uid = f"{rec['node_id']}#{idx}"
+                cube_m.add_entity(jc.Entity(id=uid, embeddings={"media": rec["_vec"].tolist()}))
+                cube_m_ids.append(uid)
+        m_cube_links = 0
+        if len(cube_m_ids) >= 2:
+            try:
+                m_rels = cube_m.discover_relationships(cube_m_ids, threshold=0.92)
+                m_cube_links = sum(len(v) for v in m_rels.values()) // 2
+            except Exception:
+                m_cube_links = 0
+
+        # Duplicate / placeholder content-hash clusters (shared by >= 2 rows)
+        dup_clusters: list[dict[str, Any]] = []
+        for sha_k, idxs in sorted(hash_groups.items(), key=lambda kv: -len(kv[1])):
+            if len(idxs) < 2:
+                continue
+            rep_r = all_media_recs[idxs[0]]
+            dup_clusters.append(
+                {
+                    "sha256": sha_k,
+                    "count": len(idxs),
+                    "share_pct": round(100.0 * len(idxs) / float(len(all_media_recs)), 1),
+                    "table": rep_r["table"],
+                    "column": rep_r["column"],
+                    "summary": rep_r["summary"],
+                    "data_uri": rep_r["data_uri"],
+                    "sample_labels": [all_media_recs[i]["label"] for i in idxs[:5]],
+                }
+            )
+
+        # Pick up to 20 diverse gallery items (distinct hashes first so placeholders don't flood the gallery)
+        chosen_gallery_idx: list[int] = []
+        seen_hashes_g: set[str] = set()
+        for idx, rec in enumerate(all_media_recs):
+            if rec["sha256"] not in seen_hashes_g and rec["data_uri"] is not None:
+                seen_hashes_g.add(rec["sha256"])
+                chosen_gallery_idx.append(idx)
+                if len(chosen_gallery_idx) >= 20:
+                    break
+        if len(chosen_gallery_idx) < 12:
+            for idx, rec in enumerate(all_media_recs):
+                if idx not in chosen_gallery_idx and rec["data_uri"] is not None:
+                    chosen_gallery_idx.append(idx)
+                    if len(chosen_gallery_idx) >= 12:
+                        break
+
+        gallery: list[dict[str, Any]] = []
+        for idx in chosen_gallery_idx:
+            rec = all_media_recs[idx]
+            row_sims = m_sims[idx].copy()
+            row_sims[idx] = -2.0
+            order_s = np.argsort(-row_sims)
+            neighbors_m: list[dict[str, Any]] = []
+            seen_nb_lbl: set[str] = {rec["label"]}
+            for j in order_s[:30]:
+                ji = int(j)
+                nb_r = all_media_recs[ji]
+                if nb_r["label"] in seen_nb_lbl:
+                    continue
+                seen_nb_lbl.add(nb_r["label"])
+                neighbors_m.append(
+                    {
+                        "label": nb_r["label"],
+                        "node_id": nb_r["node_id"],
+                        "cos": round(float(row_sims[ji]), 3),
+                        "same_hash": nb_r["sha256"] == rec["sha256"],
+                    }
+                )
+                if len(neighbors_m) >= 2:
+                    break
+            gallery.append(
+                {
+                    "node_id": rec["node_id"],
+                    "label": rec["label"],
+                    "table": rec["table"],
+                    "column": rec["column"],
+                    "fmt": rec["fmt"],
+                    "summary": rec["summary"],
+                    "sha256": rec["sha256"],
+                    "encoding_source": rec["encoding_source"],
+                    "duplicate_count": len(hash_groups[rec["sha256"]]),
+                    "data_uri": rec["data_uri"],
+                    "neighbors": neighbors_m,
+                }
+            )
+
+        media_intelligence = {
+            "total_assets": len(all_media_recs),
+            "unique_hashes": len(hash_groups),
+            "duplicate_assets": len(all_media_recs) - len(hash_groups),
+            "embedding_dim": 32,
+            "visual_cube_links": m_cube_links,
+            "columns": media_col_labels,
+            "formats": fmt_counts,
+            "duplicate_clusters": dup_clusters[:8],
+            "gallery": gallery,
+        }
+
     # 5. Reproducible Python snippet tailored to this exact user source
     tenant_kw = f",\n    tenant_column={eff_tenant!r}" if eff_tenant else ""
     filter_kw = f",\n    scope_filter={eff_filter!r}" if eff_filter else ""
@@ -1214,6 +1403,7 @@ def analyze_user_source(
         "forecast_channels": forecast_channels,
         "causal_check": causal_check,
         "erp_topology": erp_topology,
+        "media_intelligence": media_intelligence,
         "jepa_summary": jepa_summary,
         "repro_code": repro_code,
     }

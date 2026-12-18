@@ -1138,3 +1138,116 @@ def test_scft_density_triad_selects_pareto_lognormal_and_student_t() -> None:
     assert by_feat["lognormal_latency"]["scft_diagnostics"]["lognormal_subexponential_alert"] is True
     assert res["delta_nll_vs_gaussian"] > 0.5
     assert res["extreme_tail_ll_gain"] > 1.0
+
+
+def test_zero_torch_media_blob_detection_embeddings_and_dedup_edges(tmp_path: Path) -> None:
+    """Raw BLOBs, OLE-wrapped JPEGs, and hex-encoded ERP GIFs become 32D visual embeddings + dedup graph edges."""
+    import importlib.util
+    import struct
+    import zlib
+
+    import numpy as np
+
+    # Build valid minimal PNG (red 4x4) and GIF89a (2 distinct color palettes) with zero Pillow
+    def _make_png(r_val: int, g_val: int, b_val: int) -> bytes:
+        def _chunk(ctype: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + ctype
+                + payload
+                + struct.pack(">I", zlib.crc32(ctype + payload) & 0xFFFFFFFF)
+            )
+
+        ihdr = struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0)
+        raw_rows = b"".join(b"\x00" + bytes([r_val, g_val, b_val]) * 4 for _ in range(4))
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + _chunk(b"IHDR", ihdr)
+            + _chunk(b"IDAT", zlib.compress(raw_rows))
+            + _chunk(b"IEND", b"")
+        )
+
+    def _make_gif(palette_rgb: tuple[int, int, int]) -> bytes:
+        # 4x4 GIF89a with 2-color Global Color Table
+        r, g, b = palette_rgb
+        gct = bytes([r, g, b, 255 - r, 255 - g, 255 - b])
+        return (
+            b"GIF89a"
+            + struct.pack("<HHBBB", 4, 4, 0x80, 0, 0)
+            + gct
+            + b"\x2c\x00\x00\x00\x00\x04\x00\x04\x00\x00\x02\x02\x44\x01\x00\x3b"
+        )
+
+    png_red = _make_png(220, 30, 30)
+    png_blue = _make_png(25, 60, 230)
+    ole_wrapped_png = b"\x15\x1c\x2f\x00" + (b"\x00" * 74) + png_blue
+    gif_hex_a = _make_gif((10, 200, 40)).hex().upper()
+    gif_hex_b = _make_gif((230, 180, 20)).hex().upper()
+
+    # Check direct media blob inspector (including OLE unwrap & hex decoding & zero false positive on short ASCII bytes)
+    info_red = jc.inspect_media_blob(png_red)
+    assert info_red is not None and info_red.fmt == "PNG" and info_red.width == 4 and info_red.height == 4
+    info_ole = jc.inspect_media_blob(ole_wrapped_png)
+    assert info_ole is not None and info_ole.fmt == "PNG" and info_ole.encoding_source == "ole_unwrapped"
+    info_hex = jc.inspect_media_blob(gif_hex_a)
+    assert info_hex is not None and info_hex.fmt == "GIF" and info_hex.encoding_source == "hex_string"
+    assert jc.inspect_media_blob(b"Product") is None
+
+    db_path = tmp_path / "catalog_media.sqlite"
+    con = sqlite3.connect(str(db_path))
+    con.executescript(
+        """
+        CREATE TABLE categories (
+            category_id INTEGER PRIMARY KEY,
+            category_name TEXT NOT NULL,
+            picture BLOB
+        );
+        CREATE TABLE products (
+            product_id INTEGER PRIMARY KEY,
+            product_name TEXT NOT NULL,
+            category_id INTEGER NOT NULL,
+            thumbnail_hex TEXT,
+            FOREIGN KEY (category_id) REFERENCES categories(category_id)
+        );
+        """
+    )
+    con.execute("INSERT INTO categories VALUES (1, 'Beverages', ?)", (png_red,))
+    con.execute("INSERT INTO categories VALUES (2, 'Condiments', ?)", (ole_wrapped_png,))
+    # 2 products share identical hex GIF (duplicate/placeholder cluster), 1 has distinct GIF
+    con.execute("INSERT INTO products VALUES (10, 'Jersey S', 1, ?)", (gif_hex_a,))
+    con.execute("INSERT INTO products VALUES (11, 'Jersey M', 1, ?)", (gif_hex_a,))
+    con.execute("INSERT INTO products VALUES (12, 'Helmet Pro', 2, ?)", (gif_hex_b,))
+    con.commit()
+    con.close()
+
+    mat = jc.materialize_database_graph(db_path, id_format="scoped")
+    assert mat.schema.table_map["categories"].media_columns == ("picture",)
+    assert mat.schema.table_map["products"].media_columns == ("thumbnail_hex",)
+    # Hex media column must NOT pollute text ontology payloads
+    assert "thumbnail_hex" not in mat.schema.table_map["products"].text_columns
+    # Content-hash deduplication edges emitted for both raw BLOB and hex-encoded media columns
+    media_edges = [r for r in mat.edges.to_pylist() if ".media_sha256" in r["predicate"]]
+    assert len(media_edges) == 5
+    prod_hashes = {r["subject_id"]: r["object_id"] for r in media_edges if r["subject_id"].startswith("products:")}
+    assert prod_hashes["products:10"] == prod_hashes["products:11"]
+    assert prod_hashes["products:10"] != prod_hashes["products:12"]
+
+    # Deterministic 32D zero-torch visual embeddings: identical images cos==1.0, distinct images < 0.99
+    v_red = jc.encode_media_embedding(info_red, dim=32)
+    v_blue = jc.encode_media_embedding(info_ole, dim=32)
+    assert v_red.shape == (32,) and abs(float(np.linalg.norm(v_red)) - 1.0) < 1e-5
+    assert float(np.dot(v_red, v_red)) > 0.9999
+    assert float(np.dot(v_red, v_blue)) < 0.99
+
+    # Workbench analysis renders inline thumbnail dicts & media_intelligence duplicate clusters cleanly
+    wb_path = Path(__file__).resolve().parent.parent / "examples" / "visual_workbench.py"
+    spec = importlib.util.spec_from_file_location("visual_workbench_media_test", wb_path)
+    assert spec is not None and spec.loader is not None
+    wb_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wb_mod)
+    rep = wb_mod.analyze_user_source(db_path)
+    mi = rep["media_intelligence"]
+    assert mi is not None and mi["total_assets"] == 5 and mi["unique_hashes"] == 4
+    assert len(mi["duplicate_clusters"]) == 1 and mi["duplicate_clusters"][0]["count"] == 2
+    cat_card = next(t for t in rep["tables"] if t["name"] == "categories")
+    assert any(isinstance(c, dict) and "__media_thumb__" in c for c in cat_card["preview_rows"][0])

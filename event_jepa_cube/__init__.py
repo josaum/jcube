@@ -217,6 +217,21 @@ __all__ += [
     "score_spark_dataframe",
 ]
 
+# Zero-torch multimodal media detection & deterministic visual/structural embeddings
+from .media_embeddings import (
+    MediaBlobInfo,
+    encode_media_embedding,
+    extract_table_media_embeddings,
+    inspect_media_blob,
+)
+
+__all__ += [
+    "MediaBlobInfo",
+    "encode_media_embedding",
+    "extract_table_media_embeddings",
+    "inspect_media_blob",
+]
+
 # Universal, zero-hardcoding database & domain-agnostic graph materializer
 from .universal_materialize import (
     ColumnSpec,

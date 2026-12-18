@@ -647,6 +647,74 @@ details.tbl-preview summary {
   font-size: 12.5px;
   font-weight: 500;
 }
+.tbl-thumb-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.tbl-thumb {
+  width: 38px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+.media-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.media-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.media-thumb-wrap {
+  height: 112px;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-bottom: 1px solid var(--border);
+  position: relative;
+}
+.media-thumb-wrap img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.media-meta {
+  padding: 8px 10px;
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.media-meta .mm-title {
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.media-meta .mm-sub {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.media-meta .mm-nb {
+  font-size: 10.5px;
+  color: var(--muted);
+  border-top: 1px dashed var(--border);
+  padding-top: 4px;
+  margin-top: 2px;
+}
 .biz-value-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -956,6 +1024,19 @@ details.wb-advanced summary {
                 </table>
               </div>
             </div>
+          </div>
+
+          <!-- Multimodal Media Embeddings & Visual Deduplication (auto-appears for DBs with image/BLOB columns) -->
+          <div class="panel" style="margin:0;display:none;" id="wbMediaPanel">
+            <div class="panel-head">
+              <span class="panel-title">Multimodal Media Embeddings &amp; Visual Deduplication (Zero-Torch 32D)</span>
+              <span class="badge purple" id="wbMediaBadge"></span>
+            </div>
+            <p class="panel-lead"><strong>What's happening:</strong> JCube automatically decoded embedded image BLOBs (raw JPEGs, hex-encoded ERP GIFs, PNGs, OLE headers) into 32-dim zero-torch visual embeddings + SHA-256 content-hash graph edges. <strong>Why it's good:</strong> Instantly flags duplicate or missing placeholder product photos across your catalog and links visually identical SKU variants without a GPU.</p>
+            <div class="kpi-strip" id="wbMediaKpis" style="margin-top:0;margin-bottom:10px;"></div>
+            <div id="wbMediaDupWrap" style="margin-bottom:12px;"></div>
+            <div style="font-size:11.5px;font-weight:600;margin-bottom:4px;">Decoded Visual Asset Gallery &amp; Nearest 32D Visual Neighbors</div>
+            <div class="media-gallery" id="wbMediaGallery"></div>
           </div>
 
           <!-- Live 0-Shot ML Pillars Showcase (Density / Classification / Forecasting) -->
@@ -3322,11 +3403,83 @@ details.wb-advanced summary {
     });
   }
 
+  function isSafeRasterDataUri(u) {
+    return typeof u === "string" && /^data:image\/(?:jpeg|png|gif|bmp|webp);base64,[A-Za-z0-9+/=]+$/.test(u);
+  }
+
+  function renderWbMedia(report) {
+    const panel = document.getElementById("wbMediaPanel");
+    if (!panel) return;
+    const mi = report.media_intelligence;
+    if (!mi || !mi.total_assets) {
+      panel.style.display = "none";
+      return;
+    }
+    panel.style.display = "block";
+    document.getElementById("wbMediaBadge").textContent =
+      mi.total_assets.toLocaleString() + " assets · " + mi.unique_hashes + " unique · " + mi.embedding_dim + "D Zero-Torch";
+
+    const fmtTxt = Object.keys(mi.formats || {}).map(function(k) { return k + ":" + mi.formats[k]; }).join(", ");
+    document.getElementById("wbMediaKpis").innerHTML =
+      '<div class="kpi"><div class="kpi-val accent">' + mi.total_assets.toLocaleString() + '</div><div class="kpi-lbl">Decoded Media Assets</div></div>' +
+      '<div class="kpi"><div class="kpi-val ok">' + mi.unique_hashes.toLocaleString() + '</div><div class="kpi-lbl">Unique SHA-256 Hashes</div></div>' +
+      '<div class="kpi"><div class="kpi-val ' + (mi.duplicate_assets > 0 ? 'warn' : '') + '">' + mi.duplicate_assets.toLocaleString() + '</div><div class="kpi-lbl">Shared / Duplicate Photos</div></div>' +
+      '<div class="kpi"><div class="kpi-val">' + mi.embedding_dim + 'D</div><div class="kpi-lbl">Visual Vector Dim (' + escHtml(fmtTxt) + ')</div></div>' +
+      '<div class="kpi"><div class="kpi-val">' + (mi.columns || []).length + '</div><div class="kpi-lbl">Media Columns (' + escHtml((mi.columns || []).join(", ")) + ')</div></div>';
+
+    const dupWrap = document.getElementById("wbMediaDupWrap");
+    const dups = mi.duplicate_clusters || [];
+    if (dups.length) {
+      let dtbl = '<div style="font-size:11.5px;font-weight:600;margin-bottom:6px;">Duplicate &amp; Placeholder Image Clusters (Exact SHA-256 Graph Hubs)</div>';
+      dtbl += '<div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Preview</th><th>SHA-256 Hub</th><th>Rows Sharing Image</th><th>Column &amp; Format</th><th>Sample Entities Linked</th></tr></thead><tbody>';
+      dups.forEach(function(dc) {
+        const imgTag = isSafeRasterDataUri(dc.data_uri)
+          ? '<img class="tbl-thumb" src="' + dc.data_uri + '" alt="Duplicate media preview" />'
+          : '<span class="badge">BLOB</span>';
+        dtbl += '<tr><td>' + imgTag + '</td>' +
+          '<td class="mono">#' + escHtml(dc.sha256) + '</td>' +
+          '<td class="mono"><span class="badge ' + (dc.share_pct >= 20 ? 'amber' : 'accent') + '">' + dc.count + ' rows (' + dc.share_pct + '%)</span></td>' +
+          '<td class="mono" style="font-size:11px;">' + escHtml(dc.table + "." + dc.column + " · " + dc.summary) + '</td>' +
+          '<td style="font-size:11.5px;color:var(--muted);">' + escHtml((dc.sample_labels || []).join(", ")) + '</td></tr>';
+      });
+      dtbl += '</tbody></table></div>';
+      dupWrap.innerHTML = dtbl;
+    } else {
+      dupWrap.innerHTML = "";
+    }
+
+    const galWrap = document.getElementById("wbMediaGallery");
+    galWrap.innerHTML = "";
+    (mi.gallery || []).forEach(function(item) {
+      const card = document.createElement("div");
+      card.className = "media-card";
+      const imgHtml = isSafeRasterDataUri(item.data_uri)
+        ? '<img src="' + item.data_uri + '" alt="' + escHtml(item.label) + '" loading="lazy" />'
+        : '<span class="badge">' + escHtml(item.fmt) + '</span>';
+      const dupPill = item.duplicate_count > 1
+        ? '<span class="badge amber" style="position:absolute;top:5px;right:5px;font-size:10px;padding:1px 6px;">&times;' + item.duplicate_count + ' shared</span>'
+        : '';
+      const nbLines = (item.neighbors || []).map(function(nb) {
+        return '<div style="display:flex;justify-content:space-between;gap:4px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + escHtml(nb.label) + '">' + escHtml(nb.label) + '</span><span class="mono" style="color:var(--green);flex-shrink:0;">' + nb.cos.toFixed(2) + '</span></div>';
+      }).join("");
+      card.innerHTML =
+        '<div class="media-thumb-wrap">' + imgHtml + dupPill + '</div>' +
+        '<div class="media-meta">' +
+        '<div class="mm-title" title="' + escHtml(item.label) + '">' + escHtml(item.label) + '</div>' +
+        '<div class="mm-sub">' + escHtml(item.table + "." + item.column) + '</div>' +
+        '<div class="mm-sub">' + escHtml(item.summary) + ' &middot; #' + escHtml(item.sha256) + '</div>' +
+        (nbLines ? '<div class="mm-nb"><div style="font-size:9.5px;text-transform:uppercase;margin-bottom:2px;">Nearest 32D Visual Match</div>' + nbLines + '</div>' : '') +
+        '</div>';
+      galWrap.appendChild(card);
+    });
+  }
+
   function renderWorkbenchReport(report) {
     currentWbReport = report;
     wbResults.style.display = "flex";
     renderWbExecBrief(report);
     renderWbErpTopology(report);
+    renderWbMedia(report);
 
     document.getElementById("wbKpiStrip").innerHTML =
       '<div class="kpi"><div class="kpi-val accent">' + report.n_tables + '</div><div class="kpi-lbl">Tables discovered</div></div>' +
@@ -3360,7 +3513,14 @@ details.wb-advanced summary {
           t.preview_cols.map(function(c) { return "<th>" + escHtml(c) + "</th>"; }).join("") +
           "</tr></thead><tbody>" +
           t.preview_rows.map(function(row) {
-            return "<tr>" + row.map(function(cell) { return "<td class='mono' style='font-size:11.5px;'>" + escHtml(cell) + "</td>"; }).join("") + "</tr>";
+            return "<tr>" + row.map(function(cell) {
+              if (cell && typeof cell === "object" && isSafeRasterDataUri(cell.__media_thumb__)) {
+                return "<td class='mono' style='font-size:11px;'><span class='tbl-thumb-cell'><img class='tbl-thumb' src='" +
+                  cell.__media_thumb__ + "' alt='" + escHtml(cell.label || "media") + "' /><span>" +
+                  escHtml(cell.label || "IMG") + "</span></span></td>";
+              }
+              return "<td class='mono' style='font-size:11.5px;'>" + escHtml(cell) + "</td>";
+            }).join("") + "</tr>";
           }).join("") +
           "</tbody></table></div>";
         det.innerHTML = htmlTbl;
