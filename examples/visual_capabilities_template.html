@@ -3426,15 +3426,16 @@ details.wb-advanced summary {
       return;
     }
     panel.style.display = "block";
+    const pxCnt = mi.pixel_decoded_count !== undefined ? mi.pixel_decoded_count : mi.total_assets;
     document.getElementById("wbMediaBadge").textContent =
-      mi.total_assets.toLocaleString() + " assets · " + mi.unique_hashes + " unique · " + mi.embedding_dim + "D Zero-Torch";
+      pxCnt.toLocaleString() + "/" + mi.total_assets.toLocaleString() + " RGB pixel-decoded · " + mi.unique_hashes + " unique · " + mi.embedding_dim + "D Zero-Torch";
 
     const fmtTxt = Object.keys(mi.formats || {}).map(function(k) { return k + ":" + mi.formats[k]; }).join(", ");
     document.getElementById("wbMediaKpis").innerHTML =
-      '<div class="kpi"><div class="kpi-val accent">' + mi.total_assets.toLocaleString() + '</div><div class="kpi-lbl">Decoded Media Assets</div></div>' +
+      '<div class="kpi"><div class="kpi-val accent">' + pxCnt.toLocaleString() + ' / ' + mi.total_assets.toLocaleString() + '</div><div class="kpi-lbl">RGB Pixel-Decoded (Pure Stdlib)</div></div>' +
       '<div class="kpi"><div class="kpi-val ok">' + mi.unique_hashes.toLocaleString() + '</div><div class="kpi-lbl">Unique SHA-256 Hashes</div></div>' +
       '<div class="kpi"><div class="kpi-val ' + (mi.duplicate_assets > 0 ? 'warn' : '') + '">' + mi.duplicate_assets.toLocaleString() + '</div><div class="kpi-lbl">Shared / Duplicate Photos</div></div>' +
-      '<div class="kpi"><div class="kpi-val">' + mi.embedding_dim + 'D</div><div class="kpi-lbl">Visual Vector Dim (' + escHtml(fmtTxt) + ')</div></div>' +
+      '<div class="kpi"><div class="kpi-val">' + mi.embedding_dim + 'D</div><div class="kpi-lbl">RGB/HSV/HOG Vector (' + escHtml(fmtTxt) + ')</div></div>' +
       '<div class="kpi"><div class="kpi-val">' + (mi.columns || []).length + '</div><div class="kpi-lbl">Media Columns (' + escHtml((mi.columns || []).join(", ")) + ')</div></div>';
 
     const dupWrap = document.getElementById("wbMediaDupWrap");
@@ -3510,14 +3511,20 @@ details.wb-advanced summary {
           '<div style="flex:1;height:6px;background:var(--surface);border-radius:3px;overflow:hidden;border:1px solid var(--border);"><div style="width:' + pct + '%;height:100%;background:var(--accent);"></div></div>' +
           '<span class="mono" style="width:36px;text-align:right;">' + v.toFixed(2) + '</span></div>';
       }).join("");
+      const pf = a.pair_free_alignment;
+      const pfMetric = pf
+        ? '<div class="scft-metric"><div class="sm-lbl">Pair-Free GW (§5.2 · 0 pairs)</div><div class="sm-val">FOSCTTM ' + pf.foscttm.toFixed(3) + '</div><div class="sm-sub">cos ' + pf.mean_cosine.toFixed(2) + ' · R@5 ' + (pf.retrieval_r5 * 100).toFixed(0) + '% · GW ' + pf.gw_loss.toFixed(3) + '</div></div>'
+        : '';
+      const fosTxt = a.foscttm !== undefined ? ' · FOSCTTM ' + a.foscttm.toFixed(3) : '';
       card.innerHTML =
         '<div class="scft-card-head"><span>' + escHtml(a.modality_a) + ' &harr; ' + escHtml(a.modality_b) + '</span>' +
         '<span class="badge ' + (a.mutual_knn_lift >= 1.5 ? 'green' : 'accent') + '">' + a.mutual_knn_lift + '&times; chance mNN</span></div>' +
         '<div class="scft-metrics">' +
         '<div class="scft-metric"><div class="sm-lbl">Fit-Free Mutual ' + a.k_nn + '-NN</div><div class="sm-val">' + (a.mutual_knn * 100).toFixed(1) + '%</div><div class="sm-sub">Chance: ' + (a.mutual_knn_chance * 100).toFixed(1) + '% (' + a.n_test_pairs + ' held-out)</div></div>' +
-        '<div class="scft-metric"><div class="sm-lbl">Unbiased Linear CKA</div><div class="sm-val">' + a.unbiased_linear_cka.toFixed(3) + '</div><div class="sm-sub">Rotation-invariant geometry</div></div>' +
+        '<div class="scft-metric"><div class="sm-lbl">Unbiased Linear CKA</div><div class="sm-val">' + a.unbiased_linear_cka.toFixed(3) + '</div><div class="sm-sub">Rotation-invariant geometry' + fosTxt + '</div></div>' +
         '<div class="scft-metric"><div class="sm-lbl">Procrustes Cosine / RMSE</div><div class="sm-val">' + a.procrustes_mean_cosine.toFixed(3) + '</div><div class="sm-sub">Unit RMSE: ' + a.procrustes_rmse_unit.toFixed(3) + (a.transfer_noise_sigma !== null ? ' · &sigma;=' + a.transfer_noise_sigma : '') + '</div></div>' +
         '<div class="scft-metric"><div class="sm-lbl">Single-Rotation R@1 / R@5</div><div class="sm-val">' + (a.retrieval_r1 * 100).toFixed(1) + '% / ' + (a.retrieval_r5 * 100).toFixed(1) + '%</div><div class="sm-sub">' + a.retrieval_r1_lift + '&times; chance (fit on ' + a.n_calibration_pairs + ' cal)</div></div>' +
+        pfMetric +
         '</div>' +
         (specBars ? '<div style="margin-top:8px;"><div style="font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:0.04em;">Leading Spectral Direction Alignment (PRH Fig. 6)</div>' + specBars + '</div>' : '');
       body.appendChild(card);

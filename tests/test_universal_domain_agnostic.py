@@ -1334,3 +1334,135 @@ def test_platonic_prh_theorems_procrustes_cube_and_placeholder_spill_guard(tmp_p
     m_subjs = {r["subject_id"] for r in m_edges}
     assert len(m_edges) == 4  # only items 7, 8, 9, 10 (6 placeholders blocked!)
     assert "items:1" not in m_subjs and "items:7" in m_subjs and "items:8" in m_subjs
+
+
+def test_full_pixel_decoders_pair_free_gw_and_noise_matched_transfer() -> None:
+    """Verify real RGB pixel decoders (PNG Paeth, GIF LZW, BMP 24-bit), pair-free GW (§5.2), and transfer (§5.1)."""
+    import struct
+    import zlib
+
+    import numpy as np
+
+    # 1. Exact RGB pixel reconstruction across PNG (Paeth filter=4), GIF89a LZW, and 24-bit BMP
+    # PNG 4x4 with filter=4 (Paeth) encoding solid RGB=(200, 50, 80)
+    def _make_paeth_png(r_v: int, g_v: int, b_v: int) -> bytes:
+        def _chunk(ctype: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + ctype
+                + payload
+                + struct.pack(">I", zlib.crc32(ctype + payload) & 0xFFFFFFFF)
+            )
+
+        ihdr = struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0)
+        # Filter 4 (Paeth): row 0 pixel 0 is raw; pixels 1..3 have diff 0 from left; rows 1..3 diff 0 from up
+        row0 = b"\x04" + bytes([r_v, g_v, b_v]) + b"\x00" * 9
+        row_rest = b"\x04" + b"\x00" * 12
+        raw = row0 + row_rest * 3
+        return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b"")
+
+    # 24-bit uncompressed BMP 4x4 encoding solid RGB=(30, 180, 90)
+    def _make_bmp24(r_v: int, g_v: int, b_v: int) -> bytes:
+        row = bytes([b_v, g_v, r_v]) * 4  # 12 bytes (already 4-byte aligned)
+        pix = row * 4
+        bih = struct.pack("<IIIHHIIIIII", 40, 4, 4, 1, 24, 0, len(pix), 2835, 2835, 0, 0)
+        bfh = struct.pack("<2sIHHI", b"BM", 14 + len(bih) + len(pix), 0, 0, 14 + len(bih))
+        return bfh + bih + pix
+
+    # GIF89a 4x4 LZW solid palette index 0 -> RGB=(25, 95, 225)
+    # Exact LSB-packed LZW codes for 16 zeros (1+2+3+4+5+1=16): Clear(4), 0, 6, 7, 8, 9, 0, EOI(5)
+    lzw_bits = 0
+    lzw_pos = 0
+    for code_v, n_b in ((4, 3), (0, 3), (6, 3), (7, 3), (8, 4), (9, 4), (0, 4), (5, 4)):
+        lzw_bits |= code_v << lzw_pos
+        lzw_pos += n_b
+    lzw_bytes = lzw_bits.to_bytes((lzw_pos + 7) // 8, "little")
+    gct = bytes([25, 95, 225, 230, 160, 30])
+    gif_blue = (
+        b"GIF89a"
+        + struct.pack("<HHBBB", 4, 4, 0x80, 0, 0)
+        + gct
+        + b"\x2c"
+        + struct.pack("<HHHHB", 0, 0, 4, 4, 0)
+        + bytes([2, len(lzw_bytes)])
+        + lzw_bytes
+        + b"\x00\x3b"
+    )
+
+    for blob, exp_rgb in (
+        (_make_paeth_png(200, 50, 80), (200 / 255.0, 50 / 255.0, 80 / 255.0)),
+        (_make_bmp24(30, 180, 90), (30 / 255.0, 180 / 255.0, 90 / 255.0)),
+        (gif_blue, (25 / 255.0, 95 / 255.0, 225 / 255.0)),
+    ):
+        info = jc.inspect_media_blob(blob)
+        assert info is not None
+        rgb = jc.decode_media_rgb(info)
+        assert rgb is not None and rgb.shape == (4, 4, 3)
+        mean_rgb = rgb.mean(axis=(0, 1))
+        assert np.allclose(mean_rgb, exp_rgb, atol=0.02), f"{info.fmt}: got {mean_rgb}, expected {exp_rgb}"
+
+    # 2. Multi-View Good-View Spectral JEPA + Pair-Free GW Alignment (§5.2, 0 pairs!) + Noise-Matched Transfer (§5.1)
+    rng = np.random.default_rng(7)
+    n_states = 180
+    clusters = np.array(
+        [
+            [2.4, 0.0, 0.0, 0.0],
+            [-2.4, 0.5, 0.0, 0.0],
+            [0.0, 2.4, 0.4, 0.0],
+            [0.0, -2.4, -0.4, 0.0],
+            [0.4, 0.0, 2.4, 0.5],
+            [-0.4, 0.0, -2.4, 2.1],
+        ]
+    )
+    z_world = np.vstack([rng.normal(loc=c, scale=0.45, size=(n_states // 6, 4)) for c in clusters])
+    perm_w = rng.permutation(n_states)
+    z_world = z_world[perm_w]
+    q_a, _ = np.linalg.qr(rng.normal(size=(12, 12)))
+    q_b, _ = np.linalg.qr(rng.normal(size=(12, 12)))
+
+    def _render_multi(q_mat: np.ndarray) -> list[np.ndarray]:
+        out = []
+        for i in range(n_states):
+            vs = [
+                np.concatenate([z_world[i], rng.normal(0.0, 2.0, size=8)]) @ q_mat + rng.normal(0.0, 0.1, size=12)
+                for _ in range(3)
+            ]
+            out.append(np.asarray(vs))
+        return out
+
+    va, vb = _render_multi(q_a), _render_multi(q_b)
+    enc_a = jc.fit_multi_view_spectral_jepa(va[:120], latent_dim=4)
+    enc_b = jc.fit_multi_view_spectral_jepa(vb[:120], latent_dim=4)
+    ea_te = enc_a.encode(np.vstack([v[0] for v in va[120:]]))
+    eb_te = enc_b.encode(np.vstack([v[0] for v in vb[120:]]))
+
+    # Pair-free GW alignment receives completely shuffled unpaired clouds (0 pairs!)
+    eb_shuf = eb_te[rng.permutation(len(eb_te))]
+    pf = jc.align_without_pairs(eb_shuf, ea_te, max_dim=4, n_restarts=8, seed=7)
+    fos_pf = jc.foscttm(pf.project_target(ea_te), pf.map_source(eb_te))
+    assert fos_pf < 0.08, f"Pair-free GW FOSCTTM should be << 0.50 chance, got {fos_pf}"
+
+    # EmbeddingCube pair-free alignment retrieves true cross-modal match without any shared entity IDs
+    cube = jc.EmbeddingCube()
+    for i in range(len(ea_te)):
+        cube.add_entity(jc.Entity(id=f"a:{i}", embeddings={"modA": ea_te[i].tolist()}))
+        cube.add_entity(jc.Entity(id=f"b:{i}", embeddings={"modB": eb_te[i].tolist()}))
+    cube.align_modalities("modB", "modA", method="pair_free", max_dim=4, seed=7)
+    top3 = [eid for eid, _ in cube.query_cross_modal("b:4", "modB", "modA", top_k=3)]
+    assert "a:4" in top3
+
+    # Duplicate-heavy point clouds (unique points < max_landmarks, e.g. ERP shared thumbnails) must never crash
+    eb_dups = np.vstack([eb_shuf[:12]] * 8)
+    ea_dups = np.vstack([ea_te[:12]] * 8)
+    pf_dup = jc.align_without_pairs(eb_dups, ea_dups, max_dim=4, max_landmarks=64, n_restarts=3, seed=7)
+    assert pf_dup.subspace_dim == 4 and np.isfinite(pf_dup.gw_loss)
+
+    # Section 5.1 noise-matched cross-modal linear transfer (zero labels on modB!)
+    y_all = z_world @ np.array([1.5, -1.0, 0.8, 1.2]) + rng.normal(0.0, 0.2, size=n_states)
+    ea_cal = enc_a.encode(np.vstack([v[0] for v in va[:60]]))
+    eb_cal = enc_b.encode(np.vstack([v[0] for v in vb[:60]]))
+    ea_tr = enc_a.encode(np.vstack([v[0] for v in va[60:120]]))
+    tr = jc.noise_matched_cross_modal_transfer(eb_cal, ea_cal, ea_tr, y_all[60:120], eb_te)
+    mae_tr = float(np.mean(np.abs(tr["predictions"] - y_all[120:])))
+    mae_base = float(np.mean(np.abs(np.median(y_all[60:120]) - y_all[120:])))
+    assert mae_tr < 0.30 * mae_base, f"Noise-matched transfer MAE {mae_tr} should beat {mae_base}"

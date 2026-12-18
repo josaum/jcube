@@ -83,6 +83,7 @@ _LAZY_TORCH_EXPORTS: dict[str, tuple[str, str]] = {
     "PerceiverLoRAHypernet": (".hyper_encoder", "PerceiverLoRAHypernet"),
     "SchemaToWeightHypernet": (".hyper_encoder", "SchemaToWeightHypernet"),
     "TemporalJEPAPredictor": (".hyper_encoder", "TemporalJEPAPredictor"),
+    "good_view_lejepa_loss": (".hyper_encoder", "good_view_lejepa_loss"),
     "hyper_platonic_loss": (".hyper_encoder", "hyper_platonic_loss"),
     # tail_flow
     "GPDMarginalPIT": (".tail_flow", "GPDMarginalPIT"),
@@ -220,12 +221,17 @@ __all__ += [
 # Zero-torch Platonic Representation alignment, spectral JEPA, and Procrustes (arXiv:2610.39302v1)
 from .platonic import (
     OrthogonalAlignment,
+    PairFreeAlignmentResult,
     SpectralJEPAEncoder,
     Whitener,
+    align_without_pairs,
     audit_platonic_alignment,
+    fit_multi_view_spectral_jepa,
     fit_orthogonal_procrustes,
     fit_spectral_jepa,
+    foscttm,
     mutual_knn,
+    noise_matched_cross_modal_transfer,
     scene_explained_fraction,
     unbiased_linear_cka,
     whiten_embeddings,
@@ -233,12 +239,17 @@ from .platonic import (
 
 __all__ += [
     "OrthogonalAlignment",
+    "PairFreeAlignmentResult",
     "SpectralJEPAEncoder",
     "Whitener",
+    "align_without_pairs",
     "audit_platonic_alignment",
+    "fit_multi_view_spectral_jepa",
     "fit_orthogonal_procrustes",
     "fit_spectral_jepa",
+    "foscttm",
     "mutual_knn",
+    "noise_matched_cross_modal_transfer",
     "scene_explained_fraction",
     "unbiased_linear_cka",
     "whiten_embeddings",
@@ -247,6 +258,7 @@ __all__ += [
 # Zero-torch multimodal media detection & deterministic visual/structural embeddings
 from .media_embeddings import (
     MediaBlobInfo,
+    decode_media_rgb,
     encode_media_embedding,
     extract_table_media_embeddings,
     inspect_media_blob,
@@ -254,6 +266,7 @@ from .media_embeddings import (
 
 __all__ += [
     "MediaBlobInfo",
+    "decode_media_rgb",
     "encode_media_embedding",
     "extract_table_media_embeddings",
     "inspect_media_blob",

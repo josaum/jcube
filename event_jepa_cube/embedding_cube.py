@@ -252,9 +252,33 @@ class EmbeddingCube:
         target_modality: str,
         *,
         anchor_entity_ids: Iterable[str] | None = None,
+        method: str = "procrustes",
+        max_dim: int = 8,
+        seed: int = 42,
     ) -> Any:
-        """Fit one Orthogonal Procrustes rotation ``source -> target`` (``arXiv:2610.39302v1`` Prop. 2)."""
-        from .platonic import fit_orthogonal_procrustes
+        """Align *source_modality* to *target_modality* via Procrustes (Prop. 2) or pair-free GW (§5.2).
+
+        - ``method="procrustes"``: fits one orthogonal rotation ``Q in O(k)`` on shared anchor entities.
+        - ``method="pair_free"``: aligns two unpaired modality clouds via Entropic Gromov-Wasserstein
+          + Sinkhorn-Procrustes with zero paired entities required.
+        """
+        from .platonic import align_without_pairs, fit_orthogonal_procrustes
+
+        if method == "pair_free":
+            src_cloud = [
+                ent.embeddings[source_modality] for ent in self.entities.values() if source_modality in ent.embeddings
+            ]
+            tgt_cloud = [
+                ent.embeddings[target_modality] for ent in self.entities.values() if target_modality in ent.embeddings
+            ]
+            if len(src_cloud) < 4 or len(tgt_cloud) < 4:
+                raise ValueError(
+                    f"Need at least 4 entities in each modality for pair-free alignment "
+                    f"(found {len(src_cloud)} in {source_modality!r}, {len(tgt_cloud)} in {target_modality!r})"
+                )
+            pf = align_without_pairs(src_cloud, tgt_cloud, max_dim=max_dim, seed=seed)
+            self._alignments[(source_modality, target_modality)] = pf
+            return pf
 
         pool = list(anchor_entity_ids) if anchor_entity_ids is not None else list(self.entities.keys())
         src_vecs: list[list[float]] = []
@@ -281,7 +305,7 @@ class EmbeddingCube:
         *,
         top_k: int = 5,
     ) -> list[tuple[str, float]]:
-        """Retrieve nearest *target_modality* entities via one Orthogonal Procrustes rotation."""
+        """Retrieve nearest *target_modality* entities via fitted Procrustes or pair-free GW rotation."""
         if not _HAS_NUMPY:
             raise ImportError("NumPy is required for cross-modal Procrustes retrieval")
         ent = self.entities.get(entity_id)
@@ -296,12 +320,14 @@ class EmbeddingCube:
         if m_norm <= 1e-12:
             return []
         u_map = mapped / m_norm
+        project_tgt = getattr(alignment, "project_target", None)
 
         scored: list[tuple[str, float]] = []
         for cid, cand in self.entities.items():
             if target_modality not in cand.embeddings:
                 continue
-            v = np.asarray(cand.embeddings[target_modality], dtype=np.float64)
+            raw_v = np.asarray([cand.embeddings[target_modality]], dtype=np.float64)
+            v = project_tgt(raw_v)[0] if callable(project_tgt) else raw_v[0]
             vn = float(np.linalg.norm(v))
             if vn <= 1e-12:
                 continue

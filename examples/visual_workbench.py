@@ -1328,6 +1328,8 @@ def analyze_user_source(
                     "summary": rec["summary"],
                     "sha256": rec["sha256"],
                     "encoding_source": rec["encoding_source"],
+                    "pixel_decoded": bool(rec.get("pixel_decoded", False)),
+                    "decoded_shape": str(rec.get("decoded_shape", "binary")),
                     "duplicate_count": len(hash_groups[rec["sha256"]]),
                     "data_uri": rec["data_uri"],
                     "neighbors": neighbors_m,
@@ -1336,6 +1338,7 @@ def analyze_user_source(
 
         media_intelligence = {
             "total_assets": len(all_media_recs),
+            "pixel_decoded_count": sum(1 for r in all_media_recs if r.get("pixel_decoded")),
             "unique_hashes": len(hash_groups),
             "duplicate_assets": len(all_media_recs) - len(hash_groups),
             "embedding_dim": 32,

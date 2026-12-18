@@ -497,6 +497,67 @@ class TemporalJEPAPredictor(nn.Module):
         return out
 
 
+def good_view_lejepa_loss(
+    view_embeddings: Sequence[Tensor] | Tensor,
+    *,
+    global_view_count: int | None = None,
+    sigreg_weight: float = 0.02,
+    num_directions: int = 64,
+    num_knots: int = 17,
+    t_max: float = 3.0,
+) -> tuple[Tensor, dict[str, float]]:
+    """Balestriero & LeCun (``arXiv:2610.39302v1`` §3) Good-View LeJEPA objective.
+
+    Minimizes rotation-invariant MSE of ``V >= 2`` independent trimmed observations of one world
+    state to the centroid mean of its global views (``z_bar = mean(views[:global_view_count])``;
+    all views if ``global_view_count`` is ``None``), combined with unwhitened sliced Epps-Pulley
+    ``SIGReg`` on ``[0, 3]`` with ``17`` knots and ``exp(-t^2/2) * N`` weighting
+    (``(1 - lambda) * inv + lambda * sigreg``, default ``lambda = 0.02``). Contains zero
+    next-token cross-entropy (avoiding §2.4 ``GL(k)`` bad-view ambiguity).
+    """
+    if isinstance(view_embeddings, torch.Tensor):
+        if view_embeddings.ndim != 3 or view_embeddings.shape[0] < 2:
+            raise ValueError("view_embeddings tensor must have shape (V >= 2, B, D)")
+        views = view_embeddings
+    else:
+        v_list = list(view_embeddings)
+        if len(v_list) < 2:
+            raise ValueError("good_view_lejepa_loss requires at least 2 independent good views")
+        views = torch.stack(v_list, dim=0)  # (V, B, D)
+
+    v_cnt, b_sz, dim = views.shape
+    g_cnt = v_cnt if global_view_count is None else max(1, min(int(global_view_count), v_cnt))
+    centroid = views[:g_cnt].mean(dim=0, keepdim=True)  # (1, B, D)
+    inv_loss = (views - centroid).pow(2).mean()
+
+    # Exact unwhitened sliced Epps-Pulley SIGReg on [0, t_max] (official lejepa/univariate/epps_pulley.py)
+    flat = views.reshape(v_cnt * b_sz, dim)
+    n_pts = flat.shape[0]
+    dirs = torch.randn(dim, num_directions, device=flat.device, dtype=flat.dtype)
+    dirs = dirs / dirs.norm(dim=0, keepdim=True).clamp(min=1e-8)
+    proj = flat @ dirs  # (N, M)
+
+    t_grid = torch.linspace(0.0, float(t_max), int(num_knots), device=flat.device, dtype=flat.dtype)
+    # (N, M, K)
+    angles = proj.unsqueeze(-1) * t_grid.view(1, 1, -1)
+    ecf_real = torch.cos(angles).mean(dim=0)  # (M, K)
+    ecf_imag = torch.sin(angles).mean(dim=0)  # (M, K)
+    phi = torch.exp(-0.5 * t_grid.pow(2)).unsqueeze(0)  # (1, K)
+    err = (ecf_real - phi).pow(2) + ecf_imag.pow(2)
+    # Symmetric trapezoidal integration over [-t_max, t_max] using [0, t_max] + phi weight
+    integrand = err * phi
+    trap = torch.trapezoid(integrand, t_grid, dim=-1) * 2.0  # (M,)
+    sigreg_loss = float(n_pts) * trap.mean()
+
+    lam = min(max(float(sigreg_weight), 0.0), 1.0)
+    total = (1.0 - lam) * inv_loss + lam * sigreg_loss
+    return total, {
+        "total": float(total.item()),
+        "invariance": float(inv_loss.item()),
+        "sigreg": float(sigreg_loss.item()),
+    }
+
+
 def hyper_platonic_loss(
     z_pred: Tensor,
     z_target: Tensor,
@@ -515,10 +576,23 @@ def hyper_platonic_loss(
     var_weight: float = 1.0,
     mean_weight: float = 0.1,
     reg_mode: Literal["full", "weak"] = "full",
-    jepa_mode: Literal["mse", "infonce"] = "mse",
+    jepa_mode: Literal["mse", "infonce", "good_view_lejepa"] = "mse",
     infonce_temp: float = 0.15,
+    sigreg_weight: float = 0.02,
 ) -> tuple[Tensor, dict[str, float]]:
-    """Compute HyperPlatonic-JEPA loss with MSE or InfoNCE JEPA, vocab CE/MSE memory, and full/weak SIGReg."""
+    """Compute HyperPlatonic-JEPA loss with MSE, InfoNCE, or Good-View LeJEPA (``arXiv:2610.39302v1`` §3)."""
+    if jepa_mode == "good_view_lejepa":
+        # Pure rotation-invariant good-view LeJEPA: no next-token CE, unwhitened Epps-Pulley SIGReg
+        total_gv, stats_gv = good_view_lejepa_loss([z_pred, z_target], sigreg_weight=sigreg_weight)
+        return total_gv, {
+            "total": stats_gv["total"],
+            "jepa": stats_gv["invariance"],
+            "mem": 0.0,
+            "cov": stats_gv["sigreg"],
+            "sac": 0.0,
+            "norm": 0.0,
+            "var_floor": 0.0,
+        }
     if jepa_mode == "infonce":
         u1 = F.normalize(z_pred, dim=-1, eps=1e-6)
         u2 = F.normalize(z_target, dim=-1, eps=1e-6)
