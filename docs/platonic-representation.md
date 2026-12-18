@@ -112,3 +112,15 @@ semantics open. No hospital model was fit.
 
 The separate [hospital DuckDB pilot](platonic-hospital.md) tests a day-seven
 landmark and two structured streams with more repeat coverage.
+
+## Full-Scale Flickr30k Proof & Pure-Rust Zero-`torch` Engine (`HYP-015`)
+
+For the full 29,000-image Karpathy Flickr30k replication of
+`arXiv:2610.39302v1` (200-epoch BERT-S vs. frozen DINOv2 ViT-B/14, Theorem 3
+$\rho_{32}$ verification, $N$-scaling sweep, custom Triton Epps–Pulley SIGReg,
+and pure-Rust CPU distillation reaching `34.7%` R@1 / `FOSCTTM 0.0134` at
+`38k–317k seq/s` with zero PyTorch), see
+[`docs/research/hyp015-platonic-jepa-gpu-to-rust.md`](research/hyp015-platonic-jepa-gpu-to-rust.md)
+and the four pure-Rust Arrow IPC kernels in `rust/src/platonic.rs`
+(`fit_multi_view_spectral_jepa`, `PlatonicStaticEncoder.fit_distill`,
+`PlatonicStaticEncoder.encode_csr_arrow`, and `epps_pulley_sigreg_native`).

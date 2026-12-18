@@ -306,7 +306,8 @@ Event-JEPA-Cube complements TailFlow/HyperTailFlow with a Python/Arrow/DuckDB fr
 
 JCube tests whether independently trained JEPA encoders can learn compatible representations of the
 same evolving entity state. The [Platonic representation experiment](docs/platonic-representation.md)
-tests how the choice of positive pairs affects alignment and downstream transfer, extended with
+and the full-scale 29k Flickr30k [`HYP-015` GPU → pure-Rust CPU transfer study](docs/research/hyp015-platonic-jepa-gpu-to-rust.md)
+test how the choice of positive pairs affects alignment and downstream transfer, extended with
 zero-copy [Arrow-first pipelines](docs/arrow-first-pipeline.md), the
 [HyperPlatonic-JEPA schema compiler & fast-weight encoder](docs/hyper-platonic-encoder.md), and
 [Taleb SCFT fat-tail & POT-JEPA hospital audits](docs/fat-tail-multidimensional-audit.md).
@@ -743,6 +744,7 @@ jcube/
 │   ├── tail_analytics.py    # Taleb SCFT diagnostics, Grimshaw GPD MLE, StreamingEVTDetector, ConditionalGPDHead
 │   ├── arrow_bridge.py      # Zero-copy DuckDB/Arrow IPC, C++ tokenization & CSR bridge
 │   ├── arrow_ipc.py         # Native Rust + PyArrow shared-memory IPC tensors
+│   ├── platonic.py          # Zero-torch Platonic PRH suite (O(D^2) Spectral JEPA, PlatonicStaticEncoder, Epps-Pulley SIGReg, Procrustes/GW)
 │   ├── hyper_encoder.py     # HyperPlatonicEncoder (LLM-to-weight + Perceiver LoRA + fast-weight memory)
 │   ├── sequence.py          # EventSequence & Entity dataclasses
 │   ├── event_jepa.py        # Hierarchical temporal processing and losses
@@ -758,7 +760,7 @@ jcube/
 │   ├── digital_twin.py      # Warehouse profiling and metadata graphs
 │   ├── jcube_bridge.py      # Flight-first vector & HyperEncodingResult ingestion to Mycelia/Milvus
 │   └── mycelia_store.py     # Vector storage, search, and Flight ingestion
-├── rust/src/                # Pure-Rust Arrow C Data & IPC cdylib/rlib (c_data, composition, decision, edges, graph, latent_distill, learning, ontology, tail_analytics, tail_flow)
+├── rust/src/                # Pure-Rust Arrow C Data & IPC cdylib/rlib (c_data, composition, decision, edges, graph, latent_distill, learning, ontology, platonic, tail_analytics, tail_flow)
 ├── lean/TailFlow/           # First-principles Lean 4 (v4.36.0) formal proofs (0 sorry, standard axioms)
 ├── scripts/build_wheels.py  # Multi-target native wheel builder (macOS arm64/x86_64, Linux x86_64/arm64, Windows)
 ├── docs/                    # Developer Docs Hub, Ontology/Rust, DB & Databricks guides, benchmarks, research logs

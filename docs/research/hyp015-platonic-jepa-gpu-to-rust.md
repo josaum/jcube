@@ -109,13 +109,32 @@ We tested both **zero-GPU closed-form learning laws** and **GPU → pure-Rust di
 
 ## 5. Production Pure-Rust Implementation (`INV-002` / `INV-003` / `INV-010`)
 
-Three new C-ABI Arrow IPC kernels in [`rust/src/platonic.rs`](../../rust/src/platonic.rs) (zero new Cargo crates, `Cargo.lock` untouched, Rayon-parallel, `catch_unwind` guarded, `INV-014` finite-value checked):
+Four C-ABI Arrow IPC kernels in [`rust/src/platonic.rs`](../../rust/src/platonic.rs) (zero new Cargo crates, `Cargo.lock` untouched, Rayon-parallel, `catch_unwind` guarded, `INV-014` finite-value checked, bundled into `dist/event_jepa_cube-0.8.0-py3-none-macosx_11_0_arm64.whl`):
 
-1. **`jcube_platonic_spectral_fit_ipc`** — Exact $O(D^2)$ streaming multi-view Spectral JEPA using $\sum_{a\neq b} V_a^T V_b = (\sum_a V_a)^T(\sum_a V_a) - \sum_a V_a^T V_a$ + deterministic Jacobi symmetric eigensolver (wired into `fit_multi_view_spectral_jepa`, replacing $O(N m^2 D)$ pair materialization — 500× less RAM on 29k×5).
-2. **`jcube_platonic_static_encode_ipc`** — Pure-Rust CSR `List<Int32>` distilled runtime codec supporting TF-IDF + Hellinger `sqrt` + hashed bigrams + row-L2 weighted lookup + optional 1-layer `tanh`-GELU residual (`PlatonicStaticEncoder` with `.save_arrow()` / `.load_arrow()` zero-copy Arrow IPC mmap).
-3. **`jcube_platonic_epps_pulley_sigreg_ipc`** — Pure-Rust angle-addition recurrence Epps-Pulley SIGReg (`192.5 ms` vs `399.3 ms` NumPy for `2048×512, M=1024`, zero `(N, M, K)` allocation, exposed as `epps_pulley_sigreg_native`).
+1. **`jcube_platonic_spectral_fit_ipc`** → `jc.fit_multi_view_spectral_jepa` — Exact $O(D^2)$ streaming multi-view Spectral JEPA using $\sum_{a\neq b} V_a^T V_b = (\sum_a V_a)^T(\sum_a V_a) - \sum_a V_a^T V_a$ + deterministic Jacobi symmetric eigensolver (replaces $O(N m^2 D)$ pair materialization — `500×` less RAM on 29k×5).
+2. **`jcube_platonic_static_distill_ipc`** → `jc.PlatonicStaticEncoder.fit_distill` — Rayon-parallel batched Conjugate Gradient solving $\min_W \|X W - Y\|_F^2 + \lambda \|W\|_F^2$ over Arrow CSR `List<Int32>` tokens (TF-IDF + Hellinger `sqrt` + hashed bigrams + row-L2), plus optional closed-form 1-layer `tanh`-GELU residual head (`hidden_dim > 0`).
+3. **`jcube_platonic_static_encode_ipc`** → `jc.PlatonicStaticEncoder.encode_csr_arrow` — Pure-Rust CSR runtime codec (`316,644 seq/s` linear 384D; `37,985 seq/s` 1L-GELU Uni+Bi 384D on Apple Silicon CPU, zero `torch`) with zero-copy `.save_arrow()` / `.load_arrow()` Arrow IPC mmap persistence.
+4. **`jcube_platonic_epps_pulley_sigreg_ipc`** → `jc.epps_pulley_sigreg_native` — Pure-Rust angle-addition recurrence Epps-Pulley SIGReg (`192.5 ms` vs `399.3 ms` NumPy for `2048×512, M=1024`, zero `(N, M, K)` allocation).
 
 Additionally, `audit_platonic_alignment` now accepts `normalization="l2"` (centered L2 unit-sphere normalization alongside legacy `"zca"`), eliminating the 20–50% small-$N_{\text{cal}}$ ZCA noise-amplification bias uncovered by `HYP-015`.
+
+```python
+import pyarrow as pa
+import event_jepa_cube as jc
+
+# Zero-torch end-to-end distillation -> Arrow IPC -> pure-Rust CPU inference
+codec = jc.PlatonicStaticEncoder.fit_distill(
+    tokens_csr,          # pa.ListArray<int32>
+    teacher_embeddings,  # (N, D) float32 from any GPU/CPU Good-View JEPA teacher
+    vocab_size=30522,
+    bigram_buckets=65536,
+    hidden_dim=768,      # 0 for pure static lookup; >0 adds 1-layer tanh-GELU residual
+    use_native=True,     # pure Rust jcube_platonic_static_distill_ipc
+)
+codec.save_arrow("artifacts/platonic_codec")
+loaded = jc.PlatonicStaticEncoder.load_arrow("artifacts/platonic_codec")
+embs = loaded.encode_csr_arrow(new_tokens_csr, use_native=True)  # pure Rust Rayon
+```
 
 ---
 
@@ -131,16 +150,17 @@ Additionally, `audit_platonic_alignment` now accepts `normalization="l2"` (cente
 ## 7. Verification & Reproduction Commands
 
 ```bash
-# 1. Pure-Rust build, fmt, clippy (-D warnings), and 47 unit tests
+# 1. Pure-Rust build, fmt, clippy (-D warnings), and 48 unit tests
 cargo fmt --manifest-path rust/Cargo.toml -- --check
 cargo test --manifest-path rust/Cargo.toml --locked
 cargo clippy --manifest-path rust/Cargo.toml --release --all-targets --locked -- -D warnings
 cargo build --manifest-path rust/Cargo.toml --release --locked
 
-# 2. Python lint, types, and differential native parity tests (Rust == NumPy == all-pairs)
+# 2. Python lint, types, and 14 differential native parity tests (Rust == NumPy == all-pairs)
 .venv/bin/ruff check event_jepa_cube/platonic.py event_jepa_cube/arrow_ipc.py event_jepa_cube/__init__.py tests/test_platonic_rust.py
 .venv/bin/mypy --ignore-missing-imports event_jepa_cube/platonic.py event_jepa_cube/arrow_ipc.py tests/test_platonic_rust.py
 JCUBE_REQUIRE_NATIVE=1 .venv/bin/pytest tests/test_platonic_rust.py tests/test_platonic*.py -v
+.venv/bin/python scripts/build_wheels.py --targets host --out-dir dist
 
 # 3. GPU reproduction on GB10 / CUDA cluster
 python examples/hyp015_stage_arrow.py --out-dir ./data --batch-size 128 --device cuda

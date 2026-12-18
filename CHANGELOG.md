@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 
 ## [Unreleased]
 
+## [Unreleased]
+
+### Added
+- **Pure-Rust Platonic PRH Arrow IPC Kernels & `HYP-015` Full-Scale Proof (`rust/src/platonic.rs`, `event_jepa_cube/platonic.py`, `event_jepa_cube/arrow_ipc.py`, `tests/test_platonic_rust.py`, `docs/research/hyp015-platonic-jepa-gpu-to-rust.md`):** Added four zero-`torch` Rayon-parallel C-ABI Arrow IPC kernels (`jcube_platonic_spectral_fit_ipc`, `jcube_platonic_static_distill_ipc`, `jcube_platonic_static_encode_ipc`, `jcube_platonic_epps_pulley_sigreg_ipc`) wired to `fit_multi_view_spectral_jepa` (exact $O(D^2)$ streaming accumulator, `500×` less RAM), `PlatonicStaticEncoder.{fit_distill,encode_csr_arrow,save_arrow,load_arrow}` (`316k seq/s` linear / `38k seq/s` 1L-GELU on Apple Silicon CPU), and `epps_pulley_sigreg_native` (angle-addition trig recurrence, zero `(N, M, K)` allocation), plus `normalization="l2"` in `audit_platonic_alignment`. Logged the complete 29k Karpathy Flickr30k `HYP-015` benchmark receipt ([`docs/benchmarks/hyp015-platonic-jepa-gpu-to-rust.json`](docs/benchmarks/hyp015-platonic-jepa-gpu-to-rust.json)), validating `arXiv:2610.39302v1` §2–§3, §4.2 (>10× sample efficiency), Theorem 3, and pure-Rust static distillation outperforming its own 33M GPU BERT-S teacher (`24.9%` val1k / `34.7%` cal30k R@1, `FOSCTTM 0.0134`, `CKA 0.3583`, `cos 0.374`).
+
 ## [0.8.0] - 2026-12-18
 
 ### Added
