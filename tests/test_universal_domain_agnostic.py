@@ -1251,3 +1251,86 @@ def test_zero_torch_media_blob_detection_embeddings_and_dedup_edges(tmp_path: Pa
     assert len(mi["duplicate_clusters"]) == 1 and mi["duplicate_clusters"][0]["count"] == 2
     cat_card = next(t for t in rep["tables"] if t["name"] == "categories")
     assert any(isinstance(c, dict) and "__media_thumb__" in c for c in cat_card["preview_rows"][0])
+
+
+def test_platonic_prh_theorems_procrustes_cube_and_placeholder_spill_guard(tmp_path: Path) -> None:
+    """Verify arXiv:2610.39302v1 Thm. 1-3, Prop. 1-2, EmbeddingCube alignment, and Fig. 3c spill guard."""
+    import struct
+
+    import numpy as np
+
+    rng = np.random.default_rng(42)
+    # 1. Synthetic world with k=4 shared world factors + independent 8D modality nuisances (Thm. 1 & 3)
+    n_states = 240
+    z_world = rng.normal(size=(n_states, 4))
+    q_a, _ = np.linalg.qr(rng.normal(size=(12, 12)))
+    q_b, _ = np.linalg.qr(rng.normal(size=(12, 12)))
+
+    def _obs(q_mat: np.ndarray) -> np.ndarray:
+        nuis = rng.normal(0.0, 2.5, size=(n_states, 8))
+        return np.asarray(np.column_stack([z_world, nuis]) @ q_mat + rng.normal(0.0, 0.15, size=(n_states, 12)))
+
+    # Good views: two independent renderings of the same world state z (independent nuisances)
+    a1, a2 = _obs(q_a), _obs(q_a)
+    b1, b2 = _obs(q_b), _obs(q_b)
+
+    enc_a = jc.fit_spectral_jepa(a1[:160], a2[:160], latent_dim=4)
+    enc_b = jc.fit_spectral_jepa(b1[:160], b2[:160], latent_dim=4)
+    assert enc_a.eigengap > 0.1 and enc_b.eigengap > 0.1
+
+    ea = enc_a.encode(a1[160:])
+    eb = enc_b.encode(b1[160:])
+    audit = jc.audit_platonic_alignment(ea, eb, modality_a_name="modA", modality_b_name="modB", k_nn=8, seed=42)
+    assert audit is not None
+    assert audit["unbiased_linear_cka"] > 0.85
+    assert audit["procrustes_mean_cosine"] > 0.85
+    assert audit["mutual_knn_lift"] > 2.0
+    assert audit["leading_spectral_corrs"][0] > 0.85
+
+    # Theorem 3 scene-explained fraction rho(f): good-view encoder ignores nuisance (rho close to 1)
+    ea_rep1 = enc_a.encode(a1[160:])
+    ea_rep2 = enc_a.encode(a2[160:])
+    rho_good = jc.scene_explained_fraction(
+        np.vstack([ea_rep1, ea_rep2]),
+        list(range(len(ea_rep1))) * 2,
+        k=4,
+    )
+    assert rho_good["rho"] > 0.80
+
+    # EmbeddingCube Orthogonal Procrustes cross-modal retrieval (Prop. 2)
+    cube = jc.EmbeddingCube()
+    for i in range(len(ea)):
+        cube.add_entity(jc.Entity(id=f"e:{i}", embeddings={"modA": ea[i].tolist(), "modB": eb[i].tolist()}))
+    cube.align_modalities("modB", "modA", anchor_entity_ids=[f"e:{i}" for i in range(40)])
+    top_hits = cube.query_cross_modal("e:55", "modB", "modA", top_k=3)
+    assert top_hits[0][0] == "e:55" and top_hits[0][1] > 0.85
+
+    # 2. PRH Fig. 3c / Thm. 2 placeholder-media spill guard (>=25% & >=5 identical BLOBs excluded from graph)
+    def _gif(rgb: tuple[int, int, int]) -> bytes:
+        gct = bytes([rgb[0], rgb[1], rgb[2], 255 - rgb[0], 255 - rgb[1], 255 - rgb[2]])
+        return (
+            b"GIF89a"
+            + struct.pack("<HHBBB", 4, 4, 0x80, 0, 0)
+            + gct
+            + b"\x2c\x00\x00\x00\x00\x04\x00\x04\x00\x00\x02\x02\x44\x01\x00\x3b"
+        )
+
+    placeholder_gif = _gif((128, 128, 128))
+    real_sku_gif = _gif((220, 30, 30))
+    db_p = tmp_path / "placeholder_spill.sqlite"
+    con = sqlite3.connect(str(db_p))
+    con.execute("CREATE TABLE items (item_id INTEGER PRIMARY KEY, title TEXT, photo BLOB)")
+    for i in range(1, 7):  # 6/10 = 60% placeholder -> MUST be excluded from graph edges
+        con.execute("INSERT INTO items VALUES (?, ?, ?)", (i, f"NoImg {i}", placeholder_gif))
+    for i in range(7, 9):  # 2/10 = 20% real SKU variant pair -> MUST stay linked
+        con.execute("INSERT INTO items VALUES (?, ?, ?)", (i, f"RedBike {i}", real_sku_gif))
+    for i in range(9, 11):  # 2 distinct unique photos
+        con.execute("INSERT INTO items VALUES (?, ?, ?)", (i, f"Unique {i}", _gif((10 * i, 20 * i, 50))))
+    con.commit()
+    con.close()
+
+    mat = jc.materialize_database_graph(db_p, id_format="scoped")
+    m_edges = [r for r in mat.edges.to_pylist() if ".media_sha256" in r["predicate"]]
+    m_subjs = {r["subject_id"] for r in m_edges}
+    assert len(m_edges) == 4  # only items 7, 8, 9, 10 (6 placeholders blocked!)
+    assert "items:1" not in m_subjs and "items:7" in m_subjs and "items:8" in m_subjs

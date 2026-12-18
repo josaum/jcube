@@ -1435,7 +1435,9 @@ def materialize_database_graph(
                     if parts:
                         onto_seen[sid] = (tspec.name.upper(), tspec.qualified_name, " | ".join(parts))
 
-            # 3b. Media / BLOB content-hash deduplication edges (links duplicate/shared images across entities)
+            # 3b. Media / BLOB content-hash deduplication edges (links genuine shared assets across entities
+            #     while excluding high-frequency placeholder/boilerplate images to prevent PRH Fig. 3c / Thm. 2
+            #     across-scene kernel spill!)
             for mcol in tspec.media_columns:
                 if mcol not in tbl.column_names:
                     continue
@@ -1443,7 +1445,8 @@ def materialize_database_graph(
                     pat.is_binary(tbl.schema.field(mcol).type) or pat.is_large_binary(tbl.schema.field(mcol).type)
                 )
                 m_vals = tbl.column(mcol).to_pylist()
-                pred_label = f"{tspec.qualified_name}.{mcol}.media_sha256"
+                decoded_m: list[tuple[int, str, float]] = []
+                hash_freq: dict[str, int] = {}
                 for i in range(n_rows):
                     sid = row_subject_ids[i]
                     ep_val = t_epochs[i]
@@ -1452,12 +1455,28 @@ def materialize_database_graph(
                     info = inspect_media_blob(m_vals[i], allow_generic_binary=is_bin_m)
                     if info is None:
                         continue
+                    sh = info.short_hash
+                    hash_freq[sh] = hash_freq.get(sh, 0) + 1
+                    decoded_m.append((i, sh, float(info.byte_size)))
+
+                n_media_rows = len(decoded_m)
+                placeholder_hashes = {
+                    sh for sh, cnt in hash_freq.items() if cnt >= 5 and (cnt / max(float(n_media_rows), 1.0)) >= 0.25
+                }
+                pred_label = f"{tspec.qualified_name}.{mcol}.media_sha256"
+                for i, sh, b_sz in decoded_m:
+                    if sh in placeholder_hashes:
+                        continue
+                    sid = row_subject_ids[i]
+                    ep_val = t_epochs[i]
+                    if sid is None or ep_val is None:
+                        continue
                     oid = _format_entity_id(
                         ns,
                         tspec.schema,
                         "media_asset",
                         ("sha256",),
-                        (info.short_hash,),
+                        (sh,),
                         id_format=id_format,
                         tenant=None,
                         is_attribute=True,
@@ -1466,7 +1485,7 @@ def materialize_database_graph(
                     preds.append(pred_label)
                     objs.append(oid)
                     epochs.append(ep_val)
-                    nums.append(float(info.byte_size))
+                    nums.append(b_sz)
                     scopes.append(row_scope_ids[i] or sid)
 
         if subjs:

@@ -1014,12 +1014,15 @@ def analyze_user_source(
     # 2. Pure-Rust train_graph + 2D SVD Embedding Projection
     fit_ms = 0.0
     embed_points: list[dict[str, Any]] = []
+    emb_by_nid: dict[str, np.ndarray] = {}
     if mat.n_edges > 0:
         t_fit0 = time.perf_counter()
         fit = jc.train_graph(mat.edges, dim=emb_dim, epochs=n_epochs, seed=42)
         fit_ms = round((time.perf_counter() - t_fit0) * 1000.0, 2)
         emb_node_ids: list[str] = fit.embeddings.column("node_id").to_pylist()
         emb_mat = np.asarray(fit.embeddings.column("embedding").to_pylist(), dtype=np.float64)
+        for _ei, _enid in enumerate(emb_node_ids):
+            emb_by_nid[_enid] = emb_mat[_ei]
         coords_2d = _project_2d_svd(emb_mat)
         norms = np.linalg.norm(emb_mat, axis=1, keepdims=True)
         norms = np.where(norms > 1e-8, norms, 1.0)
@@ -1260,11 +1263,13 @@ def analyze_user_source(
             if len(idxs) < 2:
                 continue
             rep_r = all_media_recs[idxs[0]]
+            share_pct = round(100.0 * len(idxs) / float(len(all_media_recs)), 1)
             dup_clusters.append(
                 {
                     "sha256": sha_k,
                     "count": len(idxs),
-                    "share_pct": round(100.0 * len(idxs) / float(len(all_media_recs)), 1),
+                    "share_pct": share_pct,
+                    "excluded_from_graph": bool(len(idxs) >= 5 and share_pct >= 25.0),
                     "table": rep_r["table"],
                     "column": rep_r["column"],
                     "summary": rep_r["summary"],
@@ -1341,6 +1346,96 @@ def analyze_user_source(
             "gallery": gallery,
         }
 
+    # 4d. Platonic Cross-Modal Alignment Audit (Balestriero & LeCun arXiv:2610.39302v1, zero torch)
+    platonic_alignment: list[dict[str, Any]] = []
+    if emb_by_nid:
+        # Lookup helper mapping stripped 'table:id' -> Rust graph embedding (handles optional tenant prefix)
+        emb_suffix_map: dict[str, np.ndarray] = {}
+        for _nid, _vec in emb_by_nid.items():
+            emb_suffix_map[_nid] = _vec
+            if "/" in _nid:
+                emb_suffix_map[_nid.split("/", 1)[-1]] = _vec
+
+        # Pair 1: Pure-Rust Graph Embeddings <-> 32D Visual Media Embeddings (on shared entities)
+        if all_media_recs:
+            g_pairs_m: list[np.ndarray] = []
+            m_pairs_m: list[np.ndarray] = []
+            seen_pm: set[str] = set()
+            for rec in all_media_recs:
+                nid_m = rec["node_id"]
+                if nid_m in seen_pm:
+                    continue
+                g_v = emb_suffix_map.get(nid_m)
+                if g_v is not None:
+                    seen_pm.add(nid_m)
+                    g_pairs_m.append(g_v)
+                    m_pairs_m.append(rec["_vec"].astype(np.float64))
+            if len(g_pairs_m) >= 12:
+                try:
+                    pa_res = jc.audit_platonic_alignment(
+                        np.vstack(g_pairs_m),
+                        np.vstack(m_pairs_m),
+                        modality_a_name=f"Rust Graph ({emb_dim}D)",
+                        modality_b_name="Zero-Torch Media (32D)",
+                        k_nn=min(10, max(3, len(g_pairs_m) // 8)),
+                        seed=42,
+                    )
+                    if pa_res is not None:
+                        platonic_alignment.append(pa_res)
+                except Exception:
+                    pass
+
+        # Pair 2: Pure-Rust Graph Embeddings <-> Tabular Numeric Measures (on richest shared entity table)
+        for tname_p, tbl_p, ncols_p, _, _, _ in sorted(ml_tables_pool, key=lambda x: -x[1].num_rows):
+            if len(ncols_p) < 2:
+                continue
+            ts_p = tspec_by_qname.get(tname_p)
+            if ts_p is None or not ts_p.primary_key:
+                continue
+            pk_cols_p = [c for c in ts_p.primary_key if c in tbl_p.column_names]
+            if not pk_cols_p:
+                continue
+            pk_lists = [tbl_p.column(c).to_pylist() for c in pk_cols_p]
+            num_lists = []
+            used_cols_p = []
+            for cn in ncols_p[:8]:
+                vals = [_safe_float(v) for v in tbl_p.column(cn).to_pylist()]
+                fin = [v for v in vals if v is not None]
+                if len(fin) >= 20 and float(np.std(fin)) > 1e-8:
+                    med = float(np.median(fin))
+                    num_lists.append([v if v is not None else med for v in vals])
+                    used_cols_p.append(cn)
+            if len(used_cols_p) < 2:
+                continue
+            g_pairs_t: list[np.ndarray] = []
+            x_pairs_t: list[list[float]] = []
+            seen_pt: set[str] = set()
+            for r_i in range(min(tbl_p.num_rows, 400)):
+                pk_v = "|".join(str(pk_lists[k][r_i]) for k in range(len(pk_cols_p)))
+                cand_key = f"{ts_p.name}:{pk_v}"
+                if cand_key in seen_pt:
+                    continue
+                g_v = emb_suffix_map.get(cand_key)
+                if g_v is not None:
+                    seen_pt.add(cand_key)
+                    g_pairs_t.append(g_v)
+                    x_pairs_t.append([num_lists[c_i][r_i] for c_i in range(len(used_cols_p))])
+            if len(g_pairs_t) >= 20:
+                try:
+                    pa_tab = jc.audit_platonic_alignment(
+                        np.vstack(g_pairs_t),
+                        np.asarray(x_pairs_t, dtype=np.float64),
+                        modality_a_name=f"Rust Graph ({emb_dim}D)",
+                        modality_b_name=f"{ts_p.name} Measures ({len(used_cols_p)}D)",
+                        k_nn=min(10, max(4, len(g_pairs_t) // 10)),
+                        seed=42,
+                    )
+                    if pa_tab is not None:
+                        platonic_alignment.append(pa_tab)
+                        break
+                except Exception:
+                    continue
+
     # 5. Reproducible Python snippet tailored to this exact user source
     tenant_kw = f",\n    tenant_column={eff_tenant!r}" if eff_tenant else ""
     filter_kw = f",\n    scope_filter={eff_filter!r}" if eff_filter else ""
@@ -1404,6 +1499,7 @@ def analyze_user_source(
         "causal_check": causal_check,
         "erp_topology": erp_topology,
         "media_intelligence": media_intelligence,
+        "platonic_alignment": platonic_alignment,
         "jepa_summary": jepa_summary,
         "repro_code": repro_code,
     }

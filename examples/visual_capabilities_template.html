@@ -1039,6 +1039,16 @@ details.wb-advanced summary {
             <div class="media-gallery" id="wbMediaGallery"></div>
           </div>
 
+          <!-- Platonic Cross-Modal Alignment Scorecard (Balestriero & LeCun arXiv:2610.39302v1) -->
+          <div class="panel" style="margin:0;display:none;" id="wbPlatonicPanel">
+            <div class="panel-head">
+              <span class="panel-title">Platonic Cross-Modal Alignment &amp; Orthogonal Procrustes (<code>arXiv:2610.39302v1</code>)</span>
+              <span class="badge accent" id="wbPlatonicBadge"></span>
+            </div>
+            <p class="panel-lead"><strong>What's happening:</strong> Tests Balestriero &amp; LeCun's Platonic Representation Theorem live on your database—whitening independently encoded modalities (Pure-Rust Relational Graph vs Media / Tabular Measures) and checking whether one single orthogonal rotation <code>Q &isin; O(k)</code> fitted strictly on calibration anchors aligns held-out entities. <strong>Why it's good:</strong> Lets models trained on one view (e.g. graph or photos) transfer predictions to another view using a single rotation—no giant multimodal re-training required.</p>
+            <div id="wbPlatonicBody" class="grid-2" style="align-items:start;"></div>
+          </div>
+
           <!-- Live 0-Shot ML Pillars Showcase (Density / Classification / Forecasting) -->
           <div class="panel" style="margin:0;" id="wbZeroShotPanel">
             <div class="panel-head">
@@ -3436,9 +3446,12 @@ details.wb-advanced summary {
         const imgTag = isSafeRasterDataUri(dc.data_uri)
           ? '<img class="tbl-thumb" src="' + dc.data_uri + '" alt="Duplicate media preview" />'
           : '<span class="badge">BLOB</span>';
+        const guardPill = dc.excluded_from_graph
+          ? ' <span class="badge red" style="font-size:10px;padding:1px 5px;" title="Excluded from media_sha256 graph edges to prevent PRH Fig. 3c cross-scene spill">PLACEHOLDER &middot; Graph-Blocked</span>'
+          : '';
         dtbl += '<tr><td>' + imgTag + '</td>' +
           '<td class="mono">#' + escHtml(dc.sha256) + '</td>' +
-          '<td class="mono"><span class="badge ' + (dc.share_pct >= 20 ? 'amber' : 'accent') + '">' + dc.count + ' rows (' + dc.share_pct + '%)</span></td>' +
+          '<td class="mono"><span class="badge ' + (dc.share_pct >= 20 ? 'amber' : 'accent') + '">' + dc.count + ' rows (' + dc.share_pct + '%)</span>' + guardPill + '</td>' +
           '<td class="mono" style="font-size:11px;">' + escHtml(dc.table + "." + dc.column + " · " + dc.summary) + '</td>' +
           '<td style="font-size:11.5px;color:var(--muted);">' + escHtml((dc.sample_labels || []).join(", ")) + '</td></tr>';
       });
@@ -3474,12 +3487,50 @@ details.wb-advanced summary {
     });
   }
 
+  function renderWbPlatonic(report) {
+    const panel = document.getElementById("wbPlatonicPanel");
+    if (!panel) return;
+    const audits = report.platonic_alignment || [];
+    if (!audits.length) {
+      panel.style.display = "none";
+      return;
+    }
+    panel.style.display = "block";
+    document.getElementById("wbPlatonicBadge").textContent =
+      audits.length + " cross-modal pair" + (audits.length > 1 ? "s" : "") + " · 1 Orthogonal Rotation Q · Zero Torch";
+    const body = document.getElementById("wbPlatonicBody");
+    body.innerHTML = "";
+    audits.forEach(function(a) {
+      const card = document.createElement("div");
+      card.className = "scft-card";
+      const specBars = (a.leading_spectral_corrs || []).map(function(v, i) {
+        const pct = Math.max(4, Math.min(100, Math.round(v * 100)));
+        return '<div style="display:flex;align-items:center;gap:6px;font-size:10.5px;margin-top:2px;">' +
+          '<span class="mono" style="width:28px;color:var(--muted);">PC' + (i + 1) + '</span>' +
+          '<div style="flex:1;height:6px;background:var(--surface);border-radius:3px;overflow:hidden;border:1px solid var(--border);"><div style="width:' + pct + '%;height:100%;background:var(--accent);"></div></div>' +
+          '<span class="mono" style="width:36px;text-align:right;">' + v.toFixed(2) + '</span></div>';
+      }).join("");
+      card.innerHTML =
+        '<div class="scft-card-head"><span>' + escHtml(a.modality_a) + ' &harr; ' + escHtml(a.modality_b) + '</span>' +
+        '<span class="badge ' + (a.mutual_knn_lift >= 1.5 ? 'green' : 'accent') + '">' + a.mutual_knn_lift + '&times; chance mNN</span></div>' +
+        '<div class="scft-metrics">' +
+        '<div class="scft-metric"><div class="sm-lbl">Fit-Free Mutual ' + a.k_nn + '-NN</div><div class="sm-val">' + (a.mutual_knn * 100).toFixed(1) + '%</div><div class="sm-sub">Chance: ' + (a.mutual_knn_chance * 100).toFixed(1) + '% (' + a.n_test_pairs + ' held-out)</div></div>' +
+        '<div class="scft-metric"><div class="sm-lbl">Unbiased Linear CKA</div><div class="sm-val">' + a.unbiased_linear_cka.toFixed(3) + '</div><div class="sm-sub">Rotation-invariant geometry</div></div>' +
+        '<div class="scft-metric"><div class="sm-lbl">Procrustes Cosine / RMSE</div><div class="sm-val">' + a.procrustes_mean_cosine.toFixed(3) + '</div><div class="sm-sub">Unit RMSE: ' + a.procrustes_rmse_unit.toFixed(3) + (a.transfer_noise_sigma !== null ? ' · &sigma;=' + a.transfer_noise_sigma : '') + '</div></div>' +
+        '<div class="scft-metric"><div class="sm-lbl">Single-Rotation R@1 / R@5</div><div class="sm-val">' + (a.retrieval_r1 * 100).toFixed(1) + '% / ' + (a.retrieval_r5 * 100).toFixed(1) + '%</div><div class="sm-sub">' + a.retrieval_r1_lift + '&times; chance (fit on ' + a.n_calibration_pairs + ' cal)</div></div>' +
+        '</div>' +
+        (specBars ? '<div style="margin-top:8px;"><div style="font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:0.04em;">Leading Spectral Direction Alignment (PRH Fig. 6)</div>' + specBars + '</div>' : '');
+      body.appendChild(card);
+    });
+  }
+
   function renderWorkbenchReport(report) {
     currentWbReport = report;
     wbResults.style.display = "flex";
     renderWbExecBrief(report);
     renderWbErpTopology(report);
     renderWbMedia(report);
+    renderWbPlatonic(report);
 
     document.getElementById("wbKpiStrip").innerHTML =
       '<div class="kpi"><div class="kpi-val accent">' + report.n_tables + '</div><div class="kpi-lbl">Tables discovered</div></div>' +

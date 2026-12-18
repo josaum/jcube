@@ -519,22 +519,22 @@ def _get_projection(in_dim: int, out_dim: int) -> np.ndarray:
 
 
 def encode_media_embedding(info: MediaBlobInfo, *, dim: int = 32) -> np.ndarray:
-    """Compute a deterministic zero-torch L2-normalized ``float32`` visual/structural embedding."""
+    """Compute a deterministic zero-torch L2-normalized ``float32`` visual/structural embedding.
+
+    Minimizes container/file-format nuisance (``arXiv:2610.39302v1`` Theorem 3) by emphasizing
+    aspect geometry, color palette / pixel luminance / edge-gradient structure, and spatial
+    complexity rather than container MIME tags or raw compressed byte lengths.
+    """
     dim = max(8, int(dim))
-    # 1. Centered geometry & format metadata block (12 dims — zero-centered to prevent anisotropy)
-    meta = np.zeros(12, dtype=np.float64)
-    meta[0] = math.tanh((math.log1p(info.byte_size) - 9.0) / 3.0)
-    meta[1] = math.tanh((info.entropy - 7.0) / 1.5)
+    # 1. Visual-geometry block (4 dims: aspect ratio, visual complexity density, entropy deviation — no MIME one-hot)
+    geom = np.zeros(4, dtype=np.float64)
+    geom[0] = math.tanh((info.entropy - 7.0) / 1.5)
     w = float(info.width) if info.width else 0.0
     h = float(info.height) if info.height else 0.0
     if w > 0.0 and h > 0.0:
-        meta[2] = math.tanh((math.log1p(w) - 5.0) / 2.0)
-        meta[3] = math.tanh((math.log1p(h) - 5.0) / 2.0)
-        meta[4] = math.tanh(math.log(w / h) * 1.5)
-        meta[5] = math.tanh((info.byte_size / max(w * h, 1.0) - 0.5) * 2.0)
-    fmt_map = {"JPEG": 6, "PNG": 7, "GIF": 8, "BMP": 9, "WEBP": 10, "PDF": 11}
-    if info.fmt in fmt_map:
-        meta[fmt_map[info.fmt]] = 0.6
+        geom[1] = math.tanh(math.log(w / h) * 1.5)
+        geom[2] = math.tanh((info.byte_size / max(w * h, 1.0) - 0.5) * 2.0)
+        geom[3] = math.tanh((math.log1p(w * h) - 9.5) / 2.5)
 
     # 2. Visual / palette / structural block (16 dims — uses optional Pillow if installed, else pure stdlib)
     vis = _extract_optional_pil_features(info.raw_bytes) if info.is_image else None
@@ -550,20 +550,17 @@ def encode_media_embedding(info: MediaBlobInfo, *, dim: int = 32) -> np.ndarray:
     else:
         vis = (vis - 0.35) * 2.5
 
-    # 3. Centered 16-bin byte-histogram + signed multi-band autocorrelation sketch (32 dims)
+    # 3. Signed spatial/spectral autocorrelation sketch (16 dims, downweighted vs direct visual cues)
     sample = info.raw_bytes if len(info.raw_bytes) <= 16_384 else info.raw_bytes[:16_384]
     b_arr = np.frombuffer(sample, dtype=np.uint8)
-    b_hist, _ = np.histogram(b_arr, bins=16, range=(0, 256))
-    sketch_hist = (b_hist.astype(np.float64) / max(float(b_arr.size), 1.0) - (1.0 / 16.0)) * 12.0
-    # Signed byte-lag autocorrelation & spatial quadrant entropy deviation (16 dims)
     bf = b_arr.astype(np.float64) - float(b_arr.mean())
     b_var = float(np.mean(bf * bf)) + 1e-6
     ac = np.zeros(16, dtype=np.float64)
     for idx_l, lag in enumerate((1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256)):
         if bf.size > lag:
-            ac[idx_l] = float(np.mean(bf[:-lag] * bf[lag:]) / b_var) * 3.0
+            ac[idx_l] = float(np.mean(bf[:-lag] * bf[lag:]) / b_var) * 2.5
 
-    raw_vec = np.concatenate([meta * 0.8, vis * 1.4, sketch_hist * 1.0, ac * 1.2])  # 60-dim zero-centered descriptor
+    raw_vec = np.concatenate([geom * 0.7, vis * 1.8, ac * 0.8])  # 36-dim nuisance-reduced descriptor
     proj = _get_projection(raw_vec.size, dim)
     emb = raw_vec @ proj
     norm = float(np.linalg.norm(emb))

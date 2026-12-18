@@ -217,6 +217,33 @@ __all__ += [
     "score_spark_dataframe",
 ]
 
+# Zero-torch Platonic Representation alignment, spectral JEPA, and Procrustes (arXiv:2610.39302v1)
+from .platonic import (
+    OrthogonalAlignment,
+    SpectralJEPAEncoder,
+    Whitener,
+    audit_platonic_alignment,
+    fit_orthogonal_procrustes,
+    fit_spectral_jepa,
+    mutual_knn,
+    scene_explained_fraction,
+    unbiased_linear_cka,
+    whiten_embeddings,
+)
+
+__all__ += [
+    "OrthogonalAlignment",
+    "SpectralJEPAEncoder",
+    "Whitener",
+    "audit_platonic_alignment",
+    "fit_orthogonal_procrustes",
+    "fit_spectral_jepa",
+    "mutual_knn",
+    "scene_explained_fraction",
+    "unbiased_linear_cka",
+    "whiten_embeddings",
+]
+
 # Zero-torch multimodal media detection & deterministic visual/structural embeddings
 from .media_embeddings import (
     MediaBlobInfo,
