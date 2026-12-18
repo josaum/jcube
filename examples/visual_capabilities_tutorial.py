@@ -562,18 +562,21 @@ def run_all_capabilities() -> dict[str, Any]:
         htf_scores = [float(x) for x in htf_scored.to_pylist()]
         htf_top5_hits = sum(1 for i in np.argsort(htf_scores)[-5:] if int(i) >= 195)
 
-        # ── Track 3b: Live Zero-Torch 0-Shot Density Estimation, Classification & Forecasting ──
-        # Build a realistic 3-regime heavy-tailed telemetry dataset (Student-t df=3.0, zero domain lock-in)
+        # ── Track 3b: Live Zero-Torch 0-Shot Density Estimation (Taleb SCFT Triad), Classification & Forecasting ──
+        # Build a realistic 3-regime heavy-tailed dataset spanning all 3 Taleb SCFT families:
+        # Pareto power-law exposure, multiplicative Lognormal latency, and two-sided Student-t telemetry.
         n_per_cls = 160
         cls_specs = [
-            ("nominal", np.array([0.0, 0.0, 0.0, 0.0, 0.0]), 0.85),
-            ("elevated", np.array([2.1, 1.5, -1.2, 0.9, 1.4]), 1.05),
-            ("critical", np.array([4.0, -2.0, 2.3, 2.4, -1.6]), 1.35),
+            ("nominal", 1.0, 2.2, 0.0, 0.0, 0.0, 0.85),
+            ("elevated", 2.2, 3.1, 2.0, -1.2, 1.3, 1.05),
+            ("critical", 4.5, 4.1, 4.0, 2.3, -1.7, 1.30),
         ]
         xs_blocks, ys_blocks = [], []
-        for cname, center, sc in cls_specs:
-            block = rng.standard_t(df=3.0, size=(n_per_cls, 5)) * sc + center
-            xs_blocks.append(block)
+        for cname, par_scale, ln_mu, c_th, c_vb, c_fl, t_sc in cls_specs:
+            col_pareto = 10.0 + (1.0 + rng.pareto(1.85, size=n_per_cls)) * (12.0 * par_scale)
+            col_logn = rng.lognormal(mean=ln_mu, sigma=0.75, size=n_per_cls)
+            col_t = rng.standard_t(df=2.8, size=(n_per_cls, 3)) * t_sc + np.array([c_th, c_vb, c_fl])
+            xs_blocks.append(np.column_stack([col_pareto, col_logn, col_t]))
             ys_blocks.extend([cname] * n_per_cls)
         x_pillars = np.vstack(xs_blocks)
         perm_p = rng.permutation(len(ys_blocks))
@@ -581,24 +584,24 @@ def run_all_capabilities() -> dict[str, Any]:
         y_pillars = [ys_blocks[int(i)] for i in perm_p]
         pillars_tbl = pa.table(
             {
-                "load_mw": pa.array(x_pillars[:, 0], type=pa.float64()),
-                "thermal_c": pa.array(x_pillars[:, 1], type=pa.float64()),
-                "vibration_g": pa.array(x_pillars[:, 2], type=pa.float64()),
-                "voltage_kv": pa.array(x_pillars[:, 3], type=pa.float64()),
+                "order_exposure_usd": pa.array(x_pillars[:, 0], type=pa.float64()),
+                "settlement_ms": pa.array(x_pillars[:, 1], type=pa.float64()),
+                "thermal_delta_c": pa.array(x_pillars[:, 2], type=pa.float64()),
+                "vibration_g": pa.array(x_pillars[:, 3], type=pa.float64()),
                 "flux_ratio": pa.array(x_pillars[:, 4], type=pa.float64()),
                 "regime": pa.array(y_pillars, type=pa.string()),
             }
         )
         pillar_density = run_zeroshot_density_estimation(
             pillars_tbl,
-            ["load_mw", "thermal_c", "vibration_g", "voltage_kv", "flux_ratio"],
-            table_label="heavy_tail_telemetry",
+            ["order_exposure_usd", "settlement_ms", "thermal_delta_c", "vibration_g", "flux_ratio"],
+            table_label="heavy_tail_operations",
             seed=42,
         )
         pillar_classif = run_zeroshot_classification(
             pillars_tbl,
             target_column="regime",
-            table_label="heavy_tail_telemetry",
+            table_label="heavy_tail_operations",
             seed=42,
         )
         # Heavy-tailed trending + periodic telemetry series for 0-shot probabilistic forecasting
@@ -915,8 +918,10 @@ def build_tutorial_html(payload: dict[str, Any]) -> str:
         "anomaly_scores_arrow = htf.score_table(heavy_tailed_arrow_table)"
     )
     code_ch3b = esc(
-        "import event_jepa_cube as jc\n\n"
-        "# 1. Zero-Torch 0-Shot Density & Anomaly Scoring (pure-Rust CalibratedTailFlow)\n"
+        "import event_jepa_cube as jc\n"
+        "from event_jepa_cube.tail_analytics import tail_profile, fit_gpd_mle, taleb_kappa\n\n"
+        "# 1. Taleb SCFT Density & Fat-Tail Diagnostics (Pareto/GPD · Lognormal · Student-t vs Gaussian)\n"
+        "tp = tail_profile(exposures)                           # kappa, N_eq(30), Hill alpha, GPD xi, Shadow Mean\n"
         "htf = jc.HyperTailFlow().meta_fit(synthetic_steps=160, seed=42)\n"
         "nll_scores = htf.score_table(arrow_table)              # zero gradient steps on target\n"
         "health = jc.representation_health(latent_arrow_table)  # pure-Rust effective_rank & SIGReg\n\n"

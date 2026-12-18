@@ -866,6 +866,12 @@ def test_visual_capabilities_tutorial_runs_torchless_and_emits_valid_html(tmp_pa
     assert payload["track4_causal_eval"]["ticket_501_leaked_with_scope_col"] is False
     p3b = payload["track3b_zeroshot_pillars"]
     assert p3b["density"] is not None and len(p3b["density"]["pit_bins"]) == 10
+    assert p3b["density"]["selected_family"] in ("pareto", "lognormal", "student_t")
+    assert len(p3b["density"]["family_comparison"]) == 4
+    assert len(p3b["density"]["per_feature_families"]) == 5
+    ch3b_fams = {fv["selected_family"] for fv in p3b["density"]["per_feature_families"]}
+    assert {"pareto", "lognormal", "student_t"}.issubset(ch3b_fams)
+    assert p3b["density"]["scft_diagnostics"]["kappa_100"] >= 0.0
     assert p3b["classification"] is not None and p3b["classification"]["accuracy"] > 0.5
     assert p3b["forecast"] is not None and len(p3b["forecast"]["q50"]) == p3b["forecast"]["horizon"]
     assert 'id="ch3b"' in text and "__SLOT_" not in text
@@ -996,6 +1002,12 @@ def test_visual_workbench_http_upload_folder_and_traversal_guard(tmp_path: Path)
         # All 3 zero-shot ML pillars execute live on the uploaded folder (zero torch)
         assert report["zeroshot_density"] is not None
         assert len(report["zeroshot_density"]["pdf_heavy"]) == 60
+        assert len(report["zeroshot_density"]["pdf_pareto"]) == 60
+        assert len(report["zeroshot_density"]["pdf_lognormal"]) == 60
+        assert len(report["zeroshot_density"]["pdf_student_t"]) == 60
+        assert report["zeroshot_density"]["selected_family"] in ("pareto", "lognormal", "student_t")
+        assert len(report["zeroshot_density"]["family_comparison"]) == 4
+        assert "kappa_100" in report["zeroshot_density"]["scft_diagnostics"]
         assert report["zeroshot_classification"] is not None
         assert report["zeroshot_classification"]["target_column"] == "status"
         assert report["zeroshot_classification"]["roc_auc"] is not None
@@ -1073,3 +1085,56 @@ def test_legacy_erp_sqlite_resilience_cp1252_tsql_views_and_dynamic_types(tmp_pa
 
     mat = jc.materialize_database_graph(db_path, id_format="scoped")
     assert mat.n_tables >= 2 and mat.n_edges > 0
+
+
+def test_scft_density_triad_selects_pareto_lognormal_and_student_t() -> None:
+    """Taleb SCFT density selector recovers Pareto/GPD, Lognormal, and Student-t without test leakage."""
+    import importlib.util
+    import json
+
+    import numpy as np
+
+    zp_path = Path(__file__).resolve().parent.parent / "examples" / "zeroshot_pillars.py"
+    spec = importlib.util.spec_from_file_location("zeroshot_pillars_scft_test", zp_path)
+    assert spec is not None and spec.loader is not None
+    zp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(zp)
+
+    rng = np.random.default_rng(42)
+    n = 600
+    tbl = pa.table(
+        {
+            "pareto_claims": pa.array(1.0 + rng.pareto(1.8, size=n), type=pa.float64()),
+            "lognormal_latency": pa.array(rng.lognormal(2.0, 1.05, size=n), type=pa.float64()),
+            "student_returns": pa.array(rng.standard_t(2.5, size=n) * 3.0 + 10.0, type=pa.float64()),
+        }
+    )
+
+    res = zp.run_zeroshot_density_estimation(
+        tbl,
+        ["pareto_claims", "lognormal_latency", "student_returns"],
+        table_label="scft_triad_test",
+        seed=42,
+    )
+    assert res is not None
+    # Strict RFC-8259 JSON (no NaN / Infinity)
+    _ = json.dumps(res, allow_nan=False)
+
+    by_feat = {fv["feature"]: fv for fv in res["per_feature_families"]}
+    assert by_feat["pareto_claims"]["selected_family"] == "pareto"
+    assert by_feat["lognormal_latency"]["selected_family"] == "lognormal"
+    assert by_feat["student_returns"]["selected_family"] == "student_t"
+
+    # All three fat-tail laws beat Mediocristan Gaussian on held-out NLL with well-calibrated analytical PITs
+    for fname in ("pareto_claims", "lognormal_latency", "student_returns"):
+        fv = by_feat[fname]
+        assert fv["delta_ll_vs_gaussian"] > 0.05, f"{fname} should beat Gaussian: {fv['delta_ll_vs_gaussian']}"
+        assert fv["pit_ks_uniformity"] < 0.15, f"{fname} analytical PIT KS too large: {fv['pit_ks_uniformity']}"
+        assert len(fv["family_comparison"]) == 4
+        diag = fv["scft_diagnostics"]
+        assert 0.0 <= diag["kappa_100"] <= 1.0
+        assert "2" in diag["max_to_sum"] and "4" in diag["max_to_sum"]
+
+    assert by_feat["lognormal_latency"]["scft_diagnostics"]["lognormal_subexponential_alert"] is True
+    assert res["delta_nll_vs_gaussian"] > 0.5
+    assert res["extreme_tail_ll_gain"] > 1.0

@@ -306,9 +306,17 @@ def build_executive_brief(report: dict[str, Any]) -> dict[str, Any]:
         ),
     ]
     if d:
+        scft = d.get("scft_diagnostics") or {}
+        fam_lbl = d.get("selected_family_label") or d.get("selected_family") or "Heavy-Tail"
+        kap_v = float(scft.get("kappa_100", 0.0))
+        neq_v = scft.get("equivalent_gaussian_n30")
+        neq_txt = (
+            f", Taleb kappa={kap_v:.2f} (N_eq={neq_v:,.0f} vs 30 Gaussian)" if neq_v is not None and neq_v > 35 else ""
+        )
         what_happened.append(
-            f"Heavy-Tail Risk Calibration: Profiled {d['dim']} numeric signals on '{d['table']}' using "
-            f"Student-t (nu={d['calibrated_nu']}) to test whether real extremes break bell-curve assumptions."
+            f"Taleb SCFT Tail-Family Calibration: Competed Pareto/GPD, Lognormal, and Student-t against "
+            f"Gaussian across {d['dim']} numeric signals on '{d['table']}' ({d.get('copula', 'Sklar copula')}) — "
+            f"selected {fam_lbl} for '{d['plot_feature']}'{neq_txt}."
         )
     if c:
         what_happened.append(
@@ -334,13 +342,26 @@ def build_executive_brief(report: dict[str, Any]) -> dict[str, Any]:
     if d:
         tg = float(d["extreme_tail_ll_gain"])
         dl = float(d["delta_nll_vs_gaussian"])
+        scft = d.get("scft_diagnostics") or {}
+        fam_lbl = d.get("selected_family_label") or "Heavy-Tail SCFT"
+        kap_v = float(scft.get("kappa_100", 0.0))
+        neq_v = scft.get("equivalent_gaussian_n30")
+        sh_m = scft.get("shadow_tail_mean")
+        emp_m = scft.get("empirical_tail_mean")
+        shadow_txt = (
+            f" Pareto Shadow Tail Mean ({sh_m:,.2f}) vs naive sample tail mean ({emp_m:,.2f})."
+            if (sh_m is not None and emp_m is not None and abs(sh_m - emp_m) > 1e-3)
+            else ""
+        )
+        neq_part = f" Taleb N_eq(30)={neq_v:,.0f} (kappa={kap_v:.2f})." if neq_v is not None and neq_v > 35 else ""
         why_good.append(
             {
-                "label": "Black-Swan Risk Protection",
-                "metric": f"{tg:+.2f} nats on top-10% shocks",
+                "label": f"Taleb SCFT Risk Law ({fam_lbl.split(' ')[0]})",
+                "metric": f"{dl:+.2f} nats vs Gauss · {tg:+.2f} tail",
                 "detail": (
-                    f"Standard Gaussian models dangerously underestimate rare spikes. JCube's heavy-tail model "
-                    f"scores extremes {tg:+.2f} nats/row better ({dl:+.2f} overall, PIT KS={d['pit_ks_uniformity']})."
+                    f"Bell-curve Gaussian models misprice Extremistan shocks. Selecting {fam_lbl} improves held-out "
+                    f"density by {dl:+.2f} nats/row ({tg:+.2f} on top-10% extremes, PIT KS={d['pit_ks_uniformity']})."
+                    f"{neq_part}{shadow_txt}"
                 ),
             }
         )
@@ -380,21 +401,33 @@ def build_executive_brief(report: dict[str, Any]) -> dict[str, Any]:
         )
 
     # Pillar-specific plain-English explainers ("What's happening" + "Why it's good")
-    d_note = {
-        "what": (
-            f"Compares how well a heavy-tailed Student-t curve (green) vs a Gaussian bell curve (dashed amber) "
-            f"explains real held-out values in '{d['plot_feature']}', plus a 10-bin calibration check (right)."
-            if d
-            else "Measures the true shape of operational metrics and checks whether rare shocks follow a bell curve."
-        ),
-        "why": (
-            f"Real business data has fat tails (sudden outages, whale orders, clinical spikes). "
-            f"Here JCube beats Gaussian by {d['extreme_tail_ll_gain']:+.2f} nats/row on the hardest 10% tail events, "
-            f"and bars near the dashed 10% PIT line confirm risk probabilities are honest."
-            if d
-            else "Prevents underpricing rare, high-impact operational or financial shocks."
-        ),
-    }
+    if d:
+        scft_d = d.get("scft_diagnostics") or {}
+        fam_lbl = d.get("selected_family_label") or "Heavy-Tail SCFT"
+        kap_v = float(scft_d.get("kappa_100", 0.0))
+        neq_v = scft_d.get("equivalent_gaussian_n30")
+        neq_clause = (
+            f" Taleb's kappa={kap_v:.2f} shows you need ~{neq_v:,.0f} samples for an average "
+            f"to match 30 Gaussian draws."
+            if (neq_v is not None and neq_v > 35)
+            else f" Taleb's kappa={kap_v:.2f} confirms how fast averages converge on '{d['plot_feature']}'."
+        )
+        d_what = (
+            f"Following Taleb's Statistical Consequences of Fat Tails (SCFT), JCube fits Pareto/GPD (emerald), "
+            f"Lognormal (purple), and Student-t (blue) strictly on training data against a Gaussian bell curve "
+            f"(dashed amber), selecting {fam_lbl} for '{d['plot_feature']}' and auditing exact analytical PIT u=F(x)."
+        )
+        d_why = (
+            f"Using a Gaussian model on fat-tailed ERP/operational metrics hides catastrophic tail risk. "
+            f"Here JCube's SCFT triad beats Gaussian by {d['delta_nll_vs_gaussian']:+.2f} nats/row overall "
+            f"({d['extreme_tail_ll_gain']:+.2f} on top-10% shocks, PIT KS={d['pit_ks_uniformity']}).{neq_clause}"
+        )
+    else:
+        d_what = (
+            "Competes Pareto/GPD, Lognormal, and Student-t against a Gaussian bell curve to find the true risk law."
+        )
+        d_why = "Prevents underpricing rare, high-impact operational or financial shocks."
+    d_note = {"what": d_what, "why": d_why}
     c_note = {
         "what": (
             f"Scores every record in '{c['table']}' into {len(c['classes'])} classes of '{c['target_column']}' using "
@@ -806,12 +839,20 @@ def analyze_user_source(
                     return lmap
             return {}
 
-        # Pillar 1: 0-Shot Heavy-Tail Density Estimation (prefer rich measure tables with larger samples)
-        density_ranked = sorted(
-            ml_tables_pool,
-            key=lambda item: (min(len(item[2]), 6), item[1].num_rows),
-            reverse=True,
-        )
+        # Pillar 1: 0-Shot Taleb SCFT Density Estimation (prefer large fact tables with continuous numeric measures)
+        def _density_table_rank(
+            item: tuple[str, pa.Table, list[str], bool, set[str], set[str]],
+        ) -> tuple[int, int, int, int]:
+            _, tbl_i, ncols_i, _, _, _ = item
+            cont_cols = 0
+            for cn in ncols_i[:10]:
+                vals = [_safe_float(v) for v in tbl_i.column(cn).to_pylist()[:400]]
+                fin = [v for v in vals if v is not None]
+                if len(fin) >= 30 and len(set(fin)) >= 15:
+                    cont_cols += 1
+            return (1 if tbl_i.num_rows >= 150 else 0, min(cont_cols, 5), tbl_i.num_rows, min(len(ncols_i), 6))
+
+        density_ranked = sorted(ml_tables_pool, key=_density_table_rank, reverse=True)
         for d_tname, d_tbl, d_ncols, _, _, _ in density_ranked:
             try:
                 zeroshot_density = run_zeroshot_density_estimation(d_tbl, d_ncols, table_label=d_tname)

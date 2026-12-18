@@ -21,6 +21,7 @@
   --red: #f87171;
   --red-soft: rgba(248, 113, 113, 0.15);
   --purple: #a78bfa;
+  --purple-soft: rgba(167, 139, 250, 0.14);
   --code-bg: #080b10;
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
@@ -41,6 +42,7 @@
   --red: #dc2626;
   --red-soft: rgba(220, 38, 38, 0.10);
   --purple: #7c3aed;
+  --purple-soft: rgba(124, 58, 237, 0.10);
   --code-bg: #0f172a;
 }
 * { box-sizing: border-box; }
@@ -264,6 +266,52 @@ button:focus-visible, input:focus-visible, select:focus-visible, .dropzone:focus
 }
 .badge.green { background: var(--green-soft); color: var(--green); border-color: transparent; }
 .badge.red { background: var(--red-soft); color: var(--red); border-color: transparent; }
+.badge.purple { background: var(--purple-soft); color: var(--purple); border-color: transparent; }
+.scft-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 11px 13px;
+}
+.scft-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.scft-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 7px;
+}
+.scft-metric {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 9px;
+}
+.scft-metric .sm-lbl {
+  font-size: 10.5px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.scft-metric .sm-val {
+  font-family: var(--mono);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 2px;
+}
+.scft-metric .sm-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-top: 1px;
+}
 .badge.amber { background: var(--amber-soft); color: var(--amber); border-color: transparent; }
 .badge.accent { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
 
@@ -928,18 +976,20 @@ details.wb-advanced summary {
             <div id="wbNeuralResult" class="wb-status" style="display:none;margin-top:0;margin-bottom:12px;"></div>
             <div class="pillar-summary-grid" id="wbPillarSummary"></div>
 
-            <!-- Pillar 1: 0-Shot Heavy-Tail Density Estimation -->
+            <!-- Pillar 1: 0-Shot Taleb SCFT Heavy-Tail Density Estimation -->
             <div id="wbPillarDensity" style="margin-bottom:16px;">
               <div class="panel-head" style="margin-bottom:8px;">
-                <span class="panel-title" style="font-size:13.5px;">Pillar 1 &middot; Heavy-Tail Risk &amp; Density Estimation (Why Bell-Curve Models Miss Black Swans)</span>
+                <span class="panel-title" style="font-size:13.5px;">Pillar 1 &middot; Taleb SCFT Density Estimation (Pareto/GPD &middot; Lognormal &middot; Student-<em>t</em> vs Gaussian)</span>
                 <span class="badge green" id="wbDensityBadge"></span>
               </div>
               <div class="explain-bar" id="wbDensityExplainer"></div>
               <div class="kpi-strip" id="wbDensityKpis" style="margin-top:0;margin-bottom:10px;"></div>
+              <div id="wbDensityFeatChips" class="controls" style="margin-bottom:10px;"></div>
               <div class="grid-2" style="align-items:start;">
                 <div class="svg-stage" id="wbDensityPdfSvg"></div>
                 <div class="svg-stage" id="wbDensityPitSvg"></div>
               </div>
+              <div id="wbDensityScftWrap" class="grid-2" style="margin-top:12px;align-items:start;"></div>
             </div>
 
             <!-- Pillar 2: 0-Shot Generative Bayes Classification -->
@@ -1252,27 +1302,31 @@ details.wb-advanced summary {
       <h2>0-Shot Density Estimation, Classification &amp; Probabilistic Forecasting</h2>
       <p class="ch-desc">
         One heavy-tailed probabilistic architecture powers all three downstream tasks without per-dataset gradient
-        descent: <strong>0-shot density estimation</strong> (calibrated Student-<em>t</em><sub>&nu;</sub> avoiding Lean 4 Theorem 2
-        Gaussian tail collapse), <strong>0-shot generative Bayes classification</strong> (well-calibrated probabilities in
-        0 gradient steps), and <strong>0-shot probabilistic forecasting</strong> (pure-Rust Arrow IPC sequence rollout with
-        causally calibrated P05&ndash;P95 heavy-tail quantile fans). When exact invertible neural bijections are needed,
+        descent: <strong>0-shot Taleb SCFT density estimation</strong> (selecting across <strong>Pareto/GPD</strong>,
+        <strong>Lognormal</strong>, and <strong>Student-<em>t</em><sub>&nu;</sub></strong> via train-only BIC + exact
+        Sklar copula + Taleb &kappa; / N<sub>eq</sub> / Shadow Mean diagnostics to avoid Lean 4 Theorem 2 Gaussian tail
+        collapse), <strong>0-shot generative Bayes classification</strong> (well-calibrated probabilities in 0 gradient
+        steps), and <strong>0-shot probabilistic forecasting</strong> (pure-Rust Arrow IPC sequence rollout with causally
+        calibrated P05&ndash;P95 heavy-tail quantile fans). When exact invertible neural bijections are needed,
         <code>jc.TailFlow</code> loads lazily via PEP 562 (<code>INV-002</code>).
       </p>
 
       <div class="panel">
         <div class="panel-head">
-          <span class="panel-title">Live 0-Shot Density Estimation (Heavy-Tail Student-<em>t</em><sub>&nu;</sub> vs Gaussian + PIT Uniformity)</span>
+          <span class="panel-title">Live 0-Shot Taleb SCFT Density Estimation (Pareto/GPD &middot; Lognormal &middot; Student-<em>t</em><sub>&nu;</sub> vs Gaussian + PIT)</span>
           <span class="badge green" id="ch3bDensityBadge"></span>
         </div>
         <div class="explain-bar">
-          <div><strong>What's happening</strong><span>JCube fits a heavy-tailed Student-<em>t</em> density without gradient training and compares its log-likelihood and PIT uniformity against a standard Gaussian bell curve.</span></div>
-          <div class="why-col"><strong>Why it matters for business</strong><span>Prevents silent underestimation of rare, high-cost shocks (fraud waves, grid spikes, SLA breaches) and ensures every risk percentile is empirically honest.</span></div>
+          <div><strong>What's happening</strong><span>Following Taleb's <em>Statistical Consequences of Fat Tails</em> (SCFT), JCube fits Pareto/GPD (emerald), Lognormal (purple), and Student-<em>t</em> (blue) strictly on training data against a Gaussian bell curve (dashed amber), selecting each feature's exact law and auditing analytical PIT calibration u=F(x).</span></div>
+          <div class="why-col"><strong>Why it matters for business</strong><span>Prevents silent underestimation of rare Extremistan shocks (whale orders, fraud waves, grid spikes, SLA breaches), reveals how many samples averages truly need (Taleb N<sub>eq</sub>), and computes honest Pareto Shadow Means &amp; ES<sub>99</sub>.</span></div>
         </div>
         <div class="kpi-strip" id="ch3bDensityKpis" style="margin-top:0;margin-bottom:10px;"></div>
+        <div id="ch3bDensityFeatChips" class="controls" style="margin-bottom:10px;"></div>
         <div class="grid-2" style="align-items:start;">
           <div class="svg-stage" id="ch3bDensityPdfSvg"></div>
           <div class="svg-stage" id="ch3bDensityPitSvg"></div>
         </div>
+        <div id="ch3bDensityScftWrap" class="grid-2" style="margin-top:12px;align-items:start;"></div>
       </div>
 
       <div class="panel">
@@ -2103,122 +2157,287 @@ details.wb-advanced summary {
   function renderDensityPanel(prefix, d) {
     const badge = document.getElementById(prefix + "DensityBadge");
     const kpis = document.getElementById(prefix + "DensityKpis");
+    const chipsWrap = document.getElementById(prefix + "DensityFeatChips");
     const pdfWrap = document.getElementById(prefix + "DensityPdfSvg");
     const pitWrap = document.getElementById(prefix + "DensityPitSvg");
+    const scftWrap = document.getElementById(prefix + "DensityScftWrap");
     if (!d) {
       if (badge) badge.textContent = "Not applicable (need >=30 numeric rows)";
       if (kpis) kpis.innerHTML = "";
+      if (chipsWrap) chipsWrap.innerHTML = "";
       if (pdfWrap) pdfWrap.innerHTML = "";
       if (pitWrap) pitWrap.innerHTML = "";
+      if (scftWrap) scftWrap.innerHTML = "";
       return;
     }
-    if (badge) {
-      badge.textContent = d.table + " · " + d.dim + "D · nu=" + d.calibrated_nu + " · " + d.elapsed_ms + " ms";
-    }
-    const rh = d.representation_health || {};
-    const deltaSign = d.delta_nll_vs_gaussian >= 0 ? "+" : "";
-    const tailSign = d.extreme_tail_ll_gain >= 0 ? "+" : "";
-    if (kpis) {
-      kpis.innerHTML =
-        '<div class="kpi"><div class="kpi-val ok">' + d.heavy_tail_nll + '</div><div class="kpi-lbl">Heavy-Tail NLL (nu=' + d.calibrated_nu + ')</div></div>' +
-        '<div class="kpi"><div class="kpi-val">' + d.gaussian_nll + '</div><div class="kpi-lbl">Gaussian Baseline NLL</div></div>' +
-        '<div class="kpi"><div class="kpi-val ' + (d.delta_nll_vs_gaussian >= 0 ? 'ok' : '') + '">' + deltaSign + d.delta_nll_vs_gaussian + '</div><div class="kpi-lbl">&Delta;LL vs Gaussian (nats)</div></div>' +
-        '<div class="kpi"><div class="kpi-val accent">' + tailSign + d.extreme_tail_ll_gain + '</div><div class="kpi-lbl">Extreme-Tail Top-10% Gain</div></div>' +
-        '<div class="kpi"><div class="kpi-val">' + d.pit_ks_uniformity + '</div><div class="kpi-lbl">PIT KS Uniformity</div></div>' +
-        (rh.effective_rank !== undefined
-          ? '<div class="kpi"><div class="kpi-val">' + rh.effective_rank + '</div><div class="kpi-lbl">Rust Eff. Rank (SIGReg ' + rh.sigreg + ')</div></div>'
-          : '<div class="kpi"><div class="kpi-val">' + d.mean_surprise_bits + ' b</div><div class="kpi-lbl">Mean Surprise (bits)</div></div>');
+
+    const FAM_META = {
+      pareto: { short: "PARETO / GPD", name: "Pareto / GPD", color: "var(--green)", badgeCls: "green" },
+      lognormal: { short: "LOGNORMAL", name: "Lognormal", color: "var(--purple)", badgeCls: "purple" },
+      student_t: { short: "STUDENT-t", name: "Student-t", color: "var(--accent)", badgeCls: "accent" },
+      gaussian: { short: "GAUSSIAN", name: "Gaussian", color: "var(--amber)", badgeCls: "amber" }
+    };
+    const views = (d.per_feature_families && d.per_feature_families.length)
+      ? d.per_feature_families
+      : [{
+          feature: d.plot_feature,
+          selected_family: d.selected_family || "student_t",
+          selected_family_label: d.selected_family_label || "Heavy-Tail",
+          param_summary: "nu=" + d.calibrated_nu,
+          nll: d.heavy_tail_nll,
+          gaussian_nll: d.gaussian_nll,
+          delta_ll_vs_gaussian: d.delta_nll_vs_gaussian,
+          extreme_tail_ll_gain: d.extreme_tail_ll_gain,
+          pit_ks_uniformity: d.pit_ks_uniformity,
+          pit_bins: d.pit_bins,
+          hist_centers: d.hist_centers,
+          hist_density: d.hist_density,
+          grid_x: d.grid_x,
+          pdf_pareto: d.pdf_pareto || d.pdf_heavy,
+          pdf_lognormal: d.pdf_lognormal || d.pdf_heavy,
+          pdf_student_t: d.pdf_student_t || d.pdf_heavy,
+          pdf_heavy: d.pdf_heavy,
+          pdf_gauss: d.pdf_gauss,
+          family_comparison: d.family_comparison || [],
+          scft_diagnostics: d.scft_diagnostics || {}
+        }];
+    let activeIdx = typeof d.plot_feature_index === "number" && views[d.plot_feature_index] ? d.plot_feature_index : 0;
+
+    function fmtNum(v, digs) {
+      if (v === null || v === undefined || !isFinite(v)) return "&infin; (non-existent)";
+      const n = Number(v);
+      if (Math.abs(n) >= 1e6) return n.toExponential(2);
+      if (Math.abs(n) >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 1 });
+      return n.toFixed(digs !== undefined ? digs : 2);
     }
 
-    // Left SVG: Empirical Histogram + Student-t PDF vs Gaussian PDF
-    if (pdfWrap && d.grid_x && d.grid_x.length) {
-      const W = 440, H = 232, pl = 44, pr = 14, pt = 26, pb = 30;
-      const gx = d.grid_x;
-      const xMin = gx[0], xMax = gx[gx.length - 1];
-      const maxY = Math.max(
-        Math.max.apply(null, d.hist_density || [0.01]),
-        Math.max.apply(null, d.pdf_heavy || [0.01]),
-        Math.max.apply(null, d.pdf_gauss || [0.01]),
-        1e-6
-      ) * 1.15;
-      function sx(v) { return pl + ((v - xMin) / Math.max(xMax - xMin, 1e-9)) * (W - pl - pr); }
-      function sy(v) { return H - pb - (Math.max(0, v) / maxY) * (H - pt - pb); }
+    function drawFeatureView(idx) {
+      const fv = views[idx] || views[0];
+      const winKey = fv.selected_family || "student_t";
+      const winMeta = FAM_META[winKey] || FAM_META.student_t;
+      const scft = fv.scft_diagnostics || {};
 
-      let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Heavy-tail Student-t vs Gaussian density">';
-      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="5" stroke="var(--border)" />';
-      // Horizontal reference gridlines
-      [0.25, 0.5, 0.75, 1.0].forEach(function(frac) {
-        const yv = maxY * frac;
-        const py = sy(yv);
-        svg += '<line x1="' + pl + '" y1="' + py.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + py.toFixed(1) + '" stroke="var(--border)" stroke-opacity="0.55" stroke-dasharray="3 3" />';
-        if (frac === 0.5 || frac === 1.0) {
-          svg += '<text x="' + (pl - 5) + '" y="' + (py + 3).toFixed(1) + '" text-anchor="end" fill="var(--muted)" font-size="9" class="svg-mono">' + (yv >= 10 ? yv.toFixed(1) : yv.toFixed(2)) + '</text>';
+      if (badge) {
+        badge.className = "badge " + winMeta.badgeCls;
+        badge.textContent = winMeta.short + " · " + d.table + "." + fv.feature + " · " + d.dim + "D " + (d.copula || "Sklar") + " · " + d.elapsed_ms + " ms";
+      }
+
+      const rh = d.representation_health || {};
+      const deltaSign = d.delta_nll_vs_gaussian >= 0 ? "+" : "";
+      const tailSign = d.extreme_tail_ll_gain >= 0 ? "+" : "";
+      const kapVal = scft.kappa_100 !== undefined ? Number(scft.kappa_100).toFixed(3) : "—";
+      const neqTxt = scft.equivalent_gaussian_n30 !== null && scft.equivalent_gaussian_n30 !== undefined
+        ? (scft.equivalent_gaussian_n30 >= 1e5 ? Number(scft.equivalent_gaussian_n30).toExponential(1) : Math.round(scft.equivalent_gaussian_n30).toLocaleString())
+        : "&infin;";
+      if (kpis) {
+        kpis.innerHTML =
+          '<div class="kpi"><div class="kpi-val" style="color:' + winMeta.color + ';">' + escHtml(winMeta.short) + '</div><div class="kpi-lbl">Selected SCFT Law (' + escHtml(fv.feature) + ')</div></div>' +
+          '<div class="kpi"><div class="kpi-val ' + (d.delta_nll_vs_gaussian >= 0 ? 'ok' : '') + '">' + deltaSign + d.delta_nll_vs_gaussian + '</div><div class="kpi-lbl">Joint &Delta;LL vs Gaussian (nats)</div></div>' +
+          '<div class="kpi"><div class="kpi-val accent">' + tailSign + d.extreme_tail_ll_gain + '</div><div class="kpi-lbl">Top-10% Extreme-Tail Gain</div></div>' +
+          '<div class="kpi"><div class="kpi-val">' + kapVal + '</div><div class="kpi-lbl">Taleb &kappa;<sub>100</sub> (N<sub>eq</sub>=' + neqTxt + ' vs 30)</div></div>' +
+          '<div class="kpi"><div class="kpi-val ok">' + fv.pit_ks_uniformity + '</div><div class="kpi-lbl">Analytical PIT KS (' + escHtml(winMeta.name) + ')</div></div>' +
+          (rh.effective_rank !== undefined
+            ? '<div class="kpi"><div class="kpi-val">' + rh.effective_rank + '</div><div class="kpi-lbl">Rust Eff. Rank (SIGReg ' + rh.sigreg + ')</div></div>'
+            : '<div class="kpi"><div class="kpi-val">' + d.heavy_tail_nll + '</div><div class="kpi-lbl">Joint SCFT NLL (Gauss ' + d.gaussian_nll + ')</div></div>');
+      }
+
+      if (chipsWrap) {
+        chipsWrap.innerHTML = '<span style="font-size:11.5px;color:var(--muted);margin-right:2px;">Inspect feature:</span>';
+        views.forEach(function(item, i) {
+          const fm = FAM_META[item.selected_family] || FAM_META.student_t;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "pill-btn" + (i === idx ? " active" : "");
+          btn.innerHTML = escHtml(item.feature) + ' <span style="opacity:0.85;font-size:10.5px;">&middot; ' + escHtml(fm.short) + '</span>';
+          btn.addEventListener("click", function() {
+            activeIdx = i;
+            drawFeatureView(activeIdx);
+          });
+          chipsWrap.appendChild(btn);
+        });
+      }
+
+      // Left SVG: Empirical Histogram + 4-Family SCFT Overlay (Pareto/GPD, Lognormal, Student-t, Gaussian)
+      if (pdfWrap && fv.grid_x && fv.grid_x.length) {
+        const W = 450, H = 246, pl = 44, pr = 14, pt = 34, pb = 30;
+        const gx = fv.grid_x;
+        const xMin = gx[0], xMax = gx[gx.length - 1];
+        const pPar = fv.pdf_pareto || [];
+        const pLog = fv.pdf_lognormal || [];
+        const pStu = fv.pdf_student_t || [];
+        const pGau = fv.pdf_gauss || [];
+        const histD = fv.hist_density || [];
+        const histMax = Math.max.apply(null, histD.concat([0.01]));
+        const curveCap = histMax * 2.2;
+        const allVals = histD.concat(
+          pPar.map(function(v) { return Math.min(v, curveCap); }),
+          pLog.map(function(v) { return Math.min(v, curveCap); }),
+          pStu.map(function(v) { return Math.min(v, curveCap); }),
+          pGau.map(function(v) { return Math.min(v, curveCap); })
+        );
+        const maxY = Math.max(Math.max.apply(null, allVals), 1e-6) * 1.12;
+        function sx(v) { return pl + ((v - xMin) / Math.max(xMax - xMin, 1e-9)) * (W - pl - pr); }
+        function sy(v) { return H - pb - (Math.min(Math.max(0, v), maxY) / maxY) * (H - pt - pb); }
+
+        let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Taleb SCFT 4-family density comparison">';
+        svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="5" stroke="var(--border)" />';
+        [0.25, 0.5, 0.75, 1.0].forEach(function(frac) {
+          const yv = maxY * frac;
+          const py = sy(yv);
+          svg += '<line x1="' + pl + '" y1="' + py.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + py.toFixed(1) + '" stroke="var(--border)" stroke-opacity="0.5" stroke-dasharray="3 3" />';
+          if (frac === 0.5 || frac === 1.0) {
+            svg += '<text x="' + (pl - 5) + '" y="' + (py + 3).toFixed(1) + '" text-anchor="end" fill="var(--muted)" font-size="9" class="svg-mono">' + (yv >= 10 ? yv.toFixed(1) : (yv >= 0.1 ? yv.toFixed(2) : yv.toExponential(1))) + '</text>';
+          }
+        });
+
+        // Histogram bars with 4-family hover tooltip
+        const hc = fv.hist_centers || [];
+        const bw = Math.max(4, (W - pl - pr) / Math.max(hc.length, 1) - 2);
+        hc.forEach(function(cx, i) {
+          const valH = histD[i] || 0;
+          const bh = (H - pb) - sy(valH);
+          const gi = Math.min(gx.length - 1, Math.max(0, Math.round(((cx - xMin) / Math.max(xMax - xMin, 1e-9)) * (gx.length - 1))));
+          const tip = fv.feature + " ≈ " + cx.toFixed(2) +
+            "\nEmpirical: " + valH.toFixed(4) +
+            (pPar.length ? "\nPareto/GPD: " + pPar[gi].toFixed(4) : "") +
+            (pLog.length ? "\nLognormal: " + pLog[gi].toFixed(4) : "") +
+            (pStu.length ? "\nStudent-t: " + pStu[gi].toFixed(4) : "") +
+            (pGau.length ? "\nGaussian: " + pGau[gi].toFixed(4) : "");
+          svg += '<rect data-tip="' + escHtml(tip) + '" x="' + (sx(cx) - bw / 2).toFixed(1) + '" y="' + sy(valH).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, bh).toFixed(1) + '" fill="var(--muted)" fill-opacity="0.22" rx="2" />';
+        });
+
+        // Draw Gaussian dashed baseline first, then non-winning SCFT families, then winning SCFT family on top
+        function pathFor(arr) {
+          return gx.map(function(x, i) { return (i === 0 ? "M" : "L") + sx(x).toFixed(1) + "," + sy(arr[i] || 0).toFixed(1); }).join(" ");
         }
-      });
-      // Histogram bars with instant tooltips
-      const hc = d.hist_centers || [];
-      const hd = d.hist_density || [];
-      const bw = Math.max(4, (W - pl - pr) / Math.max(hc.length, 1) - 2);
-      hc.forEach(function(cx, i) {
-        const valH = hd[i] || 0;
-        const bh = (H - pb) - sy(valH);
-        const tip = escHtml(d.plot_feature + " ≈ " + cx.toFixed(2) + "\nEmpirical density: " + valH.toFixed(4));
-        svg += '<rect data-tip="' + tip + '" x="' + (sx(cx) - bw / 2).toFixed(1) + '" y="' + sy(valH).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, bh).toFixed(1) + '" fill="var(--accent)" fill-opacity="0.24" rx="2" />';
-      });
-      // Gaussian dashed curve
-      const pG = gx.map(function(x, i) { return (i === 0 ? "M" : "L") + sx(x).toFixed(1) + "," + sy(d.pdf_gauss[i]).toFixed(1); }).join(" ");
-      svg += '<path d="' + pG + '" fill="none" stroke="var(--amber)" stroke-width="1.8" stroke-dasharray="5 3" />';
-      // Heavy-tail Student-t shaded area + bold curve
-      const pH = gx.map(function(x, i) { return (i === 0 ? "M" : "L") + sx(x).toFixed(1) + "," + sy(d.pdf_heavy[i]).toFixed(1); }).join(" ");
-      const pHArea = pH + " L" + sx(xMax).toFixed(1) + "," + (H - pb).toFixed(1) + " L" + sx(xMin).toFixed(1) + "," + (H - pb).toFixed(1) + " Z";
-      svg += '<path d="' + pHArea + '" fill="var(--green)" fill-opacity="0.10" />';
-      svg += '<path d="' + pH + '" fill="none" stroke="var(--green)" stroke-width="2.3" />';
-      // Legend & axis ticks
-      svg += '<text x="' + (pl + 4) + '" y="16" fill="var(--text)" font-size="11" font-weight="600">Marginal PDF: ' + escHtml(d.plot_feature) + '</text>';
-      svg += '<line x1="' + (W - 196) + '" y1="12" x2="' + (W - 180) + '" y2="12" stroke="var(--green)" stroke-width="2.3" />';
-      svg += '<text x="' + (W - 176) + '" y="15.5" fill="var(--muted)" font-size="9.8">Student-t(' + d.calibrated_nu + ')</text>';
-      svg += '<line x1="' + (W - 92) + '" y1="12" x2="' + (W - 76) + '" y2="12" stroke="var(--amber)" stroke-width="1.8" stroke-dasharray="4 2" />';
-      svg += '<text x="' + (W - 72) + '" y="15.5" fill="var(--muted)" font-size="9.8">Gaussian</text>';
-      svg += '<text x="' + pl + '" y="' + (H - 8) + '" fill="var(--muted)" font-size="9.5" class="svg-mono">' + xMin.toFixed(2) + '</text>';
-      svg += '<text x="' + ((pl + W - pr) / 2).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" fill="var(--muted)" font-size="9.5" class="svg-mono">' + ((xMin + xMax) / 2).toFixed(2) + '</text>';
-      svg += '<text x="' + (W - pr) + '" y="' + (H - 8) + '" text-anchor="end" fill="var(--muted)" font-size="9.5" class="svg-mono">' + xMax.toFixed(2) + '</text>';
-      svg += "</svg>";
-      pdfWrap.innerHTML = svg;
+        if (pGau.length) {
+          svg += '<path d="' + pathFor(pGau) + '" fill="none" stroke="var(--amber)" stroke-width="1.65" stroke-dasharray="5 3" stroke-opacity="0.9" />';
+        }
+        const scftSeries = [
+          { key: "pareto", arr: pPar, color: "var(--green)" },
+          { key: "lognormal", arr: pLog, color: "var(--purple)" },
+          { key: "student_t", arr: pStu, color: "var(--accent)" }
+        ];
+        scftSeries.filter(function(s) { return s.key !== winKey && s.arr.length; }).forEach(function(s) {
+          svg += '<path d="' + pathFor(s.arr) + '" fill="none" stroke="' + s.color + '" stroke-width="1.45" stroke-opacity="0.68" />';
+        });
+        const winSeries = scftSeries.find(function(s) { return s.key === winKey; }) || scftSeries[0];
+        if (winSeries && winSeries.arr.length) {
+          const pW = pathFor(winSeries.arr);
+          const pArea = pW + " L" + sx(xMax).toFixed(1) + "," + (H - pb).toFixed(1) + " L" + sx(xMin).toFixed(1) + "," + (H - pb).toFixed(1) + " Z";
+          svg += '<path d="' + pArea + '" fill="' + winSeries.color + '" fill-opacity="0.11" />';
+          svg += '<path d="' + pW + '" fill="none" stroke="' + winSeries.color + '" stroke-width="2.6" />';
+        }
+
+        // Title + 4-family color legend (marking winner with star)
+        svg += '<text x="' + (pl + 2) + '" y="14" fill="var(--text)" font-size="11" font-weight="600">Marginal PDF: ' + escHtml(fv.feature) + ' (Winner: ' + escHtml(winMeta.name) + ')</text>';
+        const legItems = [
+          { key: "pareto", lbl: "Pareto/GPD", col: "var(--green)", dash: "" },
+          { key: "lognormal", lbl: "Lognormal", col: "var(--purple)", dash: "" },
+          { key: "student_t", lbl: "Student-t", col: "var(--accent)", dash: "" },
+          { key: "gaussian", lbl: "Gaussian", col: "var(--amber)", dash: ' stroke-dasharray="4 2"' }
+        ];
+        let lx = pl + 4;
+        legItems.forEach(function(li) {
+          const isW = li.key === winKey;
+          svg += '<line x1="' + lx + '" y1="25" x2="' + (lx + 13) + '" y2="25" stroke="' + li.col + '" stroke-width="' + (isW ? "2.6" : "1.6") + '"' + li.dash + ' />';
+          svg += '<text x="' + (lx + 17) + '" y="28.5" fill="' + (isW ? "var(--text)" : "var(--muted)") + '" font-size="9.5" font-weight="' + (isW ? "700" : "400") + '">' + (isW ? "★ " : "") + li.lbl + '</text>';
+          lx += (li.lbl.length * 5.6 + (isW ? 34 : 26));
+        });
+
+        svg += '<text x="' + pl + '" y="' + (H - 8) + '" fill="var(--muted)" font-size="9.5" class="svg-mono">' + xMin.toFixed(2) + '</text>';
+        svg += '<text x="' + ((pl + W - pr) / 2).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" fill="var(--muted)" font-size="9.5" class="svg-mono">' + ((xMin + xMax) / 2).toFixed(2) + '</text>';
+        svg += '<text x="' + (W - pr) + '" y="' + (H - 8) + '" text-anchor="end" fill="var(--muted)" font-size="9.5" class="svg-mono">' + xMax.toFixed(2) + '</text>';
+        svg += "</svg>";
+        pdfWrap.innerHTML = svg;
+      }
+
+      // Right SVG: 10-bin analytical PIT uniformity u = F_winner(x)
+      if (pitWrap && fv.pit_bins && fv.pit_bins.length) {
+        const W = 450, H = 246, pl = 44, pr = 14, pt = 34, pb = 30;
+        const bins = fv.pit_bins;
+        const maxP = Math.max(0.22, Math.max.apply(null, bins) * 1.18);
+        function sy(v) { return H - pb - (v / maxP) * (H - pt - pb); }
+        const slotW = (W - pl - pr) / bins.length;
+        let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Analytical PIT uniformity histogram">';
+        svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="5" stroke="var(--border)" />';
+        [0.05, 0.10, 0.15, 0.20].forEach(function(lv) {
+          if (lv > maxP) return;
+          const py = sy(lv);
+          const isIdeal = Math.abs(lv - 0.10) < 1e-6;
+          svg += '<line x1="' + pl + '" y1="' + py.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + py.toFixed(1) + '" stroke="' + (isIdeal ? "var(--green)" : "var(--border)") + '" stroke-width="' + (isIdeal ? "1.6" : "1") + '" stroke-opacity="' + (isIdeal ? "0.9" : "0.55") + '" stroke-dasharray="' + (isIdeal ? "5 3" : "3 3") + '" />';
+          if (lv === 0.10 || lv === 0.20) {
+            svg += '<text x="' + (pl - 5) + '" y="' + (py + 3).toFixed(1) + '" text-anchor="end" fill="' + (isIdeal ? "var(--green)" : "var(--muted)") + '" font-size="9" class="svg-mono">' + Math.round(lv * 100) + '%</text>';
+          }
+        });
+        bins.forEach(function(frac, i) {
+          const bx = pl + i * slotW + 4;
+          const bw = Math.max(6, slotW - 8);
+          const by = sy(frac);
+          const bh = (H - pb) - by;
+          const barFill = Math.abs(frac - 0.10) <= 0.045 ? winMeta.color : "var(--amber)";
+          const tip = "Analytical PIT (" + winMeta.name + ") bin [" + (i / 10).toFixed(1) + ", " + ((i + 1) / 10).toFixed(1) + "]\nObserved: " + (frac * 100).toFixed(1) + "% (ideal: 10.0%)";
+          svg += '<rect data-tip="' + escHtml(tip) + '" x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, bh).toFixed(1) + '" fill="' + barFill + '" fill-opacity="0.78" rx="3" />';
+          svg += '<text x="' + (bx + bw / 2).toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="9.5" class="svg-mono">' + ((i + 0.5) / 10).toFixed(2) + '</text>';
+        });
+        svg += '<text x="' + (pl + 4) + '" y="16" fill="var(--text)" font-size="11" font-weight="600">Exact Analytical PIT u = F_' + escHtml(winKey) + '(x) (Dashed = Ideal 10%)</text>';
+        svg += '<text x="' + (W - pr) + '" y="16" text-anchor="end" fill="' + winMeta.color + '" font-size="10.5" class="svg-mono">KS=' + fv.pit_ks_uniformity + '</text>';
+        svg += '<text x="' + (pl + 4) + '" y="28" fill="var(--muted)" font-size="9.5">Uniform bars confirm ' + escHtml(winMeta.name) + ' percentiles match held-out outcomes.</text>';
+        svg += "</svg>";
+        pitWrap.innerHTML = svg;
+      }
+
+      // Bottom Dual Cards: Left = 4-Family Head-to-Head Table; Right = Taleb SCFT Preasymptotic Scorecard
+      if (scftWrap) {
+        // Left card: 4-family head-to-head table
+        const compRows = fv.family_comparison || [];
+        let tblHtml = '<div class="scft-card"><div class="scft-card-head"><span>4-Family Head-to-Head on <code>' + escHtml(fv.feature) + '</code> (Train-BIC Selection)</span><span class="badge ' + winMeta.badgeCls + '">Winner: ' + escHtml(winMeta.short) + '</span></div>';
+        tblHtml += '<div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Distribution Law</th><th>Test NLL</th><th>&Delta;LL vs Gauss</th><th>Top-10% Tail</th><th>PIT KS</th><th>Train Fit</th></tr></thead><tbody>';
+        compRows.forEach(function(r) {
+          const fm = FAM_META[r.family] || FAM_META.student_t;
+          const rowBg = r.is_winner ? 'background:var(--green-soft);' : '';
+          const dlSign = r.delta_ll_vs_gaussian >= 0 ? "+" : "";
+          const tgSign = r.extreme_tail_ll_gain >= 0 ? "+" : "";
+          tblHtml += '<tr style="' + rowBg + '">' +
+            '<td><span style="display:inline-block;width:8px;height:8px;border-radius:99px;background:' + fm.color + ';margin-right:6px;"></span><strong>' + escHtml(fm.name) + '</strong>' + (r.is_winner ? ' <span class="badge green" style="font-size:10px;padding:1px 5px;">WIN</span>' : '') + '</td>' +
+            '<td class="mono">' + r.nll.toFixed(3) + '</td>' +
+            '<td class="mono" style="color:' + (r.delta_ll_vs_gaussian > 0 ? 'var(--green)' : 'var(--muted)') + ';font-weight:' + (r.is_winner ? '700' : '400') + ';">' + dlSign + r.delta_ll_vs_gaussian.toFixed(3) + '</td>' +
+            '<td class="mono" style="color:' + (r.extreme_tail_ll_gain > 0 ? 'var(--accent)' : 'var(--muted)') + ';">' + tgSign + r.extreme_tail_ll_gain.toFixed(3) + '</td>' +
+            '<td class="mono">' + r.pit_ks.toFixed(3) + '</td>' +
+            '<td class="mono" style="font-size:11px;color:var(--muted);">' + escHtml(r.param_summary || "") + '</td></tr>';
+        });
+        tblHtml += '</tbody></table></div>';
+        if (d.dim >= 2) {
+          tblHtml += '<div style="font-size:11px;color:var(--muted);margin-top:8px;"><strong>Multivariate Joint (' + d.dim + 'D ' + escHtml(d.copula || "Sklar") + '):</strong> SCFT Triad NLL <span class="mono" style="color:var(--text);">' + d.heavy_tail_nll + '</span> vs Gaussian <span class="mono">' + d.gaussian_nll + '</span> (<span class="mono" style="color:var(--green);">' + deltaSign + d.delta_nll_vs_gaussian + ' nats/row</span>).</div>';
+        }
+        tblHtml += '</div>';
+
+        // Right card: Taleb SCFT Preasymptotic Diagnostics
+        const reg = String(scft.regime || "unknown");
+        const regCls = reg.indexOf("infinite") >= 0 || reg.indexOf("extremistan") >= 0 ? "red" : (reg.indexOf("fat") >= 0 || reg.indexOf("subexponential") >= 0 ? "amber" : "green");
+        const rMap = scft.max_to_sum || {};
+        const r2 = rMap["2"] !== undefined ? Number(rMap["2"]).toFixed(3) : "—";
+        const r4 = rMap["4"] !== undefined ? Number(rMap["4"]).toFixed(3) : "—";
+        const top10Txt = scft.top_10pct_share !== null && scft.top_10pct_share !== undefined ? (scft.top_10pct_share * 100).toFixed(1) + "%" : "—";
+        const top1Txt = scft.top_1pct_share !== null && scft.top_1pct_share !== undefined ? (scft.top_1pct_share * 100).toFixed(1) + "%" : "—";
+        const lnAlert = scft.lognormal_subexponential_alert
+          ? '<span class="badge amber" style="font-size:10px;">SCFT Alert: &sigma;<sub>log</sub>&ge;1 mimics Pareto</span>'
+          : '';
+        let diagHtml = '<div class="scft-card"><div class="scft-card-head"><span>Taleb SCFT Preasymptotic Scorecard</span><span><span class="badge ' + regCls + '">' + escHtml(reg.replace(/_/g, " ")) + '</span> ' + lnAlert + '</span></div>';
+        diagHtml += '<div class="scft-metrics">' +
+          '<div class="scft-metric"><div class="sm-lbl">Taleb &kappa;<sub>100</sub> / N<sub>eq</sub>(30)</div><div class="sm-val">' + kapVal + ' &middot; ' + neqTxt + '</div><div class="sm-sub">Draws to match 30 Gaussians</div></div>' +
+          '<div class="scft-metric"><div class="sm-lbl">Hill &alpha;<sub>95</sub> / GPD &xi;<sub>95</sub></div><div class="sm-val">' + fmtNum(scft.hill_alpha_95, 2) + ' &middot; ' + fmtNum(scft.gpd_xi_p95, 3) + '</div><div class="sm-sub">&alpha;&le;2: infinite variance</div></div>' +
+          '<div class="scft-metric"><div class="sm-lbl">Pareto Shadow vs Emp. Tail</div><div class="sm-val">' + fmtNum(scft.shadow_tail_mean, 2) + '</div><div class="sm-sub">Emp. P95+ mean: ' + fmtNum(scft.empirical_tail_mean, 2) + '</div></div>' +
+          '<div class="scft-metric"><div class="sm-lbl">99% Expected Shortfall</div><div class="sm-val">' + fmtNum(scft.expected_shortfall_99, 2) + '</div><div class="sm-sub">P99 quantile: ' + fmtNum(scft.p99, 2) + '</div></div>' +
+          '<div class="scft-metric"><div class="sm-lbl">Max-to-Sum R<sub>n</sub>(2) / R<sub>n</sub>(4)</div><div class="sm-val">' + r2 + ' / ' + r4 + '</div><div class="sm-sub">High R<sub>4</sub> &rarr; non-convergent kurtosis</div></div>' +
+          '<div class="scft-metric"><div class="sm-lbl">Concentration / &sigma;<sub>log</sub></div><div class="sm-val">' + top10Txt + ' / ' + (scft.lognormal_sigma !== undefined ? scft.lognormal_sigma : "—") + '</div><div class="sm-sub">Top-10% share (Top-1%: ' + top1Txt + ')</div></div>' +
+          '</div></div>';
+
+        scftWrap.innerHTML = tblHtml + diagHtml;
+      }
     }
 
-    // Right SVG: 10-bin PIT uniformity histogram
-    if (pitWrap && d.pit_bins && d.pit_bins.length) {
-      const W = 440, H = 232, pl = 44, pr = 14, pt = 26, pb = 30;
-      const bins = d.pit_bins;
-      const maxP = Math.max(0.22, Math.max.apply(null, bins) * 1.18);
-      function sy(v) { return H - pb - (v / maxP) * (H - pt - pb); }
-      const slotW = (W - pl - pr) / bins.length;
-      let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="PIT uniformity histogram">';
-      svg += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (H - pt - pb) + '" fill="var(--surface-2)" rx="5" stroke="var(--border)" />';
-      [0.05, 0.10, 0.15, 0.20].forEach(function(lv) {
-        if (lv > maxP) return;
-        const py = sy(lv);
-        const isIdeal = Math.abs(lv - 0.10) < 1e-6;
-        svg += '<line x1="' + pl + '" y1="' + py.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + py.toFixed(1) + '" stroke="' + (isIdeal ? "var(--green)" : "var(--border)") + '" stroke-width="' + (isIdeal ? "1.6" : "1") + '" stroke-opacity="' + (isIdeal ? "0.9" : "0.55") + '" stroke-dasharray="' + (isIdeal ? "5 3" : "3 3") + '" />';
-        if (lv === 0.10 || lv === 0.20) {
-          svg += '<text x="' + (pl - 5) + '" y="' + (py + 3).toFixed(1) + '" text-anchor="end" fill="' + (isIdeal ? "var(--green)" : "var(--muted)") + '" font-size="9" class="svg-mono">' + Math.round(lv * 100) + '%</text>';
-        }
-      });
-      bins.forEach(function(frac, i) {
-        const bx = pl + i * slotW + 4;
-        const bw = Math.max(6, slotW - 8);
-        const by = sy(frac);
-        const bh = (H - pb) - by;
-        const barFill = Math.abs(frac - 0.10) <= 0.045 ? "var(--accent)" : "var(--amber)";
-        const tip = "PIT bin [" + (i / 10).toFixed(1) + ", " + ((i + 1) / 10).toFixed(1) + "]\nObserved: " + (frac * 100).toFixed(1) + "% (ideal: 10.0%)";
-        svg += '<rect data-tip="' + escHtml(tip) + '" x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, bh).toFixed(1) + '" fill="' + barFill + '" fill-opacity="0.78" rx="3" />';
-        svg += '<text x="' + (bx + bw / 2).toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle" fill="var(--muted)" font-size="9.5" class="svg-mono">' + ((i + 0.5) / 10).toFixed(2) + '</text>';
-      });
-      svg += '<text x="' + (pl + 4) + '" y="16" fill="var(--text)" font-size="11" font-weight="600">PIT Calibration u = F(x) (Dashed = Ideal 10%)</text>';
-      svg += '<text x="' + (W - pr) + '" y="16" text-anchor="end" fill="var(--green)" font-size="10.5" class="svg-mono">KS=' + d.pit_ks_uniformity + '</text>';
-      svg += "</svg>";
-      pitWrap.innerHTML = svg;
-    }
+    drawFeatureView(activeIdx);
   }
 
   function renderClassificationPanel(prefix, c) {
@@ -2705,8 +2924,10 @@ details.wb-advanced summary {
       const d = report.zeroshot_density;
       const c = report.zeroshot_classification;
       const f0 = (report.zeroshot_forecasts && report.zeroshot_forecasts.length) ? report.zeroshot_forecasts[0] : null;
-      const dVal = d ? ((d.extreme_tail_ll_gain >= 0 ? "+" : "") + d.extreme_tail_ll_gain + " nats tail") : "N/A";
-      const dSub = d ? (d.table + " · NLL " + d.heavy_tail_nll + " vs Gauss " + d.gaussian_nll + " (nu=" + d.calibrated_nu + ")") : "Need >=30 numeric rows";
+      const dFamShort = d ? ({ pareto: "PARETO/GPD", lognormal: "LOGNORMAL", student_t: "STUDENT-t" }[d.selected_family] || "SCFT") : "";
+      const dVal = d ? (dFamShort + " · " + (d.delta_nll_vs_gaussian >= 0 ? "+" : "") + d.delta_nll_vs_gaussian + " nats") : "N/A";
+      const dKap = (d && d.scft_diagnostics && d.scft_diagnostics.kappa_100 !== undefined) ? (" · κ=" + Number(d.scft_diagnostics.kappa_100).toFixed(2)) : "";
+      const dSub = d ? (d.table + "." + d.plot_feature + " · Tail " + (d.extreme_tail_ll_gain >= 0 ? "+" : "") + d.extreme_tail_ll_gain + " nats" + dKap) : "Need >=30 numeric rows";
       const cVal = c ? ((c.roc_auc !== null ? "AUC " + c.roc_auc.toFixed(3) : (c.accuracy * 100).toFixed(1) + "%")) : "N/A";
       const cSub = c ? (c.table + "." + c.target_column + " · Acc " + (c.accuracy * 100).toFixed(1) + "% · ECE " + c.ece.toFixed(3)) : "No candidate target";
       const fVal = f0 ? ("P80 " + (f0.coverage_80 * 100).toFixed(0) + "% · MAE " + f0.mae) : "N/A";
