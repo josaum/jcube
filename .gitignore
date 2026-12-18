@@ -46,7 +46,9 @@ venv/
 .DS_Store
 
 # Data & weights (large files)
+artifacts/
 data/
+*.arrow
 *.db
 *.pt
 *.parquet
