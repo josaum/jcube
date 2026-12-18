@@ -1,0 +1,151 @@
+# `HYP-015` — Empirical Proof, Boundaries, and Pure-Rust CPU Transfer of Platonic JEPA (`arXiv:2610.39302v1`)
+
+- **Date:** 2026-12-18
+- **Status:** **Complete / Closed** — **Validated (Core PRH §2–§3, §4.2 >10× Sample Efficiency, Theorem 3 Bound, Zero-GPU $O(D^2)$ Spectral JEPA, & GPU → Pure-Rust Distillation Outperforming Its Own 33M GPU Teacher) · Qualified (§3.2 Trimming Reversed Under Mean Pooling + 15% Masking; §5.2 8D GW Chance Bound)**
+- **Paper Under Test:** Balestriero & LeCun (Oct 2026), *Proving and Improving the Platonic Representation Hypothesis with JEPAs* (`arXiv:2610.39302v1`)
+- **Audited Receipt:** [`docs/benchmarks/hyp015-platonic-jepa-gpu-to-rust.json`](../benchmarks/hyp015-platonic-jepa-gpu-to-rust.json)
+- **Pure-Rust Production Kernels:** [`rust/src/platonic.rs`](../../rust/src/platonic.rs) · [`event_jepa_cube/platonic.py`](../../event_jepa_cube/platonic.py) · [`tests/test_platonic_rust.py`](../../tests/test_platonic_rust.py)
+- **GPU & Arrow Scripts:** [`examples/hyp015_stage_arrow.py`](../../examples/hyp015_stage_arrow.py) · [`examples/hyp015_triton_sigreg.py`](../../examples/hyp015_triton_sigreg.py) · [`examples/hyp015_platonic_jepa.py`](../../examples/hyp015_platonic_jepa.py) · [`examples/hyp015_deep_audit.py`](../../examples/hyp015_deep_audit.py) · [`examples/hyp015_scaling_sweep.py`](../../examples/hyp015_scaling_sweep.py) · [`examples/hyp015_cpu_rust_transfer.py`](../../examples/hyp015_cpu_rust_transfer.py)
+
+---
+
+## 1. Objective & Scientific Question
+
+`HYP-014` (Apple Silicon MPS, `2,825` Flickr30k images × 20 epochs, 2-layer `d=96` CLS-only Transformer) validated closed-form zero-`torch` Good-View Spectral JEPA (`1.12 s` CPU) but **falsified** from-scratch neural `good_view_lejepa_loss` against `next_token_ce` (`FOSCTTM 0.4699 vs 0.3671`, `CKA 0.0025 vs 0.0265`).
+
+`HYP-015` asks two decisive questions at full paper scale on 2× NVIDIA GB10 (Blackwell `sm_121`, CUDA 13.0, PyTorch `2.14.1+cu130`, Triton `3.8.0`):
+
+1. **To what extent does Balestriero & LeCun (`arXiv:2610.39302v1`) hold quantitatively** when trained on the exact 29,000-image Karpathy Flickr30k split with Appendix B's 33M-parameter 12-layer BERT-S (`d=384`), BN projector (`384→512→2048→2048→512`), and 1,024-slice Epps-Pulley SIGReg ($\lambda = 0.02$) — and where does it break?
+2. **Can what GPU Good-View LeJEPA learns (both weights and mathematical laws) transfer into `jcube`'s pure-Rust, zero-`torch` CPU engine (`INV-002`, `INV-003`)** without losing Platonic alignment?
+
+---
+
+## 2. Arrow-Native Pipeline & Custom Triton Epps-Pulley Kernel
+
+### 2.1 Zero-Copy Arrow IPC Staging (`examples/hyp015_stage_arrow.py`)
+- Source: `umaru97/flickr30k_train_val_test` with **explicit `img_id` disjointness verified across all three Karpathy splits** (`29,000` train / `1,014` val / `1,000` test; `155,070` captions).
+- `captions.arrow` (`12.7 MB`): single CSR `List<Int32>` buffer (`2,477,981` BERT tokens) read zero-copy via `jc.read_arrow_ipc_mmap` and `jc.list_array_to_csr_numpy`, then uploaded once (`11.3 MB`) to GPU-resident CSR tensors for `<0.1 ms/batch` on-GPU view sampling, span trimming, and 15% masking.
+- `images.arrow` (`95.7 MB`): frozen `facebook/dinov2-base` (ViT-B/14, 768D CLS) stored as contiguous `FixedSizeList<Float32, 768>` read zero-copy via `jc.fixed_size_list_to_torch`.
+
+### 2.2 Custom Fused Triton Epps-Pulley SIGReg Kernel (`examples/hyp015_triton_sigreg.py`)
+Profiling exposed two major bottlenecks:
+1. Static `max_len=64` wasted **75% of every batch on padding** (`mean = 16.0`, `p50 = 15`, `p90 = 23`, `p99 = 35` tokens). Noisy length-bucketed batching rounded to multiples of 8 (`16..64`) + custom `F.scaled_dot_product_attention` + `torch.compile` + `AdamW(fused=True)` cut width waste by ~3×.
+2. Standard PyTorch Epps-Pulley SIGReg at paper-exact `M = 1024` materialized `(N, M, K) = (2048, 1024, 17)` tensors across `angles`, `cos`, `sin`, and backward (`1,052 MiB`, `18.89 ms/step`).
+
+We wrote a custom forward + backward Triton kernel exploiting two invariants:
+- **Zero `(N, M, K)` HBM materialization** via Split-N SM-saturated reduction (saving only `(M, K)` ECF summaries = 68 KB).
+- **Exact angle-addition trig recurrence** over the uniform knots $t_k = k \Delta t$: compute $c_1 = \cos(p \Delta t), s_1 = \sin(p \Delta t)$ **once** per element, then step $c_{k+1} = c_k c_1 - s_k s_1,\; s_{k+1} = s_k c_1 + c_k s_1$ in registers (4 FMAs/knot instead of 34 SFU trig ops, in both forward and backward).
+
+| `N=2048, D=512, K=17` (NVIDIA GB10) | PyTorch Ref | Custom Triton | Speedup | Peak VRAM (Ref → Triton) |
+|---|---:|---:|---:|---:|
+| `M = 64` | `1.49 ms` | **`0.72 ms`** | `2.1×` | `285.3 → 254.1 MiB` |
+| `M = 256` | `5.37 ms` | **`0.79 ms`** | `6.8×` | `438.6 → 254.1 MiB` |
+| **`M = 1024` (paper exact)** | `18.89 ms` | **`1.51 ms`** | **`12.5×`** | **`1,052.1 → 254.1 MiB` (`4.1×` saved)** |
+
+- **Exact numerical parity (`M = 1024`):** `fwd_abs_err = 0.00e+00`, `grad_max_abs = 8.19e-12`, `grad_rel = 7.41e-07`.
+- **End-to-end GB10 throughput:** `180 img/s` (`M=64`, static pad 64) → **`524 img/s`** (`M=1024`, bucketed SDPA + compile + Triton) — **`2.9×` faster while upgrading SIGReg `16×` to exact Appendix B spec** (`next_token`: **`2,040 img/s`**).
+
+---
+
+## 3. Track A Results — Full 29k Karpathy Flickr30k (200 Epochs vs. Frozen DINOv2 ViT-B/14)
+
+All text encoders are 33M-parameter 12-layer BERT-S trained strictly from scratch on captions only (**zero image–caption pairs during training**). Single orthogonal rotations are fitted on unlabeled `val` (`1,014` pairs) or `train+val` (`30,014` pairs) and scored on held-out `test` (`1,000` pairs; chance R@1 = `0.1%`, Mutual 10-NN = `0.010`, FOSCTTM = `0.500`).
+
+### 3.1 Centered L2-Normalized Procrustes & Exact Theorem 3 Check (`hyp015_deep_audit.py`)
+
+| Model (29k Karpathy, 200 ep) | Rep | **Mutual 10-NN (L2)** | **Unbiased CKA** | `val1k` R@1 / R@5 | `val1k` FOSCTTM | `cal30k` R@1 / R@5 | `cal30k` FOSCTTM | `cal30k` **Cosine $c$** | **PC1 Corr (Fig. 6)** | **Thm 3 ($k=32$):** $\rho$ · `err ≥ 2k(1-ρ)` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| *Paper Table 2 (`arXiv:2610.39302v1`)* | *33M BERT-S* | *`0.204`* | — | *`24.6%`* / — | — | *`34.6%`* / — | — | *`0.33`* | *`0.70`* | *$\rho=0.804$ · `33.5 ≥ 12.6`* |
+| **`good_view_notrim`** (s42) | `backbone_384` | **`0.2139`** | **`0.3214`** | **`19.6% / 45.7%`** | **`0.0376`** | **`24.8% / 57.3%`** | **`0.0258`** | **`0.344`** | **`0.739`** | $\rho=\mathbf{0.805}$ · **`31.7 ≥ 12.5`** ✅ |
+| **`good_view`** (s42) | `backbone_384` | **`0.2004`** | **`0.2528`** | **`16.8% / 43.1%`** | **`0.0435`** | **`24.4% / 53.2%`** | **`0.0321`** | **`0.323`** | **`0.700`** | $\rho=\mathbf{0.752}$ · **`33.9 ≥ 15.8`** ✅ |
+| **`good_view`** (s42) | `projector_512` | **`0.1982`** | **`0.2849`** | `14.6% / 39.0%` | `0.0574` | `21.6% / 52.7%` | `0.0417` | **`0.335`** | `0.595` | $\rho=\mathbf{0.837}$ · **`32.8 ≥ 10.4`** ✅ |
+| **`bad_view`** (s42) | `backbone_384` | `0.0659` | `0.1644` | `6.5% / 19.4%` | `0.1027` | `13.6% / 31.7%` | `0.0671` | `0.201` | `0.687` | $\rho=0.523$ · **`42.6 ≥ 30.5`** ✅ |
+| **`next_token`** (3-seed mean: 42/43/44) | `backbone_384` | **`0.0554`** *(±0.0002)* | `0.1493` | `6.3% / 18.1%` | `0.1295` | `13.8% / 34.9%` | `0.0698` | `0.171` | `0.659` | $\rho=0.516$ · **`39.0 ≥ 31.0`** ✅ |
+
+### 3.2 What Is Proven Quantitatively
+1. **§2–§3 Core PRH Claim Confirmed:** `good_view` beats `bad_view` by **`3.04×`** and `next_token` by **`3.62×`** on fit-free Mutual 10-NN (`0.2004` vs `0.0659 / 0.0554`), matching the paper's `0.204` to two decimals.
+2. **§2.4 ("Next-Token Prediction is a Bad-View JEPA") Verified:** `bad_view` and `next_token` collapse onto nearly identical fit-free `m10NN` (`0.066` vs `0.055`), `val1k` R@1 (`6.5%` vs `6.3%`), `cal30k` R@1 (`13.6%` vs `13.8%`), and Theorem 3 scene fraction $\rho_{32}$ (`0.523` vs `0.516`).
+3. **Three Paper Constants Reproduced to Two Decimals:**
+   - Fit-free Mutual 10-NN: **`0.2004`** vs paper `0.204`.
+   - §5.1 test post-rotation cosine $c$: **`0.323` (`backbone`) / `0.335` (`projector`)** vs paper `0.33`.
+   - Fig. 6 leading spectral direction correlation (PC1): **`0.700`** vs paper `0.70`.
+4. **Theorem 3 Inequality Holds on 100% of Models:** Measured top-$k=32$ whitened squared rotation error strictly obeys $\mathbb{E}[\|Q z_t - z_i\|^2] \ge 2k(1-\rho)$ and preserves monotonic ordering across arms (`good_view` `33.9 ≥ 15.8`, `next_token` `39.0 ≥ 31.0`, `bad_view` `42.6 ≥ 30.5`).
+
+### 3.3 Track B Complete Scaling Law (`N = 2,825 → 29,000`) & §3.2 Trimming Qualification
+
+All 9 Track B runs (`N ∈ {2825, 7500, 15000}` × `{good_view, bad_view, next_token}`, 80 ep, `batch=128`, `M=1024`) plus 29k (200 ep) completed cleanly:
+
+| Train Images $N$ | `good_view` m10NN / `val1k` L2 R@1 / FOS / cos | `bad_view` m10NN / R@1 / FOS / cos | `next_token` m10NN / R@1 / FOS / cos |
+|---:|---|---|---|
+| **`2,825`** | **`0.1443` / `11.9%` / `0.0743` / `0.218`** | `0.0598` / `4.1%` / `0.1583` / `0.127` | `0.0543` / `5.0%` / `0.1747` / `0.103` |
+| **`7,500`** | **`0.1735` / `16.2%` / `0.0528` / `0.254`** | `0.0685` / `5.6%` / `0.1240` / `0.142` | `0.0672` / `5.2%` / `0.1543` / `0.102` |
+| **`15,000`** | **`0.1864` / `17.3%` / `0.0422` / `0.275`** | `0.0725` / `6.1%` / `0.1209` / `0.144` | `0.0767` / `6.1%` / `0.1376` / `0.109` |
+| **`29,000`** *(200 ep)* | **`0.2004` (`notrim 0.2139`) / `16.8%` (`19.6%`) / `0.0435` (`0.0376`) / `0.256` (`0.276`)** | `0.0659` / `6.5%` / `0.1027` / `0.149` | `0.0554` / `6.3%` / `0.1295` / `0.113` |
+
+- **§4.2 >10× Sample Efficiency Confirmed:** `good_view` trained on just **`2,825` images** (`m10NN = 0.1443`, `R@1 = 11.9%`, `FOS = 0.0743`, `cos = 0.218`) **outperforms `next_token` trained on `10.3×` more data (`29,000` images: `m10NN = 0.0554`, `R@1 = 6.3%`, `FOS = 0.1295`) by `2×`**. This also closes `HYP-014` cleanly: its 2.8k failure was an architecture confound (2-layer CLS-only `d=96` without BN projector), not a sample-size floor.
+- **§3.2 Trimming Qualification (Completed 200-Epoch Verdict):** Contrary to paper §3.2's claim that whole captions lose ~25% of alignment, under mean-pooled BERT-S + 15% token masking across 5 distinct human captions, **untrimmed `good_view_notrim` beat trimmed `good_view` on every single metric at ep 200** (`m10NN 0.2139 vs 0.2004`, `CKA 0.3214 vs 0.2528`, `val1k R@1 19.6% vs 16.8%`, `cal30k R@5 57.3% vs 53.2%`, `FOS 0.0258 vs 0.0321`, `cos 0.344 vs 0.323`, `PC1 0.739 vs 0.700`, and $\rho_{32}$ `0.805 vs 0.752`). Independent captions already isolate shared scene content; aggressive 50% span trimming randomly drops shared scene nouns.
+
+---
+
+## 4. Pure-Rust Zero-`torch` CPU Transfer Breakthrough
+
+We tested both **zero-GPU closed-form learning laws** and **GPU → pure-Rust distilled static Arrow IPC codecs** on the exact same 29k Karpathy Flickr30k benchmark (`examples/hyp015_cpu_rust_transfer.py`):
+
+| Model | Runtime Engine | Fit Time | Artifact | **m10NN** | **CKA** | `val1k` R@1 / R@5 | `val1k` FOSCTTM | `cal30k` R@1 / R@5 | `cal30k` FOSCTTM | **Cosine $c$** | Apple Silicon Pure-Rust CPU Throughput |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GPU Teacher (`good_view_s42`) | 33M GPU BERT-S | 3.2 h GPU | 132 MB | `0.2004` | `0.2528` | `16.8% / 43.1%` | `0.0435` | `24.4% / 53.2%` | `0.0321` | `0.323` | requires `torch` + GPU |
+| **Law A1:** `O(D²)` Spectral Uni `512→64D` | **Pure Rust CPU (0 GPU)** | **0.63 s** | **0.07 MB** | `0.1011` | `0.1786` | `8.8%` / — | `0.1047` | `12.6% / 31.4%` | — | `0.238` | zero gradients |
+| **Law A2:** `O(D²)` Spectral Uni+Bi Hellinger `2k→256D` | **Pure Rust CPU (0 GPU)** | **19.2 s** | **1.1 MB** | `0.1136` *(128D: `0.1323`)* | `0.1303` *(128D: `0.1748`)* | `10.8%` / — | `0.1044` | **`21.0% / 51.6%`** | **`0.0356`** | `0.214` *(128D: `0.249`)* | zero gradients |
+| **Codec B1:** Distilled Static Token Table (`13,265` tok) | **Pure Rust CPU (0 torch)** | **46 s** | **10.2 MB** (`f16`) | `0.1930` | `0.2176` | **`22.2%`** / — | `0.0294` | **`31.8% / 62.4%`** | `0.0185` | **`0.352`** | **`316,644 seq/s`** (`3.16 µs/seq`) |
+| **Codec B2:** Distilled Static Uni+Bi Table (`76k` rows) | **Pure Rust CPU (0 torch)** | 118 s | 29.4 MB (`i8`) | `0.1954` | `0.2441` | **`22.9%`** / — | `0.0274` | **`32.6% / 62.2%`** | `0.0162` | **`0.355`** | pure-Rust lookup sum |
+| **Codec B3:** Distilled Static Uni+Bi + **1L-GELU** | **Pure Rust CPU (0 torch)** | **+18 s** | **30.9 MB** | `0.1936` | **`0.3583`** | **`24.9% / 55.6%`** | **`0.0214`** | **`34.7% / 66.3%`** | **`0.0134`** | **`0.374`** | **`37,985 seq/s`** (`26.3 µs/seq`) |
+
+### Why the Pure-Rust Distilled Student **Beat** Its Own 33M GPU Teacher by +8–10pp
+1. Over 200 epochs on 29k images (`dropout=0`), the 12-layer GPU BERT-S overfit **caption-specific syntactic/positional nuisance** in its self-attention layers (peaking at epoch 80 `R@1 = 17.0%` and drifting down by epoch 200).
+2. Distilling the GPU Good-View teacher onto a **static bag-of-tokens / bag-of-bigrams table** via closed-form sparse Ridge across all `145,000` training captions **projected out the attention layers' syntactic nuisance** while retaining **97.5% of the teacher's Platonic neighborhood geometry** (`m10NN 0.1954 vs 0.2004`).
+3. Adding ONE fixed-seed nonlinear residual layer (`[z_lin, tanh_gelu(z_lin @ W1 + b1)] @ W2`, solved in closed form in 18 s) **matched/exceeded paper Table 2 head-on** (`val1k R@1 = 24.9% vs 24.6%`, `cal30k R@1 = 34.7% vs 34.6%`, `FOSCTTM = 0.0134`, `CKA = 0.3583`, `cos = 0.374`) with **zero attention layers, zero PyTorch, and 38k–317k seq/s pure-Rust CPU throughput**.
+
+---
+
+## 5. Production Pure-Rust Implementation (`INV-002` / `INV-003` / `INV-010`)
+
+Three new C-ABI Arrow IPC kernels in [`rust/src/platonic.rs`](../../rust/src/platonic.rs) (zero new Cargo crates, `Cargo.lock` untouched, Rayon-parallel, `catch_unwind` guarded, `INV-014` finite-value checked):
+
+1. **`jcube_platonic_spectral_fit_ipc`** — Exact $O(D^2)$ streaming multi-view Spectral JEPA using $\sum_{a\neq b} V_a^T V_b = (\sum_a V_a)^T(\sum_a V_a) - \sum_a V_a^T V_a$ + deterministic Jacobi symmetric eigensolver (wired into `fit_multi_view_spectral_jepa`, replacing $O(N m^2 D)$ pair materialization — 500× less RAM on 29k×5).
+2. **`jcube_platonic_static_encode_ipc`** — Pure-Rust CSR `List<Int32>` distilled runtime codec supporting TF-IDF + Hellinger `sqrt` + hashed bigrams + row-L2 weighted lookup + optional 1-layer `tanh`-GELU residual (`PlatonicStaticEncoder` with `.save_arrow()` / `.load_arrow()` zero-copy Arrow IPC mmap).
+3. **`jcube_platonic_epps_pulley_sigreg_ipc`** — Pure-Rust angle-addition recurrence Epps-Pulley SIGReg (`192.5 ms` vs `399.3 ms` NumPy for `2048×512, M=1024`, zero `(N, M, K)` allocation, exposed as `epps_pulley_sigreg_native`).
+
+Additionally, `audit_platonic_alignment` now accepts `normalization="l2"` (centered L2 unit-sphere normalization alongside legacy `"zca"`), eliminating the 20–50% small-$N_{\text{cal}}$ ZCA noise-amplification bias uncovered by `HYP-015`.
+
+---
+
+## 6. Explicit Boundaries & Negative Findings
+
+1. **ZCA Over-Whitening on Moderate $N_{\text{cal}}$:** ZCA whitening (`reg=0.05`) on `N_cal = 1,014` under-reported alignment by 20–50% across every arm (`good_view` `val1k FOSCTTM 0.0936 → 0.0435`, `cal30k cos 0.128 → 0.323`, `CKA 0.133 → 0.253`). Always prefer centered L2-normalized Procrustes unless $N_{\text{cal}} \gg D$.
+2. **Pair-Free 8D GW Stays at Chance (`0.474–0.515`):** `jcube.platonic.align_without_pairs` (8D PCA Gromov-Wasserstein) remained at chance across all Flickr30k 33M arms even when post-rotation cosine reached `0.335`. Cracking §5.2 pair-free alignment requires Schnaus et al.'s high-dimensional cluster matching + Sinkhorn OT refinement on 15k+ unpaired pools.
+3. **High-Frequency Random Fourier Features Hurt Sparse TF-IDF:** Applying `cos(v @ W + b)` (`D=2048`) before closed-form Spectral JEPA *degraded* every metric (`m10NN 0.132 → 0.075`, `cal30k R@1 21.0% → 16.5%`), whereas Hellinger `sqrt` + hashed bigrams drove the real zero-GPU gain.
+4. **Epoch-40/80 Overfitting Without Dropout:** On 29k images with `dropout=0`, `next_token` peaked sharply at ep 20–40 (`R@1 7.9% → 3.2%` by ep 200) and `good_view` peaked at ep 80 (`17.0% → 14.1%` ZCA).
+
+---
+
+## 7. Verification & Reproduction Commands
+
+```bash
+# 1. Pure-Rust build, fmt, clippy (-D warnings), and 47 unit tests
+cargo fmt --manifest-path rust/Cargo.toml -- --check
+cargo test --manifest-path rust/Cargo.toml --locked
+cargo clippy --manifest-path rust/Cargo.toml --release --all-targets --locked -- -D warnings
+cargo build --manifest-path rust/Cargo.toml --release --locked
+
+# 2. Python lint, types, and differential native parity tests (Rust == NumPy == all-pairs)
+.venv/bin/ruff check event_jepa_cube/platonic.py event_jepa_cube/arrow_ipc.py event_jepa_cube/__init__.py tests/test_platonic_rust.py
+.venv/bin/mypy --ignore-missing-imports event_jepa_cube/platonic.py event_jepa_cube/arrow_ipc.py tests/test_platonic_rust.py
+JCUBE_REQUIRE_NATIVE=1 .venv/bin/pytest tests/test_platonic_rust.py tests/test_platonic*.py -v
+
+# 3. GPU reproduction on GB10 / CUDA cluster
+python examples/hyp015_stage_arrow.py --out-dir ./data --batch-size 128 --device cuda
+python examples/hyp015_triton_sigreg.py
+python examples/hyp015_platonic_jepa.py --data-dir ./data --out ./runs/hyp015.json --epochs 200 --batch-size 256 --sigreg-directions 1024
+python examples/hyp015_deep_audit.py --data-dir ./data --ckpt-dir ./runs/ckpts --out ./runs/deep_audit.json
+python examples/hyp015_cpu_rust_transfer.py --data-dir ./data --ckpt ./runs/ckpts/ckpt_good_view_s42.pt --out ./runs/cpu_rust_transfer.json
+```
