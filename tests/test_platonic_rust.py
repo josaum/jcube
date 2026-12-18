@@ -169,3 +169,64 @@ def test_audit_platonic_alignment_l2_mode_recovers_rotation() -> None:
     assert res["foscttm"] < 0.01
     assert jc.PlatonicStaticEncoder is PlatonicStaticEncoder
     assert jc.epps_pulley_sigreg_native is epps_pulley_sigreg_native
+
+
+def test_platonic_static_fit_distill_rust_numpy_parity_and_1l_gelu(tmp_path: Path) -> None:
+    """Verify pure-Rust jcube_platonic_static_distill_ipc matches NumPy CG and recovers teacher."""
+    rng = np.random.default_rng(123)
+    vocab_size = 48
+    bigram_buckets = 32
+    dim = 12
+    n_seq = 80
+    # Teacher is a nonlinear function of tokens + bigrams
+    w_gt = rng.standard_normal((vocab_size, dim)).astype(np.float32)
+    seqs = [[101] + rng.integers(2, vocab_size, size=8, dtype=np.int32).tolist() + [102] for _ in range(n_seq)]
+    csr = pa.array(seqs, type=pa.list_(pa.int32()))
+    y_teacher = np.vstack([w_gt[s[1:-1]].mean(axis=0) for s in seqs]).astype(np.float32)
+
+    # Linear distillation parity: Rust vs NumPy
+    rs_lin = PlatonicStaticEncoder.fit_distill(
+        csr,
+        y_teacher,
+        vocab_size=vocab_size,
+        bigram_buckets=bigram_buckets,
+        ridge_lambda=0.5,
+        max_iter=30,
+        hidden_dim=0,
+        use_native=True,
+    )
+    np_lin = PlatonicStaticEncoder.fit_distill(
+        csr,
+        y_teacher,
+        vocab_size=vocab_size,
+        bigram_buckets=bigram_buckets,
+        ridge_lambda=0.5,
+        max_iter=30,
+        hidden_dim=0,
+        use_native=False,
+    )
+    assert rs_lin.idf is not None and np_lin.idf is not None
+    np.testing.assert_allclose(rs_lin.idf, np_lin.idf, atol=1e-5)
+    np.testing.assert_allclose(rs_lin.token_weights, np_lin.token_weights, atol=1e-4)
+
+    # Full 1L-GELU distillation + Arrow IPC save/load + pure-Rust inference
+    rs_nl = PlatonicStaticEncoder.fit_distill(
+        csr,
+        y_teacher,
+        vocab_size=vocab_size,
+        bigram_buckets=bigram_buckets,
+        ridge_lambda=0.5,
+        max_iter=30,
+        hidden_dim=24,
+        nl_ridge=1.0,
+        seed=7,
+        use_native=True,
+    )
+    saved = rs_nl.save_arrow(tmp_path / "distilled_codec")
+    loaded = PlatonicStaticEncoder.load_arrow(saved)
+    pred = loaded.encode_csr_arrow(csr, use_native=True)
+    # High cosine recovery against teacher
+    cos = np.sum(pred * y_teacher, axis=1) / (
+        np.maximum(np.linalg.norm(pred, axis=1), 1e-8) * np.maximum(np.linalg.norm(y_teacher, axis=1), 1e-8)
+    )
+    assert float(np.mean(cos)) > 0.96

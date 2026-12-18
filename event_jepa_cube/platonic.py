@@ -1335,6 +1335,177 @@ class PlatonicStaticEncoder:
             w2=w2,
         )
 
+    @classmethod
+    def fit_distill(
+        cls,
+        tokens_list: Any,
+        teacher_embeddings: FloatArray | NDArray[np.float32] | Sequence[Sequence[float]],
+        *,
+        vocab_size: int,
+        bigram_buckets: int = 0,
+        hellinger: bool = True,
+        ridge_lambda: float = 2.0,
+        max_iter: int = 25,
+        hidden_dim: int = 0,
+        nl_ridge: float = 50.0,
+        seed: int = 7,
+        use_native: bool = True,
+    ) -> PlatonicStaticEncoder:
+        """Distill teacher embeddings into a zero-torch pure-Rust ``PlatonicStaticEncoder``.
+
+        1. Solves ``min_W ||X W - Y||_F^2 + ridge_lambda ||W||_F^2`` via pure-Rust Rayon
+           batched Conjugate Gradient (``jcube_platonic_static_distill_ipc``) with exact
+           NumPy fallback.
+        2. When ``hidden_dim > 0``, fits a 1-layer fixed-seed ``tanh``-GELU residual head
+           ``[z_lin, gelu(z_lin @ W1 + b1)] @ W2`` in closed form via normal equations.
+        """
+        import ctypes
+
+        import pyarrow as pa
+
+        from .arrow_ipc import _consume_ipc_buffer, _get_rust_lib
+
+        y_arr = np.asarray(teacher_embeddings, dtype=np.float32)
+        if y_arr.ndim != 2 or len(y_arr) < 2:
+            raise ValueError("teacher_embeddings must be a 2D array with at least 2 rows")
+        if not np.all(np.isfinite(y_arr)):
+            raise ValueError("teacher_embeddings must contain only finite values")
+
+        if not isinstance(tokens_list, (pa.Array, pa.ChunkedArray)):
+            tokens_arr = pa.array([list(row) for row in tokens_list], type=pa.list_(pa.int32()))
+        else:
+            tokens_arr = tokens_list.combine_chunks() if isinstance(tokens_list, pa.ChunkedArray) else tokens_list
+            if tokens_arr.type != pa.list_(pa.int32()):
+                tokens_arr = tokens_arr.cast(pa.list_(pa.int32()))
+
+        n_seq, dim = y_arr.shape
+        if len(tokens_arr) != n_seq:
+            raise ValueError(f"tokens_list length {len(tokens_arr)} != teacher_embeddings rows {n_seq}")
+
+        n_cols = int(vocab_size) + int(bigram_buckets)
+        w_tok: NDArray[np.float32] | None = None
+        idf: NDArray[np.float32] | None = None
+
+        if use_native:
+            lib = _get_rust_lib()
+            if lib is not None and hasattr(lib, "jcube_platonic_static_distill_ipc"):
+                csr_ipc = _table_to_ipc_stream_bytes(pa.table({"tokens": tokens_arr}))
+                y_contig = np.ascontiguousarray(y_arr, dtype=np.float32)
+                fsl_y = pa.FixedSizeListArray.from_arrays(pa.array(y_contig.reshape(-1), type=pa.float32()), int(dim))
+                tgt_ipc = _table_to_ipc_stream_bytes(pa.table({"embeddings": fsl_y}))
+                buf = lib.jcube_platonic_static_distill_ipc(
+                    ctypes.c_char_p(csr_ipc),
+                    ctypes.c_size_t(len(csr_ipc)),
+                    ctypes.c_char_p(tgt_ipc),
+                    ctypes.c_size_t(len(tgt_ipc)),
+                    ctypes.c_size_t(int(vocab_size)),
+                    ctypes.c_size_t(int(bigram_buckets)),
+                    ctypes.c_int32(1 if hellinger else 0),
+                    ctypes.c_double(float(ridge_lambda)),
+                    ctypes.c_size_t(int(max_iter)),
+                )
+                ipc_out = _consume_ipc_buffer(lib, buf)
+                out_tbl = _ipc_stream_bytes_to_table(ipc_out)
+                tw_col = out_tbl.column("token_weights").combine_chunks()
+                w_tok = np.asarray(
+                    tw_col.flatten().to_numpy(zero_copy_only=False).reshape(n_cols, dim),
+                    dtype=np.float32,
+                )
+                idf = np.asarray(out_tbl.column("idf").to_numpy(zero_copy_only=False), dtype=np.float32)
+
+        if w_tok is None or idf is None:
+            # Pure-NumPy exact fallback (matching Rust CG bit-for-bit)
+            bi_mask = (int(bigram_buckets) - 1) if bigram_buckets > 0 else 0
+            raw_rows: list[tuple[NDArray[np.int64], NDArray[np.float32]]] = []
+            df = np.zeros(n_cols, dtype=np.float32)
+            for i in range(n_seq):
+                raw = tokens_arr[i].as_py() or []
+                clean = [int(t) for t in raw if 0 < int(t) < vocab_size and int(t) not in (101, 102)]
+                if not clean:
+                    raw_rows.append((np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float32)))
+                    continue
+                buckets = list(clean)
+                if bigram_buckets > 0 and len(clean) >= 2:
+                    for a, b in zip(clean[:-1], clean[1:], strict=False):
+                        h = (
+                            ((a * 1_000_003) & 0xFFFFFFFFFFFFFFFF) ^ ((b * 2_654_435_761) & 0xFFFFFFFFFFFFFFFF)
+                        ) & bi_mask
+                        buckets.append(vocab_size + int(h))
+                uniq, cnts = np.unique(np.asarray(buckets, dtype=np.int64), return_counts=True)
+                df[uniq] += 1.0
+                raw_rows.append((uniq, np.log1p(cnts.astype(np.float32))))
+            idf = (np.log((float(n_seq) + 1.0) / (df + 1.0)) + 1.0).astype(np.float32)
+            # Assemble dense-or-sparse matvec for CG
+            x_rows: list[tuple[NDArray[np.int64], NDArray[np.float32]]] = []
+            for uniq, tf in raw_rows:
+                if uniq.size == 0:
+                    x_rows.append((uniq, tf))
+                    continue
+                w = tf * idf[uniq]
+                if hellinger:
+                    w = np.sqrt(np.maximum(w, 0.0))
+                norm = float(np.linalg.norm(w))
+                if norm > 1e-8:
+                    w = w / norm
+                x_rows.append((uniq, w.astype(np.float32)))
+
+            def x_mul(mat: NDArray[np.float32]) -> NDArray[np.float32]:
+                res = np.zeros((n_seq, dim), dtype=np.float32)
+                for r_i, (u, w) in enumerate(x_rows):
+                    if u.size:
+                        res[r_i] = w @ mat[u]
+                return res
+
+            def xt_mul(mat: NDArray[np.float32]) -> NDArray[np.float32]:
+                res = np.zeros((n_cols, dim), dtype=np.float32)
+                for r_i, (u, w) in enumerate(x_rows):
+                    if u.size:
+                        res[u] += np.outer(w, mat[r_i])
+                return res
+
+            w_tok = np.zeros((n_cols, dim), dtype=np.float32)
+            r_mat = xt_mul(y_arr)
+            p_mat = r_mat.copy()
+            rs_old = np.sum(r_mat.astype(np.float64) ** 2, axis=0)
+            for _ in range(int(max_iter)):
+                ap = xt_mul(x_mul(p_mat)) + np.float32(ridge_lambda) * p_mat
+                denom = np.sum(p_mat.astype(np.float64) * ap.astype(np.float64), axis=0)
+                alpha = np.where(denom > 1e-14, rs_old / denom, 0.0).astype(np.float32)
+                w_tok += p_mat * alpha[None, :]
+                r_mat -= ap * alpha[None, :]
+                rs_new = np.sum(r_mat.astype(np.float64) ** 2, axis=0)
+                if float(np.sqrt(rs_new.max())) < 1e-4:
+                    break
+                beta = np.where(rs_old > 1e-14, rs_new / rs_old, 0.0).astype(np.float32)
+                p_mat = r_mat + p_mat * beta[None, :]
+                rs_old = rs_new
+
+        codec = cls(
+            token_weights=w_tok,
+            vocab_size=int(vocab_size),
+            bigram_buckets=int(bigram_buckets),
+            idf=idf,
+            hellinger=bool(hellinger),
+        )
+
+        if int(hidden_dim) > 0:
+            z_lin = codec.encode_csr_arrow(tokens_arr, l2_normalize=False, use_native=use_native)
+            rng = np.random.default_rng(int(seed))
+            h_d = int(hidden_dim)
+            w1 = rng.normal(0.0, 1.0 / math.sqrt(float(dim)), size=(dim, h_d)).astype(np.float32)
+            b1 = rng.uniform(-0.5, 0.5, size=(h_d,)).astype(np.float32)
+            h_pre = z_lin @ w1 + b1.reshape(1, -1)
+            h_act = h_pre * (0.5 * (1.0 + np.tanh(0.7978846 * (h_pre + 0.044715 * h_pre * h_pre * h_pre))))
+            feat = np.concatenate([z_lin, h_act], axis=1)
+            ftf = (feat.T @ feat).astype(np.float64) + float(nl_ridge) * np.eye(feat.shape[1], dtype=np.float64)
+            fty = (feat.T @ y_arr).astype(np.float64)
+            w2 = np.linalg.solve(ftf, fty).astype(np.float32)
+            codec.w1 = w1
+            codec.b1 = b1
+            codec.w2 = w2
+
+        return codec
+
 
 def epps_pulley_sigreg_native(
     embeddings: FloatArray | Sequence[Sequence[float]],

@@ -1170,6 +1170,366 @@ pub unsafe extern "C" fn jcube_platonic_static_encode_ipc(
     .unwrap_or_else(|_| IpcBuffer::err("Panic in jcube_platonic_static_encode_ipc"))
 }
 
+// ============================================================================
+// 4. Pure-Rust Batched Sparse-CG Ridge Distiller (GPU Teacher -> Static Table)
+// ============================================================================
+
+/// Distill teacher embeddings `(N, D)` onto a static TF-IDF (+ optional Hellinger + bigrams)
+/// lookup table `W_tok: (vocab_size + bigram_buckets, D)` via Rayon-parallel batched Conjugate
+/// Gradient solving `min_W ||X W - Y||_F^2 + ridge_lambda ||W||_F^2`.
+///
+/// `csr_ipc`: Arrow IPC stream with `tokens: List<Int32>`.
+/// `targets_ipc`: Arrow IPC stream with `embeddings: FixedSizeList<Float32|Float64, D>`.
+/// Output: Arrow IPC stream with `token_weights: FixedSizeList<Float32, D>` and `idf: Float32`.
+pub fn platonic_static_distill_ipc(
+    csr_ipc: &[u8],
+    targets_ipc: &[u8],
+    vocab_size: usize,
+    bigram_buckets: usize,
+    hellinger: bool,
+    ridge_lambda: f64,
+    max_iter: usize,
+) -> Result<Vec<u8>, String> {
+    if vocab_size == 0 {
+        return Err("vocab_size must be > 0".to_string());
+    }
+    if bigram_buckets > 0 && !bigram_buckets.is_power_of_two() {
+        return Err("bigram_buckets must be 0 or a power of two".to_string());
+    }
+    if !ridge_lambda.is_finite() || ridge_lambda <= 0.0 {
+        return Err("ridge_lambda must be finite and > 0".to_string());
+    }
+    if max_iter == 0 {
+        return Err("max_iter must be >= 1".to_string());
+    }
+
+    let csr_batches = read_ipc_batches(csr_ipc)?;
+    let tgt_batches = read_ipc_batches(targets_ipc)?;
+    let (y_flat, n_y, dim) = extract_fsl_f32(&tgt_batches, "embeddings")?;
+
+    let mut flat_tokens: Vec<i32> = Vec::new();
+    let mut flat_offsets: Vec<usize> = vec![0];
+    for batch in &csr_batches {
+        let col = batch
+            .column_by_name("tokens")
+            .ok_or("csr_ipc missing List<Int32> column 'tokens'")?;
+        if col.null_count() > 0 {
+            return Err("csr_ipc 'tokens' contains nulls".to_string());
+        }
+        let list = col
+            .as_any()
+            .downcast_ref::<ListArray>()
+            .ok_or("csr_ipc 'tokens' must be List<Int32>")?;
+        let vals = list
+            .values()
+            .as_any()
+            .downcast_ref::<Int32Array>()
+            .ok_or("csr_ipc 'tokens' inner type must be Int32")?;
+        if vals.null_count() > 0 {
+            return Err("csr_ipc 'tokens' inner values contain nulls".to_string());
+        }
+        let raw = vals.values();
+        let offs = list.value_offsets();
+        for i in 0..list.len() {
+            let s = offs[i] as usize;
+            let e = offs[i + 1] as usize;
+            flat_tokens.extend_from_slice(&raw[s..e]);
+            flat_offsets.push(flat_tokens.len());
+        }
+    }
+
+    let n_seq = flat_offsets.len() - 1;
+    if n_seq != n_y || n_seq == 0 {
+        return Err(format!(
+            "tokens row count ({n_seq}) must match embeddings row count ({n_y}) and be > 0"
+        ));
+    }
+    let n_cols = vocab_size + bigram_buckets;
+    if n_cols.saturating_mul(dim) > MAX_TABLE_ELEMENTS {
+        return Err(format!(
+            "Output table exceeds MAX_TABLE_ELEMENTS ({} > {MAX_TABLE_ELEMENTS})",
+            n_cols.saturating_mul(dim)
+        ));
+    }
+    let bi_mask = if bigram_buckets > 0 {
+        (bigram_buckets - 1) as u64
+    } else {
+        0
+    };
+
+    // Pass 1 (Rayon): extract per-row unique (bucket_id, log1p_tf)
+    let raw_rows: Vec<Vec<(usize, f32)>> = (0..n_seq)
+        .into_par_iter()
+        .map(|seq_i| {
+            let toks = &flat_tokens[flat_offsets[seq_i]..flat_offsets[seq_i + 1]];
+            let mut clean: Vec<u64> = Vec::with_capacity(toks.len());
+            for &t in toks {
+                if t > 0 && t != 101 && t != 102 && (t as usize) < vocab_size {
+                    clean.push(t as u64);
+                }
+            }
+            if clean.is_empty() {
+                return Vec::new();
+            }
+            let mut buckets: Vec<usize> = Vec::with_capacity(clean.len() * 2);
+            for &t in &clean {
+                buckets.push(t as usize);
+            }
+            if bigram_buckets > 0 && clean.len() >= 2 {
+                for w in clean.windows(2) {
+                    let h = ((w[0].wrapping_mul(1_000_003)) ^ (w[1].wrapping_mul(2_654_435_761)))
+                        & bi_mask;
+                    buckets.push(vocab_size + h as usize);
+                }
+            }
+            buckets.sort_unstable();
+            let mut uniq: Vec<(usize, f32)> = Vec::with_capacity(buckets.len());
+            let mut i = 0;
+            while i < buckets.len() {
+                let b_id = buckets[i];
+                let mut cnt = 1usize;
+                while i + cnt < buckets.len() && buckets[i + cnt] == b_id {
+                    cnt += 1;
+                }
+                uniq.push((b_id, (cnt as f32).ln_1p()));
+                i += cnt;
+            }
+            uniq
+        })
+        .collect();
+
+    // Document frequencies -> IDF vector
+    let mut df = vec![0u32; n_cols];
+    for row in &raw_rows {
+        for &(c, _) in row {
+            df[c] += 1;
+        }
+    }
+    let idf: Vec<f32> = df
+        .iter()
+        .map(|&d_c| (((n_seq as f32) + 1.0) / ((d_c as f32) + 1.0)).ln() + 1.0)
+        .collect();
+
+    // Pass 2 (Rayon): apply IDF + optional Hellinger sqrt + row L2 normalization -> CSR
+    let csr_rows: Vec<Vec<(usize, f32)>> = raw_rows
+        .into_par_iter()
+        .map(|mut row| {
+            let mut sq = 0.0_f32;
+            for (c, w) in &mut row {
+                let mut v = *w * idf[*c];
+                if hellinger {
+                    v = v.max(0.0).sqrt();
+                }
+                sq += v * v;
+                *w = v;
+            }
+            let inv = if sq > 1e-16 { 1.0 / sq.sqrt() } else { 0.0 };
+            for (_, w) in &mut row {
+                *w *= inv;
+            }
+            row
+        })
+        .collect();
+
+    // Build CSC transpose once for lock-free Rayon X^T @ Q
+    let mut csc_cols: Vec<Vec<(usize, f32)>> = df
+        .iter()
+        .map(|&cnt| Vec::with_capacity(cnt as usize))
+        .collect();
+    for (r_i, row) in csr_rows.iter().enumerate() {
+        for &(c_i, w) in row {
+            csc_cols[c_i].push((r_i, w));
+        }
+    }
+
+    // Batched Conjugate Gradient over all `dim` columns in parallel:
+    let lam = ridge_lambda as f32;
+    let mut w_mat = vec![0.0_f32; n_cols * dim];
+    let mut r_mat = vec![0.0_f32; n_cols * dim];
+    r_mat
+        .par_chunks_mut(dim)
+        .enumerate()
+        .for_each(|(c_i, r_row)| {
+            for &(row_i, x_val) in &csc_cols[c_i] {
+                let y_row = &y_flat[row_i * dim..(row_i + 1) * dim];
+                for j in 0..dim {
+                    r_row[j] += x_val * y_row[j];
+                }
+            }
+        });
+    let mut p_mat = r_mat.clone();
+    let mut rs_old = vec![0.0_f64; dim];
+    for c_i in 0..n_cols {
+        let r_row = &r_mat[c_i * dim..(c_i + 1) * dim];
+        for j in 0..dim {
+            let v = f64::from(r_row[j]);
+            rs_old[j] += v * v;
+        }
+    }
+
+    let mut xp_mat = vec![0.0_f32; n_seq * dim];
+    let mut ap_mat = vec![0.0_f32; n_cols * dim];
+
+    for _iter in 0..max_iter {
+        xp_mat
+            .par_chunks_mut(dim)
+            .enumerate()
+            .for_each(|(r_i, xp_row)| {
+                xp_row.fill(0.0);
+                for &(c_i, x_val) in &csr_rows[r_i] {
+                    let p_row = &p_mat[c_i * dim..(c_i + 1) * dim];
+                    for j in 0..dim {
+                        xp_row[j] += x_val * p_row[j];
+                    }
+                }
+            });
+
+        ap_mat
+            .par_chunks_mut(dim)
+            .enumerate()
+            .for_each(|(c_i, ap_row)| {
+                let p_row = &p_mat[c_i * dim..(c_i + 1) * dim];
+                for j in 0..dim {
+                    ap_row[j] = lam * p_row[j];
+                }
+                for &(r_i, x_val) in &csc_cols[c_i] {
+                    let xp_row = &xp_mat[r_i * dim..(r_i + 1) * dim];
+                    for j in 0..dim {
+                        ap_row[j] += x_val * xp_row[j];
+                    }
+                }
+            });
+
+        let mut denom = vec![0.0_f64; dim];
+        for c_i in 0..n_cols {
+            let p_row = &p_mat[c_i * dim..(c_i + 1) * dim];
+            let ap_row = &ap_mat[c_i * dim..(c_i + 1) * dim];
+            for j in 0..dim {
+                denom[j] += f64::from(p_row[j]) * f64::from(ap_row[j]);
+            }
+        }
+        let alpha: Vec<f32> = (0..dim)
+            .map(|j| {
+                if denom[j] > 1e-14 {
+                    (rs_old[j] / denom[j]) as f32
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+
+        w_mat
+            .par_chunks_mut(dim)
+            .zip(r_mat.par_chunks_mut(dim))
+            .enumerate()
+            .for_each(|(c_i, (w_row, r_row))| {
+                let p_row = &p_mat[c_i * dim..(c_i + 1) * dim];
+                let ap_row = &ap_mat[c_i * dim..(c_i + 1) * dim];
+                for j in 0..dim {
+                    let a = alpha[j];
+                    w_row[j] += a * p_row[j];
+                    r_row[j] -= a * ap_row[j];
+                }
+            });
+
+        let mut rs_new = vec![0.0_f64; dim];
+        for c_i in 0..n_cols {
+            let r_row = &r_mat[c_i * dim..(c_i + 1) * dim];
+            for j in 0..dim {
+                let v = f64::from(r_row[j]);
+                rs_new[j] += v * v;
+            }
+        }
+        let max_res = rs_new.iter().copied().fold(0.0_f64, f64::max).sqrt();
+        if max_res < 1e-4 {
+            break;
+        }
+        let beta: Vec<f32> = (0..dim)
+            .map(|j| {
+                if rs_old[j] > 1e-14 {
+                    (rs_new[j] / rs_old[j]) as f32
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        p_mat
+            .par_chunks_mut(dim)
+            .enumerate()
+            .for_each(|(c_i, p_row)| {
+                let r_row = &r_mat[c_i * dim..(c_i + 1) * dim];
+                for j in 0..dim {
+                    p_row[j] = r_row[j] + beta[j] * p_row[j];
+                }
+            });
+        rs_old = rs_new;
+    }
+
+    let item_field = Arc::new(Field::new("item", DataType::Float32, false));
+    let schema = Arc::new(Schema::new(vec![
+        Field::new(
+            "token_weights",
+            DataType::FixedSizeList(item_field.clone(), dim as i32),
+            false,
+        ),
+        Field::new("idf", DataType::Float32, false),
+    ]));
+    let fsl = FixedSizeListArray::try_new(
+        item_field,
+        dim as i32,
+        Arc::new(Float32Array::from(w_mat)) as ArrayRef,
+        None,
+    )
+    .map_err(|e| format!("FixedSizeList build error: {e}"))?;
+    let batch = RecordBatch::try_new(
+        schema,
+        vec![
+            Arc::new(fsl) as ArrayRef,
+            Arc::new(Float32Array::from(idf)) as ArrayRef,
+        ],
+    )
+    .map_err(|e| format!("RecordBatch build error: {e}"))?;
+    write_ipc_batch(&batch)
+}
+
+/// C-ABI wrapper around [`platonic_static_distill_ipc`].
+///
+/// # Safety
+/// `csr_ptr` and `targets_ptr` must point to valid readable buffers of `csr_len` and `targets_len`.
+#[no_mangle]
+pub unsafe extern "C" fn jcube_platonic_static_distill_ipc(
+    csr_ptr: *const u8,
+    csr_len: usize,
+    targets_ptr: *const u8,
+    targets_len: usize,
+    vocab_size: usize,
+    bigram_buckets: usize,
+    hellinger: i32,
+    ridge_lambda: f64,
+    max_iter: usize,
+) -> IpcBuffer {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if csr_ptr.is_null() || csr_len == 0 || targets_ptr.is_null() || targets_len == 0 {
+            return IpcBuffer::err("Null or empty csr/targets buffer");
+        }
+        let csr_bytes = unsafe { slice::from_raw_parts(csr_ptr, csr_len) };
+        let tgt_bytes = unsafe { slice::from_raw_parts(targets_ptr, targets_len) };
+        match platonic_static_distill_ipc(
+            csr_bytes,
+            tgt_bytes,
+            vocab_size,
+            bigram_buckets,
+            hellinger != 0,
+            ridge_lambda,
+            max_iter,
+        ) {
+            Ok(out) => IpcBuffer::ok(out),
+            Err(e) => IpcBuffer::err(&e),
+        }
+    }))
+    .unwrap_or_else(|_| IpcBuffer::err("Panic in jcube_platonic_static_distill_ipc"))
+}
+
 /// C-ABI wrapper around [`platonic_epps_pulley_sigreg_ipc`].
 ///
 /// # Safety
@@ -1303,5 +1663,59 @@ mod tests {
             s_coll > 100.0,
             "collapsed SIGReg should be huge, got {s_coll}"
         );
+    }
+
+    #[test]
+    fn test_static_distill_recovers_linear_teacher_embeddings() {
+        let offsets = OffsetBuffer::new(vec![0i32, 3, 6, 9].into());
+        let val_arr: ArrayRef = Arc::new(Int32Array::from(vec![
+            101, 2, 102, 101, 3, 102, 101, 4, 102,
+        ]));
+        let item_i32 = Arc::new(Field::new("item", DataType::Int32, false));
+        let list = ListArray::new(item_i32.clone(), offsets, val_arr, None);
+        let csr_schema = Arc::new(Schema::new(vec![Field::new(
+            "tokens",
+            DataType::List(item_i32),
+            false,
+        )]));
+        let csr_ipc = write_ipc_batch(
+            &RecordBatch::try_new(csr_schema, vec![Arc::new(list) as ArrayRef]).unwrap(),
+        )
+        .unwrap();
+
+        let y = vec![1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let item_f32 = Arc::new(Field::new("item", DataType::Float32, false));
+        let fsl_y = FixedSizeListArray::try_new(
+            item_f32.clone(),
+            3,
+            Arc::new(Float32Array::from(y.clone())) as ArrayRef,
+            None,
+        )
+        .unwrap();
+        let tgt_schema = Arc::new(Schema::new(vec![Field::new(
+            "embeddings",
+            DataType::FixedSizeList(item_f32, 3),
+            false,
+        )]));
+        let tgt_ipc = write_ipc_batch(
+            &RecordBatch::try_new(tgt_schema, vec![Arc::new(fsl_y) as ArrayRef]).unwrap(),
+        )
+        .unwrap();
+
+        let table_ipc =
+            platonic_static_distill_ipc(&csr_ipc, &tgt_ipc, 8, 0, true, 1e-3, 30).unwrap();
+        let pred_ipc =
+            platonic_static_encode_ipc(&csr_ipc, &table_ipc, &[], 8, 0, true, false).unwrap();
+        let (pred, n, d) =
+            extract_fsl_f32(&read_ipc_batches(&pred_ipc).unwrap(), "embedding").unwrap();
+        assert_eq!((n, d), (3, 3));
+        for i in 0..9 {
+            assert!(
+                (pred[i] - y[i]).abs() < 1e-2,
+                "idx {i}: {} vs {}",
+                pred[i],
+                y[i]
+            );
+        }
     }
 }
