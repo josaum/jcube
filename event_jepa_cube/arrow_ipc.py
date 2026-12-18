@@ -166,6 +166,41 @@ def _configure_cdll(lib: ctypes.CDLL) -> ctypes.CDLL:
         ctypes.c_size_t,
     ]
     lib.jcube_ipc_centroid_anomalies.restype = _IpcBuffer
+
+    if hasattr(lib, "jcube_platonic_spectral_fit_ipc"):
+        lib.jcube_platonic_spectral_fit_ipc.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_size_t,
+            ctypes.c_double,
+        ]
+        lib.jcube_platonic_spectral_fit_ipc.restype = _IpcBuffer
+
+    if hasattr(lib, "jcube_platonic_static_encode_ipc"):
+        lib.jcube_platonic_static_encode_ipc.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_size_t,
+            ctypes.c_size_t,
+            ctypes.c_int32,
+            ctypes.c_int32,
+        ]
+        lib.jcube_platonic_static_encode_ipc.restype = _IpcBuffer
+
+    if hasattr(lib, "jcube_platonic_epps_pulley_sigreg_ipc"):
+        lib.jcube_platonic_epps_pulley_sigreg_ipc.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_size_t,
+            ctypes.c_size_t,
+            ctypes.c_double,
+            ctypes.c_uint64,
+        ]
+        lib.jcube_platonic_epps_pulley_sigreg_ipc.restype = _IpcBuffer
     return lib
 
 

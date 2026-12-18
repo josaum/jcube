@@ -329,6 +329,7 @@ def audit_platonic_alignment(
     k_nn: int = 10,
     cal_fraction: float = 0.60,
     seed: int = 42,
+    normalization: str = "zca",
 ) -> dict[str, Any] | None:
     """Run a zero-torch Platonic Representation alignment audit (``arXiv:2610.39302v1`` §2–5).
 
@@ -336,7 +337,13 @@ def audit_platonic_alignment(
     (zero leakage) and scores held-out pairs on Mutual k-NN (vs chance), Unbiased Linear CKA,
     post-rotation cosine ``c``, theoretical transfer noise ``sigma = sqrt(c^{-2}-1)``,
     held-out retrieval R@1 / R@5, and top-direction spectral correlation (Figure 6).
+
+    ``normalization`` selects either ``"zca"`` (regularized ZCA whitening, best when
+    ``N_cal >> D``) or ``"l2"`` (centered L2 unit-sphere normalization, avoiding small-sample
+    tail-noise amplification when ``N_cal ~ D``, matching ``HYP-015`` / Table 2).
     """
+    if normalization not in {"zca", "l2"}:
+        raise ValueError(f"normalization must be 'zca' or 'l2', got {normalization!r}")
     xa = np.asarray(mod_a, dtype=np.float64)
     xb = np.asarray(mod_b, dtype=np.float64)
     if xa.ndim != 2 or xb.ndim != 2 or len(xa) != len(xb) or len(xa) < 10:
@@ -351,11 +358,23 @@ def audit_platonic_alignment(
     if n_test < 5:
         return None
 
-    # Center & whiten each modality independently using calibration split only (Prop. 1, zero leakage)
-    _, wh_a = whiten_embeddings(xa[cal_idx], reg=0.05)
-    _, wh_b = whiten_embeddings(xb[cal_idx], reg=0.05)
-    za_cal, za_te = wh_a.transform(xa[cal_idx]), wh_a.transform(xa[test_idx])
-    zb_cal, zb_te = wh_b.transform(xb[cal_idx]), wh_b.transform(xb[test_idx])
+    # Normalize each modality independently using calibration split only (zero leakage)
+    if normalization == "zca":
+        _, wh_a = whiten_embeddings(xa[cal_idx], reg=0.05)
+        _, wh_b = whiten_embeddings(xb[cal_idx], reg=0.05)
+        za_cal, za_te = wh_a.transform(xa[cal_idx]), wh_a.transform(xa[test_idx])
+        zb_cal, zb_te = wh_b.transform(xb[cal_idx]), wh_b.transform(xb[test_idx])
+    else:
+        ma = xa[cal_idx].mean(axis=0, keepdims=True)
+        mb = xb[cal_idx].mean(axis=0, keepdims=True)
+        za_cal = xa[cal_idx] - ma
+        za_te = xa[test_idx] - ma
+        zb_cal = xb[cal_idx] - mb
+        zb_te = xb[test_idx] - mb
+        za_cal = za_cal / np.maximum(np.linalg.norm(za_cal, axis=1, keepdims=True), 1e-12)
+        za_te = za_te / np.maximum(np.linalg.norm(za_te, axis=1, keepdims=True), 1e-12)
+        zb_cal = zb_cal / np.maximum(np.linalg.norm(zb_cal, axis=1, keepdims=True), 1e-12)
+        zb_te = zb_te / np.maximum(np.linalg.norm(zb_te, axis=1, keepdims=True), 1e-12)
 
     # Fit-free alignment on held-out pairs (no fitted map at all)
     k_eff = max(2, min(int(k_nn), n_test - 1))
@@ -489,26 +508,140 @@ def fit_multi_view_spectral_jepa(
     *,
     latent_dim: int,
     reg: float = 1e-4,
+    use_native: bool = True,
 ) -> SpectralJEPAEncoder:
     """Multi-view good-view spectral JEPA across ``m >= 2`` observations per world state (Thm. 1 & 4).
 
-    Constructs all unordered within-state good-view pairs ``(x_z^{(a)}, x_z^{(b)})`` for ``a != b``
-    so the induced world kernel is the exact scene kernel ``pi`` with zero modality-nuisance bias.
+    Uses the exact ``O(D^2)`` algebraic identity
+    ``sum_{a != b} v_a^T v_b = (sum_a v_a)^T (sum_a v_a) - sum_a v_a^T v_a``
+    so memory remains ``O(D^2)`` regardless of the number of observations or views per state
+    (mathematically identical to materializing all unordered within-state pairs ``(a < b)``).
+    Dispatches to the pure-Rust ``jcube_platonic_spectral_fit_ipc`` kernel when available.
     """
-    left_rows: list[FloatArray] = []
-    right_rows: list[FloatArray] = []
+    valid_states: list[FloatArray] = []
+    dim: int | None = None
     for state_views in views_by_state:
         arr = np.asarray(state_views, dtype=np.float64)
         if arr.ndim != 2 or len(arr) < 2:
             continue
-        m = len(arr)
-        for a_i in range(m):
-            for b_i in range(a_i + 1, m):
-                left_rows.append(arr[a_i])
-                right_rows.append(arr[b_i])
-    if len(left_rows) < 2:
-        raise ValueError("Need at least 2 within-state multi-view pairs to fit multi-view spectral JEPA")
-    return fit_spectral_jepa(np.vstack(left_rows), np.vstack(right_rows), latent_dim=latent_dim, reg=reg)
+        _require_finite(arr, "views_by_state")
+        if dim is None:
+            dim = int(arr.shape[1])
+        elif int(arr.shape[1]) != dim:
+            raise ValueError(f"Inconsistent feature dim across states: expected {dim}, got {arr.shape[1]}")
+        valid_states.append(arr)
+
+    if len(valid_states) < 2 or dim is None:
+        raise ValueError("Need at least 2 within-state multi-view groups to fit multi-view spectral JEPA")
+
+    k = max(1, min(int(latent_dim), dim))
+
+    if use_native and dim <= 2048:
+        native_enc = _try_fit_multiview_spectral_rust(valid_states, latent_dim=k, reg=reg)
+        if native_enc is not None:
+            return native_enc
+
+    # Exact O(D^2) NumPy fallback (matches Rust & all-pairs fit_spectral_jepa identically)
+    total_w = 0.0
+    mean = np.zeros(dim, dtype=np.float64)
+    for arr in valid_states:
+        w = float(len(arr) - 1)
+        mean += w * arr.sum(axis=0)
+        total_w += w * float(len(arr))
+    mean /= total_w
+
+    s_tot = np.zeros((dim, dim), dtype=np.float64)
+    s_cross = np.zeros((dim, dim), dtype=np.float64)
+    for arr in valid_states:
+        vc = arr - mean
+        w = float(len(arr) - 1)
+        vtv = vc.T @ vc
+        sv = vc.sum(axis=0, keepdims=True)
+        s_tot += w * vtv
+        s_cross += (sv.T @ sv) - vtv
+
+    sigma = 0.5 * (s_tot + s_tot.T) / total_w
+    c_pos = 0.5 * (s_cross + s_cross.T) / total_w
+
+    ev_s, u_s = np.linalg.eigh(sigma)
+    max_ev = max(float(ev_s[-1]), 1e-12)
+    floor = max(float(reg) * max_ev, 1e-8)
+    wh = (u_s * (1.0 / np.sqrt(np.maximum(ev_s, floor)))) @ u_s.T
+
+    k_mat = wh @ c_pos @ wh
+    k_mat = 0.5 * (k_mat + k_mat.T)
+    ev_k, u_k = np.linalg.eigh(k_mat)
+    order = np.argsort(ev_k)[::-1]
+    ev_k = ev_k[order]
+    u_k = u_k[:, order]
+
+    proj = wh @ u_k[:, :k]
+    egap = float(ev_k[k - 1] - ev_k[k]) if k < dim else 0.0
+    return SpectralJEPAEncoder(
+        mean=mean,
+        projection=np.asarray(proj, dtype=np.float64),
+        eigengap=egap,
+        eigenvalues=tuple(float(e) for e in ev_k[: min(dim, k + 2)]),
+    )
+
+
+def _table_to_ipc_stream_bytes(table: Any) -> bytes:
+    import pyarrow as pa
+    import pyarrow.ipc as pa_ipc
+
+    sink = pa.BufferOutputStream()
+    with pa_ipc.new_stream(sink, table.schema) as writer:
+        writer.write_table(table)
+    return bytes(sink.getvalue().to_pybytes())
+
+
+def _ipc_stream_bytes_to_table(ipc_bytes: bytes) -> Any:
+    import pyarrow as pa
+    import pyarrow.ipc as pa_ipc
+
+    return pa_ipc.open_stream(pa.py_buffer(ipc_bytes)).read_all()
+
+
+def _try_fit_multiview_spectral_rust(
+    valid_states: list[FloatArray],
+    *,
+    latent_dim: int,
+    reg: float,
+) -> SpectralJEPAEncoder | None:
+    """Invoke pure-Rust ``jcube_platonic_spectral_fit_ipc`` if available."""
+    import ctypes
+
+    import pyarrow as pa
+
+    from .arrow_ipc import _consume_ipc_buffer, _get_rust_lib
+
+    lib = _get_rust_lib()
+    if lib is None or not hasattr(lib, "jcube_platonic_spectral_fit_ipc"):
+        return None
+    flat = np.vstack(valid_states).astype(np.float64, copy=False)
+    dim = int(flat.shape[1])
+    if flat.size > 32_000_000:
+        return None
+    state_ids = np.concatenate([np.full(len(arr), s_i, dtype=np.int64) for s_i, arr in enumerate(valid_states)])
+    fsl = pa.FixedSizeListArray.from_arrays(pa.array(flat.reshape(-1), type=pa.float64()), dim)
+    tbl = pa.table({"state_id": pa.array(state_ids, type=pa.int64()), "features": fsl})
+    ipc_in = _table_to_ipc_stream_bytes(tbl)
+    buf = lib.jcube_platonic_spectral_fit_ipc(
+        ctypes.c_char_p(ipc_in),
+        ctypes.c_size_t(len(ipc_in)),
+        ctypes.c_size_t(latent_dim),
+        ctypes.c_double(float(reg)),
+    )
+    ipc_out = _consume_ipc_buffer(lib, buf)
+    out_tbl = _ipc_stream_bytes_to_table(ipc_out)
+    mean = out_tbl.column("mean").to_numpy(zero_copy_only=False).astype(np.float64)
+    evals = tuple(
+        float(x) for x in out_tbl.column("eigenvalue").to_numpy(zero_copy_only=False)[: min(dim, latent_dim + 2)]
+    )
+    egap = float(out_tbl.column("eigengap")[0].as_py())
+    proj_col = out_tbl.column("projection").combine_chunks()
+    proj = proj_col.flatten().to_numpy(zero_copy_only=False).reshape(dim, latent_dim).astype(np.float64)
+    return SpectralJEPAEncoder(mean=mean, projection=proj, eigengap=egap, eigenvalues=evals)
 
 
 def noise_matched_cross_modal_transfer(
@@ -968,3 +1101,301 @@ def fit_multiview_graph_embeddings(
     norms = np.linalg.norm(out, axis=1, keepdims=True)
     out = out / np.where(norms > 1e-8, norms, 1.0)
     return full_ids, np.asarray(out, dtype=np.float64), float(enc.eigengap)
+
+
+# ============================================================================
+# Pure-Rust Distilled Platonic Static Codec & Angle-Addition Epps-Pulley SIGReg
+# ============================================================================
+
+
+@dataclass
+class PlatonicStaticEncoder:
+    """Zero-torch, pure-Rust distilled Platonic encoder (``HYP-015``).
+
+    Executes sparse TF-IDF + optional Hellinger ``sqrt`` + optional hashed bigrams +
+    row-L2 weighted lookup into ``token_weights``, followed by an optional 1-layer
+    ``tanh``-GELU residual head ``[z_lin, gelu(z_lin @ w1 + b1)] @ w2``.
+    Dispatches directly to ``jcube_platonic_static_encode_ipc`` in pure Rust (Rayon)
+    with an exact NumPy fallback.
+    """
+
+    token_weights: NDArray[np.float32]  # (vocab_size + bigram_buckets, d_lin)
+    vocab_size: int
+    bigram_buckets: int = 0
+    idf: NDArray[np.float32] | None = None
+    hellinger: bool = True
+    w1: NDArray[np.float32] | None = None  # (d_lin, h)
+    b1: NDArray[np.float32] | None = None  # (h,)
+    w2: NDArray[np.float32] | None = None  # (d_lin + h, d_out)
+
+    @property
+    def output_dim(self) -> int:
+        if self.w2 is not None:
+            return int(self.w2.shape[1])
+        return int(self.token_weights.shape[1])
+
+    def _build_table_and_nl_ipc(self) -> tuple[bytes, bytes]:
+        import pyarrow as pa
+
+        w_tok = np.ascontiguousarray(self.token_weights, dtype=np.float32)
+        n_rows, d_lin = w_tok.shape
+        fsl = pa.FixedSizeListArray.from_arrays(pa.array(w_tok.reshape(-1), type=pa.float32()), d_lin)
+        cols: dict[str, Any] = {"token_weights": fsl}
+        if self.idf is not None:
+            idf_arr = np.ascontiguousarray(self.idf, dtype=np.float32)
+            if len(idf_arr) != n_rows:
+                raise ValueError(f"idf length {len(idf_arr)} != token_weights rows {n_rows}")
+            cols["idf"] = pa.array(idf_arr, type=pa.float32())
+        table_ipc = _table_to_ipc_stream_bytes(pa.table(cols))
+
+        nl_ipc = b""
+        if self.w1 is not None and self.b1 is not None and self.w2 is not None:
+            w1 = np.ascontiguousarray(self.w1, dtype=np.float32)
+            b1 = np.ascontiguousarray(self.b1, dtype=np.float32).reshape(1, -1)
+            w2 = np.ascontiguousarray(self.w2, dtype=np.float32)
+            rows_col = pa.array([w1.shape[0], b1.shape[0], w2.shape[0]], type=pa.int32())
+            cols_col = pa.array([w1.shape[1], b1.shape[1], w2.shape[1]], type=pa.int32())
+            vals_list = pa.array(
+                [w1.reshape(-1).tolist(), b1.reshape(-1).tolist(), w2.reshape(-1).tolist()],
+                type=pa.list_(pa.float32()),
+            )
+            nl_ipc = _table_to_ipc_stream_bytes(pa.table({"rows": rows_col, "cols": cols_col, "values": vals_list}))
+        return table_ipc, nl_ipc
+
+    def encode_csr_arrow(
+        self,
+        tokens_list: Any,
+        *,
+        l2_normalize: bool = False,
+        use_native: bool = True,
+    ) -> NDArray[np.float32]:
+        """Encode an Arrow ``List<Int32>`` column (or sequence of int sequences) zero-torch."""
+        import ctypes
+
+        import pyarrow as pa
+
+        from .arrow_ipc import _consume_ipc_buffer, _get_rust_lib
+
+        if not isinstance(tokens_list, (pa.Array, pa.ChunkedArray)):
+            tokens_arr = pa.array([list(row) for row in tokens_list], type=pa.list_(pa.int32()))
+        else:
+            tokens_arr = tokens_list.combine_chunks() if isinstance(tokens_list, pa.ChunkedArray) else tokens_list
+            if tokens_arr.type != pa.list_(pa.int32()):
+                tokens_arr = tokens_arr.cast(pa.list_(pa.int32()))
+
+        if use_native:
+            lib = _get_rust_lib()
+            if lib is not None and hasattr(lib, "jcube_platonic_static_encode_ipc"):
+                csr_ipc = _table_to_ipc_stream_bytes(pa.table({"tokens": tokens_arr}))
+                table_ipc, nl_ipc = self._build_table_and_nl_ipc()
+                nl_ptr = ctypes.c_char_p(nl_ipc) if nl_ipc else None
+                buf = lib.jcube_platonic_static_encode_ipc(
+                    ctypes.c_char_p(csr_ipc),
+                    ctypes.c_size_t(len(csr_ipc)),
+                    ctypes.c_char_p(table_ipc),
+                    ctypes.c_size_t(len(table_ipc)),
+                    nl_ptr,
+                    ctypes.c_size_t(len(nl_ipc)),
+                    ctypes.c_size_t(self.vocab_size),
+                    ctypes.c_size_t(self.bigram_buckets),
+                    ctypes.c_int32(1 if self.hellinger else 0),
+                    ctypes.c_int32(1 if l2_normalize else 0),
+                )
+                ipc_out = _consume_ipc_buffer(lib, buf)
+                out_tbl = _ipc_stream_bytes_to_table(ipc_out)
+                emb_col = out_tbl.column("embedding").combine_chunks()
+                return np.asarray(
+                    emb_col.flatten().to_numpy(zero_copy_only=False).reshape(len(tokens_arr), self.output_dim),
+                    dtype=np.float32,
+                )
+
+        # Exact NumPy fallback matching the pure-Rust kernel bit-for-bit
+        n_seq = len(tokens_arr)
+        d_lin = int(self.token_weights.shape[1])
+        z_lin = np.zeros((n_seq, d_lin), dtype=np.float32)
+        non_empty = np.zeros(n_seq, dtype=bool)
+        bi_mask = (self.bigram_buckets - 1) if self.bigram_buckets > 0 else 0
+        for i in range(n_seq):
+            raw = tokens_arr[i].as_py() or []
+            clean = [int(t) for t in raw if 0 < int(t) < self.vocab_size and int(t) not in (101, 102)]
+            if not clean:
+                continue
+            non_empty[i] = True
+            buckets = list(clean)
+            if self.bigram_buckets > 0 and len(clean) >= 2:
+                for a, b in zip(clean[:-1], clean[1:], strict=False):
+                    h = (((a * 1_000_003) & 0xFFFFFFFFFFFFFFFF) ^ ((b * 2_654_435_761) & 0xFFFFFFFFFFFFFFFF)) & bi_mask
+                    buckets.append(self.vocab_size + int(h))
+            uniq, cnts = np.unique(np.asarray(buckets, dtype=np.int64), return_counts=True)
+            w = np.log1p(cnts.astype(np.float32))
+            if self.idf is not None:
+                w = w * self.idf[uniq]
+            if self.hellinger:
+                w = np.sqrt(np.maximum(w, 0.0))
+            norm = float(np.linalg.norm(w))
+            if norm > 1e-8:
+                w = w / norm
+            z_lin[i] = w @ self.token_weights[uniq]
+
+        if self.w1 is not None and self.b1 is not None and self.w2 is not None:
+            out = np.zeros((n_seq, int(self.w2.shape[1])), dtype=np.float32)
+            if np.any(non_empty):
+                z_ne = z_lin[non_empty]
+                h_pre = z_ne @ self.w1 + self.b1.reshape(1, -1)
+                h_act = h_pre * (0.5 * (1.0 + np.tanh(0.7978846 * (h_pre + 0.044715 * h_pre * h_pre * h_pre))))
+                out[non_empty] = (np.concatenate([z_ne, h_act], axis=1) @ self.w2).astype(np.float32, copy=False)
+        else:
+            out = z_lin
+
+        if l2_normalize:
+            norms = np.linalg.norm(out, axis=1, keepdims=True)
+            out = (out / np.where(norms > 1e-8, norms, 1.0)).astype(np.float32, copy=False)
+        return np.asarray(out, dtype=np.float32)
+
+    def save_arrow(self, directory: Any) -> Any:
+        """Persist weights as zero-copy Arrow IPC files + JSON metadata."""
+        import json
+        from pathlib import Path
+
+        import pyarrow as pa
+
+        from .arrow_bridge import numpy_to_fixed_size_list, write_arrow_ipc
+
+        out_dir = Path(directory)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        w_tok = np.ascontiguousarray(self.token_weights, dtype=np.float32)
+        cols: dict[str, Any] = {"token_weights": numpy_to_fixed_size_list(w_tok)}
+        if self.idf is not None:
+            cols["idf"] = pa.array(np.ascontiguousarray(self.idf, dtype=np.float32), type=pa.float32())
+        write_arrow_ipc(pa.table(cols), out_dir / "table.arrow")
+
+        has_nl = self.w1 is not None and self.b1 is not None and self.w2 is not None
+        if has_nl:
+            assert self.w1 is not None and self.b1 is not None and self.w2 is not None
+            w1 = np.ascontiguousarray(self.w1, dtype=np.float32)
+            b1 = np.ascontiguousarray(self.b1, dtype=np.float32).reshape(1, -1)
+            w2 = np.ascontiguousarray(self.w2, dtype=np.float32)
+            nl_tbl = pa.table(
+                {
+                    "rows": pa.array([w1.shape[0], b1.shape[0], w2.shape[0]], type=pa.int32()),
+                    "cols": pa.array([w1.shape[1], b1.shape[1], w2.shape[1]], type=pa.int32()),
+                    "values": pa.array(
+                        [w1.reshape(-1).tolist(), b1.reshape(-1).tolist(), w2.reshape(-1).tolist()],
+                        type=pa.list_(pa.float32()),
+                    ),
+                }
+            )
+            write_arrow_ipc(nl_tbl, out_dir / "nl_head.arrow")
+
+        meta = {
+            "vocab_size": int(self.vocab_size),
+            "bigram_buckets": int(self.bigram_buckets),
+            "hellinger": bool(self.hellinger),
+            "has_nl": bool(has_nl),
+            "d_lin": int(w_tok.shape[1]),
+            "output_dim": int(self.output_dim),
+        }
+        (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+        return out_dir
+
+    @classmethod
+    def load_arrow(cls, directory: Any) -> PlatonicStaticEncoder:
+        """Load a persisted ``PlatonicStaticEncoder`` via zero-copy Arrow IPC mmap."""
+        import json
+        from pathlib import Path
+
+        from .arrow_bridge import fixed_size_list_to_numpy, read_arrow_ipc_mmap
+
+        in_dir = Path(directory)
+        meta = json.loads((in_dir / "meta.json").read_text())
+        tab = read_arrow_ipc_mmap(in_dir / "table.arrow")
+        w_tok = np.array(fixed_size_list_to_numpy(tab.column("token_weights")), dtype=np.float32, copy=True)
+        idf = (
+            np.array(tab.column("idf").to_numpy(zero_copy_only=False), dtype=np.float32, copy=True)
+            if "idf" in tab.schema.names
+            else None
+        )
+        w1 = b1 = w2 = None
+        if meta.get("has_nl") and (in_dir / "nl_head.arrow").exists():
+            nl = read_arrow_ipc_mmap(in_dir / "nl_head.arrow")
+            rows_c = nl.column("rows").to_pylist()
+            cols_c = nl.column("cols").to_pylist()
+            vals_c = nl.column("values").to_pylist()
+            w1 = np.asarray(vals_c[0], dtype=np.float32).reshape(rows_c[0], cols_c[0])
+            b1 = np.asarray(vals_c[1], dtype=np.float32).reshape(cols_c[1])
+            w2 = np.asarray(vals_c[2], dtype=np.float32).reshape(rows_c[2], cols_c[2])
+        return cls(
+            token_weights=w_tok,
+            vocab_size=int(meta["vocab_size"]),
+            bigram_buckets=int(meta["bigram_buckets"]),
+            idf=idf,
+            hellinger=bool(meta["hellinger"]),
+            w1=w1,
+            b1=b1,
+            w2=w2,
+        )
+
+
+def epps_pulley_sigreg_native(
+    embeddings: FloatArray | Sequence[Sequence[float]],
+    *,
+    num_directions: int = 1024,
+    num_knots: int = 17,
+    t_max: float = 3.0,
+    seed: int = 42,
+    use_native: bool = True,
+) -> float:
+    """Compute exact unwhitened sliced Epps-Pulley SIGReg zero-torch (pure Rust when available).
+
+    Uses the uniform-knot angle-addition trig recurrence (1 ``cos``/``sin`` + ``K-2`` FMAs)
+    with zero ``(N, M, K)`` memory allocation.
+    """
+    import ctypes
+
+    import pyarrow as pa
+
+    from .arrow_ipc import _consume_ipc_buffer, _get_rust_lib
+
+    arr = np.asarray(embeddings, dtype=np.float64)
+    if arr.ndim != 2 or len(arr) < 2:
+        raise ValueError("embeddings must be a 2D array with at least 2 rows")
+    _require_finite(arr, "embeddings")
+
+    if use_native:
+        lib = _get_rust_lib()
+        if lib is not None and hasattr(lib, "jcube_platonic_epps_pulley_sigreg_ipc"):
+            n_pts, dim = arr.shape
+            fsl = pa.FixedSizeListArray.from_arrays(
+                pa.array(np.ascontiguousarray(arr).reshape(-1), type=pa.float64()), dim
+            )
+            ipc_in = _table_to_ipc_stream_bytes(pa.table({"embeddings": fsl}))
+            buf = lib.jcube_platonic_epps_pulley_sigreg_ipc(
+                ctypes.c_char_p(ipc_in),
+                ctypes.c_size_t(len(ipc_in)),
+                ctypes.c_size_t(int(num_directions)),
+                ctypes.c_size_t(int(num_knots)),
+                ctypes.c_double(float(t_max)),
+                ctypes.c_uint64(int(seed)),
+            )
+            ipc_out = _consume_ipc_buffer(lib, buf)
+            out_tbl = _ipc_stream_bytes_to_table(ipc_out)
+            return float(out_tbl.column("sigreg")[0].as_py())
+
+    # Exact NumPy fallback using the same symmetric trapezoid formula
+    rng = np.random.default_rng(seed)
+    n_pts, dim = arr.shape
+    dirs = rng.standard_normal((dim, int(num_directions)))
+    dirs /= np.maximum(np.linalg.norm(dirs, axis=0, keepdims=True), 1e-12)
+    proj = arr @ dirs  # (N, M)
+    t_grid = np.linspace(0.0, float(t_max), int(num_knots))
+    phi = np.exp(-0.5 * t_grid * t_grid)
+    dt = float(t_max) / float(max(int(num_knots) - 1, 1))
+    trap_w = np.full(int(num_knots), 2.0 * dt)
+    trap_w[0] = dt
+    trap_w[-1] = dt
+    angles = proj[:, :, None] * t_grid[None, None, :]
+    er = np.cos(angles).mean(axis=0)
+    ei = np.sin(angles).mean(axis=0)
+    err = (er - phi[None, :]) ** 2 + ei**2
+    trap = np.sum(err * (phi * trap_w)[None, :], axis=-1)
+    return float(n_pts * np.mean(trap))

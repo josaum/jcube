@@ -32,6 +32,7 @@ pub mod c_data;
 pub mod edges;
 pub mod latent_distill;
 pub mod ontology;
+pub mod platonic;
 pub mod tail_analytics;
 pub mod tail_flow;
 
