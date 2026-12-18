@@ -231,13 +231,15 @@ def make_bucketed_batches(
 class SDPABlock(nn.Module):
     """Pre-norm Transformer block directly invoking PyTorch Flash/SDPA kernels."""
 
-    def __init__(self, dim: int, heads: int) -> None:
+    def __init__(self, dim: int, heads: int, dropout: float = 0.0) -> None:
         super().__init__()
         self.heads = heads
         self.head_dim = dim // heads
+        self.dropout = float(dropout)
         self.ln1 = nn.LayerNorm(dim)
         self.qkv = nn.Linear(dim, 3 * dim)
         self.proj = nn.Linear(dim, dim)
+        self.drop = nn.Dropout(self.dropout)
         self.ln2 = nn.LayerNorm(dim)
         self.fc1 = nn.Linear(dim, dim * 4)
         self.fc2 = nn.Linear(dim * 4, dim)
@@ -250,10 +252,11 @@ class SDPABlock(nn.Module):
         q = q.transpose(1, 2)
         k = k.transpose(1, 2)
         v = v.transpose(1, 2)
-        attn = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, is_causal=is_causal)
+        dp = self.dropout if self.training else 0.0
+        attn = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, dropout_p=dp, is_causal=is_causal)
         attn = attn.transpose(1, 2).contiguous().view(bsz, seqlen, dim)
-        x = x + self.proj(attn)
-        x = x + self.fc2(F.gelu(self.fc1(self.ln2(x))))
+        x = x + self.drop(self.proj(attn))
+        x = x + self.drop(self.fc2(self.drop(F.gelu(self.fc1(self.ln2(x))))))
         return x
 
 
@@ -271,6 +274,7 @@ class TextEncoder(nn.Module):
         proj_dim: int = 512,
         causal: bool = False,
         pad_id: int = 0,
+        dropout: float = 0.0,
     ) -> None:
         super().__init__()
         self.causal = causal
@@ -280,7 +284,8 @@ class TextEncoder(nn.Module):
         self.token = nn.Embedding(vocab_size, dim, padding_idx=pad_id)
         self.pos = nn.Parameter(torch.zeros(1, max_len, dim))
         nn.init.normal_(self.pos, std=0.02)
-        self.blocks = nn.ModuleList([SDPABlock(dim, heads) for _ in range(depth)])
+        self.emb_drop = nn.Dropout(float(dropout))
+        self.blocks = nn.ModuleList([SDPABlock(dim, heads, dropout=dropout) for _ in range(depth)])
         self.norm = nn.LayerNorm(dim)
         self.projector = nn.Sequential(
             nn.Linear(dim, proj_dim),
@@ -300,7 +305,7 @@ class TextEncoder(nn.Module):
 
     def backbone(self, ids: Tensor, valid_mask: Tensor) -> Tensor:
         bsz, seqlen = ids.shape
-        h = self.token(ids) + self.pos[:, :seqlen]
+        h = self.emb_drop(self.token(ids) + self.pos[:, :seqlen])
         if self.causal:
             # Causal FlashAttention directly (padding tokens never contribute to loss)
             for blk in self.blocks:
@@ -549,10 +554,13 @@ class TrainConfig:
     grad_clip: float = 1.0
     warmup_frac: float = 0.05
     seed: int = 42
+    dropout: float = 0.0
     amp: bool = True
     use_compile: bool = True
     log_every: int = 10
     eval_every: int = 40
+    save_mid_epoch: int = 0
+    ckpt_tag: str = ""
     save_dir: Path | None = None
     history: list[dict[str, Any]] = field(default_factory=list)
 
@@ -571,7 +579,9 @@ def train_arm(corpus: ArrowCorpus, cfg: TrainConfig, device: torch.device) -> tu
     corpus.to_device(device)
 
     causal = cfg.arm == "next_token"
-    raw_model = TextEncoder(corpus.vocab_size, max_len=cfg.max_len, causal=causal, pad_id=corpus.pad_id).to(device)
+    raw_model = TextEncoder(
+        corpus.vocab_size, max_len=cfg.max_len, causal=causal, pad_id=corpus.pad_id, dropout=cfg.dropout
+    ).to(device)
     model: Any = torch.compile(raw_model, dynamic=False) if (cfg.use_compile and device.type == "cuda") else raw_model
 
     opt = torch.optim.AdamW(
@@ -676,9 +686,15 @@ def train_arm(corpus: ArrowCorpus, cfg: TrainConfig, device: torch.device) -> tu
                 flush=True,
             )
 
+        if cfg.save_dir is not None and cfg.save_mid_epoch > 0 and (epoch + 1) == cfg.save_mid_epoch:
+            cfg.save_dir.mkdir(parents=True, exist_ok=True)
+            tag = f"_{cfg.ckpt_tag}" if cfg.ckpt_tag else ""
+            torch.save(raw_model.state_dict(), cfg.save_dir / f"ckpt_{cfg.arm}{tag}_s{cfg.seed}_ep{epoch + 1}.pt")
+
     if cfg.save_dir is not None:
         cfg.save_dir.mkdir(parents=True, exist_ok=True)
-        torch.save(raw_model.state_dict(), cfg.save_dir / f"ckpt_{cfg.arm}_s{cfg.seed}.pt")
+        tag = f"_{cfg.ckpt_tag}" if cfg.ckpt_tag else ""
+        torch.save(raw_model.state_dict(), cfg.save_dir / f"ckpt_{cfg.arm}{tag}_s{cfg.seed}.pt")
 
     return raw_model, {
         "arm": cfg.arm,
@@ -702,6 +718,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sigreg-weight", type=float, default=0.02)
     ap.add_argument("--sigreg-directions", type=int, default=1024)
     ap.add_argument("--seeds", nargs="+", type=int, default=[42])
+    ap.add_argument("--dropout", type=float, default=0.0)
+    ap.add_argument("--save-mid-epoch", type=int, default=0)
+    ap.add_argument("--ckpt-tag", default="")
     ap.add_argument("--no-amp", action="store_true")
     ap.add_argument("--no-compile", action="store_true")
     ap.add_argument("--log-every", type=int, default=10)
@@ -766,10 +785,13 @@ def main(argv: list[str] | None = None) -> int:
                 sigreg_weight=args.sigreg_weight,
                 sigreg_directions=args.sigreg_directions,
                 seed=seed,
+                dropout=args.dropout,
                 amp=not args.no_amp,
                 use_compile=not args.no_compile,
                 log_every=args.log_every,
                 eval_every=args.eval_every,
+                save_mid_epoch=args.save_mid_epoch,
+                ckpt_tag=args.ckpt_tag,
                 save_dir=args.ckpt_dir,
             )
             try:

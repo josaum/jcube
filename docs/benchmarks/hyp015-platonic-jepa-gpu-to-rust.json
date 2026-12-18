@@ -5448,5 +5448,1121 @@
         }
       }
     }
+  },
+  "reviewer_controls_rho32_convnext_coco_ood": {
+    "arms": {
+      "good_view_notrim_s42": {
+        "gpu_teacher": {
+          "flickr_dinov2": {
+            "m10NN": 0.2139,
+            "CKA": 0.3214,
+            "val1k_l2": {
+              "r1": 0.196,
+              "r5": 0.457,
+              "r10": 0.598,
+              "foscttm": 0.0376,
+              "mean_cosine": 0.2761,
+              "transfer_noise_sigma": 3.481
+            },
+            "cal30k_l2": {
+              "r1": 0.248,
+              "r5": 0.573,
+              "r10": 0.679,
+              "foscttm": 0.0258,
+              "mean_cosine": 0.344,
+              "transfer_noise_sigma": 2.729
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.8052,
+              "theorem3_lower_bound": 12.467,
+              "measured_whitened_error": 31.743,
+              "inequality_holds": true,
+              "headroom_gap": 19.275,
+              "top16_dir_corrs": [
+                0.739,
+                0.602,
+                0.636,
+                0.667,
+                0.673,
+                0.573,
+                0.605,
+                0.664,
+                0.472,
+                0.574,
+                0.529,
+                0.437,
+                0.495,
+                0.423,
+                0.368,
+                0.435
+              ]
+            }
+          },
+          "flickr_convnext_cnn": {
+            "m10NN": 0.2183,
+            "val1k_l2": {
+              "r1": 0.188,
+              "r5": 0.468,
+              "r10": 0.607,
+              "foscttm": 0.0358,
+              "mean_cosine": 0.2707,
+              "transfer_noise_sigma": 3.557
+            }
+          },
+          "coco_ood_zero_shot": {
+            "n_ood": 5000,
+            "m10NN_1k": 0.2655,
+            "CKA_1k": 0.3687,
+            "ortho_Q_5k": {
+              "r1": 0.0428,
+              "r5": 0.1292,
+              "r10": 0.1986,
+              "foscttm": 0.0677,
+              "cos": 0.2463
+            },
+            "linear_A_5k": {
+              "r1": 0.0432,
+              "r5": 0.1312,
+              "r10": 0.1938,
+              "foscttm": 0.0654,
+              "cos": 0.2784
+            },
+            "ortho_Q_1k": {
+              "r1": 0.107,
+              "r5": 0.309,
+              "r10": 0.422,
+              "foscttm": 0.0716,
+              "cos": 0.2268
+            },
+            "linear_A_1k": {
+              "r1": 0.109,
+              "r5": 0.312,
+              "r10": 0.431,
+              "foscttm": 0.073,
+              "cos": 0.2557
+            }
+          }
+        },
+        "rust_B1_static_tok": {
+          "flickr_dinov2": {
+            "m10NN": 0.1939,
+            "CKA": 0.3255,
+            "val1k_l2": {
+              "r1": 0.247,
+              "r5": 0.529,
+              "r10": 0.676,
+              "foscttm": 0.0268,
+              "mean_cosine": 0.3027,
+              "transfer_noise_sigma": 3.149
+            },
+            "cal30k_l2": {
+              "r1": 0.331,
+              "r5": 0.642,
+              "r10": 0.748,
+              "foscttm": 0.0165,
+              "mean_cosine": 0.3673,
+              "transfer_noise_sigma": 2.532
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.8343,
+              "theorem3_lower_bound": 10.602,
+              "measured_whitened_error": 31.619,
+              "inequality_holds": true,
+              "headroom_gap": 21.017,
+              "top16_dir_corrs": [
+                0.736,
+                0.636,
+                0.692,
+                0.661,
+                0.694,
+                0.586,
+                0.624,
+                0.702,
+                0.551,
+                0.609,
+                0.514,
+                0.459,
+                0.538,
+                0.489,
+                0.359,
+                0.446
+              ]
+            }
+          },
+          "flickr_convnext_cnn": {
+            "m10NN": 0.2019,
+            "val1k_l2": {
+              "r1": 0.242,
+              "r5": 0.548,
+              "r10": 0.68,
+              "foscttm": 0.0222,
+              "mean_cosine": 0.3003,
+              "transfer_noise_sigma": 3.177
+            }
+          },
+          "coco_ood_zero_shot": {
+            "n_ood": 5000,
+            "m10NN_1k": 0.2575,
+            "CKA_1k": 0.2712,
+            "ortho_Q_5k": {
+              "r1": 0.066,
+              "r5": 0.1728,
+              "r10": 0.2466,
+              "foscttm": 0.0448,
+              "cos": 0.27
+            },
+            "linear_A_5k": {
+              "r1": 0.0692,
+              "r5": 0.1828,
+              "r10": 0.2596,
+              "foscttm": 0.0444,
+              "cos": 0.3028
+            },
+            "ortho_Q_1k": {
+              "r1": 0.124,
+              "r5": 0.335,
+              "r10": 0.483,
+              "foscttm": 0.0542,
+              "cos": 0.2473
+            },
+            "linear_A_1k": {
+              "r1": 0.144,
+              "r5": 0.373,
+              "r10": 0.514,
+              "foscttm": 0.0517,
+              "cos": 0.2782
+            }
+          }
+        },
+        "rust_B3_unibi_1lgelu": {
+          "flickr_dinov2": {
+            "m10NN": 0.1909,
+            "CKA": 0.3708,
+            "val1k_l2": {
+              "r1": 0.26,
+              "r5": 0.547,
+              "r10": 0.708,
+              "foscttm": 0.0232,
+              "mean_cosine": 0.3121,
+              "transfer_noise_sigma": 3.044
+            },
+            "cal30k_l2": {
+              "r1": 0.346,
+              "r5": 0.65,
+              "r10": 0.773,
+              "foscttm": 0.0139,
+              "mean_cosine": 0.3794,
+              "transfer_noise_sigma": 2.439
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.8492,
+              "theorem3_lower_bound": 9.648,
+              "measured_whitened_error": 31.333,
+              "inequality_holds": true,
+              "headroom_gap": 21.684,
+              "top16_dir_corrs": [
+                0.737,
+                0.634,
+                0.695,
+                0.667,
+                0.697,
+                0.595,
+                0.623,
+                0.705,
+                0.551,
+                0.611,
+                0.533,
+                0.497,
+                0.552,
+                0.494,
+                0.363,
+                0.469
+              ]
+            }
+          },
+          "flickr_convnext_cnn": {
+            "m10NN": 0.1987,
+            "val1k_l2": {
+              "r1": 0.273,
+              "r5": 0.582,
+              "r10": 0.708,
+              "foscttm": 0.0201,
+              "mean_cosine": 0.3087,
+              "transfer_noise_sigma": 3.081
+            }
+          },
+          "coco_ood_zero_shot": {
+            "n_ood": 5000,
+            "m10NN_1k": 0.2899,
+            "CKA_1k": 0.3863,
+            "ortho_Q_5k": {
+              "r1": 0.0746,
+              "r5": 0.1804,
+              "r10": 0.2644,
+              "foscttm": 0.0412,
+              "cos": 0.2782
+            },
+            "linear_A_5k": {
+              "r1": 0.0684,
+              "r5": 0.1848,
+              "r10": 0.261,
+              "foscttm": 0.0462,
+              "cos": 0.3007
+            },
+            "ortho_Q_1k": {
+              "r1": 0.145,
+              "r5": 0.364,
+              "r10": 0.509,
+              "foscttm": 0.0497,
+              "cos": 0.2553
+            },
+            "linear_A_1k": {
+              "r1": 0.155,
+              "r5": 0.361,
+              "r10": 0.51,
+              "foscttm": 0.0549,
+              "cos": 0.275
+            }
+          }
+        }
+      },
+      "good_view_s42": {
+        "gpu_teacher": {
+          "flickr_dinov2": {
+            "m10NN": 0.2004,
+            "CKA": 0.2528,
+            "val1k_l2": {
+              "r1": 0.168,
+              "r5": 0.431,
+              "r10": 0.566,
+              "foscttm": 0.0435,
+              "mean_cosine": 0.2557,
+              "transfer_noise_sigma": 3.781
+            },
+            "cal30k_l2": {
+              "r1": 0.244,
+              "r5": 0.532,
+              "r10": 0.664,
+              "foscttm": 0.0321,
+              "mean_cosine": 0.323,
+              "transfer_noise_sigma": 2.93
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.7525,
+              "theorem3_lower_bound": 15.838,
+              "measured_whitened_error": 33.926,
+              "inequality_holds": true,
+              "headroom_gap": 18.088,
+              "top16_dir_corrs": [
+                0.7,
+                0.547,
+                0.631,
+                0.627,
+                0.647,
+                0.515,
+                0.563,
+                0.622,
+                0.378,
+                0.54,
+                0.436,
+                0.442,
+                0.445,
+                0.385,
+                0.393,
+                0.375
+              ]
+            }
+          },
+          "flickr_convnext_cnn": {
+            "m10NN": 0.2007,
+            "val1k_l2": {
+              "r1": 0.173,
+              "r5": 0.433,
+              "r10": 0.559,
+              "foscttm": 0.0377,
+              "mean_cosine": 0.2512,
+              "transfer_noise_sigma": 3.852
+            }
+          },
+          "coco_ood_zero_shot": {
+            "n_ood": 5000,
+            "m10NN_1k": 0.2585,
+            "CKA_1k": 0.327,
+            "ortho_Q_5k": {
+              "r1": 0.037,
+              "r5": 0.1138,
+              "r10": 0.1708,
+              "foscttm": 0.0743,
+              "cos": 0.2264
+            },
+            "linear_A_5k": {
+              "r1": 0.0418,
+              "r5": 0.1296,
+              "r10": 0.1918,
+              "foscttm": 0.0756,
+              "cos": 0.259
+            },
+            "ortho_Q_1k": {
+              "r1": 0.084,
+              "r5": 0.26,
+              "r10": 0.381,
+              "foscttm": 0.0807,
+              "cos": 0.2044
+            },
+            "linear_A_1k": {
+              "r1": 0.104,
+              "r5": 0.273,
+              "r10": 0.391,
+              "foscttm": 0.0829,
+              "cos": 0.2335
+            }
+          }
+        },
+        "rust_B1_static_tok": {
+          "flickr_dinov2": {
+            "m10NN": 0.193,
+            "CKA": 0.2176,
+            "val1k_l2": {
+              "r1": 0.222,
+              "r5": 0.51,
+              "r10": 0.644,
+              "foscttm": 0.0294,
+              "mean_cosine": 0.2871,
+              "transfer_noise_sigma": 3.336
+            },
+            "cal30k_l2": {
+              "r1": 0.318,
+              "r5": 0.624,
+              "r10": 0.736,
+              "foscttm": 0.0185,
+              "mean_cosine": 0.3517,
+              "transfer_noise_sigma": 2.662
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.8229,
+              "theorem3_lower_bound": 11.332,
+              "measured_whitened_error": 31.67,
+              "inequality_holds": true,
+              "headroom_gap": 20.339,
+              "top16_dir_corrs": [
+                0.742,
+                0.659,
+                0.672,
+                0.678,
+                0.695,
+                0.596,
+                0.628,
+                0.686,
+                0.542,
+                0.622,
+                0.517,
+                0.481,
+                0.564,
+                0.494,
+                0.423,
+                0.448
+              ]
+            }
+          },
+          "flickr_convnext_cnn": {
+            "m10NN": 0.2015,
+            "val1k_l2": {
+              "r1": 0.246,
+              "r5": 0.531,
+              "r10": 0.658,
+              "foscttm": 0.0237,
+              "mean_cosine": 0.2858,
+              "transfer_noise_sigma": 3.353
+            }
+          },
+          "coco_ood_zero_shot": {
+            "n_ood": 5000,
+            "m10NN_1k": 0.2351,
+            "CKA_1k": 0.1404,
+            "ortho_Q_5k": {
+              "r1": 0.0612,
+              "r5": 0.1642,
+              "r10": 0.2326,
+              "foscttm": 0.0497,
+              "cos": 0.252
+            },
+            "linear_A_5k": {
+              "r1": 0.0704,
+              "r5": 0.1784,
+              "r10": 0.2584,
+              "foscttm": 0.0435,
+              "cos": 0.2974
+            },
+            "ortho_Q_1k": {
+              "r1": 0.128,
+              "r5": 0.323,
+              "r10": 0.44,
+              "foscttm": 0.0605,
+              "cos": 0.2305
+            },
+            "linear_A_1k": {
+              "r1": 0.143,
+              "r5": 0.373,
+              "r10": 0.499,
+              "foscttm": 0.0501,
+              "cos": 0.2735
+            }
+          }
+        },
+        "rust_B3_unibi_1lgelu": {
+          "flickr_dinov2": {
+            "m10NN": 0.1936,
+            "CKA": 0.3583,
+            "val1k_l2": {
+              "r1": 0.249,
+              "r5": 0.556,
+              "r10": 0.678,
+              "foscttm": 0.0214,
+              "mean_cosine": 0.3054,
+              "transfer_noise_sigma": 3.118
+            },
+            "cal30k_l2": {
+              "r1": 0.347,
+              "r5": 0.663,
+              "r10": 0.785,
+              "foscttm": 0.0134,
+              "mean_cosine": 0.3738,
+              "transfer_noise_sigma": 2.482
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.8375,
+              "theorem3_lower_bound": 10.401,
+              "measured_whitened_error": 31.337,
+              "inequality_holds": true,
+              "headroom_gap": 20.936,
+              "top16_dir_corrs": [
+                0.745,
+                0.659,
+                0.683,
+                0.679,
+                0.715,
+                0.593,
+                0.633,
+                0.686,
+                0.536,
+                0.604,
+                0.541,
+                0.471,
+                0.548,
+                0.494,
+                0.454,
+                0.443
+              ]
+            }
+          },
+          "flickr_convnext_cnn": {
+            "m10NN": 0.199,
+            "val1k_l2": {
+              "r1": 0.26,
+              "r5": 0.573,
+              "r10": 0.711,
+              "foscttm": 0.0185,
+              "mean_cosine": 0.3032,
+              "transfer_noise_sigma": 3.142
+            }
+          },
+          "coco_ood_zero_shot": {
+            "n_ood": 5000,
+            "m10NN_1k": 0.2861,
+            "CKA_1k": 0.3849,
+            "ortho_Q_5k": {
+              "r1": 0.0688,
+              "r5": 0.1788,
+              "r10": 0.263,
+              "foscttm": 0.0404,
+              "cos": 0.272
+            },
+            "linear_A_5k": {
+              "r1": 0.0708,
+              "r5": 0.182,
+              "r10": 0.2586,
+              "foscttm": 0.0462,
+              "cos": 0.2937
+            },
+            "ortho_Q_1k": {
+              "r1": 0.146,
+              "r5": 0.369,
+              "r10": 0.518,
+              "foscttm": 0.0459,
+              "cos": 0.2512
+            },
+            "linear_A_1k": {
+              "r1": 0.158,
+              "r5": 0.355,
+              "r10": 0.494,
+              "foscttm": 0.0532,
+              "cos": 0.2693
+            }
+          }
+        }
+      },
+      "bad_view_s42": {
+        "gpu_teacher": {
+          "flickr_dinov2": {
+            "m10NN": 0.0659,
+            "CKA": 0.1644,
+            "val1k_l2": {
+              "r1": 0.065,
+              "r5": 0.194,
+              "r10": 0.29,
+              "foscttm": 0.1027,
+              "mean_cosine": 0.1493,
+              "transfer_noise_sigma": 6.622
+            },
+            "cal30k_l2": {
+              "r1": 0.136,
+              "r5": 0.317,
+              "r10": 0.437,
+              "foscttm": 0.0671,
+              "mean_cosine": 0.2008,
+              "transfer_noise_sigma": 4.878
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.5231,
+              "theorem3_lower_bound": 30.521,
+              "measured_whitened_error": 42.584,
+              "inequality_holds": true,
+              "headroom_gap": 12.062,
+              "top16_dir_corrs": [
+                0.687,
+                0.462,
+                0.536,
+                0.524,
+                0.504,
+                0.411,
+                0.385,
+                0.474,
+                0.282,
+                0.316,
+                0.259,
+                0.221,
+                0.282,
+                0.217,
+                0.244,
+                0.212
+              ]
+            }
+          },
+          "flickr_convnext_cnn": {
+            "m10NN": 0.066,
+            "val1k_l2": {
+              "r1": 0.073,
+              "r5": 0.214,
+              "r10": 0.32,
+              "foscttm": 0.1002,
+              "mean_cosine": 0.1505,
+              "transfer_noise_sigma": 6.569
+            }
+          },
+          "coco_ood_zero_shot": {
+            "n_ood": 5000,
+            "m10NN_1k": 0.0898,
+            "CKA_1k": 0.1719,
+            "ortho_Q_5k": {
+              "r1": 0.0162,
+              "r5": 0.0572,
+              "r10": 0.0888,
+              "foscttm": 0.1468,
+              "cos": 0.1402
+            },
+            "linear_A_5k": {
+              "r1": 0.0248,
+              "r5": 0.0798,
+              "r10": 0.1202,
+              "foscttm": 0.1136,
+              "cos": 0.1999
+            },
+            "ortho_Q_1k": {
+              "r1": 0.052,
+              "r5": 0.15,
+              "r10": 0.234,
+              "foscttm": 0.1524,
+              "cos": 0.1263
+            },
+            "linear_A_1k": {
+              "r1": 0.07,
+              "r5": 0.19,
+              "r10": 0.283,
+              "foscttm": 0.1182,
+              "cos": 0.1786
+            }
+          }
+        },
+        "rust_B1_static_tok": {
+          "flickr_dinov2": {
+            "m10NN": 0.089,
+            "CKA": 0.0382,
+            "val1k_l2": {
+              "r1": 0.085,
+              "r5": 0.239,
+              "r10": 0.345,
+              "foscttm": 0.1058,
+              "mean_cosine": 0.1607,
+              "transfer_noise_sigma": 6.141
+            },
+            "cal30k_l2": {
+              "r1": 0.138,
+              "r5": 0.33,
+              "r10": 0.465,
+              "foscttm": 0.0727,
+              "mean_cosine": 0.2066,
+              "transfer_noise_sigma": 4.735
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.6236,
+              "theorem3_lower_bound": 24.088,
+              "measured_whitened_error": 40.001,
+              "inequality_holds": true,
+              "headroom_gap": 15.913,
+              "top16_dir_corrs": [
+                0.707,
+                0.497,
+                0.543,
+                0.546,
+                0.566,
+                0.431,
+                0.404,
+                0.529,
+                0.329,
+                0.364,
+                0.345,
+                0.353,
+                0.38,
+                0.348,
+                0.274,
+                0.276
+              ]
+            }
+          },
+          "flickr_convnext_cnn": {
+            "m10NN": 0.09,
+            "val1k_l2": {
+              "r1": 0.081,
+              "r5": 0.239,
+              "r10": 0.343,
+              "foscttm": 0.1015,
+              "mean_cosine": 0.1595,
+              "transfer_noise_sigma": 6.19
+            }
+          },
+          "coco_ood_zero_shot": {
+            "n_ood": 5000,
+            "m10NN_1k": 0.1015,
+            "CKA_1k": 0.031,
+            "ortho_Q_5k": {
+              "r1": 0.0258,
+              "r5": 0.0782,
+              "r10": 0.112,
+              "foscttm": 0.1421,
+              "cos": 0.1616
+            },
+            "linear_A_5k": {
+              "r1": 0.037,
+              "r5": 0.1078,
+              "r10": 0.1678,
+              "foscttm": 0.0804,
+              "cos": 0.2334
+            },
+            "ortho_Q_1k": {
+              "r1": 0.052,
+              "r5": 0.176,
+              "r10": 0.261,
+              "foscttm": 0.1635,
+              "cos": 0.1451
+            },
+            "linear_A_1k": {
+              "r1": 0.091,
+              "r5": 0.267,
+              "r10": 0.376,
+              "foscttm": 0.0875,
+              "cos": 0.2109
+            }
+          }
+        },
+        "rust_B3_unibi_1lgelu": {
+          "flickr_dinov2": {
+            "m10NN": 0.0807,
+            "CKA": 0.1896,
+            "val1k_l2": {
+              "r1": 0.099,
+              "r5": 0.271,
+              "r10": 0.379,
+              "foscttm": 0.0763,
+              "mean_cosine": 0.1832,
+              "transfer_noise_sigma": 5.367
+            },
+            "cal30k_l2": {
+              "r1": 0.161,
+              "r5": 0.392,
+              "r10": 0.517,
+              "foscttm": 0.0481,
+              "mean_cosine": 0.2353,
+              "transfer_noise_sigma": 4.13
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.6118,
+              "theorem3_lower_bound": 24.844,
+              "measured_whitened_error": 40.186,
+              "inequality_holds": true,
+              "headroom_gap": 15.343,
+              "top16_dir_corrs": [
+                0.718,
+                0.46,
+                0.542,
+                0.567,
+                0.565,
+                0.443,
+                0.44,
+                0.505,
+                0.31,
+                0.337,
+                0.345,
+                0.342,
+                0.351,
+                0.347,
+                0.282,
+                0.272
+              ]
+            }
+          },
+          "flickr_convnext_cnn": {
+            "m10NN": 0.0813,
+            "val1k_l2": {
+              "r1": 0.102,
+              "r5": 0.284,
+              "r10": 0.401,
+              "foscttm": 0.0693,
+              "mean_cosine": 0.1854,
+              "transfer_noise_sigma": 5.299
+            }
+          },
+          "coco_ood_zero_shot": {
+            "n_ood": 5000,
+            "m10NN_1k": 0.1334,
+            "CKA_1k": 0.2525,
+            "ortho_Q_5k": {
+              "r1": 0.0252,
+              "r5": 0.0794,
+              "r10": 0.124,
+              "foscttm": 0.105,
+              "cos": 0.175
+            },
+            "linear_A_5k": {
+              "r1": 0.0354,
+              "r5": 0.0976,
+              "r10": 0.1502,
+              "foscttm": 0.0912,
+              "cos": 0.2198
+            },
+            "ortho_Q_1k": {
+              "r1": 0.073,
+              "r5": 0.199,
+              "r10": 0.295,
+              "foscttm": 0.1137,
+              "cos": 0.1576
+            },
+            "linear_A_1k": {
+              "r1": 0.084,
+              "r5": 0.23,
+              "r10": 0.344,
+              "foscttm": 0.098,
+              "cos": 0.1974
+            }
+          }
+        }
+      },
+      "next_token_s42": {
+        "gpu_teacher": {
+          "flickr_dinov2": {
+            "m10NN": 0.0556,
+            "CKA": 0.1501,
+            "val1k_l2": {
+              "r1": 0.063,
+              "r5": 0.183,
+              "r10": 0.267,
+              "foscttm": 0.1274,
+              "mean_cosine": 0.1135,
+              "transfer_noise_sigma": 8.757
+            },
+            "cal30k_l2": {
+              "r1": 0.138,
+              "r5": 0.337,
+              "r10": 0.454,
+              "foscttm": 0.0718,
+              "mean_cosine": 0.1721,
+              "transfer_noise_sigma": 5.724
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.5157,
+              "theorem3_lower_bound": 30.995,
+              "measured_whitened_error": 38.871,
+              "inequality_holds": true,
+              "headroom_gap": 7.876,
+              "top16_dir_corrs": [
+                0.662,
+                0.467,
+                0.508,
+                0.504,
+                0.545,
+                0.335,
+                0.301,
+                0.483,
+                0.14,
+                0.343,
+                0.335,
+                0.309,
+                0.2,
+                0.251,
+                0.243,
+                0.171
+              ]
+            }
+          },
+          "flickr_convnext_cnn": {
+            "m10NN": 0.0582,
+            "val1k_l2": {
+              "r1": 0.059,
+              "r5": 0.191,
+              "r10": 0.284,
+              "foscttm": 0.1217,
+              "mean_cosine": 0.1132,
+              "transfer_noise_sigma": 8.778
+            }
+          },
+          "coco_ood_zero_shot": {
+            "n_ood": 5000,
+            "m10NN_1k": 0.1362,
+            "CKA_1k": 0.1774,
+            "ortho_Q_5k": {
+              "r1": 0.0154,
+              "r5": 0.0542,
+              "r10": 0.0946,
+              "foscttm": 0.161,
+              "cos": 0.1156
+            },
+            "linear_A_5k": {
+              "r1": 0.0218,
+              "r5": 0.0706,
+              "r10": 0.1116,
+              "foscttm": 0.148,
+              "cos": 0.1813
+            },
+            "ortho_Q_1k": {
+              "r1": 0.049,
+              "r5": 0.157,
+              "r10": 0.228,
+              "foscttm": 0.1768,
+              "cos": 0.1034
+            },
+            "linear_A_1k": {
+              "r1": 0.076,
+              "r5": 0.169,
+              "r10": 0.249,
+              "foscttm": 0.1654,
+              "cos": 0.1588
+            }
+          }
+        },
+        "rust_B1_static_tok": {
+          "flickr_dinov2": {
+            "m10NN": 0.0919,
+            "CKA": 0.1379,
+            "val1k_l2": {
+              "r1": 0.127,
+              "r5": 0.32,
+              "r10": 0.434,
+              "foscttm": 0.074,
+              "mean_cosine": 0.1755,
+              "transfer_noise_sigma": 5.608
+            },
+            "cal30k_l2": {
+              "r1": 0.223,
+              "r5": 0.487,
+              "r10": 0.605,
+              "foscttm": 0.0401,
+              "mean_cosine": 0.2426,
+              "transfer_noise_sigma": 3.999
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.6265,
+              "theorem3_lower_bound": 23.906,
+              "measured_whitened_error": 37.474,
+              "inequality_holds": true,
+              "headroom_gap": 13.568,
+              "top16_dir_corrs": [
+                0.711,
+                0.532,
+                0.596,
+                0.575,
+                0.635,
+                0.47,
+                0.413,
+                0.575,
+                0.359,
+                0.453,
+                0.379,
+                0.418,
+                0.412,
+                0.388,
+                0.31,
+                0.256
+              ]
+            }
+          },
+          "flickr_convnext_cnn": {
+            "m10NN": 0.0947,
+            "val1k_l2": {
+              "r1": 0.124,
+              "r5": 0.325,
+              "r10": 0.446,
+              "foscttm": 0.0718,
+              "mean_cosine": 0.174,
+              "transfer_noise_sigma": 5.66
+            }
+          },
+          "coco_ood_zero_shot": {
+            "n_ood": 5000,
+            "m10NN_1k": 0.1356,
+            "CKA_1k": 0.0763,
+            "ortho_Q_5k": {
+              "r1": 0.0408,
+              "r5": 0.1172,
+              "r10": 0.1716,
+              "foscttm": 0.0839,
+              "cos": 0.1847
+            },
+            "linear_A_5k": {
+              "r1": 0.053,
+              "r5": 0.1528,
+              "r10": 0.2204,
+              "foscttm": 0.071,
+              "cos": 0.2534
+            },
+            "ortho_Q_1k": {
+              "r1": 0.089,
+              "r5": 0.255,
+              "r10": 0.375,
+              "foscttm": 0.1022,
+              "cos": 0.1696
+            },
+            "linear_A_1k": {
+              "r1": 0.119,
+              "r5": 0.304,
+              "r10": 0.436,
+              "foscttm": 0.0838,
+              "cos": 0.2286
+            }
+          }
+        },
+        "rust_B3_unibi_1lgelu": {
+          "flickr_dinov2": {
+            "m10NN": 0.0817,
+            "CKA": 0.1734,
+            "val1k_l2": {
+              "r1": 0.114,
+              "r5": 0.284,
+              "r10": 0.398,
+              "foscttm": 0.0752,
+              "mean_cosine": 0.1672,
+              "transfer_noise_sigma": 5.895
+            },
+            "cal30k_l2": {
+              "r1": 0.215,
+              "r5": 0.474,
+              "r10": 0.617,
+              "foscttm": 0.0401,
+              "mean_cosine": 0.2357,
+              "transfer_noise_sigma": 4.123
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.6156,
+              "theorem3_lower_bound": 24.602,
+              "measured_whitened_error": 37.207,
+              "inequality_holds": true,
+              "headroom_gap": 12.605,
+              "top16_dir_corrs": [
+                0.701,
+                0.544,
+                0.58,
+                0.532,
+                0.622,
+                0.464,
+                0.38,
+                0.573,
+                0.334,
+                0.443,
+                0.388,
+                0.412,
+                0.389,
+                0.36,
+                0.327,
+                0.231
+              ]
+            }
+          },
+          "flickr_convnext_cnn": {
+            "m10NN": 0.0862,
+            "val1k_l2": {
+              "r1": 0.103,
+              "r5": 0.311,
+              "r10": 0.448,
+              "foscttm": 0.0738,
+              "mean_cosine": 0.1668,
+              "transfer_noise_sigma": 5.91
+            }
+          },
+          "coco_ood_zero_shot": {
+            "n_ood": 5000,
+            "m10NN_1k": 0.1559,
+            "CKA_1k": 0.213,
+            "ortho_Q_5k": {
+              "r1": 0.0398,
+              "r5": 0.112,
+              "r10": 0.1696,
+              "foscttm": 0.0887,
+              "cos": 0.1741
+            },
+            "linear_A_5k": {
+              "r1": 0.0484,
+              "r5": 0.138,
+              "r10": 0.2034,
+              "foscttm": 0.08,
+              "cos": 0.2423
+            },
+            "ortho_Q_1k": {
+              "r1": 0.091,
+              "r5": 0.256,
+              "r10": 0.38,
+              "foscttm": 0.1003,
+              "cos": 0.158
+            },
+            "linear_A_1k": {
+              "r1": 0.117,
+              "r5": 0.308,
+              "r10": 0.408,
+              "foscttm": 0.0935,
+              "cos": 0.2177
+            }
+          }
+        }
+      }
+    }
   }
 }
