@@ -275,12 +275,14 @@ class TextEncoder(nn.Module):
         causal: bool = False,
         pad_id: int = 0,
         dropout: float = 0.0,
+        grad_checkpoint: bool = False,
     ) -> None:
         super().__init__()
         self.causal = causal
         self.pad_id = pad_id
         self.dim = dim
         self.proj_dim = proj_dim
+        self.grad_checkpoint = bool(grad_checkpoint)
         self.token = nn.Embedding(vocab_size, dim, padding_idx=pad_id)
         self.pos = nn.Parameter(torch.zeros(1, max_len, dim))
         nn.init.normal_(self.pos, std=0.02)
@@ -309,14 +311,20 @@ class TextEncoder(nn.Module):
         if self.causal:
             # Causal FlashAttention directly (padding tokens never contribute to loss)
             for blk in self.blocks:
-                h = blk(h, None, True)
+                if self.grad_checkpoint and self.training:
+                    h = torch.utils.checkpoint.checkpoint(blk, h, None, True, use_reentrant=False)
+                else:
+                    h = blk(h, None, True)
         else:
             # Boolean SDPA mask: True = attend, shape (B, 1, 1, L)
             safe = valid_mask.clone()
             safe[~safe.any(dim=1), 0] = True
             attn_mask = safe[:, None, None, :]
             for blk in self.blocks:
-                h = blk(h, attn_mask, False)
+                if self.grad_checkpoint and self.training:
+                    h = torch.utils.checkpoint.checkpoint(blk, h, attn_mask, False, use_reentrant=False)
+                else:
+                    h = blk(h, attn_mask, False)
         out: Tensor = self.norm(h)
         return out
 
@@ -555,6 +563,7 @@ class TrainConfig:
     warmup_frac: float = 0.05
     seed: int = 42
     dropout: float = 0.0
+    grad_checkpoint: bool = False
     amp: bool = True
     use_compile: bool = True
     log_every: int = 10
@@ -580,7 +589,12 @@ def train_arm(corpus: ArrowCorpus, cfg: TrainConfig, device: torch.device) -> tu
 
     causal = cfg.arm == "next_token"
     raw_model = TextEncoder(
-        corpus.vocab_size, max_len=cfg.max_len, causal=causal, pad_id=corpus.pad_id, dropout=cfg.dropout
+        corpus.vocab_size,
+        max_len=cfg.max_len,
+        causal=causal,
+        pad_id=corpus.pad_id,
+        dropout=cfg.dropout,
+        grad_checkpoint=cfg.grad_checkpoint,
     ).to(device)
     model: Any = torch.compile(raw_model, dynamic=False) if (cfg.use_compile and device.type == "cuda") else raw_model
 
@@ -719,6 +733,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sigreg-directions", type=int, default=1024)
     ap.add_argument("--seeds", nargs="+", type=int, default=[42])
     ap.add_argument("--dropout", type=float, default=0.0)
+    ap.add_argument("--grad-checkpoint", action="store_true")
     ap.add_argument("--save-mid-epoch", type=int, default=0)
     ap.add_argument("--ckpt-tag", default="")
     ap.add_argument("--no-amp", action="store_true")
@@ -786,6 +801,7 @@ def main(argv: list[str] | None = None) -> int:
                 sigreg_directions=args.sigreg_directions,
                 seed=seed,
                 dropout=args.dropout,
+                grad_checkpoint=args.grad_checkpoint,
                 amp=not args.no_amp,
                 use_compile=not args.no_compile,
                 log_every=args.log_every,
