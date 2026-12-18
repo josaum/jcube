@@ -850,14 +850,23 @@ def _build_nn_modules() -> dict[str, Any]:
                 x = x / (var + 1e-6).sqrt()
                 return x * self.weight + self.bias
 
-            # Per-graph normalization
-            from torch_geometric.utils import scatter
+            # Per-graph normalization (pure PyTorch — avoids PyG/torch.jit.script coupling on PyTorch 2.16+)
+            n_graphs = int(batch.max().item()) + 1 if batch.numel() > 0 else 0
+            if n_graphs == 0:
+                return x * self.weight + self.bias
+            counts = torch.zeros(n_graphs, dtype=x.dtype, device=x.device)
+            counts.index_add_(0, batch, torch.ones(batch.size(0), dtype=x.dtype, device=x.device))
+            counts = counts.clamp(min=1.0).unsqueeze(-1)
 
-            graph_mean = scatter(x, batch, dim=0, reduce="mean")
+            graph_sum = torch.zeros((n_graphs, x.size(-1)), dtype=x.dtype, device=x.device)
+            graph_sum = graph_sum.index_add(0, batch, x)
+            graph_mean = graph_sum / counts
             node_mean = graph_mean[batch]
             x = x - self.mean_scale * node_mean
 
-            graph_var = scatter(x.pow(2), batch, dim=0, reduce="mean")
+            graph_sq = torch.zeros((n_graphs, x.size(-1)), dtype=x.dtype, device=x.device)
+            graph_sq = graph_sq.index_add(0, batch, x.pow(2))
+            graph_var = graph_sq / counts
             node_var = graph_var[batch]
             x = x / (node_var + 1e-6).sqrt()
 
@@ -908,10 +917,14 @@ def _build_nn_modules() -> dict[str, Any]:
 
             messages = sigma * Bh[src]
 
-            from torch_geometric.utils import scatter
-
-            gate_sum = scatter(sigma, dst, dim=0, dim_size=x.size(0), reduce="sum").clamp(min=1e-6)
-            msg_sum = scatter(messages, dst, dim=0, dim_size=x.size(0), reduce="sum")
+            gate_sum = (
+                torch.zeros((x.size(0), sigma.size(-1)), dtype=sigma.dtype, device=sigma.device)
+                .index_add(0, dst, sigma)
+                .clamp(min=1e-6)
+            )
+            msg_sum = torch.zeros(
+                (x.size(0), messages.size(-1)), dtype=messages.dtype, device=messages.device
+            ).index_add(0, dst, messages)
 
             agg = msg_sum / gate_sum
 
@@ -985,9 +998,14 @@ def _build_nn_modules() -> dict[str, Any]:
             h_global = self.global_norm(x, batch)
 
             if batch is not None:
-                from torch_geometric.utils import unbatch
-
-                graphs = unbatch(h_global, batch)
+                if batch.numel() == 0:
+                    graphs: list[torch.Tensor] = []
+                elif batch.numel() == 1 or bool((batch[1:] >= batch[:-1]).all()):
+                    sizes = [int(s) for s in torch.bincount(batch).tolist() if s > 0]
+                    graphs = list(torch.split(h_global, sizes, dim=0))
+                else:
+                    n_g = int(batch.max().item()) + 1
+                    graphs = [h_global[batch == g_idx] for g_idx in range(n_g) if bool((batch == g_idx).any())]
                 attn_out_parts = []
                 for g in graphs:
                     g_unsq = g.unsqueeze(0)
@@ -1460,6 +1478,37 @@ def _retain_latest_epoch_checkpoint(ckpt_dir: str, keep_name: str) -> int:
     return removed
 
 
+@dataclass
+class _GraphData:
+    """Minimal pure-PyTorch stand-in for PyG Data when NeighborLoader is unused."""
+
+    x: Any
+    edge_index: Any
+    edge_attr: Any
+    edge_time: Any
+    edge_numeric: Any
+    node_time: Any
+    num_nodes: int
+    batch: Any = None
+    batch_size: int = 0
+
+    def to(self, device: Any, non_blocking: bool = False) -> _GraphData:
+        def _mv(val: Any) -> Any:
+            return val.to(device, non_blocking=non_blocking) if hasattr(val, "to") else val
+
+        return _GraphData(
+            x=_mv(self.x),
+            edge_index=_mv(self.edge_index),
+            edge_attr=_mv(self.edge_attr),
+            edge_time=_mv(self.edge_time),
+            edge_numeric=_mv(self.edge_numeric),
+            node_time=_mv(self.node_time),
+            num_nodes=self.num_nodes,
+            batch=_mv(self.batch),
+            batch_size=self.batch_size,
+        )
+
+
 class _FullGraphLoader:
     """NeighborLoader stand-in for a graph at or under the full-graph cap.
 
@@ -1477,7 +1526,6 @@ class _FullGraphLoader:
 
     def __iter__(self) -> Any:
         import torch
-        from torch_geometric.data import Data
 
         data = self.data
         n = int(data.num_nodes)
@@ -1493,7 +1541,7 @@ class _FullGraphLoader:
             order = torch.tensor(order_list, dtype=torch.long)
             inv = torch.empty(n, dtype=torch.long)
             inv[order] = torch.arange(order.numel())
-            out = Data(
+            out = _GraphData(
                 x=order,
                 edge_index=inv[data.edge_index],
                 edge_attr=data.edge_attr,
@@ -1501,9 +1549,9 @@ class _FullGraphLoader:
                 edge_numeric=data.edge_numeric,
                 node_time=data.node_time[order],
                 num_nodes=int(order.numel()),
+                batch=torch.zeros(order.numel(), dtype=torch.long),
+                batch_size=int(seed.numel()),
             )
-            out.batch = torch.zeros(order.numel(), dtype=torch.long)
-            out.batch_size = int(seed.numel())
             yield out
 
 
@@ -2262,9 +2310,8 @@ class V6Trainer:
         self.frozen_embs_cache = self.node_emb.weight[self.frozen_mask].detach().clone()
 
     def _build_graph_data(self) -> None:
-        """Build PyG Data object with numeric edge attribute."""
+        """Build PyG Data (when NeighborLoader is ready) or pure-PyTorch _GraphData."""
         import torch
-        from torch_geometric.data import Data
 
         # Compute node_time: max edge timestamp per node
         print("  Computing node timestamps (max edge time per node)...")
@@ -2275,15 +2322,21 @@ class V6Trainer:
         self.node_time.scatter_reduce_(0, dst_nodes, self.edge_time, reduce="amax", include_self=False)
         print(f"  Node time range: {self.node_time.min().item()} -- {self.node_time.max().item()}")
 
-        self.graph_data = Data(
-            x=torch.arange(self.num_nodes),
-            edge_index=self.edge_index,
-            edge_attr=self.edge_attr,
-            edge_time=self.edge_time,
-            edge_numeric=self.edge_numeric,  # V6 new
-            node_time=self.node_time,
-            num_nodes=self.num_nodes,
-        )
+        graph_kwargs: dict[str, Any] = {
+            "x": torch.arange(self.num_nodes),
+            "edge_index": self.edge_index,
+            "edge_attr": self.edge_attr,
+            "edge_time": self.edge_time,
+            "edge_numeric": self.edge_numeric,  # V6 new
+            "node_time": self.node_time,
+            "num_nodes": self.num_nodes,
+        }
+        if neighbor_sampler_ready():
+            from torch_geometric.data import Data
+
+            self.graph_data: Any = Data(**graph_kwargs)
+        else:
+            self.graph_data = _GraphData(**graph_kwargs)
 
         # Nodes with edges (for training)
         self.unique_src = torch.unique(self.edge_index[0])

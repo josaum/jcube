@@ -757,15 +757,19 @@ def _decode_gif_rgb(data: bytes) -> FloatArray | None:
     return None
 
 
-def _decode_png_rgb(data: bytes) -> FloatArray | None:
+class _UnsafeMediaError(ValueError):
+    """Raised internally when a media BLOB trips an INV-014 safety cap (e.g. PNG zlib bomb)."""
+
+
+def _decode_png_rgb_checked(data: bytes) -> FloatArray | None:
     """Full RFC 2083 PNG decoder (all 5 scanline unfilters + PLTE palette) -> ``(H, W, 3)`` RGB in ``[0, 1]``."""
     if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n":
         return None
     try:
         w, h, bit_depth, color_type, _, _, interlace = struct.unpack_from(">IIBBBBB", data, 16)
-        if bit_depth != 8 or interlace != 0 or color_type not in (0, 2, 3, 4, 6) or w == 0 or h == 0:
-            return None
-        if (w * h) > 2_000_000:
+        if w == 0 or h == 0 or (w * h) > 2_000_000:
+            raise _UnsafeMediaError("PNG pixel dimensions out of safe bounds")
+        if bit_depth != 8 or interlace != 0 or color_type not in (0, 2, 3, 4, 6):
             return None
         bpp = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color_type]
         idat_chunks: list[bytes] = []
@@ -788,7 +792,9 @@ def _decode_png_rgb(data: bytes) -> FloatArray | None:
         expected_raw = h * stride
         decomp = zlib.decompressobj()
         raw = decomp.decompress(b"".join(idat_chunks), expected_raw + 1)
-        if len(raw) < expected_raw or len(raw) > expected_raw or decomp.unconsumed_tail:
+        if len(raw) > expected_raw or decomp.unconsumed_tail:
+            raise _UnsafeMediaError("PNG IDAT decompression exceeded IHDR scanline budget")
+        if len(raw) < expected_raw:
             return None
 
         # Exact RFC 2083 scanline unfiltering (None=0, Sub=1, Up=2, Average=3, Paeth=4)
@@ -841,7 +847,17 @@ def _decode_png_rgb(data: bytes) -> FloatArray | None:
             g_ch = pix[:, :, 0]
             return np.stack([g_ch, g_ch, g_ch], axis=-1)
         return np.asarray(pix[:, :, :3], dtype=np.float64)
+    except _UnsafeMediaError:
+        raise
     except Exception:
+        return None
+
+
+def _decode_png_rgb(data: bytes) -> FloatArray | None:
+    """Full RFC 2083 PNG decoder returning ``None`` on malformed or unsafe (INV-014) payloads."""
+    try:
+        return _decode_png_rgb_checked(data)
+    except _UnsafeMediaError:
         return None
 
 
@@ -889,6 +905,8 @@ def _decode_optional_pil_rgb(data: bytes) -> FloatArray | None:
         return None
     try:
         with Image.open(io.BytesIO(data)) as im:
+            if im.width <= 0 or im.height <= 0 or (im.width * im.height) > 2_000_000:
+                return None
             rgb_im = im.convert("RGB")
             if max(rgb_im.size) > 128:
                 rgb_im.thumbnail((128, 128))
@@ -912,7 +930,10 @@ def decode_media_rgb(info: MediaBlobInfo) -> FloatArray | None:
             return rgb
         return _decode_optional_pil_rgb(info.raw_bytes)
     if info.fmt == "PNG":
-        rgb = _decode_png_rgb(info.raw_bytes)
+        try:
+            rgb = _decode_png_rgb_checked(info.raw_bytes)
+        except _UnsafeMediaError:
+            return None
         if rgb is not None:
             return rgb
         return _decode_optional_pil_rgb(info.raw_bytes)

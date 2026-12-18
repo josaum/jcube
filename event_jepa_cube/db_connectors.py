@@ -215,18 +215,34 @@ def _decode_legacy_bytes(raw: bytes | bytearray | memoryview) -> str:
         return b.decode("cp1252", errors="replace")
 
 
+def _is_arrow_string_type(dtype: pa.DataType) -> bool:
+    return bool(
+        pa.types.is_string(dtype)
+        or pa.types.is_large_string(dtype)
+        or (hasattr(pa.types, "is_string_view") and pa.types.is_string_view(dtype))
+    )
+
+
+def _cast_string_col_to_binary(col: Any, dtype: pa.DataType) -> Any:
+    if pa.types.is_large_string(dtype):
+        return col.cast(pa.large_binary())
+    if hasattr(pa.types, "is_string_view") and pa.types.is_string_view(dtype):
+        return col.cast(pa.binary_view())
+    return col.cast(pa.binary())
+
+
 def _sanitize_arrow_utf8(table: pa.Table) -> pa.Table:
     """Repair invalid UTF-8 bytes in Arrow string columns (e.g. legacy CP1252/Latin-1 ERP SQLite)."""
     if table.num_rows == 0:
         return table
     new_cols: list[pa.ChunkedArray | pa.Array] | None = None
     for idx, fobj in enumerate(table.schema):
-        if pa.types.is_string(fobj.type) or pa.types.is_large_string(fobj.type):
+        if _is_arrow_string_type(fobj.type):
             col = table.column(idx)
             try:
                 col.validate(full=True)
             except (pa.ArrowInvalid, UnicodeDecodeError):
-                raw_list = col.cast(pa.binary()).to_pylist()
+                raw_list = _cast_string_col_to_binary(col, fobj.type).to_pylist()
                 fixed = pa.array(
                     [_decode_legacy_bytes(v) if v is not None else None for v in raw_list],
                     type=fobj.type,
@@ -237,6 +253,30 @@ def _sanitize_arrow_utf8(table: pa.Table) -> pa.Table:
     if new_cols is None:
         return table
     return pa.Table.from_arrays(new_cols, schema=table.schema)
+
+
+def _sanitize_record_batch_utf8(batch: pa.RecordBatch) -> pa.RecordBatch:
+    """Repair invalid UTF-8 bytes in a single Arrow RecordBatch (legacy CP1252/Latin-1 SQLite)."""
+    if batch.num_rows == 0:
+        return batch
+    new_cols: list[pa.Array] | None = None
+    for idx, fobj in enumerate(batch.schema):
+        if _is_arrow_string_type(fobj.type):
+            col = batch.column(idx)
+            try:
+                col.validate(full=True)
+            except (pa.ArrowInvalid, UnicodeDecodeError):
+                raw_list = _cast_string_col_to_binary(col, fobj.type).to_pylist()
+                fixed = pa.array(
+                    [_decode_legacy_bytes(v) if v is not None else None for v in raw_list],
+                    type=fobj.type,
+                )
+                if new_cols is None:
+                    new_cols = [batch.column(i) for i in range(batch.num_columns)]
+                new_cols[idx] = fixed
+    if new_cols is None:
+        return batch
+    return pa.RecordBatch.from_arrays(new_cols, schema=batch.schema)
 
 
 def _safe_py_array(vals: list[Any], target_type: pa.DataType | None = None) -> pa.Array:
@@ -789,7 +829,10 @@ class DatabaseConnector:
             cur = self._handle.cursor()
             try:
                 cur.execute(sql, params) if params is not None else cur.execute(sql)
-                return cast(pa.Table, cur.fetch_arrow_table())
+                tbl = cast(pa.Table, cur.fetch_arrow_table())
+                if self.scheme == "sqlite":
+                    return _sanitize_arrow_utf8(tbl)
+                return tbl
             finally:
                 cur.close()
 
@@ -861,21 +904,32 @@ class DatabaseConnector:
 
         if self.transport.startswith("duckdb"):
             rel = self._handle.sql(sql, params=params) if params is not None else self._handle.sql(sql)
-            return cast(pa.RecordBatchReader, rel.to_arrow_reader(batch_size=batch_size))
+            reader = cast(pa.RecordBatchReader, rel.to_arrow_reader(batch_size=batch_size))
+            if self.transport == "duckdb-sqlite":
+                return pa.RecordBatchReader.from_batches(
+                    reader.schema,
+                    (_sanitize_record_batch_utf8(b) for b in reader),
+                )
+            return reader
 
         if self.transport.startswith("adbc"):
             # The Arrow stream can outlive the Python reader (C stream
             # export). Bind ownership to the batch iterator itself. Prime
             # it once for the schema, without fetching the first batch.
+            sanitize_sqlite = self.scheme == "sqlite"
+
             def adbc_batches() -> Iterator[Any]:
                 with closing(self._handle.cursor()) as cursor:
                     cursor.execute(sql, params) if params is not None else cursor.execute(sql)
                     if callable(getattr(cursor, "fetch_record_batch", None)):
                         with closing(cursor.fetch_record_batch()) as reader:
                             yield reader.schema
-                            yield from reader
+                            for batch in reader:
+                                yield _sanitize_record_batch_utf8(batch) if sanitize_sqlite else batch
                     else:
                         table = cursor.fetch_arrow_table()
+                        if sanitize_sqlite:
+                            table = _sanitize_arrow_utf8(table)
                         yield table.schema
                         yield from table.to_batches(max_chunksize=batch_size)
 

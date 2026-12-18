@@ -1499,7 +1499,9 @@ def test_full_pixel_decoders_pair_free_gw_and_noise_matched_transfer() -> None:
     assert mae_tr < 0.30 * mae_base, f"Noise-matched transfer MAE {mae_tr} should beat {mae_base}"
 
 
-def test_jpeg_dri_restart_png_zlib_bomb_multiview_edge_cases_and_finite_guards() -> None:
+def test_jpeg_dri_restart_png_zlib_bomb_multiview_edge_cases_and_finite_guards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Regression suite for JPEG DRI/RST0 decoding, PNG zlib-bomb cap, multiview edge cases, and NaN/Inf guards."""
     import struct
     import zlib
@@ -1565,6 +1567,61 @@ def test_jpeg_dri_restart_png_zlib_bomb_multiview_edge_cases_and_finite_guards()
     bomb_info = jc.inspect_media_blob(png_bomb)
     assert bomb_info is not None
     assert jc.decode_media_rgb(bomb_info) is None
+
+    # Even when Pillow is installed, PNG decompression bombs must NEVER fall back to PIL
+    import types
+
+    fake_pil = types.ModuleType("PIL")
+    fake_pil_image = types.ModuleType("PIL.Image")
+
+    def _pil_must_not_run(_bio: Any) -> Any:
+        raise AssertionError("PIL fallback must not execute after PNG decompression bomb detection")
+
+    fake_pil_image.open = _pil_must_not_run  # type: ignore[attr-defined]
+    fake_pil.Image = fake_pil_image  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "PIL", fake_pil)
+    monkeypatch.setitem(sys.modules, "PIL.Image", fake_pil_image)
+    assert jc.decode_media_rgb(bomb_info) is None
+
+    # 2b. ADBC-SQLite query() and stream() both sanitize legacy CP1252 bytes in Arrow StringArrays
+    from event_jepa_cube.db_connectors import DatabaseConnector
+
+    buf_offsets = pa.py_buffer(bytearray((0).to_bytes(4, "little") + (9).to_bytes(4, "little")))
+    buf_data = pa.py_buffer(b"Fran\xe7ois!")
+    bad_str_arr = pa.Array.from_buffers(pa.string(), 1, [None, buf_offsets, buf_data])
+    bad_tbl = pa.table({"customer_name": bad_str_arr})
+    bad_batch = pa.RecordBatch.from_arrays([bad_str_arr], names=["customer_name"])
+
+    class _FakeAdbcCursor:
+        def execute(self, _sql: str, _params: Any = None) -> None:
+            pass
+
+        def fetch_arrow_table(self) -> pa.Table:
+            return bad_tbl
+
+        def fetch_record_batch(self) -> pa.RecordBatchReader:
+            return pa.RecordBatchReader.from_batches(bad_batch.schema, [bad_batch])
+
+        def close(self) -> None:
+            pass
+
+    class _FakeAdbcHandle:
+        def cursor(self) -> _FakeAdbcCursor:
+            return _FakeAdbcCursor()
+
+        def close(self) -> None:
+            pass
+
+    adbc_db = DatabaseConnector(
+        uri="sqlite:///legacy_cp1252.db",
+        scheme="sqlite",
+        transport="adbc-sqlite",
+        is_arrow_native=True,
+        backend_handle=_FakeAdbcHandle(),
+        attempted_transports=("adbc-sqlite",),
+    )
+    assert adbc_db.query("SELECT customer_name FROM t").column("customer_name").to_pylist() == ["François!"]
+    assert adbc_db.stream("SELECT customer_name FROM t").read_all().column("customer_name").to_pylist() == ["François!"]
 
     # 3. fit_multiview_media_embeddings empty input & mixed raster+PDF with latent_dim < 8
     empty_emb, empty_u, empty_gap = jc.fit_multiview_media_embeddings([], latent_dim=4)
