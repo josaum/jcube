@@ -22,10 +22,32 @@ from __future__ import annotations
 import datetime
 import math
 import os
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-import torch
-import torch.nn as nn
+if TYPE_CHECKING:
+    import torch
+
+try:
+    import torch as _torch
+    import torch.nn as _nn
+
+    _HAS_TORCH = True
+except ImportError:  # pragma: no cover — torchless CI runtime (INV-002)
+    _torch = None  # type: ignore[assignment]
+    _nn = None  # type: ignore[assignment]
+    _HAS_TORCH = False
+
+_BaseModule: Any = _nn.Module if _HAS_TORCH else object
+
+
+def _require_torch() -> tuple[Any, Any]:
+    if not _HAS_TORCH or _torch is None or _nn is None:
+        raise ImportError(
+            "PyTorch is required for LoRA/hidden-state encoding; install optional torch separately "
+            "(RowSerializer remains zero-torch)."
+        )
+    return _torch, _nn
+
 
 # ---------------------------------------------------------------------------
 # Row serialization — DB rows → compact text for the LM
@@ -43,9 +65,16 @@ class RowSerializer:
 
     MAX_VAL_LEN = 48
 
-    @staticmethod
-    def shorten_table(name: str) -> str:
-        return name.replace("agg_tb_", "")
+    DEFAULT_TABLE_PREFIXES: tuple[str, ...] = ("agg_tb_", "tb_", "tbl_", "dim_", "fact_", "stg_", "raw_")
+
+    @classmethod
+    def shorten_table(cls, name: str, *, strip_prefixes: tuple[str, ...] | None = None) -> str:
+        prefixes = cls.DEFAULT_TABLE_PREFIXES if strip_prefixes is None else strip_prefixes
+        low = name.lower()
+        for prefix in prefixes:
+            if low.startswith(prefix.lower()) and len(name) > len(prefix):
+                return name[len(prefix) :]
+        return name
 
     @staticmethod
     def format_ts(value: Any) -> str:
@@ -108,9 +137,10 @@ class RowSerializer:
 
 
 def detect_device() -> str:
-    if torch.cuda.is_available():
+    torch_mod, _ = _require_torch()
+    if torch_mod.cuda.is_available():
         return "cuda"
-    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+    if hasattr(torch_mod.backends, "mps") and torch_mod.backends.mps.is_available():
         return "mps"
     return "cpu"
 
@@ -133,6 +163,7 @@ class HiddenExtractor:
         device: str | None = None,
         max_length: int = 512,
     ) -> None:
+        torch_mod, _ = _require_torch()
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         self.device_name = device or detect_device()
@@ -143,7 +174,7 @@ class HiddenExtractor:
             self.tokenizer.pad_token = self.tokenizer.eos_token
 
         # fp32 on MPS/CPU, fp16 on CUDA
-        dtype = torch.float16 if self.device_name == "cuda" else torch.float32
+        dtype = torch_mod.float16 if self.device_name == "cuda" else torch_mod.float32
         self.model = AutoModelForCausalLM.from_pretrained(model_name, dtype=dtype, trust_remote_code=True)
         model_obj: Any = self.model
         model_obj.to(self.device_name)
@@ -155,28 +186,29 @@ class HiddenExtractor:
 
         self.hidden_dim = self.model.config.hidden_size
 
-    @torch.no_grad()
     def extract(self, texts: list[str]) -> torch.Tensor:
         """Prefill-only: text → mean-pooled hidden states. (B, H)"""
-        tokens = self.tokenizer(
-            texts,
-            return_tensors="pt",
-            padding=True,
-            truncation=True,
-            max_length=self.max_length,
-        ).to(self.device_name)
+        torch_mod, _ = _require_torch()
+        with torch_mod.no_grad():
+            tokens = self.tokenizer(
+                texts,
+                return_tensors="pt",
+                padding=True,
+                truncation=True,
+                max_length=self.max_length,
+            ).to(self.device_name)
 
-        outputs = self.model(
-            input_ids=tokens["input_ids"],
-            attention_mask=tokens["attention_mask"],
-            output_hidden_states=True,
-            use_cache=False,
-        )
+            outputs = self.model(
+                input_ids=tokens["input_ids"],
+                attention_mask=tokens["attention_mask"],
+                output_hidden_states=True,
+                use_cache=False,
+            )
 
-        hidden = outputs.hidden_states[-1]  # (B, T, H)
-        mask = tokens["attention_mask"].unsqueeze(-1).to(hidden.dtype)
-        pooled = (hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-8)
-        return cast(torch.Tensor, pooled.cpu().float())  # always return cpu float32
+            hidden = outputs.hidden_states[-1]  # (B, T, H)
+            mask = tokens["attention_mask"].unsqueeze(-1).to(hidden.dtype)
+            pooled = (hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-8)
+            return cast("torch.Tensor", pooled.cpu().float())  # always return cpu float32
 
     def extract_and_cache(
         self,
@@ -188,13 +220,14 @@ class HiddenExtractor:
 
         Returns (N, H) tensor. Cached for reuse.
         """
+        torch_mod, _ = _require_torch()
         if os.path.exists(cache_path):
-            cached = torch.load(cache_path, weights_only=True)
+            cached = torch_mod.load(cache_path, weights_only=True)
             if cached.shape[0] == len(all_texts):
                 print(f"  Loaded cached hidden states from {cache_path}")
-                return cast(torch.Tensor, cached)
+                return cast("torch.Tensor", cached)
 
-        all_hidden: list[torch.Tensor] = []
+        all_hidden: list[Any] = []
         n = len(all_texts)
 
         for i in range(0, n, batch_size):
@@ -204,10 +237,10 @@ class HiddenExtractor:
             if (i // batch_size) % 10 == 0:
                 print(f"  Extracting: {i}/{n} ({i * 100 // n}%)", flush=True)
 
-        result = torch.cat(all_hidden, dim=0)  # (N, H)
-        torch.save(result, cache_path)
+        result = torch_mod.cat(all_hidden, dim=0)  # (N, H)
+        torch_mod.save(result, cache_path)
         print(f"  Cached {result.shape} to {cache_path}")
-        return result
+        return cast("torch.Tensor", result)
 
 
 # ---------------------------------------------------------------------------
@@ -215,7 +248,7 @@ class HiddenExtractor:
 # ---------------------------------------------------------------------------
 
 
-class ProjectionHead(nn.Module):
+class ProjectionHead(_BaseModule):
     """Trainable projection: hidden_dim → embedding_dim.
 
     This is what we train with JEPA loss on cached hidden states.
@@ -223,15 +256,16 @@ class ProjectionHead(nn.Module):
     """
 
     def __init__(self, hidden_dim: int, embedding_dim: int = 64) -> None:
+        _, nn_mod = _require_torch()
         super().__init__()
         mid = max(embedding_dim * 2, hidden_dim // 4)
-        self.net = nn.Sequential(
-            nn.Linear(hidden_dim, mid),
-            nn.GELU(),
-            nn.LayerNorm(mid),
-            nn.Linear(mid, embedding_dim),
+        self.net = nn_mod.Sequential(
+            nn_mod.Linear(hidden_dim, mid),
+            nn_mod.GELU(),
+            nn_mod.LayerNorm(mid),
+            nn_mod.Linear(mid, embedding_dim),
         )
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         """(B, H) → (B, D)"""
-        return cast(torch.Tensor, self.net(hidden_states))
+        return cast("torch.Tensor", self.net(hidden_states))

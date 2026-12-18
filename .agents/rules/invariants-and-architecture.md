@@ -25,7 +25,7 @@ Relaxing or modifying any registered `INV-NNN` invariant is **prohibited** witho
 - **Strict PEP 562 Lazy Isolation (`INV-002`):** `import event_jepa_cube` MUST NEVER import `torch`. Keep `hyper_tail_flow.py` native/zero-torch (`CalibratedTailFlow` wrapper) and keep all PyTorch reference code (`tail_flow.py`, `reference_hyper_tail_flow.py`, `hyper_encoder.py`, `regularizers.py`, `predictors.py`, `bijepa.py`) strictly behind `_LAZY_TORCH_EXPORTS` (NOT in `__all__`) and `__getattr__` in `event_jepa_cube/__init__.py`.
 - **Acyclic Layering & Modular Boundaries:** Dependencies flow strictly downward:
   `Deployment/API/GPU Scripts` → `Training/PyTorch Reference` → `DuckDB/Orchestration` → `Core Arrow/Identity/Native FFI/Ontology`.
-  Core modules MUST NEVER import CLI, FastAPI (`twin_api.py`), or Modal GPU (`modal_gpu.py`, `scale_pipeline*.py`) modules.
+  Core modules MUST NEVER import CLI, FastAPI (`twin_api.py`), or GPU pipeline (`scale_pipeline_v6.py`, `scale_pipeline_v7.py`, `train_local.py`) modules.
 - **No Dumping Grounds:** Never introduce catch-all modules named `utils.py`, `helpers.py`, `misc.py`, or `common/`. Place shared logic in cohesive domain modules (`identity.py`, `arrow_bridge.py`, `embedding_artifact.py`).
 - **Pure-Rust C ABI (`INV-003`):** `rust/` (`jcube-arrow-ipc`) MUST stay a pure C ABI (`cdylib` + `rlib`) over Arrow IPC and Arrow C Data Interface. Never add `pyo3`, NumPy C ABI, or CUDA crates to `rust/Cargo.toml`.
 

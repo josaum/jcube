@@ -37,6 +37,8 @@ class EmbeddingCube:
         self._norm_cache: dict[tuple[str, str], float] = {}
         # Numpy embedding cache: {(entity_id, modality): ndarray}
         self._array_cache: dict[tuple[str, str], Any] = {}
+        # Fitted Orthogonal Procrustes maps: {(source_mod, target_mod): OrthogonalAlignment}
+        self._alignments: dict[tuple[str, str], Any] = {}
 
     def _invalidate_cache(self, entity_id: str) -> None:
         """Remove cached data for an entity."""
@@ -243,6 +245,95 @@ class EmbeddingCube:
                 relationships[id_a] = related
 
         return relationships
+
+    def align_modalities(
+        self,
+        source_modality: str,
+        target_modality: str,
+        *,
+        anchor_entity_ids: Iterable[str] | None = None,
+        method: str = "procrustes",
+        max_dim: int = 8,
+        seed: int = 42,
+    ) -> Any:
+        """Align *source_modality* to *target_modality* via Procrustes (Prop. 2) or pair-free GW (§5.2).
+
+        - ``method="procrustes"``: fits one orthogonal rotation ``Q in O(k)`` on shared anchor entities.
+        - ``method="pair_free"``: aligns two unpaired modality clouds via Entropic Gromov-Wasserstein
+          + Sinkhorn-Procrustes with zero paired entities required.
+        """
+        from .platonic import align_without_pairs, fit_orthogonal_procrustes
+
+        if method == "pair_free":
+            src_cloud = [
+                ent.embeddings[source_modality] for ent in self.entities.values() if source_modality in ent.embeddings
+            ]
+            tgt_cloud = [
+                ent.embeddings[target_modality] for ent in self.entities.values() if target_modality in ent.embeddings
+            ]
+            if len(src_cloud) < 4 or len(tgt_cloud) < 4:
+                raise ValueError(
+                    f"Need at least 4 entities in each modality for pair-free alignment "
+                    f"(found {len(src_cloud)} in {source_modality!r}, {len(tgt_cloud)} in {target_modality!r})"
+                )
+            pf = align_without_pairs(src_cloud, tgt_cloud, max_dim=max_dim, seed=seed)
+            self._alignments[(source_modality, target_modality)] = pf
+            return pf
+
+        pool = list(anchor_entity_ids) if anchor_entity_ids is not None else list(self.entities.keys())
+        src_vecs: list[list[float]] = []
+        tgt_vecs: list[list[float]] = []
+        for eid in pool:
+            ent = self.entities.get(eid)
+            if ent is not None and source_modality in ent.embeddings and target_modality in ent.embeddings:
+                src_vecs.append(ent.embeddings[source_modality])
+                tgt_vecs.append(ent.embeddings[target_modality])
+        if len(src_vecs) < 2:
+            raise ValueError(
+                f"Need at least 2 entities sharing {source_modality!r} and {target_modality!r} "
+                f"to fit an orthogonal alignment (found {len(src_vecs)})"
+            )
+        alignment = fit_orthogonal_procrustes(src_vecs, tgt_vecs, center=True)
+        self._alignments[(source_modality, target_modality)] = alignment
+        return alignment
+
+    def query_cross_modal(
+        self,
+        entity_id: str,
+        source_modality: str,
+        target_modality: str,
+        *,
+        top_k: int = 5,
+    ) -> list[tuple[str, float]]:
+        """Retrieve nearest *target_modality* entities via fitted Procrustes or pair-free GW rotation."""
+        if not _HAS_NUMPY:
+            raise ImportError("NumPy is required for cross-modal Procrustes retrieval")
+        ent = self.entities.get(entity_id)
+        if ent is None or source_modality not in ent.embeddings:
+            raise KeyError(f"Entity {entity_id!r} missing source modality {source_modality!r}")
+        alignment = self._alignments.get((source_modality, target_modality))
+        if alignment is None:
+            alignment = self.align_modalities(source_modality, target_modality)
+
+        mapped = alignment.map_source(np.asarray([ent.embeddings[source_modality]], dtype=np.float64))[0]
+        m_norm = float(np.linalg.norm(mapped))
+        if m_norm <= 1e-12:
+            return []
+        u_map = mapped / m_norm
+        project_tgt = getattr(alignment, "project_target", None)
+
+        scored: list[tuple[str, float]] = []
+        for cid, cand in self.entities.items():
+            if target_modality not in cand.embeddings:
+                continue
+            raw_v = np.asarray([cand.embeddings[target_modality]], dtype=np.float64)
+            v = project_tgt(raw_v)[0] if callable(project_tgt) else raw_v[0]
+            vn = float(np.linalg.norm(v))
+            if vn <= 1e-12:
+                continue
+            scored.append((cid, float(np.dot(u_map, v / vn))))
+        scored.sort(key=lambda pair: -pair[1])
+        return scored[: max(1, int(top_k))]
 
     def load_registered_model(self, name: str, *args: Any, **kwargs: Any) -> None:
         """Load a model from the registry and add it."""

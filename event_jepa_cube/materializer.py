@@ -1,67 +1,65 @@
-"""EventSequence materializer for DuckDB databases.
+"""EventSequence materializer for any relational database (Arrow-native via ``jc.connect``).
 
-Scans a database for tables with entity-ID + timestamp columns, encodes
-context columns into fixed-dimension embeddings, and produces
-EventSequences that can be fed into EventJEPA.
-
-The core idea: every row in the database is an *event* that happened to
-an *entity* at a *point in time*.  The materializer turns flat tables into
-temporal lifecycles.
-
-Requires: duckdb, pyarrow
+Scans any connected database (DuckDB, SQLite, PostgreSQL, MySQL, Snowflake,
+BigQuery, Arrow Flight SQL, ODBC/DB-API 2.0, Parquet/CSV/Arrow files) for tables
+with entity-ID + timestamp columns, encodes context columns into fixed-dimension
+embeddings, and produces EventSequences that can be fed into EventJEPA — with
+zero hardcoded domain schemas.
 """
 
 from __future__ import annotations
 
 import hashlib
 import math
+import re
 import struct
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-try:
-    import duckdb
+import pyarrow.types as pat
 
-    _DUCKDB = True
-except ImportError:
-    _DUCKDB = False
-
-try:
-    import pyarrow as pa  # noqa: F401
-
-    _ARROW = True
-except ImportError:
-    _ARROW = False
-
+from .db_connectors import DatabaseConnector, connect
 from .event_jepa import EventJEPA
 from .sequence import EventSequence
+from .universal_materialize import _sample_string_stats
 
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
 
-# Entity ID columns ranked by semantic importance.
-# The materializer groups events by the first matching column it finds.
+# Legacy entity hierarchy retained for backward-compatible ranking when present;
+# Materializer automatically discovers universal entity keys (*_id, id_*, id,
+# *_key, *_uuid, declared PKs/FKs) on any non-matching domain.
 ENTITY_HIERARCHY: list[str] = [
-    "ID_CD_INTERNACAO",  # hospital admission — richest lifecycle
-    "ID_CD_PACIENTE",  # patient
-    "ID_CD_FATURA",  # invoice
-    "ID_CD_PESSOA",  # person (CRM)
-    "ID_CD_ORCAMENTO",  # budget
-    "ID_CD_HOSPITAL",  # hospital
-    "ID_CD_RELATORIO",  # report
-    "ID_CD_AUDITORIA",  # audit
-    "ID_CD_EVOLUCAO",  # clinical evolution
-    "ID_CD_TICKET",  # support ticket
+    "ID_CD_INTERNACAO",
+    "ID_CD_PACIENTE",
+    "ID_CD_FATURA",
+    "ID_CD_PESSOA",
+    "ID_CD_ORCAMENTO",
+    "ID_CD_HOSPITAL",
+    "ID_CD_RELATORIO",
+    "ID_CD_AUDITORIA",
+    "ID_CD_EVOLUCAO",
+    "ID_CD_TICKET",
 ]
 
-# Preferred timestamp column (DH_CADASTRO = creation timestamp)
+# Universal + legacy timestamp preference order (any Arrow temporal or ISO-8601
+# string column is automatically discovered even if not listed here).
 TIMESTAMP_PRIORITY: list[str] = [
+    "event_time",
+    "event_ts",
+    "occurred_at",
+    "recorded_at",
+    "created_at",
+    "timestamp",
+    "updated_at",
+    "ts",
+    "event_date",
     "DH_CADASTRO",
     "DH_ATUALIZACAO",
-    "created_at",
-    "updated_at",
     "DH_VISITA",
     "DH_PROCEDIMENTO",
     "DH_ADMISSAO_HOSP",
@@ -70,8 +68,47 @@ TIMESTAMP_PRIORITY: list[str] = [
     "DT_CRIACAO",
 ]
 
+_ID_COL_RE = re.compile(
+    r"^(?:id|pk|uuid|guid|id_.+|.+_id|.+_key|.+_uuid|.+_guid|.+_code|.+_cd|.+_fk|.+_ref)$",
+    re.IGNORECASE,
+)
 _TS_TYPES = {"TIMESTAMP", "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE", "DATE", "DATETIME"}
-_NUMERIC_TYPES = {"BIGINT", "INTEGER", "SMALLINT", "TINYINT", "FLOAT", "DOUBLE", "DECIMAL", "HUGEINT"}
+_NUMERIC_TYPES = {
+    "BIGINT",
+    "INTEGER",
+    "SMALLINT",
+    "TINYINT",
+    "FLOAT",
+    "DOUBLE",
+    "DECIMAL",
+    "HUGEINT",
+    "INT64",
+    "INT32",
+    "INT16",
+    "INT8",
+    "FLOAT64",
+    "FLOAT32",
+}
+
+
+def _infer_entity_type_from_column(entity_col: str, table_name: str) -> str:
+    """Derive a clean uppercase entity type name from any entity ID column."""
+    upper = entity_col.upper()
+    if upper in ("ID", "PK", "UUID", "GUID"):
+        raw = table_name.split(".")[-1]
+        for pref in ("agg_tb_", "tb_", "tbl_", "dim_", "fact_", "stg_", "raw_"):
+            if raw.lower().startswith(pref) and len(raw) > len(pref):
+                raw = raw[len(pref) :]
+                break
+        return raw.upper()
+    if upper.startswith("ID_CD_") and len(upper) > 6:
+        return upper[6:]
+    if upper.startswith("ID_") and len(upper) > 3:
+        return upper[3:]
+    for suffix in ("_ID", "_KEY", "_UUID", "_GUID", "_CODE", "_CD", "_FK", "_REF"):
+        if upper.endswith(suffix) and len(upper) > len(suffix):
+            return upper[: -len(suffix)]
+    return upper
 
 
 # ---------------------------------------------------------------------------
@@ -266,6 +303,7 @@ class TemporalTable:
     # (col_name, dtype, is_context_timestamp)
     row_count: int = 0
     embedding_dim: int = 0  # computed from context columns
+    all_columns: tuple[str, ...] = ()
 
 
 @dataclass
@@ -303,55 +341,64 @@ class MaterializationResult:
 
 
 class Materializer:
-    """Materializes EventSequences from a DuckDB database.
+    """Materializes EventSequences from any database via ``jc.connect()``.
 
     Workflow:
     1. ``scan()`` — discover which tables have entity ID + timestamp columns
+       (works on any domain and any SQL/file backend)
     2. ``materialize()`` — pull events for a given entity type, encode rows,
        build EventSequences grouped by entity ID
     3. ``process()`` — run EventJEPA on the materialized sequences
-
-    Example::
-
-        mat = Materializer("data/my.db")
-        mat.connect()
-
-        # What temporal tables exist?
-        tables = mat.scan()
-
-        # Materialize all internacao (admission) timelines
-        result = mat.materialize("INTERNACAO", limit_entities=100)
-
-        # Run EventJEPA
-        result = mat.process(result, num_prediction_steps=3)
-
-        mat.close()
     """
 
     def __init__(
         self,
-        db_path: str,
+        db_path: str | Path | DatabaseConnector,
         *,
         read_only: bool = True,
         embedding_dim: int = 64,
         text_dims: int = 16,
+        entity_hierarchy: Sequence[str] | None = None,
+        timestamp_priority: Sequence[str] | None = None,
+        tenant_column: str | None = None,
+        schema: str | None = None,
+        driver: str | None = None,
+        dbapi_connection: Any | None = None,
     ) -> None:
-        if not _DUCKDB:
-            raise ImportError("duckdb is required")
-        self._db_path = db_path
+        if isinstance(db_path, DatabaseConnector):
+            self._db_path = db_path.uri
+            self._db: DatabaseConnector | None = db_path
+            self._owns_db = False
+        else:
+            self._db_path = str(db_path)
+            self._db = None
+            self._owns_db = True
         self._read_only = read_only
-        self._conn: duckdb.DuckDBPyConnection | None = None
+        self._entity_hierarchy = list(entity_hierarchy) if entity_hierarchy is not None else None
+        self._timestamp_priority = (
+            list(timestamp_priority) if timestamp_priority is not None else list(TIMESTAMP_PRIORITY)
+        )
+        self._tenant_column = tenant_column
+        self._schema = schema
+        self._driver = driver
+        self._dbapi_connection = dbapi_connection
+        self._table_sql_map: dict[str, str] = {}
         self._encoder = ColumnEncoder(embedding_dim=embedding_dim, text_dims=text_dims)
         self._temporal_tables: list[TemporalTable] | None = None
 
     def connect(self) -> None:
-        if self._conn is None:
-            self._conn = duckdb.connect(self._db_path, read_only=self._read_only)
+        if self._db is None:
+            self._db = connect(
+                self._db_path,
+                driver=self._driver,
+                read_only=self._read_only,
+                dbapi_connection=self._dbapi_connection,
+            )
 
     def close(self) -> None:
-        if self._conn:
-            self._conn.close()
-            self._conn = None
+        if self._db is not None and self._owns_db:
+            self._db.close()
+            self._db = None
 
     def __enter__(self) -> Materializer:
         self.connect()
@@ -360,110 +407,132 @@ class Materializer:
     def __exit__(self, *args: Any) -> None:
         self.close()
 
-    def _con(self) -> duckdb.DuckDBPyConnection:
-        if self._conn is None:
+    def _connector(self) -> DatabaseConnector:
+        if self._db is None:
             self.connect()
-        return self._conn  # type: ignore[return-value]
+        assert self._db is not None
+        return self._db
+
+    def _table_sql(self, name: str) -> str:
+        if name in self._table_sql_map:
+            return self._table_sql_map[name]
+        if "." in name:
+            sch, tbl = name.split(".", 1)
+            return self._connector().sql_table_ref(tbl, schema=sch)
+        return self._connector().sql_table_ref(name)
 
     # -- scan ---------------------------------------------------------------
 
     def scan(self) -> list[TemporalTable]:
-        """Scan the database and return all tables that can produce event sequences.
+        """Scan any connected database and return all tables that can produce event sequences."""
+        db = self._connector()
+        entries = db.table_entries(schema=self._schema)
+        distinct_schemas = {sch for sch, _ in entries}
+        multi_schema = len(distinct_schemas) > 1 or any(s not in ("", "main", "public") for s in distinct_schemas)
 
-        For each table, picks the best entity ID column (by ENTITY_HIERARCHY rank)
-        and the best timestamp column (by TIMESTAMP_PRIORITY rank).
-        """
-        con = self._con()
-
-        # Get all columns
-        arrow = (
-            con.cursor()
-            .sql(
-                "SELECT table_name, column_name, data_type "
-                "FROM information_schema.columns "
-                "WHERE table_schema = 'main' "
-                "ORDER BY table_name, ordinal_position"
-            )
-            .to_arrow_table()
+        explicit_rank = (
+            {col.upper(): rank for rank, col in enumerate(self._entity_hierarchy)}
+            if self._entity_hierarchy is not None
+            else None
         )
-        assert arrow is not None
-
-        table_cols: dict[str, list[tuple[str, str]]] = {}
-        for i in range(len(arrow)):
-            tname = arrow.column("table_name")[i].as_py()
-            cname = arrow.column("column_name")[i].as_py()
-            dtype = arrow.column("data_type")[i].as_py()
-            table_cols.setdefault(tname, []).append((cname, dtype))
-
-        # Build entity_col_upper → rank lookup
-        entity_rank = {col.upper(): rank for rank, col in enumerate(ENTITY_HIERARCHY)}
-        ts_rank = {col.upper(): rank for rank, col in enumerate(TIMESTAMP_PRIORITY)}
+        legacy_rank = {col.upper(): rank for rank, col in enumerate(ENTITY_HIERARCHY)}
+        ts_rank = {col.upper(): rank for rank, col in enumerate(self._timestamp_priority)}
 
         results: list[TemporalTable] = []
+        self._table_sql_map = {}
 
-        for tname, cols in table_cols.items():
-            # Find best entity ID column
-            best_entity: tuple[str, int] | None = None  # (col_name, rank)
+        for sch, tname in entries:
+            use_sch = multi_schema and db.scheme not in ("sqlite", "duckdb-file")
+            table_key = f"{sch}.{tname}" if use_sch else tname
+            sql_ref = db.sql_table_ref(tname, schema=sch if use_sch else None)
+            self._table_sql_map[table_key] = sql_ref
+
+            try:
+                sample = db.query(f"SELECT * FROM {sql_ref} LIMIT 32")
+            except Exception:
+                continue
+
+            declared_pks = {c.upper() for c in db.primary_keys(tname, schema=sch if use_sch else None)}
+            declared_fks = {
+                c.upper() for _, fcols, _, _ in db.foreign_keys(tname, schema=sch if use_sch else None) for c in fcols
+            }
+
+            best_entity: tuple[str, int] | None = None
             best_ts: tuple[str, int] | None = None
+            col_info: list[tuple[str, str, bool]] = []  # (name, dtype_str, is_ts)
 
-            col_info: list[tuple[str, str]] = []  # (name, dtype)
-            for cname, dtype in cols:
-                col_info.append((cname, dtype))
+            for idx, field_obj in enumerate(sample.schema):
+                cname = field_obj.name
+                dt = field_obj.type
                 upper = cname.upper()
+                is_ts = bool(pat.is_timestamp(dt) or pat.is_date(dt))
+                if not is_ts and (pat.is_string(dt) or pat.is_large_string(dt)) and sample.num_rows > 0:
+                    _, looks_iso = _sample_string_stats(sample.column(cname).to_pylist())
+                    is_ts = looks_iso
+                dtype_str = "VARCHAR" if (pat.is_string(dt) or pat.is_large_string(dt)) else str(dt).upper()
+                col_info.append((cname, dtype_str, is_ts))
 
-                # Check entity
-                if upper in entity_rank:
-                    rank = entity_rank[upper]
-                    if best_entity is None or rank < best_entity[1]:
-                        best_entity = (cname, rank)
+                # Rank entity ID candidate (domain-agnostic!)
+                if not is_ts and not pat.is_floating(dt) and not pat.is_boolean(dt):
+                    cand_rank: int | None = None
+                    if explicit_rank is not None:
+                        if upper in explicit_rank:
+                            cand_rank = explicit_rank[upper]
+                    else:
+                        if upper in legacy_rank:
+                            cand_rank = legacy_rank[upper]
+                        elif upper in declared_fks:
+                            cand_rank = 100 + idx
+                        elif _ID_COL_RE.match(cname) and upper not in ("ID", "PK", "UUID", "GUID"):
+                            cand_rank = 200 + idx
+                        elif upper in declared_pks:
+                            cand_rank = 300 + idx
+                        elif upper in ("ID", "PK", "UUID", "GUID"):
+                            cand_rank = 400 + idx
+                    if cand_rank is not None and (best_entity is None or cand_rank < best_entity[1]):
+                        best_entity = (cname, cand_rank)
 
-                # Check timestamp
-                base_type = dtype.upper().split("(")[0].strip()
-                if upper in ts_rank and base_type in _TS_TYPES:
-                    rank = ts_rank[upper]
-                    if best_ts is None or rank < best_ts[1]:
-                        best_ts = (cname, rank)
-                elif base_type in _TS_TYPES and best_ts is None:
-                    # Fallback: any timestamp column
-                    best_ts = (cname, 999)
+                # Rank timestamp candidate
+                if is_ts:
+                    tr = ts_rank.get(upper, 1000 + idx)
+                    if best_ts is None or tr < best_ts[1]:
+                        best_ts = (cname, tr)
 
             if best_entity is None or best_ts is None:
                 continue
 
             entity_col = best_entity[0]
             ts_col = best_ts[0]
+            entity_type = _infer_entity_type_from_column(entity_col, tname)
 
-            # Determine entity type from column name
-            entity_type = entity_col.upper().replace("ID_CD_", "").replace("ID_", "")
+            skip = {entity_col.upper(), ts_col.upper()}
+            if self._tenant_column:
+                skip.add(self._tenant_column.upper())
+            else:
+                skip.add("SOURCE_DB")
 
-            # Context columns = everything except entity_id, timestamp, source_db
-            skip = {entity_col.upper(), ts_col.upper(), "SOURCE_DB"}
-            context: list[tuple[str, str, bool]] = []
-            for cname, dtype in col_info:
-                if cname.upper() in skip:
-                    continue
-                base = dtype.upper().split("(")[0].strip()
-                is_ctx_ts = base in _TS_TYPES
-                context.append((cname, dtype, is_ctx_ts))
-
-            # Compute embedding dim from context columns
+            context: list[tuple[str, str, bool]] = [
+                (cname, dtype_str, is_ts) for cname, dtype_str, is_ts in col_info if cname.upper() not in skip
+            ]
             emb_dim = sum(self._encoder.dims_for_column(dt, is_ts) for _, dt, is_ts in context)
 
-            # Row count
             try:
-                rc = con.execute(f'SELECT COUNT(*) FROM "{tname}"').fetchone()[0]  # type: ignore[index]
+                rc_tbl = db.query(f"SELECT COUNT(*) AS cnt FROM {sql_ref}")
+                rc_val = rc_tbl.column(0)[0].as_py() if rc_tbl.num_rows > 0 else 0
+                rc = int(rc_val) if rc_val is not None else 0
             except Exception:
                 rc = 0
 
             results.append(
                 TemporalTable(
-                    name=tname,
+                    name=table_key,
                     entity_column=entity_col,
                     entity_type=entity_type,
                     timestamp_column=ts_col,
                     context_columns=context,
                     row_count=rc,
                     embedding_dim=emb_dim,
+                    all_columns=tuple(sample.schema.names),
                 )
             )
 
@@ -496,31 +565,21 @@ class Materializer:
         limit_events_per_entity: int | None = 5000,
         table_filter: list[str] | None = None,
         source_db_filter: str | None = None,
+        scope_filter: str | None = None,
         entity_ids: list[str] | None = None,
     ) -> MaterializationResult:
-        """Materialize EventSequences for a given entity type.
-
-        Uses a 2-phase approach for efficiency:
-          Phase 1: Discover the richest entity IDs (most events across tables)
-          Phase 2: Targeted queries with WHERE entity_id IN (...) per table
-
-        Args:
-            entity_type: e.g. "INTERNACAO", "PACIENTE", "FATURA"
-            limit_entities: Max number of entities to materialize (None = all)
-            limit_events_per_entity: Max events per entity (oldest dropped)
-            table_filter: Only use these tables (None = all matching)
-            source_db_filter: Only use rows from this source_db
-            entity_ids: Explicit list of entity IDs to materialize (skips Phase 1)
-        """
+        """Materialize EventSequences for any discovered entity type on any database."""
         t0 = time.time()
-        con = self._con()
+        db = self._connector()
+        eff_scope_filter = scope_filter if scope_filter is not None else source_db_filter
+        tenant_col_name = self._tenant_column or "source_db"
 
         if self._temporal_tables is None:
             self.scan()
         assert self._temporal_tables is not None
 
-        # Find tables for this entity type
-        tables = [tt for tt in self._temporal_tables if tt.entity_type == entity_type]
+        target_etype = entity_type.strip().upper()
+        tables = [tt for tt in self._temporal_tables if tt.entity_type.upper() == target_etype]
         if table_filter:
             tables = [tt for tt in tables if tt.name in table_filter]
 
@@ -534,78 +593,95 @@ class Materializer:
                 duration_s=time.time() - t0,
             )
 
-        # Common embedding dim — cap at encoder's embedding_dim to keep
-        # EventJEPA fast. Tables with more columns hash-project down.
+        if eff_scope_filter:
+            scoped_tables: list[tuple[TemporalTable, str]] = []
+            for tt in tables:
+                cols_to_check = tt.all_columns or (tt.entity_column, tt.timestamp_column)
+                matched = next((c for c in cols_to_check if c.lower() == tenant_col_name.lower()), None)
+                if matched is not None:
+                    scoped_tables.append((tt, matched))
+            if not scoped_tables:
+                raise ValueError(
+                    f"scope_filter={eff_scope_filter!r} requires tenant column {tenant_col_name!r}, "
+                    f"which is absent on tables {[tt.name for tt in tables]}"
+                )
+            tables = [tt for tt, _ in scoped_tables]
+            table_tenant_col = {tt.name: tcol for tt, tcol in scoped_tables}
+        else:
+            table_tenant_col = {}
+
         raw_max = max(tt.embedding_dim for tt in tables)
-        max_emb_dim = min(raw_max, self._encoder.embedding_dim)
+        max_emb_dim = max(1, min(raw_max, self._encoder.embedding_dim))
 
         # ---- Phase 1: Discover target entity IDs ---------------------------
         if entity_ids is not None:
-            target_ids = set(entity_ids)
+            target_ids: set[str] | None = set(entity_ids)
         elif limit_entities is not None:
-            # Find entities with the most events by counting across tables.
-            # Use a UNION ALL of lightweight count queries (no data transfer).
             count_parts: list[str] = []
             for tt in tables:
-                safe_tbl = f'"{tt.name}"'
-                safe_eid = f'"{tt.entity_column}"'
+                safe_tbl = self._table_sql(tt.name)
+                safe_eid = db.quote_identifier(tt.entity_column)
+                eid_text = db.cast_as_text_sql(safe_eid)
                 where = f"WHERE {safe_eid} IS NOT NULL"
-                if source_db_filter:
-                    escaped_src = source_db_filter.replace("'", "''")
-                    where += f" AND source_db = '{escaped_src}'"
+                if eff_scope_filter:
+                    escaped_src = eff_scope_filter.replace("'", "''")
+                    where += f" AND {db.quote_identifier(table_tenant_col[tt.name])} = '{escaped_src}'"
                 count_parts.append(
-                    f"SELECT CAST({safe_eid} AS VARCHAR) AS eid, COUNT(*) AS cnt "
-                    f"FROM {safe_tbl} {where} GROUP BY {safe_eid}"
+                    f"SELECT {eid_text} AS eid, COUNT(*) AS cnt FROM {safe_tbl} {where} GROUP BY {safe_eid}"
                 )
 
             if count_parts:
                 union_sql = " UNION ALL ".join(count_parts)
                 top_sql = (
-                    f"SELECT eid, SUM(cnt) AS total FROM ({union_sql}) "
-                    f"GROUP BY eid ORDER BY total DESC LIMIT {limit_entities}"
+                    f"SELECT eid, SUM(cnt) AS total FROM ({union_sql}) AS _counts "
+                    f"GROUP BY eid ORDER BY total DESC LIMIT {int(limit_entities)}"
                 )
                 try:
-                    rows = con.execute(top_sql).fetchall()
-                    target_ids = {str(r[0]) for r in rows}
+                    top_tbl = db.query(top_sql)
+                    target_ids = {str(v) for v in top_tbl.column(0).to_pylist() if v is not None}
                 except Exception:
-                    # Fallback: just pick from the first table
                     tt0 = tables[0]
-                    rows = con.execute(
-                        f'SELECT DISTINCT CAST("{tt0.entity_column}" AS VARCHAR) '
-                        f'FROM "{tt0.name}" LIMIT {limit_entities}'
-                    ).fetchall()
-                    target_ids = {str(r[0]) for r in rows}
+                    fb_where = f"WHERE {db.quote_identifier(tt0.entity_column)} IS NOT NULL"
+                    if eff_scope_filter:
+                        escaped_src = eff_scope_filter.replace("'", "''")
+                        fb_where += f" AND {db.quote_identifier(table_tenant_col[tt0.name])} = '{escaped_src}'"
+                    fb_eid_text = db.cast_as_text_sql(db.quote_identifier(tt0.entity_column))
+                    fb_tbl = db.query(
+                        f"SELECT DISTINCT {fb_eid_text} FROM {self._table_sql(tt0.name)} "
+                        f"{fb_where} LIMIT {int(limit_entities)}"
+                    )
+                    target_ids = {str(v) for v in fb_tbl.column(0).to_pylist() if v is not None}
             else:
                 target_ids = set()
         else:
-            target_ids = None  # no filter — load all
+            target_ids = None
 
         # ---- Phase 2: Targeted queries per table ----------------------------
         entity_events: dict[str, list[tuple[float, list[float], str]]] = {}
 
         for tt in tables:
-            safe_tbl = f'"{tt.name}"'
-            safe_eid = f'"{tt.entity_column}"'
-            safe_ts = f'"{tt.timestamp_column}"'
+            safe_tbl = self._table_sql(tt.name)
+            safe_eid = db.quote_identifier(tt.entity_column)
+            safe_ts = db.quote_identifier(tt.timestamp_column)
 
             where_parts = [f"{safe_eid} IS NOT NULL", f"{safe_ts} IS NOT NULL"]
-            if source_db_filter:
-                escaped_src = source_db_filter.replace("'", "''")
-                where_parts.append(f"source_db = '{escaped_src}'")
+            if eff_scope_filter:
+                escaped_src = eff_scope_filter.replace("'", "''")
+                where_parts.append(f"{db.quote_identifier(table_tenant_col[tt.name])} = '{escaped_src}'")
 
-            # Push entity filter into SQL for massive speedup
             if target_ids is not None and len(target_ids) <= 500:
+                if not target_ids:
+                    continue
                 id_list = ", ".join("'" + eid.replace("'", "''") + "'" for eid in target_ids)
-                where_parts.append(f"CAST({safe_eid} AS VARCHAR) IN ({id_list})")
+                where_parts.append(f"{db.cast_as_text_sql(safe_eid)} IN ({id_list})")
 
             where = "WHERE " + " AND ".join(where_parts)
 
             try:
-                arrow_table = con.cursor().sql(f"SELECT * FROM {safe_tbl} {where} ORDER BY {safe_ts}").to_arrow_table()
+                arrow_table = db.query(f"SELECT * FROM {safe_tbl} {where} ORDER BY {safe_ts}")
             except Exception:
                 continue
 
-            assert arrow_table is not None
             if len(arrow_table) == 0:
                 continue
 
@@ -752,8 +828,11 @@ def _to_epoch(value: Any) -> float | None:
     if isinstance(value, datetime.date):
         return datetime.datetime(value.year, value.month, value.day).timestamp()
     if isinstance(value, str):
+        text = value.strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
         try:
-            return datetime.datetime.fromisoformat(value).timestamp()
+            return datetime.datetime.fromisoformat(text).timestamp()
         except ValueError:
             return None
     return None

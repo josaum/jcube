@@ -1904,7 +1904,7 @@ class TailFlow(nn.Module):
         refit_stride: int = 64,
         threshold_quantile: float = 0.95,
         alarm_alpha: float = 0.05,
-        exclude_anomalies: bool = True,
+        exclude_anomalies: bool = False,
         exclude_alpha: float | None = None,
         min_consecutive_to_exclude: int = 1,
         winsorize_alpha: float | None = None,
@@ -1913,12 +1913,12 @@ class TailFlow(nn.Module):
         """Fit an internal causal StreamingEVTDetector over validation anomaly NLL scores.
 
         Note:
-            Legacy ``exclude_anomalies=True, min_consecutive_to_exclude=1`` defaults are
-            retained for pre-``v0.8.0`` backwards compatibility (``TODO(TD-012)``). On long
-            streaming deployments, pass ``exclude_anomalies=False`` for strict alarm-budget
-            calibration or ``exclude_alpha=0.02, min_consecutive_to_exclude=3,
-            winsorize_alpha=0.01, max_consecutive_exclusions=window_size`` (``HYP-012``
-            burst-SPOT) to avoid the finite-window hard-exclusion right-tail censoring ratchet.
+            Defaults to ``exclude_anomalies=False`` (matching ``StreamingEVTDetector`` and
+            ``rolling_evt_calibrate_scores``) for strict alarm-budget calibration without
+            the finite-window hard-exclusion right-tail censoring ratchet (``HYP-012``).
+            For plateau-shielded detection, opt into burst-SPOT kwargs:
+            ``exclude_anomalies=True, exclude_alpha=0.02, min_consecutive_to_exclude=3,
+            winsorize_alpha=0.01, max_consecutive_exclusions=window_size``.
         """
         out = self.predict_all(x_calib, x_hist=x_hist_calib, num_samples=0)
         det = StreamingEVTDetector(
@@ -2198,7 +2198,7 @@ class TailFlow(nn.Module):
         refit_stride: int = 64,
         threshold_quantile: float = 0.95,
         alarm_alpha: float = 0.05,
-        exclude_anomalies: bool = True,
+        exclude_anomalies: bool = False,
         exclude_alpha: float | None = None,
         min_consecutive_to_exclude: int = 1,
         winsorize_alpha: float | None = None,
@@ -2207,12 +2207,12 @@ class TailFlow(nn.Module):
         """Score a continuous (T, D) stream strictly causally (one step ahead, zero lookahead).
 
         Note:
-            Legacy ``exclude_anomalies=True, min_consecutive_to_exclude=1`` defaults are
-            retained for pre-``v0.8.0`` backwards compatibility (``TODO(TD-012)``). On long
-            streaming deployments, pass ``exclude_anomalies=False`` for strict alarm-budget
-            calibration or ``exclude_alpha=0.02, min_consecutive_to_exclude=3,
-            winsorize_alpha=0.01, max_consecutive_exclusions=window_size`` (``HYP-012``
-            burst-SPOT) to avoid the finite-window hard-exclusion right-tail censoring ratchet.
+            Defaults to ``exclude_anomalies=False`` (matching ``StreamingEVTDetector`` and
+            ``rolling_evt_calibrate_scores``) for strict alarm-budget calibration without
+            the finite-window hard-exclusion right-tail censoring ratchet (``HYP-012``).
+            For plateau-shielded detection, opt into burst-SPOT kwargs:
+            ``exclude_anomalies=True, exclude_alpha=0.02, min_consecutive_to_exclude=3,
+            winsorize_alpha=0.01, max_consecutive_exclusions=window_size``.
         """
         arr = np.asarray(series, dtype=np.float64)
         n_t, d = arr.shape

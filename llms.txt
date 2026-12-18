@@ -2,7 +2,7 @@
 
 > Single-pass heavy-tailed normalizing flows (`TailFlow`), zero-shot schema-agnostic Perceiver hypernetworks (`HyperTailFlow`), Arrow-native-first database connectors with automatic ODBC fallback (`jc.connect`), and Arrow-first Joint-Embedding Predictive Architectures (`Event-JEPA-Cube`) — machine-verified from first principles in Lean 4 (`v4.36.0`, `0 sorry`, standard axioms only).
 
-- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.7.2 (Burst-SPOT streaming EVT & pure-Rust `jcube_rolling_evt_calibrate`, `RelationEncoder` & `DecisionAudit` for Atlas Discovery, Arrow `=60.1.0` alignment)
+- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.8.0 (Universal multi-DB graph materializer, Taleb SCFT density triad, zero-torch pure-Python pixel decoders, Platonic PRH `arXiv:2610.39302v1` suite + pair-free GW + Lean 4 `Platonic.lean`, zero-leakage causal probes, DDP `SharedGraphStore`, 0 open debt)
 - **Repository:** https://github.com/josaum/jcube
 - **Flagship Preprint (Zenodo DOI):** https://doi.org/10.5281/zenodo.24993685
 - **Companion Preprint (Zenodo DOI):** https://doi.org/10.5281/zenodo.24989226
@@ -13,7 +13,7 @@
 
 ## Developer Documentation
 
-- [Documentation Hub](https://github.com/josaum/jcube/blob/main/docs/README.md): Curated index of guides, architecture docs, benchmarks, and papers (`v0.7.2`).
+- [Documentation Hub](https://github.com/josaum/jcube/blob/main/docs/README.md): Curated index of guides, architecture docs, benchmarks, and papers (`v0.8.0`).
 - [Pure-Rust Arrow Kernels & Ontology Engine](https://github.com/josaum/jcube/blob/main/docs/ontology-and-rust-kernels.md): Zero-torch Rust Arrow C Data Interface signatures, TBox + ABox `OntologyModel`, pure-Rust tail/EVT/TailFlow scoring, and `v0.5.1` Arrow IPC edge discovery, level-split, placeholder, and inherited-read kernels.
 - [Relational Embeddings & Decision Preservation](https://github.com/josaum/jcube/blob/main/docs/relation-encoders.md): Pure-Rust `jcube_arrow_ipc` `RelationEncoder` conditional path embeddings and independent finite-support `decision::DecisionAudit` collision checks.
 - [Multi-Target Native Wheels & Atlas Integration](https://github.com/josaum/jcube/blob/main/docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md): Prebuilt `py3-none-<platform>` wheels (macOS arm64/x86_64, Linux x86_64/arm64, Windows amd64) bundling `libjcube_arrow_ipc`, strict monotonic tail guards, and Atlas 1P/3P evaluation harness.
@@ -33,7 +33,10 @@
 - [`event_jepa_cube/hyper_tail_flow.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/hyper_tail_flow.py): Native zero-`torch` `HyperTailFlow`, `HyperTailFlowConfig` (historical PyTorch Perceiver reference preserved in [`reference_hyper_tail_flow.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/reference_hyper_tail_flow.py)).
 - [`event_jepa_cube/tail_analytics.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/tail_analytics.py): Taleb SCFT diagnostics, Grimshaw GPD MLE, `ConditionalGPDHead`, causal `StreamingEVTDetector` / `MultiChannelEVTDetector` (opt-in `burst_spot` preset, `HYP-012`).
 - [`event_jepa_cube/arrow_bridge.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/arrow_bridge.py): Zero-copy DuckDB/Arrow IPC buffers, C++ tokenization, CSR slicing, `ArrowBatchLoader`.
-- [`event_jepa_cube/hyper_encoder.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/hyper_encoder.py): `HyperPlatonicEncoder`, `PerceiverLoRAHypernet`, `FastWeightTemporalMemory`.
+- [`event_jepa_cube/hyper_encoder.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/hyper_encoder.py): `HyperPlatonicEncoder`, `PerceiverLoRAHypernet`, `FastWeightTemporalMemory`, `good_view_lejepa_loss`.
+- [`event_jepa_cube/universal_materialize.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/universal_materialize.py): Zero-hardcoding multi-DB/multi-domain `discover_database_schema()`, `materialize_database_graph()`.
+- [`event_jepa_cube/media_embeddings.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/media_embeddings.py): Zero-`torch`, zero-Pillow pure-Python JPEG/GIF/PNG/BMP pixel decoders (`decode_media_rgb`, `encode_media_embedding`, `extract_image_good_views`, `fit_multiview_media_embeddings`).
+- [`event_jepa_cube/platonic.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/platonic.py): Zero-`torch` Platonic PRH (`arXiv:2610.39302v1`) suite (`fit_spectral_jepa`, `fit_multi_view_spectral_jepa`, `fit_multiview_graph_embeddings`, `fit_orthogonal_procrustes`, `align_without_pairs`, `foscttm`, `noise_matched_cross_modal_transfer`, `audit_platonic_alignment`).
 
 ## Formal Proofs (Lean 4 v4.36.0, 0 sorry)
 
@@ -43,6 +46,7 @@
 - [`lean/TailFlow/Bijections.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/Bijections.lean): Theorem 1 — Durkan RQS $C^1$/inverse, ActNorm, LU, Householder $\log|\det|=0$, Bayes temperature calibration invariance.
 - [`lean/TailFlow/RegularVariation.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/RegularVariation.lean): Theorem 2 — Exact power-law ray exponents, Gaussian tail collapse, infinite KL ($\xi \ge 1/2$), super-exponential $\chi^2$ explosion ($\forall \xi > 0$).
 - [`lean/TailFlow/TemporalMemory.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/TemporalMemory.lean): Theorem 3 — Continuous-time decay semigroup, closed-form `FastWeightTemporalMemory`, BIBO stability, zero-axiom `causal_fold_zero_lookahead`.
+- [`lean/TailFlow/Platonic.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/Platonic.lean): Platonic PRH (`arXiv:2610.39302v1`) — Orthogonal JEPA invariance, single-rotation alignment `Q = Q_B Q_Aᵀ`, spectral trace decomposition, Section 5.1 noise-matched scale `σ = √(c⁻² - 1)` & Tikhonov equivalence, Theorem 3 lower bound `2k(1 - ρ)`, and pair-free GW orthogonal invariance.
 - [`lean/TailFlow/LatentDistillation.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/LatentDistillation.lean): Eq. (8)–(9), Prop. 1–2, Thm. 5–6 — Logit perturbation bounds, zero-axiom `greedy_prefix_preserved`, frame invariance, orthogonal-basis second-moment scaling, vocabulary-metric Pythagorean equivalence, and margin trust-region scaling.
 
 ## Papers & Citation Metadata

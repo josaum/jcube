@@ -4,7 +4,7 @@
 
 **TailFlow** ([`event_jepa_cube/tail_flow.py`](../event_jepa_cube/tail_flow.py)) is a single-pass heavy-tailed normalizing flow unifying **density estimation**, **calibrated classification**, **probabilistic forecasting**, and **EVT anomaly detection** inside one exact invertible bijection.
 
-**HyperTailFlow** ([`event_jepa_cube/hyper_tail_flow.py`](../event_jepa_cube/hyper_tail_flow.py)) generalizes TailFlow zero-shot across unseen tabular schemas of arbitrary dimensionality $D$ via a Perceiver LoRA + orthogonal Householder hypernetwork.
+**HyperTailFlow** ([`event_jepa_cube/hyper_tail_flow.py`](../event_jepa_cube/hyper_tail_flow.py)) is the eager zero-`torch` native CPU calibrated flow backed by pure-Rust Student-$t$ scoring (`CalibratedTailFlow`); the historical PyTorch Perceiver LoRA + Householder reference hypernetwork lives in [`event_jepa_cube/reference_hyper_tail_flow.py`](../event_jepa_cube/reference_hyper_tail_flow.py).
 
 ---
 
@@ -26,7 +26,7 @@ Every method below accepts **database `TableRef`s** (`db.table(...)` / `db.sql(.
 | `.score(X, y=None)` | `float` | Classification accuracy when labeled; mean exact log-likelihood when unsupervised. |
 | `.score_anomalies(X, mode="auto")` | `NDArray (B,)` | Coordinate-invariant latent surprise (`"latent"`), negative log-likelihood (`"nll"`), or `"auto"`. |
 | `.forecast(X_hist, num_samples=64)` | `dict[str, NDArray]` | Antithetic multi-horizon probabilistic forecast (`mean`, `q10`, `q50`, `q90`). |
-| `.fit_evt(X_calib, ...)` | `self` | Attaches a strictly causal rolling SPOT `StreamingEVTDetector` over validation anomaly scores. |
+| `.fit_evt(X_calib, ...)` | `self` | Attaches a strictly causal rolling `StreamingEVTDetector` over validation anomaly scores (defaults to `exclude_anomalies=False`; opt-in `HYP-012` burst-SPOT kwargs supported). |
 | `.predict_all(X, x_hist=None)` | `TailFlowOutput` | Single unified pass returning density, class posteriors, forecast quantiles, anomaly scores, and EVT p-values. |
 | `.predict_arrow(X, keep_columns=True)` | `pa.Table` | Single-pass typed Arrow table ready for `db.write(...)`. |
 | `.save(path)` / `TailFlow.load(path)` | `None` / `TailFlow` | Persists config, PIT parameters, weights, EVT detector, class names, and Arrow schema adapter. |
@@ -88,7 +88,7 @@ fc = model.forecast(x_hist, num_samples=64)
 print("Forecast mean shape:", fc["mean"].shape)  # (1, 12, 3)
 
 # Strictly causal streaming EVT anomaly detection (zero future lookahead)
-# For long streams, pass exclude_anomalies=False (strict alarm budget) or HYP-012 burst-SPOT kwargs:
+# Defaults to exclude_anomalies=False (strict alarm budget); opt into HYP-012 burst-SPOT for plateau shielding:
 stream_scores = model.score_sequence_anomalies(
     series[650:],
     history_seed=series[:650],
@@ -117,21 +117,30 @@ rust_evt = jc.rolling_evt_calibrate_native(
 
 ### 4. Zero-Shot Cross-Schema Transfer with `HyperTailFlow`
 
-Pretrain once on synthetic variable-$D$ tasks (or load a saved checkpoint), then compile unseen database tables of **any dimensionality $D$** in milliseconds with zero real-data training steps:
+Use the eager zero-`torch` native `jc.HyperTailFlow` for CPU Arrow scoring, or import the optional PyTorch Perceiver reference hypernetwork from `event_jepa_cube.reference_hyper_tail_flow`:
 
 ```python
 import event_jepa_cube as jc
 
-hyper = jc.HyperTailFlow(num_blocks=3, hidden_dim=64)
-hyper.meta_fit_synthetic(num_steps=120, dim_range=(2, 24))
-
+# Native zero-torch CPU HyperTailFlow (backed by pure-Rust Student-t scoring):
+hyper = jc.HyperTailFlow(jc.HyperTailFlowConfig(seed=42)).meta_fit(synthetic_steps=200)
 with jc.connect("prod.duckdb") as db:
-    # Zero-shot compilation (adapt_steps=0) or optional few-shot adaptation (adapt_steps=20)
-    compiled = hyper.compile_table(db.table("unseen_table_train"), target="status", adapt_steps=0)
+    scored = hyper.predict_arrow(db.table("unseen_table_live"))
+    db.write("unseen_table_scored", scored)
+
+# Optional PyTorch Perceiver reference (requires explicit `torch` install):
+from event_jepa_cube.reference_hyper_tail_flow import (
+    HyperTailFlow as ReferenceHyperTailFlow,
+    HyperTailFlowConfig as ReferenceHyperTailFlowConfig,
+)
+
+ref_hyper = ReferenceHyperTailFlow(ReferenceHyperTailFlowConfig(num_blocks=3, hidden_dim=64))
+ref_hyper.meta_fit(synthetic_steps=120, dim_range=(2, 24))
+with jc.connect("prod.duckdb") as db:
+    compiled = ref_hyper.compile_table(db.table("unseen_table_train"), target="status", adapt_steps=0)
     preds = compiled.predict(db.table("unseen_table_live"))
     latent = compiled.transform(db.table("unseen_table_live"))
-    scored = compiled.predict_arrow(db.table("unseen_table_live"))
-    db.write("unseen_table_scored", scored)
+    ref_scored = compiled.predict_arrow(db.table("unseen_table_live"))
 ```
 
 ---

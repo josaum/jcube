@@ -4,6 +4,7 @@ import TailFlow.Bijections
 import TailFlow.RegularVariation
 import TailFlow.TemporalMemory
 import TailFlow.LatentDistillation
+import TailFlow.Platonic
 
 /-!
 # Formal First-Principles Lean 4 Verification of TailFlow & HyperTailFlow
@@ -37,4 +38,10 @@ Umbrella module re-exporting all machine-checked, first-principles proofs (zero 
   RMS cancellation, orthogonal-basis left-multiplication second-moment scaling & split calibration
   recovery, head-aligned vocabulary-metric Pythagorean equivalence, and margin-safe trust-region
   scaling guarantee.
+- `TailFlow.Platonic` (**PRH `arXiv:2610.39302v1` Thm. 1 & 3, Prop. 1–2, §5.1–§5.2**): orthogonal
+  invariance of JEPA loss, single-rotation cross-modal alignment `Q = Q_B Q_Aᵀ`, spectral JEPA
+  trace decomposition & isotropic covariance preservation, exact noise-matched transfer scale
+  `σ = √(c⁻² - 1)` and expected-noise Tikhonov equivalence, Pythagorean world-signal vs. nuisance
+  split & irreducible cross-modal alignment-error lower bound `2k (1 - ρ)`, and exact orthogonal
+  invariance of pair-free Gromov-Wasserstein alignment.
 -/

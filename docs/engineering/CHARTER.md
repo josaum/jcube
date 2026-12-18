@@ -1,7 +1,7 @@
 # Project Charter — JCube (`event-jepa-cube`)
 
 **Status:** Active (Living Single Source of Truth)
-**Snapshot Anchor:** `2026-12-16` · Package and Git tag `v0.7.2`
+**Snapshot Anchor:** `2026-12-18` · Package and Git tag `v0.8.0`
 **Governance Meta-ADR:** [ADR-0000: Adopt MADR 4.0.0 and 3-Tier Antigravity Engineering OS](../adr/0000-use-madr-and-engineering-os.md)
 
 ---
@@ -42,16 +42,16 @@ JCube explicitly **will NOT**:
 
 All release and identity metadata MUST stay synchronized across the following authoritative repository manifests (mechanically enforced in CI via `.agents/scripts/validate_customizations.py --strict`; [`TD-002`](TECH_DEBT.md#td-002) and [`TD-008`](TECH_DEBT.md#td-008) repaid in `v0.7.0`):
 
-| Manifest | Exact Verified Value (Snapshot `2026-12-16`, `v0.7.2`) | Role |
+| Manifest | Exact Verified Value (Snapshot `2026-12-18`, `v0.8.0`) | Role |
 | :--- | :--- | :--- |
 | [`README.md`](../../README.md) | Title `JCube: TailFlow, HyperTailFlow & Event-JEPA-Cube`; Flagship DOI `10.5281/zenodo.24993685`; Companion DOI `10.5281/zenodo.24989226` | Public landing page & quickstart |
-| [`pyproject.toml`](../../pyproject.toml) | `name = "event-jepa-cube"`, `version = "0.7.2"`, `requires-python = ">=3.11"`, `dependencies = ["pyarrow>=23.0.1", "duckdb>=2.0"]`, CLI `digital-twin = "event_jepa_cube.twin_api:main"` | Python packaging, extras & tool config |
-| [`event_jepa_cube/__init__.py`](../../event_jepa_cube/__init__.py) | `__version__ = "0.7.2"`, PEP 562 `_LAZY_TORCH_EXPORTS` | Runtime version & public API surface |
+| [`pyproject.toml`](../../pyproject.toml) | `name = "event-jepa-cube"`, `version = "0.8.0"`, `requires-python = ">=3.11"`, `dependencies = ["pyarrow>=23.0.1", "duckdb>=2.0"]`, CLI `digital-twin = "event_jepa_cube.twin_api:main"` | Python packaging, extras & tool config |
+| [`event_jepa_cube/__init__.py`](../../event_jepa_cube/__init__.py) | `__version__ = "0.8.0"`, PEP 562 `_LAZY_TORCH_EXPORTS` | Runtime version & public API surface |
 | [`rust/Cargo.toml`](../../rust/Cargo.toml) | `name = "jcube-arrow-ipc"`, `lib.name = "jcube_arrow_ipc"`, `version = "0.3.0"` (independent ABI v1 semver per [`Y-008`](../adr/DECISION_LOG.md#y-008), synced to `lib.rs` via `env!("CARGO_PKG_VERSION")`), `edition = "2021"`, `crate-type = ["cdylib", "rlib"]`, binary `jcube-fit` | Native Arrow C Data / IPC / learning / distillation crate |
 | [`lean/lakefile.toml`](../../lean/lakefile.toml) & [`lean/lean-toolchain`](../../lean/lean-toolchain) | `name = "tailflow-proofs"`, `defaultTargets = ["TailFlow"]`, `leanprover/lean4:v4.36.0`, `mathlib` `v4.36.0` | Machine-checked formal proof package |
-| [`CITATION.cff`](../../CITATION.cff) | Version `0.7.2`, date `2026-12-16`, MIT, author `Dionisio Chiuratto Agourakis` (ORCID `0009-0000-4863-9143`), both Zenodo DOIs | Academic citation metadata |
+| [`CITATION.cff`](../../CITATION.cff) | Version `0.8.0`, date `2026-12-18`, MIT, author `Dionisio Chiuratto Agourakis` (ORCID `0009-0000-4863-9143`), both Zenodo DOIs | Academic citation metadata |
 | [`.zenodo.json`](../../.zenodo.json) | Companion preprint metadata (`HyperPlatonic POT-JEPA`, `v1.0.0`, `2026-12-08`, `cc-by-4.0`, ORCID `0009-0000-4863-9143`) | Zenodo archive descriptor |
-| [`.well-known/agent-card.json`](../../.well-known/agent-card.json) | `name = "JCube (event-jepa-cube)"`, `version = "0.7.2"`, MIT, author metadata, DOIs | A2A / agent discovery card |
+| [`.well-known/agent-card.json`](../../.well-known/agent-card.json) | `name = "JCube (event-jepa-cube)"`, `version = "0.8.0"`, MIT, author metadata, DOIs | A2A / agent discovery card |
 | [`llms.txt`](../../llms.txt) & [`llms-full.txt`](../../llms-full.txt) | Canonical title, repo URL, author, API & docs summary | LLM retrieval index |
 | `AGENTS.md` | Always-on Antigravity root instruction anchor (≤8,000 bytes, target <6 KB, plain Markdown) | Agent engineering entry point |
 
@@ -83,18 +83,18 @@ Per [Y-003](../adr/DECISION_LOG.md#y-003), JCube deliberately avoids artificial 
 
 ## 4. Repository Organization & Module Architecture
 
-### Verified Directory & File Layout (Snapshot `2026-12-16`, `v0.7.2`)
+### Verified Directory & File Layout (Snapshot `2026-12-18`, `v0.8.0`)
 
 JCube enforces clean domain boundaries, explicit public exports (`__all__` / `pub`), and bans catch-all dumping grounds (`utils/`, `misc/`, `helpers/`).
 
 | Directory | Verified Inventory | Role & Boundary Rules |
 | :--- | :--- | :--- |
-| [`event_jepa_cube/`](../../event_jepa_cube/__init__.py) | **63 `.py` files**: 60 checked under strict `ruff` (`py311`) + `mypy` (including zero-`torch` core, latent distillation, Rust FFI, connectors, and optional PyTorch reference modules) + 3 retired historical V1/V5/Modal runners excluded pending `v0.8.0` archival ([`TD-001`](TECH_DEBT.md#td-001)) | Production Python package (`py.typed` PEP 561). Default import path MUST remain zero-`torch` (`INV-002`). Only `event_jepa_cube*` ships in wheels (`INV-011`). |
+| [`event_jepa_cube/`](../../event_jepa_cube/__init__.py) | **63 `.py` files**: **100% (`63/63`)** checked under strict `ruff` (`py311`) + `mypy` (zero-`torch` core, universal DB-agnostic graph materializer, pure-Python media pixel decoders, Platonic PRH suite, latent distillation, Rust FFI, connectors, and optional PyTorch reference modules; `TD-001` repaid) | Production Python package (`py.typed` PEP 561). Default import path MUST remain zero-`torch` (`INV-002`). Only `event_jepa_cube*` ships in wheels (`INV-011`). |
 | [`rust/src/`](../../rust/src/lib.rs) | **12 `.rs` files**: 11 library modules (`lib.rs`, `c_data.rs`, `composition.rs`, `decision.rs`, `edges.rs`, `graph.rs`, `latent_distill.rs`, `learning.rs`, `ontology.rs`, `tail_analytics.rs`, `tail_flow.rs`) + 1 standalone CLI (`bin/jcube-fit.rs`) | Pure-Rust `cdylib`/`rlib` Arrow C Data & IPC kernels (`INV-003`, `INV-010`, `INV-014`). Zero PyO3/NumPy C ABI dependencies. |
-| [`lean/`](../../lean/TailFlow.lean) | **11 files** (8 `.lean` + 3 config): `TailFlow.lean`, `TailFlow/{Calculus,MarginalPIT,Bijections,RegularVariation,TemporalMemory,LatentDistillation,Theorems}.lean`, `lakefile.toml`, `lean-toolchain`, `.gitignore` | Machine-checked first-principles formal proofs (`v4.36.0`, `0 sorry`, CI-gated via `.github/workflows/lean.yml`, `INV-001`). |
+| [`lean/`](../../lean/TailFlow.lean) | **12 files** (9 `.lean` + 3 config): `TailFlow.lean`, `TailFlow/{Calculus,MarginalPIT,Bijections,RegularVariation,TemporalMemory,LatentDistillation,Platonic,Theorems}.lean`, `lakefile.toml`, `lean-toolchain`, `.gitignore` | Machine-checked first-principles formal proofs (`v4.36.0`, `0 sorry`, 29 live audited theorems, CI-gated via `.github/workflows/lean.yml`, `INV-001`). |
 | [`docs/`](../README.md) | Developer guides, benchmarks (`docs/benchmarks/`), and additive Engineering OS docs in `docs/{engineering,adr,research}/` | Documentation hub organized along Diátaxis quadrants without relocating any legacy path ([Y-005](../adr/DECISION_LOG.md#y-005)). |
 | `tests/` | `conftest.py` (shared fixtures + `--strict-markers` routing), 55+ `test_*.py` suites, and 5-tier Antigravity E2E suite (`tests/e2e_antigravity/`) | Unit, native Rust/FFI, differential Python↔Rust, and causal-leakage regression suites (`INV-002`..`INV-008`). |
-| [`examples/`](../../examples/) | **15 `.py` files** | Runnable quickstarts, A/B experiments, and reproducible benchmark harnesses. |
+| [`examples/`](../../examples/) | **16 `.py` files** | Runnable quickstarts, A/B experiments, and reproducible benchmark harnesses. |
 | [`scripts/`](../../scripts/) | **7 files** (`audit_lean_proofs.py`, `build_wheels.py`, `eval_atlas_amazon_benchmark.py`, `benchmark_hash_embedding.py`, `benchmark_native_graph.py`, `hospital_rust_pilots.py`, `send_lan_gpu_job.sh`) | Packaging, Lean axiom auditing, wheel builders, and standalone benchmark drivers. |
 | [`paper/`](../../paper/) | **16 files**: 4 PDF/A preprints (incl. Sedenion Latent Distillation v2), 1 arXiv tarball, 4 `.tex`, 4 `.bib`, 3 `.xmpdata` | Archived manuscripts and BibTeX bibliographies indexed in [SOTA Literature](../research/SOTA_LITERATURE.md). |
 | `reports/` | Historical analysis scripts, `.tex` sources, and 3 historical `.pdf` deliverables (zero tracked `.aux/.log/.out/.toc` artifacts; `TD-006` repaid) | Historical ad-hoc analysis scripts; excluded from wheel packaging (`INV-011`) and lint. |

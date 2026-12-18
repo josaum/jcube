@@ -18,16 +18,20 @@ Usage::
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
+
+from .identity import parse_node_id
 
 try:
     import modal
 except ImportError:  # pragma: no cover - optional runtime dependency
     modal = None
 
+# Legacy default healthcare filter retained for backward-compatible callers;
+# ``BridgeConfig.key_types = None`` (the default in ``load_bridge_config``)
+# pushes nodes from ANY domain without filtering.
 KEY_TYPES = frozenset(
     {
         "INTERNACAO",
@@ -47,7 +51,6 @@ DEFAULT_FILTER_TAG = "graph_node"
 DEFAULT_BATCH_SIZE = 10_000
 DEFAULT_GRAPH_PATH = "/data/jcube_graph.parquet"
 DEFAULT_WEIGHTS_PATH = "/cache/tkg-v5/node_embeddings.arrow"
-_NODE_ID_RE = re.compile(r"^(?:(?P<source_db>[^/]+)/)?ID_CD_(?P<entity_type>[A-Z0-9]+)_(?P<entity_id>.+)$")
 
 
 @dataclass(frozen=True)
@@ -63,7 +66,7 @@ class BridgeConfig:
     tenant_id: str | None
     repo: str | None
     rev: str | None
-    key_types: frozenset[str]
+    key_types: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -82,8 +85,8 @@ def load_bridge_config() -> BridgeConfig:
         raise RuntimeError("Set MYCELIA_API_KEY (or MYCELIA_BEARER_TOKEN) before running jcube_bridge.")
 
     key_types_env = os.getenv("JCUBE_KEY_TYPES")
-    key_types = KEY_TYPES
-    if key_types_env:
+    key_types: frozenset[str] | None = None
+    if key_types_env and key_types_env.strip() != "*":
         parsed = {item.strip().upper() for item in key_types_env.split(",") if item.strip()}
         if parsed:
             key_types = frozenset(parsed)
@@ -105,34 +108,26 @@ def load_bridge_config() -> BridgeConfig:
 
 
 def describe_node(node_id: str) -> NodeDescriptor:
-    text = str(node_id)
-    match = _NODE_ID_RE.match(text)
-    if not match:
-        return NodeDescriptor(
-            node_id=text,
-            source_db=None,
-            entity_type=None,
-            entity_id=None,
-            scoped=False,
-            node_kind="other",
-        )
-
-    source_db = match.group("source_db")
-    entity_type = match.group("entity_type")
-    entity_id = match.group("entity_id")
+    parsed = parse_node_id(str(node_id))
     return NodeDescriptor(
-        node_id=text,
-        source_db=source_db,
-        entity_type=entity_type,
-        entity_id=entity_id,
-        scoped=source_db is not None,
-        node_kind="instance",
+        node_id=parsed.raw,
+        source_db=parsed.scope,
+        entity_type=parsed.entity_type,
+        entity_id=parsed.entity_id,
+        scoped=parsed.scope is not None,
+        node_kind=parsed.node_kind,
     )
 
 
-def should_push_node(node_id: str, key_types: frozenset[str] = KEY_TYPES) -> bool:
+def should_push_node(node_id: str, key_types: frozenset[str] | None = None) -> bool:
+    """Return True if *node_id* should be pushed (``key_types=None`` pushes all domains)."""
+    if key_types is None:
+        return True
     descriptor = describe_node(node_id)
-    return descriptor.entity_type in key_types
+    if descriptor.entity_type is None:
+        return False
+    upper_allowed = {t.upper() for t in key_types}
+    return descriptor.entity_type.upper() in upper_allowed
 
 
 def build_node_payload(
@@ -252,9 +247,10 @@ def push_embeddings_to_mycelia(
         total_inserted += int(inserted) if isinstance(inserted, int) else len(batch_vectors)
         batch_count += 1
 
+    first_vec = embeddings[selected_indices[0]]
     verification = store.search_similar(
         config.collection,
-        vector=embeddings[selected_indices[0]].tolist(),
+        vector=first_vec.tolist() if hasattr(first_vec, "tolist") else list(first_vec),
         limit=5,
         tenant_id=config.tenant_id,
         repo=config.repo,

@@ -3,7 +3,7 @@
 **Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, and Arrow-first Joint-Embedding Predictive Architectures (JEPA) for multidimensional tabular density estimation, classification, probabilistic forecasting, and Extreme Value Theory (EVT) anomaly detection — machine-verified from first principles in Lean 4 (`0 sorry`).**
 
 [![CI](https://github.com/josaum/jcube/actions/workflows/ci.yml/badge.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.7.2-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.7.2)
+[![Release](https://img.shields.io/badge/release-v0.8.0-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.8.0)
 [![Rust ABI](https://img.shields.io/badge/Rust%20Arrow%20IPC-zero--torch%20runtime-f97316.svg)](docs/ontology-and-rust-kernels.md)
 [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24993685.svg)](https://doi.org/10.5281/zenodo.24993685)
 [![Companion DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24989226.svg)](https://doi.org/10.5281/zenodo.24989226)
@@ -179,7 +179,7 @@ with jc.connect("prod.duckdb") as db:
 `tail_profile()`, `tail_profile_native()`, and `rolling_evt_calibrate_native()` enforce statistical invariants across Python and Rust (`INV-004`, `INV-007`):
 - **Strict monotonic sample guard**: exceedances are counted strictly above the requested `gpd_quantile` (never lowered to the median on small $n$); any sample with fewer than `min_tail_exceedances` (default `20`) returns `"insufficient_tail_sample"`.
 - **Hill / GPD shape reconciliation & Smith (1985) pole guard**: negative GPD shape ($\hat{\xi} < 0$, bounded upper tail) can never be classified as `"extremistan_infinite_variance"` or `"extremistan_infinite_mean"`, and GPD MLE guards the unbounded $\xi \le -0.95$ boundary pole with tie-preserving quantiles.
-- **Burst-gated + winsorized streaming SPOT (`StreamingEVTDetector.burst_spot()`, `MultiChannelEVTDetector.burst_spot()`, `jc.rolling_evt_calibrate_native(...)`)**: single-step hard SPOT exclusion on a finite ring buffer triggers a right-tail censoring ratchet (`63.3%` stationary false alarms, `91.32%` SMD-28 flags). Opt-in `burst_spot` (`min_consecutive_to_exclude=3`, `exclude_alpha=0.02`, `winsorize_alpha=0.01`, `max_consecutive_exclusions=W`) stays calibrated on stationary $\mathcal{N}(0,1)$ / $t_3$ streams (`5.1% / 5.0%`), preserves 400-step plateau recall (`100%`) and permanent shift recovery (`5.0%`), and lifts locked 22-server held-out SMD (`556,450` events) ROC-AUC `0.7189 → 0.8129`, PR-AUC `0.1018 → 0.1512`, and F1 `0.1390 → 0.1995` ([`docs/benchmarks/hyp012-burst-spot-smd28.json`](docs/benchmarks/hyp012-burst-spot-smd28.json)); `exclude_anomalies=False` remains the default on `StreamingEVTDetector` / `MultiChannelEVTDetector` / `rolling_evt_calibrate_*` for strict `<10%` alarm budgets.
+- **Burst-gated + winsorized streaming SPOT (`StreamingEVTDetector.burst_spot()`, `MultiChannelEVTDetector.burst_spot()`, `jc.rolling_evt_calibrate_native(...)`)**: single-step hard SPOT exclusion on a finite ring buffer triggers a right-tail censoring ratchet (`63.3%` stationary false alarms, `91.32%` SMD-28 flags). Opt-in `burst_spot` (`min_consecutive_to_exclude=3`, `exclude_alpha=0.02`, `winsorize_alpha=0.01`, `max_consecutive_exclusions=W`) stays calibrated on stationary $\mathcal{N}(0,1)$ / $t_3$ streams (`5.1% / 5.0%`), preserves 400-step plateau recall (`100%`) and permanent shift recovery (`5.0%`), and lifts locked 22-server held-out SMD (`556,450` events) ROC-AUC `0.7189 → 0.8129`, PR-AUC `0.1018 → 0.1512`, and F1 `0.1390 → 0.1995` ([`docs/benchmarks/hyp012-burst-spot-smd28.json`](docs/benchmarks/hyp012-burst-spot-smd28.json)); `exclude_anomalies=False` is the default across all streaming EVT APIs (`StreamingEVTDetector`, `MultiChannelEVTDetector`, `rolling_evt_calibrate_*`, and `TailFlow.fit_evt` / `score_sequence_anomalies`) for strict `<10%` alarm budgets.
 
 ### Prebuilt Multi-Target Wheels (All 63 Modules, All 13 Extras)
 Every GitHub Release ships verified `py3-none-<platform>` wheels (working across Python 3.11+) plus `py3-none-any`, `tar.gz`, and `SHA256SUMS.txt`:
@@ -235,7 +235,9 @@ All core mathematical guarantees of **TailFlow** and **HyperTailFlow** are machi
 | [`lean/TailFlow/Bijections.lean`](lean/TailFlow/Bijections.lean) | **Theorem 1** — Exact Invertibility & Jacobian | Durkan RQS $C^1$ matching & quadratic inverse, `_ActNorm`, `_LULinear`, Householder $\log\|\det\| = 0$, Bayes temperature calibration invariance |
 | [`lean/TailFlow/RegularVariation.lean`](lean/TailFlow/RegularVariation.lean) | **Theorem 2** — Tail Preservation vs. Gaussian Collapse | Exact power-law ray exponents (`-(1 + (ν_min + D - 1)/(ν_0 ξ))`, `-(D + 1/ξ)`), bi-Lipschitz Gaussian collapse, $D_{\mathrm{KL}} = +\infty$ ($\xi \ge 1/2$), super-exponential $\chi^2$ explosion ($\forall \xi > 0$) |
 | [`lean/TailFlow/TemporalMemory.lean`](lean/TailFlow/TemporalMemory.lean) | **Theorem 3** — Continuous-Time Stability & Causality | Decay semigroup, exact closed-form `FastWeightTemporalMemory` kernel, BIBO stability, zero-axiom `causal_fold_zero_lookahead` |
-| [`lean/TailFlow.lean`](lean/TailFlow.lean) | Umbrella Audit Target | Imports all modules and [`lean/TailFlow/Theorems.lean`](lean/TailFlow/Theorems.lean) with `#print axioms` checks |
+| [`lean/TailFlow/LatentDistillation.lean`](lean/TailFlow/LatentDistillation.lean) | **Sedenion Distillation** — Eq. (8)–(9), Prop. 1–2, Thm. 5–6 | Exact NLL perturbation identity & logit-range bound, zero-axiom `greedy_prefix_preserved`, frame invariance, vocabulary-metric Pythagorean equivalence, margin trust-region bound |
+| [`lean/TailFlow/Platonic.lean`](lean/TailFlow/Platonic.lean) | **Platonic PRH** (`arXiv:2610.39302v1`) — Thm. 1 & 3, Prop. 1–2, §5.1–§5.2 | Injective-rendering world-state factorization, orthogonal JEPA invariance & single rotation `Q = Q_B Q_Aᵀ`, spectral trace decomposition, exact `σ = √(c⁻² - 1)` & Tikhonov equivalence, Theorem 3 lower bound `2k(1 - ρ)`, pair-free GW orthogonal invariance |
+| [`lean/TailFlow.lean`](lean/TailFlow.lean) | Umbrella Audit Target | Imports all modules and [`lean/TailFlow/Theorems.lean`](lean/TailFlow/Theorems.lean) with 29 live `#print axioms` checks (`scripts/audit_lean_proofs.py`) |
 
 ```bash
 cd lean && lake build
@@ -731,7 +733,7 @@ cube.load_registered_model("graph_attention", input_dim=768, heads=4)
 ```
 jcube/
 ├── event_jepa_cube/
-│   ├── __init__.py          # Public API exports + __version__ ("0.7.2") + PEP 562 lazy torch imports
+│   ├── __init__.py          # Public API exports + __version__ ("0.8.0") + PEP 562 lazy torch imports
 │   ├── ontology.py          # OntologyModel, TBoxContract, PropertyContract, load_tbox, bind_ontology (zero torch)
 │   ├── native_graph.py      # Rust C ABI bindings (Arrow C Data signatures, TBox parser, tail/EVT, edge/walk kernels)
 │   ├── tail_flow.py         # TailFlow: GPDMarginalPIT, RQS stack, Student-t base, .fit/.predict/.transform
@@ -840,7 +842,7 @@ python -m examples.hyper_platonic_hospital --db data/aggregated_fixed_union.db
 python -m examples.hospital_fat_tail_audit --db data/aggregated_fixed_union.db
 ```
 
-See [docs/README.md](docs/README.md) for all guides, [CONTRIBUTING.md](CONTRIBUTING.md) for contributor guidelines, and [CHANGELOG.md](CHANGELOG.md) for the full release history (`v0.7.2`).
+See [docs/README.md](docs/README.md) for all guides, [CONTRIBUTING.md](CONTRIBUTING.md) for contributor guidelines, and [CHANGELOG.md](CHANGELOG.md) for the full release history (`v0.8.0`).
 
 ---
 

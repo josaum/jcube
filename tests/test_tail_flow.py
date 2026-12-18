@@ -215,6 +215,8 @@ def test_tail_flow_unified_four_pillars_and_roundtrip_save(tmp_path: Path) -> No
     )
     model = TailFlow(cfg_cls).fit(x_tr, y_tr)
     model.fit_evt(x_tr[:150])
+    assert model.evt_detector is not None
+    assert model.evt_detector.exclude_anomalies is False
     out = model.predict_all(np.vstack((x_te, x_anom)))
     assert out.class_probs is not None
     assert out.evt_p_value is not None
@@ -275,10 +277,17 @@ def test_tail_flow_unified_four_pillars_and_roundtrip_save(tmp_path: Path) -> No
     assert np.all(q50 <= q90 + 1e-4)
     mae = float(np.mean(np.abs(out_ts.forecast_mean.numpy() - xf_te)))
     assert mae < 0.45, f"Forecast MAE unexpectedly high: {mae:.4f}"
-    # Verify sequence anomaly scoring causally (default & HYP-012 burst-SPOT kwargs)
+    # Verify sequence anomaly scoring causally (default exclude_anomalies=False & HYP-012 burst-SPOT kwargs)
     seq_res = ts_model.score_sequence_anomalies(series[600:], history_seed=series[500:600])
+    seq_noex = ts_model.score_sequence_anomalies(
+        series[600:],
+        history_seed=series[500:600],
+        exclude_anomalies=False,
+    )
     assert seq_res["evt_bits"].shape == (200,)
     assert np.all(np.isfinite(seq_res["raw_nll"]))
+    assert np.array_equal(seq_res["evt_p_value"], seq_noex["evt_p_value"])
+    assert np.array_equal(seq_res["evt_bits"], seq_noex["evt_bits"])
     seq_burst = ts_model.score_sequence_anomalies(
         series[600:],
         history_seed=series[500:600],
@@ -385,3 +394,65 @@ def test_theorem2_asymptotic_tail_index_preservation() -> None:
         f"Expected Theorem 2 polynomial slope ~ {pred_slope:.3f}, got {slope_heavy:.3f}"
     )
     assert float(lp_ray_heavy[-1] - lp_ray_gauss[-1]) > 100.0
+
+
+def test_tailflow_evt_defaults_avoid_finite_window_ratchet() -> None:
+    """TD-012 regression: TailFlow EVT methods default to exclude_anomalies=False and stay calibrated."""
+    import inspect
+
+    assert inspect.signature(TailFlow.fit_evt).parameters["exclude_anomalies"].default is False
+    assert inspect.signature(TailFlow.score_sequence_anomalies).parameters["exclude_anomalies"].default is False
+
+    rng = np.random.default_rng(2026)
+    x_train = rng.standard_normal((400, 2))
+    x_stream = rng.standard_normal((2500, 2))
+
+    model = TailFlow(
+        TailFlowConfig(
+            in_dim=2,
+            num_classes=0,
+            num_components=1,
+            num_blocks=2,
+            hidden_dim=16,
+            num_bins=6,
+            max_epochs=10,
+            batch_size=128,
+            lr=3e-3,
+            seed=19,
+        )
+    ).fit(x_train)
+
+    model.fit_evt(x_train[:200], window_size=200, refit_stride=32)
+    assert model.evt_detector is not None
+    assert model.evt_detector.exclude_anomalies is False
+
+    default_out = model.score_sequence_anomalies(
+        x_stream,
+        history_seed=x_train[:200],
+        window_size=200,
+        refit_stride=32,
+        alarm_alpha=0.05,
+    )
+    explicit_noex = model.score_sequence_anomalies(
+        x_stream,
+        history_seed=x_train[:200],
+        window_size=200,
+        refit_stride=32,
+        alarm_alpha=0.05,
+        exclude_anomalies=False,
+    )
+    legacy_hard = model.score_sequence_anomalies(
+        x_stream,
+        history_seed=x_train[:200],
+        window_size=200,
+        refit_stride=32,
+        alarm_alpha=0.05,
+        exclude_anomalies=True,
+        min_consecutive_to_exclude=1,
+    )
+
+    assert np.array_equal(default_out["evt_p_value"], explicit_noex["evt_p_value"])
+    default_flag_rate = float(np.mean(default_out["evt_p_value"] < 0.05))
+    legacy_flag_rate = float(np.mean(legacy_hard["evt_p_value"] < 0.05))
+    assert default_flag_rate < 0.12, f"Default EVT alarm rate drifted: {default_flag_rate:.3f}"
+    assert legacy_flag_rate > 0.30, f"Expected legacy hard-SPOT ratchet > 0.30, got {legacy_flag_rate:.3f}"

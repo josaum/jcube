@@ -1,16 +1,68 @@
-"""Single-hospital probe — runs on filtered subgraph embeddings."""
+"""Single-hospital probe — chronological, admission-time leakage-aware evaluation."""
 
+from __future__ import annotations
+
+import math
 import os
 
-import modal
+import numpy as np
+from numpy.typing import NDArray
+
+from event_jepa_cube.evaluation import (
+    evaluate_temporal_probe,
+    paired_bootstrap_ci,
+    pr_auc_exact,
+    roc_auc_exact,
+)
+
+__all__ = [
+    "POST_ADMISSION_LEAK_PREDICATES",
+    "evaluate_admission_probe",
+    "evaluate_temporal_probe",
+    "paired_bootstrap_ci",
+    "pr_auc_exact",
+    "roc_auc_exact",
+    "run_hospital_probes",
+]
+
+try:
+    import modal
+except ImportError:
+    from event_jepa_cube.train_local import _install_modal_stub
+
+    _install_modal_stub()
+    import modal
 
 scale_app = modal.App("jcube-probe-hospital")
 cache_volume = modal.Volume.from_name("jepa-cache", create_if_missing=True)
 data_volume = modal.Volume.from_name("jcube-data", create_if_missing=True)
 
 image = modal.Image.debian_slim(python_version="3.12").pip_install(
-    "torch>=2.6", "numpy>=2.0", "pyarrow>=23.0.1", "duckdb>=2.0", "scikit-learn>=1.4", "lightgbm>=4.0"
+    "torch>=2.6", "numpy>=2.0", "pyarrow>=23.0.1", "duckdb>=2.0", "scipy>=1.10", "lightgbm>=4.0"
 )
+
+#: Mutable post-discharge or post-admission outcome predicates that MUST be excluded
+#: from admission-time causal graphs (`TD-009`, `INV-007`).
+POST_ADMISSION_LEAK_PREDICATES: frozenset[str] = frozenset(
+    {
+        "HAS_FINAL_MONITORAMENTO_VIA_agg_tb_capta_internacao_cain",
+        "HAS_SAIDA_VIA_agg_tb_capta_internacao_cain",
+        "HAS_PREST_ALTA_VIA_agg_tb_capta_internacao_cain",
+        "HAS_NEGATIVA_BL_VIA_agg_tb_capta_internacao_cain",
+        "HAS_LOGIN_FEEDBACK_VIA_agg_tb_capta_internacao_cain",
+        "HAS_TIPO_PLANO_TERAPEUTICO_VIA_agg_tb_capta_internacao_cain",
+        "HAS_TIPO_CURATIVO_VIA_agg_tb_capta_internacao_cain",
+        "HAS_TIPO_GRAU_CONSCIENCIA_VIA_agg_tb_capta_internacao_cain",
+        "HAS_PACOTE_VIA_agg_tb_capta_internacao_cain",
+        "HAS_OBJETO_LIMINAR_VIA_agg_tb_capta_internacao_cain",
+        "HAS_TIPO_RECURSO_VIA_agg_tb_capta_internacao_cain",
+        "HAS_LOGIN_CENSO_VIA_agg_tb_capta_internacao_cain",
+        "HAS_GRAU_DEPENDENCIA_NAT_VIA_agg_tb_capta_internacao_cain",
+    }
+)
+
+
+evaluate_admission_probe = evaluate_temporal_probe
 
 
 @scale_app.function(
@@ -20,18 +72,20 @@ image = modal.Image.debian_slim(python_version="3.12").pip_install(
     cpu=4,
     timeout=3600,
 )
-def run_hospital_probes(hospital: str = "GHO-BRADESCO") -> None:
+def run_hospital_probes(
+    hospital: str = "GHO-BRADESCO",
+    *,
+    chronological: bool = True,
+    causal_graph_verified: bool = False,
+) -> None:
     import time
 
     import duckdb
     import lightgbm as lgb
-    import numpy as np
     import pyarrow as pa
     import pyarrow.compute as pc
     import pyarrow.parquet as pq
     import torch
-    from sklearn.metrics import mean_absolute_error, r2_score, roc_auc_score
-    from sklearn.model_selection import train_test_split
 
     cache_volume.reload()
     data_volume.reload()
@@ -68,6 +122,12 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO") -> None:
     print("=" * 60)
     print(f"JCUBE SINGLE-HOSPITAL PROBE: {hospital}")
     print(f"Weights: {WEIGHTS} ({os.path.getsize(WEIGHTS) / 1e9:.1f} GB)")
+    print(f"Split mode: {'chronological (DH_ADMISSAO_HOSP)' if chronological else 'random (NON-CAUSAL)'}")
+    if not causal_graph_verified:
+        print(
+            "WARNING [NON-CAUSAL CAVEAT]: Embeddings were not verified as admission-time "
+            "truncated (`truncate_graph_at_cutoffs`); treat downstream AUC/MAE as leaked upper bounds."
+        )
     print("=" * 60)
 
     # 1. Load filtered graph vocab
@@ -154,77 +214,151 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO") -> None:
         for _rank, i in enumerate(top10):
             print(f"    {node_names[idx[i]]:50s} z={z_scores[i]:.2f}")
 
-    # 6. Glosa prediction
+    # 6. Glosa prediction (chronological by admission timestamp)
     print(f"\n[PROBE C] GLOSA — LightGBM ({hospital})")
     con = duckdb.connect(DB, read_only=True)
     node_to_idx = {str(n): i for i, n in enumerate(node_names)}
 
     try:
-        rows = con.execute(f"""
-            SELECT CAST(ID_CD_INTERNACAO AS VARCHAR) AS iid,
-                   MAX(CASE WHEN FL_GLOSA = 'S' THEN 1 ELSE 0 END) AS has_glosa
-            FROM agg_tb_fatura_fatu
-            WHERE source_db = '{hospital}' AND ID_CD_INTERNACAO IS NOT NULL
-            GROUP BY ID_CD_INTERNACAO
-        """).fetchall()
-
-        x_rows, y_rows = [], []
-        for iid, glosa in rows:
-            key = f"{hospital}/ID_CD_INTERNACAO_{iid}"
-            if key in node_to_idx:
-                x_rows.append(embeddings[node_to_idx[key]])
-                y_rows.append(glosa)
-
-        X, y = np.array(x_rows), np.array(y_rows)
-        print(f"  Dataset: {len(X):,} admissions, {y.sum():,} with glosa ({100 * y.mean():.1f}%)")
-
-        if len(X) > 100 and y.sum() > 10 and (len(y) - y.sum()) > 10:
-            X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, random_state=42)
-            clf = lgb.LGBMClassifier(
-                n_estimators=300, max_depth=6, learning_rate=0.05, class_weight="balanced", verbose=-1, n_jobs=-1
+        rows = con.execute(
+            """
+            WITH adm AS (
+                SELECT ID_CD_INTERNACAO, EPOCH(MIN(DH_ADMISSAO_HOSP)) AS t_adm
+                FROM agg_tb_capta_internacao_cain
+                WHERE source_db = ? AND DH_ADMISSAO_HOSP IS NOT NULL
+                GROUP BY ID_CD_INTERNACAO
             )
-            clf.fit(X_tr, y_tr)
-            probs = np.asarray(clf.predict_proba(X_te))[:, 1]
-            auc = roc_auc_score(y_te, probs)
-            print(f"  ROC-AUC: {auc:.4f}")
+            SELECT CAST(f.ID_CD_INTERNACAO AS VARCHAR) AS iid,
+                   MAX(CASE WHEN f.FL_GLOSA = 'S' THEN 1 ELSE 0 END) AS has_glosa,
+                   COALESCE(MAX(a.t_adm), EPOCH(MIN(f.DH_CADASTRO))) AS t_adm
+            FROM agg_tb_fatura_fatu f
+            LEFT JOIN adm a ON f.ID_CD_INTERNACAO = a.ID_CD_INTERNACAO
+            WHERE f.source_db = ? AND f.ID_CD_INTERNACAO IS NOT NULL
+            GROUP BY f.ID_CD_INTERNACAO
+            """,
+            [hospital, hospital],
+        ).fetchall()
+
+        keys, times, y_list = [], [], []
+        emb_by_key: dict[str, NDArray[np.float64]] = {}
+        for iid, glosa, t_adm in rows:
+            key = f"{hospital}/ID_CD_INTERNACAO_{iid}"
+            if key in node_to_idx and t_adm is not None and math.isfinite(float(t_adm)):
+                keys.append(key)
+                times.append(float(t_adm))
+                y_list.append(float(glosa))
+                emb_by_key[key] = embeddings[node_to_idx[key]].astype(np.float64)
+
+        y = np.asarray(y_list, dtype=np.float64)
+        glosa_pct = f"{100 * y.mean():.1f}%" if len(y) > 0 else "n/a"
+        print(f"  Dataset: {len(keys):,} admissions, {int(y.sum()):,} with glosa ({glosa_pct})")
+
+        if len(keys) > 100 and y.sum() > 10 and (len(y) - y.sum()) > 10:
+            if chronological:
+                res_c = evaluate_admission_probe(keys, times, y_list, emb_by_key, task="classification")
+                auc_ci = res_c["roc_auc"]
+                print(
+                    f"  Chronological ROC-AUC: {auc_ci['point']:.4f} [{auc_ci['ci_low']:.4f}, {auc_ci['ci_high']:.4f}]"
+                )
+            else:
+                rng = np.random.default_rng(42)
+                perm = rng.permutation(len(keys))
+                cut = int(0.8 * len(keys))
+                x_all = np.vstack([emb_by_key[k] for k in keys])
+                dtrain_rand = lgb.Dataset(x_all[perm[:cut]], label=y[perm[:cut]].astype(np.float64))
+                booster_rand = lgb.train(
+                    {
+                        "objective": "binary",
+                        "learning_rate": 0.05,
+                        "max_depth": 6,
+                        "num_leaves": 31,
+                        "is_unbalance": True,
+                        "seed": 42,
+                        "verbosity": -1,
+                        "n_jobs": -1,
+                    },
+                    dtrain_rand,
+                    num_boost_round=300,
+                )
+                probs = np.asarray(booster_rand.predict(x_all[perm[cut:]]), dtype=np.float64)
+                print(f"  Random ROC-AUC (NON-CAUSAL): {roc_auc_exact(y[perm[cut:]], probs):.4f}")
         else:
             print("  Not enough data for LightGBM")
     except Exception as e:
         print(f"  Error: {e}")
 
-    # 7. LOS prediction
+    # 7. LOS prediction (chronological by admission timestamp; finalized stays only)
     print(f"\n[PROBE D] LOS — LightGBM ({hospital})")
     try:
-        rows = con.execute(f"""
+        rows = con.execute(
+            """
             SELECT CAST(ID_CD_INTERNACAO AS VARCHAR) AS iid,
-                   DATEDIFF('day', DH_ADMISSAO_HOSP, COALESCE(DH_FINALIZACAO, CURRENT_TIMESTAMP)) AS los
+                   DATEDIFF('day', DH_ADMISSAO_HOSP, DH_FINALIZACAO) AS los,
+                   EPOCH(DH_ADMISSAO_HOSP) AS t_adm
             FROM agg_tb_capta_internacao_cain
-            WHERE source_db = '{hospital}'
+            WHERE source_db = ?
               AND DH_ADMISSAO_HOSP IS NOT NULL
-              AND DATEDIFF('day', DH_ADMISSAO_HOSP, COALESCE(DH_FINALIZACAO, CURRENT_TIMESTAMP)) BETWEEN 1 AND 365
-        """).fetchall()
+              AND DH_FINALIZACAO IS NOT NULL
+              AND DATEDIFF('day', DH_ADMISSAO_HOSP, DH_FINALIZACAO) BETWEEN 1 AND 365
+            """,
+            [hospital],
+        ).fetchall()
 
-        x_rows, y_rows = [], []
-        for iid, los in rows:
+        seen_los: set[str] = set()
+        keys_l, times_l, y_list_l = [], [], []
+        emb_by_key_l: dict[str, NDArray[np.float64]] = {}
+        for iid, los, t_adm in rows:
             key = f"{hospital}/ID_CD_INTERNACAO_{iid}"
-            if key in node_to_idx:
-                x_rows.append(embeddings[node_to_idx[key]])
-                y_rows.append(los)
+            if key in node_to_idx and key not in seen_los and t_adm is not None and math.isfinite(float(t_adm)):
+                seen_los.add(key)
+                keys_l.append(key)
+                times_l.append(float(t_adm))
+                y_list_l.append(float(los))
+                emb_by_key_l[key] = embeddings[node_to_idx[key]].astype(np.float64)
 
-        X, y = np.array(x_rows), np.array(y_rows)
-        print(f"  Dataset: {len(X):,} admissions, median LOS={np.median(y):.0f}d")
+        y_l = np.asarray(y_list_l, dtype=np.float64)
+        med_str = f"{np.median(y_l):.0f}d" if len(y_l) > 0 else "n/a"
+        print(f"  Dataset: {len(keys_l):,} finalized admissions, median LOS={med_str}")
 
-        if len(X) > 100:
-            X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, random_state=42)
-            reg = lgb.LGBMRegressor(n_estimators=300, max_depth=6, learning_rate=0.05, verbose=-1, n_jobs=-1)
-            reg.fit(X_tr, np.log1p(y_tr))
-            preds = np.expm1(reg.predict(X_te))
-            mae = mean_absolute_error(y_te, preds)
-            r2 = r2_score(y_te, preds)
-            print(f"  R² = {r2:.4f}")
-            print(f"  MAE = {mae:.1f} days")
+        if len(keys_l) > 100:
+            if chronological:
+                res_r = evaluate_admission_probe(keys_l, times_l, y_list_l, emb_by_key_l, task="regression")
+                mae_ci = res_r["mae"]
+                r2_ci = res_r["r2"]
+                y_te = res_r["y_test"]
+                preds = res_r["preds"]
+                print(f"  Chronological R²  = {r2_ci['point']:.4f} [{r2_ci['ci_low']:.4f}, {r2_ci['ci_high']:.4f}]")
+                print(f"  Chronological MAE = {mae_ci['point']:.2f}d [{mae_ci['ci_low']:.2f}, {mae_ci['ci_high']:.2f}]")
+            else:
+                rng_r = np.random.default_rng(42)
+                perm_r = rng_r.permutation(len(keys_l))
+                cut_r = int(0.8 * len(keys_l))
+                x_all_l = np.vstack([emb_by_key_l[k] for k in keys_l])
+                dtrain_l = lgb.Dataset(x_all_l[perm_r[:cut_r]], label=np.log1p(y_l[perm_r[:cut_r]]))
+                booster_l = lgb.train(
+                    {
+                        "objective": "regression",
+                        "learning_rate": 0.05,
+                        "max_depth": 6,
+                        "num_leaves": 31,
+                        "seed": 42,
+                        "verbosity": -1,
+                        "n_jobs": -1,
+                    },
+                    dtrain_l,
+                    num_boost_round=300,
+                )
+                y_te = y_l[perm_r[cut_r:]]
+                preds = np.expm1(
+                    np.clip(np.asarray(booster_l.predict(x_all_l[perm_r[cut_r:]]), dtype=np.float64), 0, 10)
+                )
+                ss_res = float(np.sum((y_te - preds) ** 2))
+                ss_tot = float(np.sum((y_te - float(np.mean(y_te))) ** 2))
+                r2_rand = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+                mae_rand = float(np.mean(np.abs(y_te - preds)))
+                print(f"  Random R²  (NON-CAUSAL) = {r2_rand:.4f}")
+                print(f"  Random MAE (NON-CAUSAL) = {mae_rand:.2f}d")
 
-            # Bucketed
             for label, lo, hi in [
                 ("Short 1-3d", 1, 3),
                 ("Medium 4-14d", 4, 14),
@@ -233,8 +367,8 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO") -> None:
             ]:
                 mask = (y_te >= lo) & (y_te <= hi)
                 if mask.sum() > 0:
-                    bucket_mae = mean_absolute_error(y_te[mask], preds[mask])
-                    print(f"    {label:15s}: n={mask.sum():>5,}  MAE={bucket_mae:.1f}d")
+                    bucket_mae = float(np.mean(np.abs(y_te[mask] - preds[mask])))
+                    print(f"    {label:15s}: n={int(mask.sum()):>5,}  MAE={bucket_mae:.1f}d")
         else:
             print("  Not enough data")
     except Exception as e:
@@ -242,7 +376,8 @@ def run_hospital_probes(hospital: str = "GHO-BRADESCO") -> None:
 
     # 8. Isotropy
     print(f"\n[PROBE E] ISOTROPY ({hospital})")
-    sample_idx = np.random.choice(len(embeddings), min(50000, len(embeddings)), replace=False)
+    rng_iso = np.random.default_rng(42)
+    sample_idx = rng_iso.choice(len(embeddings), min(50000, len(embeddings)), replace=False)
     sample = embeddings[sample_idx]
     var_per_dim = sample.var(axis=0)
     iso = var_per_dim.min() / max(var_per_dim.max(), 1e-12)

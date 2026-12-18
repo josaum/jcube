@@ -958,9 +958,14 @@ class ArrowIpcSharedTensor:
         shape: tuple[int, ...],
         dtype: str = "int64",
         create: bool = True,
+        *,
+        readonly: bool = False,
     ) -> None:
+        if create and readonly:
+            raise ValueError("cannot create ArrowIpcSharedTensor in readonly mode")
         self.path = Path(path)
         self.shape = tuple(int(d) for d in shape)
+        self.readonly = bool(readonly)
         arrow_dt, fmt_char, elem_size, canon_dtype = normalize_dtype(dtype)
         self.dtype = canon_dtype
         self._arrow_type = arrow_dt
@@ -977,8 +982,14 @@ class ArrowIpcSharedTensor:
         self._data_byte_len = data_byte_len
         self._num_elements = num_elements
 
-        self._file = open(self.path, "r+b")  # noqa: SIM115
-        self._mmap = mmap.mmap(self._file.fileno(), 0, access=mmap.ACCESS_WRITE)
+        file_mode = "rb" if self.readonly else "r+b"
+        mmap_access = mmap.ACCESS_READ if self.readonly else mmap.ACCESS_WRITE
+        self._file = open(self.path, file_mode)  # noqa: SIM115
+        try:
+            self._mmap = mmap.mmap(self._file.fileno(), 0, access=mmap_access)
+        except Exception:
+            self._file.close()
+            raise
         raw_slice = memoryview(self._mmap)[self._data_offset : self._data_offset + self._data_byte_len]
         self._typed_view: Any = cast(Any, raw_slice).cast(self._fmt_char)
         self.view = ArrowIpcTensorView(
@@ -989,21 +1000,34 @@ class ArrowIpcSharedTensor:
         )
 
     def flush(self) -> None:
-        """Flush dirty memory-mapped pages to the underlying `.arrow` IPC file."""
+        """Flush dirty memory-mapped pages to the underlying `.arrow` IPC file (no-op if readonly)."""
+        if self.readonly:
+            return
         if hasattr(self, "_mmap") and not self._mmap.closed:
             self._mmap.flush()
 
     def to_numpy(self) -> Any:
-        """Return a writable zero-copy NumPy view over the memory-mapped `.arrow` payload."""
+        """Return a zero-copy NumPy view over the memory-mapped `.arrow` payload (read-only if readonly=True)."""
         import numpy as np
 
         return np.frombuffer(self._typed_view, dtype=np.dtype(self.dtype)).reshape(self.shape)
 
     def to_torch(self) -> Any:
-        """Return a writable zero-copy PyTorch tensor backed directly by the `.arrow` mmap."""
+        """Return a zero-copy PyTorch tensor backed directly by the `.arrow` mmap.
+
+        When opened with ``readonly=True``, the returned tensor wraps read-only OS
+        mmap pages and must not be mutated in-place.
+        """
+        import warnings
+
         import torch
 
-        return torch.from_numpy(self.to_numpy())
+        arr = self.to_numpy()
+        if self.readonly:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message=r"The given NumPy array is not writable.*")
+                return torch.from_numpy(arr)
+        return torch.from_numpy(arr)
 
     def read_arrow(self) -> pa.Table:
         """Read the `.arrow` IPC file zero-copy as a `pyarrow.Table`."""

@@ -1,11 +1,19 @@
 """Core classes for Event-JEPA-Cube framework."""
 
-__version__ = "0.7.2"
+__version__ = "0.8.0"
 
 from .embedding_cube import EmbeddingCube
 from .event_jepa import EventJEPA
 from .hyper_tail_flow import HyperTailFlow, HyperTailFlowConfig
-from .identity import IDENTITY_VERSION, entity_scope, stable_node_key
+from .identity import (
+    IDENTITY_VERSION,
+    ParsedNodeId,
+    entity_scope,
+    extract_entity_type,
+    matches_entity_type,
+    parse_node_id,
+    stable_node_key,
+)
 from .native_learning import (
     CalibratedTailFlow,
     GraphFit,
@@ -39,7 +47,11 @@ __all__ = [
     "TemporalDifferenceResult",
     "temporal_difference_loss",
     "IDENTITY_VERSION",
+    "ParsedNodeId",
     "entity_scope",
+    "extract_entity_type",
+    "matches_entity_type",
+    "parse_node_id",
     "stable_node_key",
 ]
 
@@ -71,6 +83,7 @@ _LAZY_TORCH_EXPORTS: dict[str, tuple[str, str]] = {
     "PerceiverLoRAHypernet": (".hyper_encoder", "PerceiverLoRAHypernet"),
     "SchemaToWeightHypernet": (".hyper_encoder", "SchemaToWeightHypernet"),
     "TemporalJEPAPredictor": (".hyper_encoder", "TemporalJEPAPredictor"),
+    "good_view_lejepa_loss": (".hyper_encoder", "good_view_lejepa_loss"),
     "hyper_platonic_loss": (".hyper_encoder", "hyper_platonic_loss"),
     # tail_flow
     "GPDMarginalPIT": (".tail_flow", "GPDMarginalPIT"),
@@ -132,6 +145,35 @@ _NUMPY_DISTILL_EXPORTS = (
     "temporal_difference_loss_native",
 )
 
+_NUMPY_PLATONIC_EXPORTS = (
+    "OrthogonalAlignment",
+    "PairFreeAlignmentResult",
+    "SpectralJEPAEncoder",
+    "Whitener",
+    "align_without_pairs",
+    "audit_platonic_alignment",
+    "fit_multi_view_spectral_jepa",
+    "fit_multiview_graph_embeddings",
+    "fit_orthogonal_procrustes",
+    "fit_spectral_jepa",
+    "foscttm",
+    "mutual_knn",
+    "noise_matched_cross_modal_transfer",
+    "scene_explained_fraction",
+    "unbiased_linear_cka",
+    "whiten_embeddings",
+)
+
+_NUMPY_MEDIA_EXPORTS = (
+    "MediaBlobInfo",
+    "decode_media_rgb",
+    "encode_media_embedding",
+    "extract_image_good_views",
+    "extract_table_media_embeddings",
+    "fit_multiview_media_embeddings",
+    "inspect_media_blob",
+)
+
 
 def __getattr__(name: str) -> object:
     if name in _LAZY_TORCH_EXPORTS:
@@ -147,6 +189,14 @@ def __getattr__(name: str) -> object:
     if name in _NUMPY_DISTILL_EXPORTS:
         raise ImportError(
             "NumPy is required for latent distillation; install it with pip install 'event-jepa-cube[numpy]'"
+        )
+    if name in _NUMPY_PLATONIC_EXPORTS:
+        raise ImportError(
+            "NumPy is required for Platonic PRH alignment; install it with pip install 'event-jepa-cube[numpy]'"
+        )
+    if name in _NUMPY_MEDIA_EXPORTS:
+        raise ImportError(
+            "NumPy is required for multimodal media embeddings; install it with pip install 'event-jepa-cube[numpy]'"
         )
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
@@ -203,6 +253,27 @@ __all__ += [
     "log_tailflow_to_mlflow",
     "quote_uc_identifier",
     "score_spark_dataframe",
+]
+
+# Universal, zero-hardcoding database & domain-agnostic graph materializer
+from .universal_materialize import (
+    ColumnSpec,
+    DatabaseSchema,
+    ForeignKeySpec,
+    GraphMaterializeResult,
+    TableSpec,
+    discover_database_schema,
+    materialize_database_graph,
+)
+
+__all__ += [
+    "ColumnSpec",
+    "DatabaseSchema",
+    "ForeignKeySpec",
+    "GraphMaterializeResult",
+    "TableSpec",
+    "discover_database_schema",
+    "materialize_database_graph",
 ]
 
 # Generic DuckDB 2.0 graph materializer (requires duckdb + pyarrow; quad_fast at call time)
@@ -263,10 +334,31 @@ from .streaming import StreamBuffer, StreamingJEPA
 __all__ += ["StreamingJEPA", "StreamBuffer"]
 
 # Leakage-aware evaluation and relation-aware graph experiments
-from .evaluation import SharedGraphStore, temporal_probe_split, truncate_sequence_at_time
+from .evaluation import (
+    SharedGraphStore,
+    chronological_entity_split,
+    evaluate_temporal_probe,
+    paired_bootstrap_ci,
+    pr_auc_exact,
+    roc_auc_exact,
+    temporal_probe_split,
+    truncate_graph_at_cutoffs,
+    truncate_sequence_at_time,
+)
 from .masking import relation_aware_mask
 
-__all__ += ["SharedGraphStore", "temporal_probe_split", "truncate_sequence_at_time", "relation_aware_mask"]
+__all__ += [
+    "SharedGraphStore",
+    "chronological_entity_split",
+    "evaluate_temporal_probe",
+    "paired_bootstrap_ci",
+    "pr_auc_exact",
+    "roc_auc_exact",
+    "temporal_probe_split",
+    "truncate_graph_at_cutoffs",
+    "truncate_sequence_at_time",
+    "relation_aware_mask",
+]
 
 # Low-level Arrow IPC engine (Rust + PyArrow IPC)
 from .arrow_bridge import (
@@ -360,11 +452,38 @@ if HAS_NUMPY:
         apply_margin_trust_region,
         certify_logit_margin,
     )
+    from .media_embeddings import (  # noqa: F401
+        MediaBlobInfo,
+        decode_media_rgb,
+        encode_media_embedding,
+        extract_image_good_views,
+        extract_table_media_embeddings,
+        fit_multiview_media_embeddings,
+        inspect_media_blob,
+    )
     from .native_distill import (  # noqa: F401
         NativeDistillAdapter,
         NativeTemporalLossResult,
         has_rust_distill,
         temporal_difference_loss_native,
+    )
+    from .platonic import (  # noqa: F401
+        OrthogonalAlignment,
+        PairFreeAlignmentResult,
+        SpectralJEPAEncoder,
+        Whitener,
+        align_without_pairs,
+        audit_platonic_alignment,
+        fit_multi_view_spectral_jepa,
+        fit_multiview_graph_embeddings,
+        fit_orthogonal_procrustes,
+        fit_spectral_jepa,
+        foscttm,
+        mutual_knn,
+        noise_matched_cross_modal_transfer,
+        scene_explained_fraction,
+        unbiased_linear_cka,
+        whiten_embeddings,
     )
     from .tail_analytics import (  # noqa: F401
         AngularArchetype,
@@ -398,7 +517,12 @@ if HAS_NUMPY:
         upper_tail_dependence_matrix,
     )
 
-    __all__ += list(_NUMPY_TAIL_EXPORTS) + list(_NUMPY_DISTILL_EXPORTS)
+    __all__ += (
+        list(_NUMPY_TAIL_EXPORTS)
+        + list(_NUMPY_DISTILL_EXPORTS)
+        + list(_NUMPY_PLATONIC_EXPORTS)
+        + list(_NUMPY_MEDIA_EXPORTS)
+    )
 
 # Mycelia Flight bridge helper
 from .jcube_bridge import BridgeConfig, push_hyper_encodings_to_mycelia

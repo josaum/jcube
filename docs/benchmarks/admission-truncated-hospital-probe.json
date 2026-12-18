@@ -1,0 +1,1273 @@
+{
+  "schema": "jcube.admission-truncated-hospital-probe.v1",
+  "date": "2026-12-17",
+  "hypothesis_id": "HYP-013",
+  "tech_debt_id": "TD-009",
+  "backend": {
+    "engine": "rust-arrow-ipc",
+    "rust_loaded": true,
+    "rust_version": "0.3.0",
+    "pyarrow_version": "23.0.1",
+    "rust_library_name": "libjcube_arrow_ipc.dylib"
+  },
+  "config": {
+    "hospitals": [
+      "GHO-UNIMEDVITORIA2",
+      "GHO-REALGRANDEZA",
+      "GHO-MEDTOUR"
+    ],
+    "dim": 32,
+    "epochs": 3,
+    "seed": 42,
+    "bootstrap_draws": 2000,
+    "split_protocol": "chronological_entity_split (80/20 by DH_ADMISSAO_HOSP, finalized stays only)",
+    "graph_training_scope": "transductive_per_admission_truncated",
+    "prior_glosa_gating": "t_fin < t_adm AND t_fatu < t_adm (MAX of DH_CADASTRO/DH_ATUALIZACAO/DH_AUDITORIA)",
+    "tabular_features": [
+      "id_hosp",
+      "id_conv",
+      "id_orig",
+      "fl_urg",
+      "adm_month",
+      "adm_dow",
+      "prior_count",
+      "prior_los_mean",
+      "prior_glosa_rate"
+    ],
+    "excluded_cain_leak_predicates": [
+      "HAS_FINAL_MONITORAMENTO_VIA_agg_tb_capta_internacao_cain",
+      "HAS_GRAU_DEPENDENCIA_NAT_VIA_agg_tb_capta_internacao_cain",
+      "HAS_LOGIN_CENSO_VIA_agg_tb_capta_internacao_cain",
+      "HAS_LOGIN_FEEDBACK_VIA_agg_tb_capta_internacao_cain",
+      "HAS_NEGATIVA_BL_VIA_agg_tb_capta_internacao_cain",
+      "HAS_OBJETO_LIMINAR_VIA_agg_tb_capta_internacao_cain",
+      "HAS_PACOTE_VIA_agg_tb_capta_internacao_cain",
+      "HAS_PREST_ALTA_VIA_agg_tb_capta_internacao_cain",
+      "HAS_SAIDA_VIA_agg_tb_capta_internacao_cain",
+      "HAS_TIPO_CURATIVO_VIA_agg_tb_capta_internacao_cain",
+      "HAS_TIPO_GRAU_CONSCIENCIA_VIA_agg_tb_capta_internacao_cain",
+      "HAS_TIPO_PLANO_TERAPEUTICO_VIA_agg_tb_capta_internacao_cain",
+      "HAS_TIPO_RECURSO_VIA_agg_tb_capta_internacao_cain"
+    ],
+    "excluded_post_admission_table_patterns": [
+      "fatura",
+      "glosa",
+      "drg",
+      "alta",
+      "fatu",
+      "fait",
+      "fapr",
+      "preditiva",
+      "previsao"
+    ]
+  },
+  "runtime_seconds": 216.866008,
+  "hospitals": [
+    {
+      "hospital": "GHO-UNIMEDVITORIA2",
+      "graph_truncation": {
+        "causal_admission_t0": {
+          "n_edges_raw": 1233716,
+          "n_edges_scoped_raw": 1013279,
+          "n_edges_t0_static": 43193,
+          "n_edges_filtered_dynamic": 4782,
+          "n_2hop_sibling_dropped": 439984,
+          "n_edges_total": 47975,
+          "n_excluded_predicates": 89,
+          "zero_leakage_verified": true
+        },
+        "causal_landmark_24h": {
+          "n_edges_raw": 1233716,
+          "n_edges_scoped_raw": 1013279,
+          "n_edges_t0_static": 43193,
+          "n_edges_filtered_dynamic": 38657,
+          "n_2hop_sibling_dropped": 416484,
+          "n_edges_total": 81850,
+          "n_excluded_predicates": 89,
+          "zero_leakage_verified": true
+        }
+      },
+      "rust_graph_fits": {
+        "full_history_leaked": {
+          "engine": "jcube-arrow-ipc (pure Rust, zero torch)",
+          "dim": 32,
+          "epochs": 3,
+          "seed": 42,
+          "n_edges": 1233716,
+          "n_nodes": 358837,
+          "train_seconds": 7.915177,
+          "edges_per_second": 155867.135704,
+          "before": {
+            "pair_accuracy": 0.499935,
+            "positive_cosine": 6.6e-05,
+            "negative_cosine": 3.8e-05,
+            "ranking_loss": 0.700891
+          },
+          "after": {
+            "pair_accuracy": 0.981107,
+            "positive_cosine": 0.525691,
+            "negative_cosine": -0.172049,
+            "ranking_loss": 0.414658
+          },
+          "comparisons": 2391308
+        },
+        "causal_admission_t0": {
+          "engine": "jcube-arrow-ipc (pure Rust, zero torch)",
+          "dim": 32,
+          "epochs": 3,
+          "seed": 42,
+          "n_edges": 47975,
+          "n_nodes": 22091,
+          "train_seconds": 0.719962,
+          "edges_per_second": 66635.468998,
+          "before": {
+            "pair_accuracy": 0.497113,
+            "positive_cosine": -0.000572,
+            "negative_cosine": 0.002565,
+            "ranking_loss": 0.7024
+          },
+          "after": {
+            "pair_accuracy": 0.988536,
+            "positive_cosine": 0.437826,
+            "negative_cosine": -0.250047,
+            "ranking_loss": 0.417574
+          },
+          "comparisons": 95950
+        },
+        "causal_landmark_24h": {
+          "engine": "jcube-arrow-ipc (pure Rust, zero torch)",
+          "dim": 32,
+          "epochs": 3,
+          "seed": 42,
+          "n_edges": 81850,
+          "n_nodes": 33306,
+          "train_seconds": 0.657619,
+          "edges_per_second": 124464.110345,
+          "before": {
+            "pair_accuracy": 0.497935,
+            "positive_cosine": -0.000799,
+            "negative_cosine": 0.000872,
+            "ranking_loss": 0.701674
+          },
+          "after": {
+            "pair_accuracy": 0.985674,
+            "positive_cosine": 0.4834,
+            "negative_cosine": -0.222079,
+            "ranking_loss": 0.411091
+          },
+          "comparisons": 163690
+        }
+      },
+      "los": {
+        "n_train": 8527,
+        "n_test": 2165,
+        "split_t_epoch": 1679097600.0,
+        "p90_threshold_days_train": 19.0,
+        "median_days_test": 5.0,
+        "arms": {
+          "baseline_median": {
+            "mae": {
+              "point": 3.850346,
+              "ci_low": 3.639261,
+              "ci_high": 4.065127,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.0,
+              "ci_low": 0.0,
+              "ci_high": 0.0,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.5,
+              "ci_low": 0.5,
+              "ci_high": 0.5,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "full_history_leaked": {
+            "mae": {
+              "point": 3.550199,
+              "ci_low": 3.382105,
+              "ci_high": 3.719804,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.472206,
+              "ci_low": 0.436752,
+              "ci_high": 0.506805,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.835619,
+              "ci_low": 0.793166,
+              "ci_high": 0.874585,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_admission_t0": {
+            "mae": {
+              "point": 3.727474,
+              "ci_low": 3.540047,
+              "ci_high": 3.92353,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.415963,
+              "ci_low": 0.378662,
+              "ci_high": 0.450058,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.623056,
+              "ci_low": 0.571104,
+              "ci_high": 0.673302,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_landmark_24h": {
+            "mae": {
+              "point": 3.815034,
+              "ci_low": 3.615467,
+              "ci_high": 4.013249,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.344976,
+              "ci_low": 0.306331,
+              "ci_high": 0.38052,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.628491,
+              "ci_low": 0.578227,
+              "ci_high": 0.678923,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "baseline_admission_tabular": {
+            "mae": {
+              "point": 3.086632,
+              "ci_low": 2.900189,
+              "ci_high": 3.278673,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.67181,
+              "ci_low": 0.644592,
+              "ci_high": 0.69506,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.755018,
+              "ci_low": 0.708838,
+              "ci_high": 0.8007,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_t0_plus_tabular": {
+            "mae": {
+              "point": 3.135756,
+              "ci_low": 2.956156,
+              "ci_high": 3.32747,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.659955,
+              "ci_low": 0.633304,
+              "ci_high": 0.683622,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.75874,
+              "ci_low": 0.712509,
+              "ci_high": 0.803333,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_24h_plus_tabular": {
+            "mae": {
+              "point": 3.145415,
+              "ci_low": 2.959642,
+              "ci_high": 3.337377,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.661316,
+              "ci_low": 0.634315,
+              "ci_high": 0.684698,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.757531,
+              "ci_low": 0.710999,
+              "ci_high": 0.80294,
+              "n_valid_draws": 2000.0
+            }
+          }
+        },
+        "paired_contrasts": {
+          "leakage_gap_mae_leaked_minus_t0": {
+            "point": -0.177275,
+            "ci_low": -0.319436,
+            "ci_high": -0.030348,
+            "n_valid_draws": 2000.0
+          },
+          "leakage_gap_p90_auc_leaked_minus_t0": {
+            "point": 0.212563,
+            "ci_low": 0.149589,
+            "ci_high": 0.273153,
+            "n_valid_draws": 2000.0
+          },
+          "leakage_gap_mae_leaked_minus_24h": {
+            "point": -0.264835,
+            "ci_low": -0.406663,
+            "ci_high": -0.121039,
+            "n_valid_draws": 2000.0
+          },
+          "causal_t0_vs_median_mae": {
+            "point": -0.122873,
+            "ci_low": -0.218407,
+            "ci_high": -0.030767,
+            "n_valid_draws": 2000.0
+          },
+          "causal_24h_plus_tab_vs_tab_mae": {
+            "point": 0.058783,
+            "ci_low": 0.005179,
+            "ci_high": 0.113885,
+            "n_valid_draws": 2000.0
+          },
+          "causal_24h_plus_tab_vs_tab_p90_auc": {
+            "point": 0.002513,
+            "ci_low": -0.013752,
+            "ci_high": 0.018937,
+            "n_valid_draws": 2000.0
+          }
+        }
+      },
+      "glosa": {
+        "n_train": 4987,
+        "n_test": 1311,
+        "split_t_epoch": 1678060800.0,
+        "pos_rate_train": 0.308402,
+        "pos_rate_test": 0.313501,
+        "arms": {
+          "full_history_leaked": {
+            "roc_auc": {
+              "point": 0.804763,
+              "ci_low": 0.777988,
+              "ci_high": 0.828833,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.668715,
+              "ci_low": 0.618711,
+              "ci_high": 0.715616,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_admission_t0": {
+            "roc_auc": {
+              "point": 0.724477,
+              "ci_low": 0.695966,
+              "ci_high": 0.75205,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.485314,
+              "ci_low": 0.438827,
+              "ci_high": 0.539575,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_landmark_24h": {
+            "roc_auc": {
+              "point": 0.668354,
+              "ci_low": 0.635227,
+              "ci_high": 0.698346,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.4447,
+              "ci_low": 0.401625,
+              "ci_high": 0.493601,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "baseline_admission_tabular": {
+            "roc_auc": {
+              "point": 0.88742,
+              "ci_low": 0.86904,
+              "ci_high": 0.904414,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.704603,
+              "ci_low": 0.654284,
+              "ci_high": 0.756134,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_t0_plus_tabular": {
+            "roc_auc": {
+              "point": 0.884215,
+              "ci_low": 0.866471,
+              "ci_high": 0.901749,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.708045,
+              "ci_low": 0.659686,
+              "ci_high": 0.759352,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_24h_plus_tabular": {
+            "roc_auc": {
+              "point": 0.877153,
+              "ci_low": 0.858562,
+              "ci_high": 0.894626,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.685963,
+              "ci_low": 0.636519,
+              "ci_high": 0.738617,
+              "n_valid_draws": 2000.0
+            }
+          }
+        },
+        "paired_contrasts": {
+          "leakage_gap_roc_auc_leaked_minus_t0": {
+            "point": 0.080287,
+            "ci_low": 0.04594,
+            "ci_high": 0.113898,
+            "n_valid_draws": 2000.0
+          },
+          "leakage_gap_roc_auc_leaked_minus_24h": {
+            "point": 0.13641,
+            "ci_low": 0.10212,
+            "ci_high": 0.17446,
+            "n_valid_draws": 2000.0
+          },
+          "causal_t0_plus_tab_vs_tab_roc_auc": {
+            "point": -0.003205,
+            "ci_low": -0.013102,
+            "ci_high": 0.006645,
+            "n_valid_draws": 2000.0
+          },
+          "causal_24h_plus_tab_vs_tab_roc_auc": {
+            "point": -0.010266,
+            "ci_low": -0.020611,
+            "ci_high": -0.000757,
+            "n_valid_draws": 2000.0
+          }
+        }
+      }
+    },
+    {
+      "hospital": "GHO-REALGRANDEZA",
+      "graph_truncation": {
+        "causal_admission_t0": {
+          "n_edges_raw": 3077011,
+          "n_edges_scoped_raw": 1256605,
+          "n_edges_t0_static": 43930,
+          "n_edges_filtered_dynamic": 13742,
+          "n_2hop_sibling_dropped": 411259,
+          "n_edges_total": 57672,
+          "n_excluded_predicates": 119,
+          "zero_leakage_verified": true
+        },
+        "causal_landmark_24h": {
+          "n_edges_raw": 3077011,
+          "n_edges_scoped_raw": 1256605,
+          "n_edges_t0_static": 43930,
+          "n_edges_filtered_dynamic": 28848,
+          "n_2hop_sibling_dropped": 401340,
+          "n_edges_total": 72778,
+          "n_excluded_predicates": 119,
+          "zero_leakage_verified": true
+        }
+      },
+      "rust_graph_fits": {
+        "full_history_leaked": {
+          "engine": "jcube-arrow-ipc (pure Rust, zero torch)",
+          "dim": 32,
+          "epochs": 3,
+          "seed": 42,
+          "n_edges": 3077011,
+          "n_nodes": 770819,
+          "train_seconds": 17.824748,
+          "edges_per_second": 172625.7793,
+          "before": {
+            "pair_accuracy": 0.500504,
+            "positive_cosine": 0.000145,
+            "negative_cosine": -6.7e-05,
+            "ranking_loss": 0.700791
+          },
+          "after": {
+            "pair_accuracy": 0.984728,
+            "positive_cosine": 0.546794,
+            "negative_cosine": -0.162306,
+            "ranking_loss": 0.410464
+          },
+          "comparisons": 5936156
+        },
+        "causal_admission_t0": {
+          "engine": "jcube-arrow-ipc (pure Rust, zero torch)",
+          "dim": 32,
+          "epochs": 3,
+          "seed": 42,
+          "n_edges": 57672,
+          "n_nodes": 23816,
+          "train_seconds": 0.522933,
+          "edges_per_second": 110285.665249,
+          "before": {
+            "pair_accuracy": 0.512931,
+            "positive_cosine": -0.00084,
+            "negative_cosine": -0.009756,
+            "ranking_loss": 0.696664
+          },
+          "after": {
+            "pair_accuracy": 0.988841,
+            "positive_cosine": 0.491453,
+            "negative_cosine": -0.238983,
+            "ranking_loss": 0.404043
+          },
+          "comparisons": 115154
+        },
+        "causal_landmark_24h": {
+          "engine": "jcube-arrow-ipc (pure Rust, zero torch)",
+          "dim": 32,
+          "epochs": 3,
+          "seed": 42,
+          "n_edges": 72778,
+          "n_nodes": 29433,
+          "train_seconds": 0.499061,
+          "edges_per_second": 145829.868493,
+          "before": {
+            "pair_accuracy": 0.509494,
+            "positive_cosine": -0.000119,
+            "negative_cosine": -0.005905,
+            "ranking_loss": 0.698156
+          },
+          "after": {
+            "pair_accuracy": 0.988598,
+            "positive_cosine": 0.498442,
+            "negative_cosine": -0.229138,
+            "ranking_loss": 0.403881
+          },
+          "comparisons": 145146
+        }
+      },
+      "los": {
+        "n_train": 9004,
+        "n_test": 2260,
+        "split_t_epoch": 1756339200.0,
+        "p90_threshold_days_train": 57.0,
+        "median_days_test": 9.0,
+        "arms": {
+          "baseline_median": {
+            "mae": {
+              "point": 17.790708,
+              "ci_low": 16.576283,
+              "ci_high": 18.941615,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.0,
+              "ci_low": 0.0,
+              "ci_high": 0.0,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.5,
+              "ci_low": 0.5,
+              "ci_high": 0.5,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "full_history_leaked": {
+            "mae": {
+              "point": 14.846855,
+              "ci_low": 13.933701,
+              "ci_high": 15.762667,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.576686,
+              "ci_low": 0.54632,
+              "ci_high": 0.605029,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.869319,
+              "ci_low": 0.85062,
+              "ci_high": 0.888829,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_admission_t0": {
+            "mae": {
+              "point": 16.206705,
+              "ci_low": 15.186293,
+              "ci_high": 17.241542,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.416539,
+              "ci_low": 0.379509,
+              "ci_high": 0.450326,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.724671,
+              "ci_low": 0.6883,
+              "ci_high": 0.757723,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_landmark_24h": {
+            "mae": {
+              "point": 16.908168,
+              "ci_low": 15.820176,
+              "ci_high": 17.967345,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.277812,
+              "ci_low": 0.23792,
+              "ci_high": 0.317257,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.675892,
+              "ci_low": 0.638912,
+              "ci_high": 0.711892,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "baseline_admission_tabular": {
+            "mae": {
+              "point": 15.841966,
+              "ci_low": 14.751906,
+              "ci_high": 16.98679,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.767556,
+              "ci_low": 0.748672,
+              "ci_high": 0.784266,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.889965,
+              "ci_low": 0.874734,
+              "ci_high": 0.904841,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_t0_plus_tabular": {
+            "mae": {
+              "point": 14.580685,
+              "ci_low": 13.64507,
+              "ci_high": 15.509485,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.765947,
+              "ci_low": 0.747379,
+              "ci_high": 0.782899,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.892514,
+              "ci_low": 0.877148,
+              "ci_high": 0.908121,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_24h_plus_tabular": {
+            "mae": {
+              "point": 14.464723,
+              "ci_low": 13.494361,
+              "ci_high": 15.396873,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.761525,
+              "ci_low": 0.742332,
+              "ci_high": 0.778891,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.895753,
+              "ci_low": 0.880308,
+              "ci_high": 0.911126,
+              "n_valid_draws": 2000.0
+            }
+          }
+        },
+        "paired_contrasts": {
+          "leakage_gap_mae_leaked_minus_t0": {
+            "point": -1.35985,
+            "ci_low": -2.062867,
+            "ci_high": -0.632663,
+            "n_valid_draws": 2000.0
+          },
+          "leakage_gap_p90_auc_leaked_minus_t0": {
+            "point": 0.144648,
+            "ci_low": 0.112372,
+            "ci_high": 0.183553,
+            "n_valid_draws": 2000.0
+          },
+          "leakage_gap_mae_leaked_minus_24h": {
+            "point": -2.061313,
+            "ci_low": -2.782357,
+            "ci_high": -1.30529,
+            "n_valid_draws": 2000.0
+          },
+          "causal_t0_vs_median_mae": {
+            "point": -1.584003,
+            "ci_low": -1.982682,
+            "ci_high": -1.176614,
+            "n_valid_draws": 2000.0
+          },
+          "causal_24h_plus_tab_vs_tab_mae": {
+            "point": -1.377242,
+            "ci_low": -1.79849,
+            "ci_high": -0.977693,
+            "n_valid_draws": 2000.0
+          },
+          "causal_24h_plus_tab_vs_tab_p90_auc": {
+            "point": 0.005788,
+            "ci_low": 0.000276,
+            "ci_high": 0.0116,
+            "n_valid_draws": 2000.0
+          }
+        }
+      },
+      "glosa": {
+        "n_train": 6424,
+        "n_test": 1625,
+        "split_t_epoch": 1756944000.0,
+        "pos_rate_train": 0.669365,
+        "pos_rate_test": 0.627077,
+        "arms": {
+          "full_history_leaked": {
+            "roc_auc": {
+              "point": 0.819512,
+              "ci_low": 0.79729,
+              "ci_high": 0.841392,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.866908,
+              "ci_low": 0.844666,
+              "ci_high": 0.889669,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_admission_t0": {
+            "roc_auc": {
+              "point": 0.687019,
+              "ci_low": 0.660371,
+              "ci_high": 0.713844,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.750658,
+              "ci_low": 0.720024,
+              "ci_high": 0.782975,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_landmark_24h": {
+            "roc_auc": {
+              "point": 0.625877,
+              "ci_low": 0.598149,
+              "ci_high": 0.652307,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.72144,
+              "ci_low": 0.689354,
+              "ci_high": 0.752655,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "baseline_admission_tabular": {
+            "roc_auc": {
+              "point": 0.90446,
+              "ci_low": 0.889419,
+              "ci_high": 0.918577,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.936623,
+              "ci_low": 0.923378,
+              "ci_high": 0.948601,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_t0_plus_tabular": {
+            "roc_auc": {
+              "point": 0.885413,
+              "ci_low": 0.867807,
+              "ci_high": 0.901246,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.91396,
+              "ci_low": 0.894565,
+              "ci_high": 0.931733,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_24h_plus_tabular": {
+            "roc_auc": {
+              "point": 0.87794,
+              "ci_low": 0.859577,
+              "ci_high": 0.894575,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.911408,
+              "ci_low": 0.893672,
+              "ci_high": 0.927604,
+              "n_valid_draws": 2000.0
+            }
+          }
+        },
+        "paired_contrasts": {
+          "leakage_gap_roc_auc_leaked_minus_t0": {
+            "point": 0.132493,
+            "ci_low": 0.103176,
+            "ci_high": 0.162182,
+            "n_valid_draws": 2000.0
+          },
+          "leakage_gap_roc_auc_leaked_minus_24h": {
+            "point": 0.193634,
+            "ci_low": 0.16212,
+            "ci_high": 0.226814,
+            "n_valid_draws": 2000.0
+          },
+          "causal_t0_plus_tab_vs_tab_roc_auc": {
+            "point": -0.019047,
+            "ci_low": -0.029472,
+            "ci_high": -0.00922,
+            "n_valid_draws": 2000.0
+          },
+          "causal_24h_plus_tab_vs_tab_roc_auc": {
+            "point": -0.026521,
+            "ci_low": -0.036495,
+            "ci_high": -0.016222,
+            "n_valid_draws": 2000.0
+          }
+        }
+      }
+    },
+    {
+      "hospital": "GHO-MEDTOUR",
+      "graph_truncation": {
+        "causal_admission_t0": {
+          "n_edges_raw": 570925,
+          "n_edges_scoped_raw": 188874,
+          "n_edges_t0_static": 11983,
+          "n_edges_filtered_dynamic": 72,
+          "n_2hop_sibling_dropped": 65481,
+          "n_edges_total": 12055,
+          "n_excluded_predicates": 111,
+          "zero_leakage_verified": true
+        },
+        "causal_landmark_24h": {
+          "n_edges_raw": 570925,
+          "n_edges_scoped_raw": 188874,
+          "n_edges_t0_static": 11983,
+          "n_edges_filtered_dynamic": 4597,
+          "n_2hop_sibling_dropped": 62652,
+          "n_edges_total": 16580,
+          "n_excluded_predicates": 111,
+          "zero_leakage_verified": true
+        }
+      },
+      "rust_graph_fits": {
+        "full_history_leaked": {
+          "engine": "jcube-arrow-ipc (pure Rust, zero torch)",
+          "dim": 32,
+          "epochs": 3,
+          "seed": 42,
+          "n_edges": 570925,
+          "n_nodes": 173827,
+          "train_seconds": 3.492692,
+          "edges_per_second": 163462.715369,
+          "before": {
+            "pair_accuracy": 0.500184,
+            "positive_cosine": 8e-06,
+            "negative_cosine": -0.000285,
+            "ranking_loss": 0.700745
+          },
+          "after": {
+            "pair_accuracy": 0.98482,
+            "positive_cosine": 0.537708,
+            "negative_cosine": -0.183908,
+            "ranking_loss": 0.406365
+          },
+          "comparisons": 1121946
+        },
+        "causal_admission_t0": {
+          "engine": "jcube-arrow-ipc (pure Rust, zero torch)",
+          "dim": 32,
+          "epochs": 3,
+          "seed": 42,
+          "n_edges": 12055,
+          "n_nodes": 5655,
+          "train_seconds": 0.198807,
+          "edges_per_second": 60636.583527,
+          "before": {
+            "pair_accuracy": 0.47864,
+            "positive_cosine": 0.000521,
+            "negative_cosine": 0.012912,
+            "ranking_loss": 0.707185
+          },
+          "after": {
+            "pair_accuracy": 0.993696,
+            "positive_cosine": 0.415104,
+            "negative_cosine": -0.276572,
+            "ranking_loss": 0.415055
+          },
+          "comparisons": 24110
+        },
+        "causal_landmark_24h": {
+          "engine": "jcube-arrow-ipc (pure Rust, zero torch)",
+          "dim": 32,
+          "epochs": 3,
+          "seed": 42,
+          "n_edges": 16580,
+          "n_nodes": 7465,
+          "train_seconds": 0.185032,
+          "edges_per_second": 89605.920242,
+          "before": {
+            "pair_accuracy": 0.511826,
+            "positive_cosine": 0.000415,
+            "negative_cosine": -0.00442,
+            "ranking_loss": 0.698346
+          },
+          "after": {
+            "pair_accuracy": 0.990437,
+            "positive_cosine": 0.464537,
+            "negative_cosine": -0.253829,
+            "ranking_loss": 0.406853
+          },
+          "comparisons": 33148
+        }
+      },
+      "los": {
+        "n_train": 2395,
+        "n_test": 606,
+        "split_t_epoch": 1745625600.0,
+        "p90_threshold_days_train": 8.0,
+        "median_days_test": 4.0,
+        "arms": {
+          "baseline_median": {
+            "mae": {
+              "point": 2.551155,
+              "ci_low": 2.308498,
+              "ci_high": 2.836634,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.0,
+              "ci_low": 0.0,
+              "ci_high": 0.0,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.5,
+              "ci_low": 0.5,
+              "ci_high": 0.5,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "full_history_leaked": {
+            "mae": {
+              "point": 2.54636,
+              "ci_low": 2.329859,
+              "ci_high": 2.792659,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.218864,
+              "ci_low": 0.136759,
+              "ci_high": 0.298397,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.708342,
+              "ci_low": 0.643257,
+              "ci_high": 0.772841,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_admission_t0": {
+            "mae": {
+              "point": 2.518245,
+              "ci_low": 2.275975,
+              "ci_high": 2.795732,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.270597,
+              "ci_low": 0.19354,
+              "ci_high": 0.348363,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.606579,
+              "ci_low": 0.542895,
+              "ci_high": 0.670818,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_landmark_24h": {
+            "mae": {
+              "point": 2.496275,
+              "ci_low": 2.25598,
+              "ci_high": 2.771706,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.23166,
+              "ci_low": 0.154658,
+              "ci_high": 0.302334,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.662438,
+              "ci_low": 0.597708,
+              "ci_high": 0.725728,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "baseline_admission_tabular": {
+            "mae": {
+              "point": 2.225225,
+              "ci_low": 2.005547,
+              "ci_high": 2.473065,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.560225,
+              "ci_low": 0.496871,
+              "ci_high": 0.621161,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.741174,
+              "ci_low": 0.686511,
+              "ci_high": 0.796136,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_t0_plus_tabular": {
+            "mae": {
+              "point": 2.245256,
+              "ci_low": 2.016874,
+              "ci_high": 2.506893,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.509586,
+              "ci_low": 0.438314,
+              "ci_high": 0.574376,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.710973,
+              "ci_low": 0.652246,
+              "ci_high": 0.769041,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_24h_plus_tabular": {
+            "mae": {
+              "point": 2.2267,
+              "ci_low": 2.008998,
+              "ci_high": 2.477974,
+              "n_valid_draws": 2000.0
+            },
+            "spearman": {
+              "point": 0.511719,
+              "ci_low": 0.441518,
+              "ci_high": 0.576106,
+              "n_valid_draws": 2000.0
+            },
+            "extreme_p90_auc": {
+              "point": 0.731504,
+              "ci_low": 0.671843,
+              "ci_high": 0.7932,
+              "n_valid_draws": 2000.0
+            }
+          }
+        },
+        "paired_contrasts": {
+          "leakage_gap_mae_leaked_minus_t0": {
+            "point": 0.028115,
+            "ci_low": -0.100803,
+            "ci_high": 0.153234,
+            "n_valid_draws": 2000.0
+          },
+          "leakage_gap_p90_auc_leaked_minus_t0": {
+            "point": 0.101763,
+            "ci_low": 0.007778,
+            "ci_high": 0.197639,
+            "n_valid_draws": 2000.0
+          },
+          "leakage_gap_mae_leaked_minus_24h": {
+            "point": 0.050085,
+            "ci_low": -0.071313,
+            "ci_high": 0.167983,
+            "n_valid_draws": 2000.0
+          },
+          "causal_t0_vs_median_mae": {
+            "point": -0.03291,
+            "ci_low": -0.112589,
+            "ci_high": 0.045698,
+            "n_valid_draws": 2000.0
+          },
+          "causal_24h_plus_tab_vs_tab_mae": {
+            "point": 0.001475,
+            "ci_low": -0.096343,
+            "ci_high": 0.10079,
+            "n_valid_draws": 2000.0
+          },
+          "causal_24h_plus_tab_vs_tab_p90_auc": {
+            "point": -0.00967,
+            "ci_low": -0.045462,
+            "ci_high": 0.027024,
+            "n_valid_draws": 2000.0
+          }
+        }
+      },
+      "glosa": {
+        "n_train": 848,
+        "n_test": 224,
+        "split_t_epoch": 1746835200.0,
+        "pos_rate_train": 0.516509,
+        "pos_rate_test": 0.107143,
+        "arms": {
+          "full_history_leaked": {
+            "roc_auc": {
+              "point": 0.470417,
+              "ci_low": 0.341352,
+              "ci_high": 0.606659,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.126898,
+              "ci_low": 0.073243,
+              "ci_high": 0.260029,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_admission_t0": {
+            "roc_auc": {
+              "point": 0.743958,
+              "ci_low": 0.658497,
+              "ci_high": 0.824707,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.209841,
+              "ci_low": 0.129733,
+              "ci_high": 0.361307,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_landmark_24h": {
+            "roc_auc": {
+              "point": 0.72375,
+              "ci_low": 0.641608,
+              "ci_high": 0.800645,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.193616,
+              "ci_low": 0.122249,
+              "ci_high": 0.326529,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "baseline_admission_tabular": {
+            "roc_auc": {
+              "point": 0.865208,
+              "ci_low": 0.809167,
+              "ci_high": 0.911243,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.358761,
+              "ci_low": 0.218403,
+              "ci_high": 0.532166,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_t0_plus_tabular": {
+            "roc_auc": {
+              "point": 0.840625,
+              "ci_low": 0.786665,
+              "ci_high": 0.893595,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.320877,
+              "ci_low": 0.194951,
+              "ci_high": 0.499145,
+              "n_valid_draws": 2000.0
+            }
+          },
+          "causal_24h_plus_tabular": {
+            "roc_auc": {
+              "point": 0.835625,
+              "ci_low": 0.776723,
+              "ci_high": 0.889429,
+              "n_valid_draws": 2000.0
+            },
+            "pr_auc": {
+              "point": 0.287646,
+              "ci_low": 0.186042,
+              "ci_high": 0.459081,
+              "n_valid_draws": 2000.0
+            }
+          }
+        },
+        "paired_contrasts": {
+          "leakage_gap_roc_auc_leaked_minus_t0": {
+            "point": -0.273542,
+            "ci_low": -0.418627,
+            "ci_high": -0.112276,
+            "n_valid_draws": 2000.0
+          },
+          "leakage_gap_roc_auc_leaked_minus_24h": {
+            "point": -0.253333,
+            "ci_low": -0.397783,
+            "ci_high": -0.109352,
+            "n_valid_draws": 2000.0
+          },
+          "causal_t0_plus_tab_vs_tab_roc_auc": {
+            "point": -0.024583,
+            "ci_low": -0.078574,
+            "ci_high": 0.036382,
+            "n_valid_draws": 2000.0
+          },
+          "causal_24h_plus_tab_vs_tab_roc_auc": {
+            "point": -0.029583,
+            "ci_low": -0.092759,
+            "ci_high": 0.034562,
+            "n_valid_draws": 2000.0
+          }
+        }
+      }
+    }
+  ]
+}

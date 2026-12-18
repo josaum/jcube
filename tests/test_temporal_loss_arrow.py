@@ -204,12 +204,17 @@ assert abs(j.temporal_difference_loss(p, t, sequence_offsets=[0, 2]).loss - 1.5)
 assert callable(temporal_difference_loss)
 assert 'numpy' not in sys.modules and 'torch' not in sys.modules
 assert 'tail_profile' not in j.__all__
-try:
-    j.tail_profile
-except ImportError as exc:
-    assert 'event-jepa-cube[numpy]' in str(exc)
-else:
-    raise AssertionError('missing optional dependency was not reported')
+assert 'fit_spectral_jepa' not in j.__all__
+assert 'decode_media_rgb' not in j.__all__
+for name in ('tail_profile', 'fit_spectral_jepa', 'decode_media_rgb'):
+    try:
+        getattr(j, name)
+    except ImportError as exc:
+        assert 'event-jepa-cube[numpy]' in str(exc)
+    else:
+        raise AssertionError(f'missing optional dependency was not reported for {name}')
+res = j.materialize_database_graph({'items': pa.table({'id': [1, 2], 'val': [10.0, 20.0]})})
+assert res.n_nodes >= 2
 """
     subprocess.run([sys.executable, "-c", code], check=True)
 

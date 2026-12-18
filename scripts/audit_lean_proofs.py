@@ -3,7 +3,7 @@
 
 Checks:
 1. No `sorry`, `sorryAx`, `admit`, or `axiom` token outside Lean comments/strings across `lean/**/*.lean`.
-2. Live `#print axioms` verification via `lake env lean --stdin` across all 6 `TailFlow` modules,
+2. Live `#print axioms` verification via `lake env lean --stdin` across all 7 `TailFlow` modules,
    asserting only standard axioms (`propext`, `Classical.choice`, `Quot.sound`) appear and
    `TailFlow.causal_fold_zero_lookahead` + `TailFlow.greedy_prefix_preserved` depend on
    zero axioms at all.
@@ -36,6 +36,17 @@ STANDARD_THEOREMS: tuple[str, ...] = (
     "TailFlow.split16_branch_second_moment",
     "TailFlow.vocab_metric_pythagorean",
     "TailFlow.abs_deltaNLL_trust_region_le",
+    "TailFlow.injective_rendering_world_reduction",
+    "TailFlow.jepa_invariance_loss_orthogonal",
+    "TailFlow.platonic_single_rotation_alignment",
+    "TailFlow.jepa_spectral_decomposition",
+    "TailFlow.orthogonal_preserves_isotropic_cov",
+    "TailFlow.unit_procrustes_error_eq",
+    "TailFlow.noise_matched_sigma_identity",
+    "TailFlow.noise_matched_tikhonov_equivalence",
+    "TailFlow.nuisance_pythagorean_energy",
+    "TailFlow.cross_modal_irreducible_error_bound",
+    "TailFlow.gw_objective_orthogonal_invariant",
 )
 
 ZERO_AXIOM_THEOREMS: tuple[str, ...] = (
@@ -164,7 +175,7 @@ def parse_axiom_output(output: str, expected_theorems: tuple[str, ...] | None = 
 
 
 def audit_axioms(lean_dir: Path) -> list[str]:
-    """Run live `lake env lean --stdin` `#print axioms` check on headline theorems across all 6 modules."""
+    """Run live `lake env lean --stdin` `#print axioms` check on headline theorems across all 7 modules."""
     all_theorems = STANDARD_THEOREMS + ZERO_AXIOM_THEOREMS
     probe_src = "\n".join(["import TailFlow", "", *(f"#print axioms {thm}" for thm in all_theorems)]) + "\n"
 

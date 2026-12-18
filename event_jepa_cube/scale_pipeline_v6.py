@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
 import time
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, TypedDict, cast
@@ -180,13 +181,27 @@ class V6Config:
     num_workers: int = 8  # V6.1: more workers to saturate 4-GPU pipeline
     prefetch_factor: int = 4  # V6.1: deeper prefetch queue
 
-    # Single-hospital mode (filter subgraph at load time)
-    hospital_filter: str = ""  # e.g. "GHO-BRADESCO" — empty = all hospitals
+    # Optional subgraph scope filter (domain-agnostic; hospital_filter kept as alias)
+    scope_filter: str = ""  # e.g. "tenant_a" or "GHO-BRADESCO" — empty = all scopes
+    hospital_filter: str = ""  # legacy alias for scope_filter
     tgn_from_epoch: int = 2  # V6.1: TGN on from epoch 2 (full epochs = faster convergence)
 
-    # DDP (V6.1)
+    def __post_init__(self) -> None:
+        if self.scope_filter and not self.hospital_filter:
+            self.hospital_filter = self.scope_filter
+        elif self.hospital_filter and not self.scope_filter:
+            self.scope_filter = self.hospital_filter
+
+    @property
+    def effective_scope_filter(self) -> str:
+        """Return the active scope/tenant filter even if mutated after construction."""
+        return self.scope_filter or self.hospital_filter
+
+    # DDP (V6.1) & SharedGraphStore zero-copy multi-rank loading (TD-010)
     use_ddp: bool = True
     num_gpus: int = 4
+    use_shared_graph_store: bool = True
+    shared_graph_dir: str = ""  # empty = node-local temp dir shared by local DDP ranks
     use_compile: bool = True  # torch.compile on encoders
     tgn_on_gpu: bool = True  # H200 has 141GB — TGN memory fits on GPU
 
@@ -334,11 +349,56 @@ NUMERIC_PRIORITY: tuple[str, ...] = (
 )
 
 
-def _pick_numeric_column(col_names: list[str]) -> str | None:
-    """Pick the numeric column a table contributes to edge features, by priority."""
+_GENERIC_NUMERIC_PRIORITY: tuple[str, ...] = (
+    "total_amount",
+    "total_value",
+    "total_price",
+    "total_cost",
+    "amount",
+    "total",
+    "revenue",
+    "price",
+    "value",
+    "cost",
+    "balance",
+    "score",
+    "quantity",
+    "qty",
+    "duration",
+    "latency",
+    "weight",
+)
+
+
+def _pick_numeric_column(
+    col_names: list[str],
+    *,
+    col_types: dict[str, str] | None = None,
+    priority: tuple[str, ...] | None = None,
+) -> str | None:
+    """Pick the numeric column a table contributes to edge features, deterministically.
+
+    Respects explicit ``priority`` first, then legacy ``NUMERIC_PRIORITY`` (for
+    backward compatibility), then universal domain-agnostic measure names, and
+    finally the first floating/decimal column when ``col_types`` is supplied.
+    """
+    if priority is not None:
+        for candidate in priority:
+            if candidate in col_names:
+                return candidate
     for candidate in NUMERIC_PRIORITY:
         if candidate in col_names:
             return candidate
+    lower_map = {c.lower(): c for c in col_names}
+    for hint in _GENERIC_NUMERIC_PRIORITY:
+        if hint in lower_map:
+            return lower_map[hint]
+    if col_types:
+        float_bases = {"DOUBLE", "FLOAT", "REAL", "DECIMAL", "NUMERIC", "FLOAT64", "FLOAT32"}
+        for cname in col_names:
+            base = str(col_types.get(cname, "")).upper().split("(")[0].strip()
+            if base in float_bases:
+                return cname
     return None
 
 
@@ -790,14 +850,23 @@ def _build_nn_modules() -> dict[str, Any]:
                 x = x / (var + 1e-6).sqrt()
                 return x * self.weight + self.bias
 
-            # Per-graph normalization
-            from torch_geometric.utils import scatter
+            # Per-graph normalization (pure PyTorch — avoids PyG/torch.jit.script coupling on PyTorch 2.16+)
+            n_graphs = int(batch.max().item()) + 1 if batch.numel() > 0 else 0
+            if n_graphs == 0:
+                return x * self.weight + self.bias
+            counts = torch.zeros(n_graphs, dtype=x.dtype, device=x.device)
+            counts.index_add_(0, batch, torch.ones(batch.size(0), dtype=x.dtype, device=x.device))
+            counts = counts.clamp(min=1.0).unsqueeze(-1)
 
-            graph_mean = scatter(x, batch, dim=0, reduce="mean")
+            graph_sum = torch.zeros((n_graphs, x.size(-1)), dtype=x.dtype, device=x.device)
+            graph_sum = graph_sum.index_add(0, batch, x)
+            graph_mean = graph_sum / counts
             node_mean = graph_mean[batch]
             x = x - self.mean_scale * node_mean
 
-            graph_var = scatter(x.pow(2), batch, dim=0, reduce="mean")
+            graph_sq = torch.zeros((n_graphs, x.size(-1)), dtype=x.dtype, device=x.device)
+            graph_sq = graph_sq.index_add(0, batch, x.pow(2))
+            graph_var = graph_sq / counts
             node_var = graph_var[batch]
             x = x / (node_var + 1e-6).sqrt()
 
@@ -848,10 +917,14 @@ def _build_nn_modules() -> dict[str, Any]:
 
             messages = sigma * Bh[src]
 
-            from torch_geometric.utils import scatter
-
-            gate_sum = scatter(sigma, dst, dim=0, dim_size=x.size(0), reduce="sum").clamp(min=1e-6)
-            msg_sum = scatter(messages, dst, dim=0, dim_size=x.size(0), reduce="sum")
+            gate_sum = (
+                torch.zeros((x.size(0), sigma.size(-1)), dtype=sigma.dtype, device=sigma.device)
+                .index_add(0, dst, sigma)
+                .clamp(min=1e-6)
+            )
+            msg_sum = torch.zeros(
+                (x.size(0), messages.size(-1)), dtype=messages.dtype, device=messages.device
+            ).index_add(0, dst, messages)
 
             agg = msg_sum / gate_sum
 
@@ -925,9 +998,14 @@ def _build_nn_modules() -> dict[str, Any]:
             h_global = self.global_norm(x, batch)
 
             if batch is not None:
-                from torch_geometric.utils import unbatch
-
-                graphs = unbatch(h_global, batch)
+                if batch.numel() == 0:
+                    graphs: list[torch.Tensor] = []
+                elif batch.numel() == 1 or bool((batch[1:] >= batch[:-1]).all()):
+                    sizes = [int(s) for s in torch.bincount(batch).tolist() if s > 0]
+                    graphs = list(torch.split(h_global, sizes, dim=0))
+                else:
+                    n_g = int(batch.max().item()) + 1
+                    graphs = [h_global[batch == g_idx] for g_idx in range(n_g) if bool((batch == g_idx).any())]
                 attn_out_parts = []
                 for g in graphs:
                     g_unsq = g.unsqueeze(0)
@@ -1400,6 +1478,37 @@ def _retain_latest_epoch_checkpoint(ckpt_dir: str, keep_name: str) -> int:
     return removed
 
 
+@dataclass
+class _GraphData:
+    """Minimal pure-PyTorch stand-in for PyG Data when NeighborLoader is unused."""
+
+    x: Any
+    edge_index: Any
+    edge_attr: Any
+    edge_time: Any
+    edge_numeric: Any
+    node_time: Any
+    num_nodes: int
+    batch: Any = None
+    batch_size: int = 0
+
+    def to(self, device: Any, non_blocking: bool = False) -> _GraphData:
+        def _mv(val: Any) -> Any:
+            return val.to(device, non_blocking=non_blocking) if hasattr(val, "to") else val
+
+        return _GraphData(
+            x=_mv(self.x),
+            edge_index=_mv(self.edge_index),
+            edge_attr=_mv(self.edge_attr),
+            edge_time=_mv(self.edge_time),
+            edge_numeric=_mv(self.edge_numeric),
+            node_time=_mv(self.node_time),
+            num_nodes=self.num_nodes,
+            batch=_mv(self.batch),
+            batch_size=self.batch_size,
+        )
+
+
 class _FullGraphLoader:
     """NeighborLoader stand-in for a graph at or under the full-graph cap.
 
@@ -1417,7 +1526,6 @@ class _FullGraphLoader:
 
     def __iter__(self) -> Any:
         import torch
-        from torch_geometric.data import Data
 
         data = self.data
         n = int(data.num_nodes)
@@ -1433,7 +1541,7 @@ class _FullGraphLoader:
             order = torch.tensor(order_list, dtype=torch.long)
             inv = torch.empty(n, dtype=torch.long)
             inv[order] = torch.arange(order.numel())
-            out = Data(
+            out = _GraphData(
                 x=order,
                 edge_index=inv[data.edge_index],
                 edge_attr=data.edge_attr,
@@ -1441,9 +1549,9 @@ class _FullGraphLoader:
                 edge_numeric=data.edge_numeric,
                 node_time=data.node_time[order],
                 num_nodes=int(order.numel()),
+                batch=torch.zeros(order.numel(), dtype=torch.long),
+                batch_size=int(seed.numel()),
             )
-            out.batch = torch.zeros(order.numel(), dtype=torch.long)
-            out.batch_size = int(seed.numel())
             yield out
 
 
@@ -1485,12 +1593,16 @@ class V6Trainer:
         self.rank = rank
         self.world_size = world_size
         self.is_main = rank == 0
-        # V6.1: each DDP rank gets its own GPU
+        self._shared_graph_stores: dict[str, Any] = {}
+        self._shared_graph_aux_paths: list[str] = []
+        self._shared_graph_is_owner: bool = False
+        # V6.1: each DDP rank gets its own local GPU
         if world_size > 1:
-            local_rank = int(os.environ.get("LOCAL_RANK", str(rank)))
-            self.device = torch.device(f"cuda:{local_rank}")
+            self.local_rank = int(os.environ.get("LOCAL_RANK", str(rank)))
+            self.device = torch.device(f"cuda:{self.local_rank}")
             torch.cuda.set_device(self.device)
         else:
+            self.local_rank = 0
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         random.seed(42)
@@ -1498,51 +1610,57 @@ class V6Trainer:
         torch.manual_seed(42)
         torch.cuda.manual_seed_all(42)
 
-        # Load graph (with numeric values)
-        self._load_graph(parquet_path)
+        try:
+            # Load graph (with numeric values)
+            self._load_graph(parquet_path)
 
-        # Build vocabulary (with caching, rank 0 writes)
-        self._build_vocab_cached()
+            # Build vocabulary (with caching, rank 0 writes)
+            self._build_vocab_cached()
 
-        # Encode ontology with BGE-M3 (with caching; rank 0 encodes, other
-        # ranks wait at the barrier and read the cache — previously all ranks
-        # encoded concurrently and raced jepa_cache.commit())
-        self._barrier_non_main()
-        self._encode_ontology_cached(ontology_path)
-        self._barrier_main()
+            # Encode ontology with BGE-M3 (with caching; rank 0 encodes, other
+            # ranks wait at the barrier and read the cache — previously all ranks
+            # encoded concurrently and raced jepa_cache.commit())
+            self._barrier_non_main()
+            self._encode_ontology_cached(ontology_path)
+            self._barrier_main()
 
-        # Init embeddings (with V5 warm-start)
-        self._init_embeddings()
+            # Init embeddings (with V5 warm-start)
+            self._init_embeddings()
 
-        # Build graph data object
-        self._build_graph_data()
+            # Build graph data object
+            self._build_graph_data()
 
-        # Create models
-        self._create_models()
+            # Create models
+            self._create_models()
 
-        # Create optimizer and scaler
-        self._create_optimizer()
+            # Create optimizer and scaler
+            self._create_optimizer()
 
-        # Training state
-        self.start_epoch = 0
-        self.total_steps = 0
-        self.losses_log: list[dict[str, float]] = []
+            # Training state
+            self.start_epoch = 0
+            self.total_steps = 0
+            self.losses_log: list[dict[str, float]] = []
 
-        # Try resume
-        self._resume_checkpoint()
+            # Try resume
+            self._resume_checkpoint()
+        except BaseException:
+            # Clean up any published/attached SharedGraphStore mmaps on __init__
+            # failure without blocking on dist.barrier() (prevents 6 GB leaks
+            # and NCCL deadlocks).
+            self.close_shared_graph_stores(sync=False)
+            raise
 
         gc.collect()
         torch.cuda.empty_cache()
 
-    def _load_graph(self, parquet_path: str) -> None:
-        """Load the materialized TKG from Parquet with numeric values."""
+    def _read_graph_arrays(self, parquet_path: str) -> tuple[Any, Any, Any, Any, list[str], list[str]]:
+        """Read and dictionary-encode V6 Parquet graph arrays on a single rank."""
         import numpy as np
         import pyarrow as pa_mod
         import pyarrow.compute as pc_mod
         import pyarrow.parquet as pq_mod
-        import torch
 
-        hospital = self.cfg.hospital_filter
+        hospital = self.cfg.effective_scope_filter
         label = f" [FILTER: {hospital}]" if hospital else ""
         print(f"Loading TKG from Parquet (V6 with numeric_value){label}...")
         t0 = time.time()
@@ -1556,8 +1674,8 @@ class V6Trainer:
             table = table.filter(pc_mod.or_(mask_s, mask_o))
             print(f"  Filtered to {hospital}: {table.num_rows:,} edges (from full graph)")
 
-        self.n_edges = table.num_rows
-        print(f"  {self.n_edges:,} edges loaded in {time.time() - t0:.1f}s")
+        n_edges = table.num_rows
+        print(f"  {n_edges:,} edges loaded in {time.time() - t0:.1f}s")
 
         # C++ fast path: PyArrow dictionary encoding
         print("  Dictionary encoding (C++)...")
@@ -1566,62 +1684,333 @@ class V6Trainer:
         obj = table.column("object_id")
         all_nodes_chunked = pa_mod.chunked_array(subj.chunks + obj.chunks)
         unique_nodes = pc_mod.unique(all_nodes_chunked)
-        self.num_nodes = len(unique_nodes)
-        print(f"  {self.num_nodes:,} unique nodes (C++ dedup)")
+        node_list = [str(s) for s in unique_nodes.to_pylist()]
+        print(f"  {len(node_list):,} unique nodes (C++ dedup)")
 
         src_idx = pc_mod.index_in(subj, value_set=unique_nodes).to_numpy(zero_copy_only=False).astype(np.int64)
         dst_idx = pc_mod.index_in(obj, value_set=unique_nodes).to_numpy(zero_copy_only=False).astype(np.int64)
-
-        self.node_vocab = {s: i for i, s in enumerate(unique_nodes.to_pylist())}
-        self.node_list = list(self.node_vocab.keys())
+        edge_index_np = np.stack([src_idx, dst_idx], axis=0)
 
         # Predicate encoding
         pred_chunked = table.column("predicate")
         pred_unique = pc_mod.unique(pa_mod.chunked_array(pred_chunked.chunks))
-        self.pred_list = pred_unique.to_pylist()
-        attr_idx = pc_mod.index_in(pred_chunked, value_set=pred_unique).to_numpy(zero_copy_only=False).astype(np.int64)
+        pred_list = [str(p) for p in pred_unique.to_pylist()]
+        attr_np = pc_mod.index_in(pred_chunked, value_set=pred_unique).to_numpy(zero_copy_only=False).astype(np.int64)
 
         # Timestamps
-        time_parts = []
-        for chunk in table.column("t_epoch").iterchunks():
-            time_parts.append(chunk.to_numpy(zero_copy_only=False))
-        time_np = np.concatenate(time_parts)
+        time_parts = [chunk.to_numpy(zero_copy_only=False) for chunk in table.column("t_epoch").iterchunks()]
+        time_np = np.concatenate(time_parts).astype(np.int64, copy=False) if time_parts else np.zeros(0, dtype=np.int64)
         del time_parts
 
         # Numeric values (V6 new column)
         has_numeric_col = "numeric_value" in table.schema.names
         if has_numeric_col:
             print("  Loading numeric_value column...")
-            num_parts = []
-            for chunk in table.column("numeric_value").iterchunks():
-                num_parts.append(chunk.to_numpy(zero_copy_only=False))
-            numeric_np = np.concatenate(num_parts).astype(np.float32)
+            num_parts = [chunk.to_numpy(zero_copy_only=False) for chunk in table.column("numeric_value").iterchunks()]
+            numeric_np = (
+                np.concatenate(num_parts).astype(np.float32, copy=False) if num_parts else np.zeros(0, dtype=np.float32)
+            )
             del num_parts
-            n_nonzero = np.count_nonzero(numeric_np)
+            n_nonzero = int(np.count_nonzero(numeric_np))
             print(f"  {n_nonzero:,} / {len(numeric_np):,} edges have nonzero numeric values")
         else:
             print("  WARNING: No numeric_value column in Parquet, using zeros")
-            numeric_np = np.zeros(self.n_edges, dtype=np.float32)
+            numeric_np = np.zeros(n_edges, dtype=np.float32)
 
-        self.num_predicates = len(self.pred_list)
+        print(f"  {len(node_list):,} nodes, {len(pred_list)} predicates")
+        print(f"  Loaded in {time.time() - t0:.1f}s")
+        del table, subj, obj, src_idx, dst_idx
+        return edge_index_np, attr_np, time_np, numeric_np, node_list, pred_list
 
-        self.edge_index = torch.stack(
-            [
-                torch.from_numpy(src_idx).to(torch.int64),
-                torch.from_numpy(dst_idx).to(torch.int64),
-            ],
-            dim=0,
+    def _shared_graph_spec(self, parquet_path: str) -> tuple[str, str, bool]:
+        """Resolve `(directory, store_prefix, is_publisher)` for SharedGraphStore DDP loading.
+
+        When ``cfg.shared_graph_dir`` is set on a multi-node job, it must point
+        to a filesystem shared across all ranks (global rank 0 publishes once).
+        When left empty, files are placed under node-local ``/tmp/jcube_v6_shared``
+        and each node's ``LOCAL_RANK == 0`` publishes once for its local ranks.
+        """
+        import hashlib
+        import tempfile
+
+        if self.cfg.shared_graph_dir:
+            base_dir = os.path.abspath(self.cfg.shared_graph_dir)
+            is_publisher = self.is_main
+        else:
+            base_dir = os.path.join(tempfile.gettempdir(), "jcube_v6_shared")
+            local_rank = int(os.environ.get("LOCAL_RANK", str(getattr(self, "local_rank", self.rank))))
+            is_publisher = local_rank == 0
+
+        env_token = (
+            os.environ.get("JCUBE_SHARED_GRAPH_RUN_ID")
+            or os.environ.get("SLURM_JOB_ID")
+            or os.environ.get("TORCHELASTIC_RUN_ID")
         )
-        self.edge_attr = torch.from_numpy(attr_idx).to(torch.int64)
+        if env_token:
+            run_token = env_token
+        elif self.world_size <= 1:
+            run_token = f"pid{os.getpid()}"
+        elif self.cfg.shared_graph_dir:
+            master_addr = os.environ.get("MASTER_ADDR", "127.0.0.1")
+            master_port = os.environ.get("MASTER_PORT", "29500")
+            run_token = f"{master_addr}:{master_port}:{os.path.abspath(self.cfg.artifact_dir)}"
+        else:
+            master_addr = os.environ.get("MASTER_ADDR", "127.0.0.1")
+            master_port = os.environ.get("MASTER_PORT", "29500")
+            run_token = f"{master_addr}:{master_port}:ppid{os.getppid()}"
+
+        key_src = f"{os.path.abspath(parquet_path)}|{self.cfg.effective_scope_filter}|{run_token}"
+        digest = hashlib.sha256(key_src.encode("utf-8")).hexdigest()[:16]
+        prefix = f"v6_{digest}"
+        return base_dir, prefix, is_publisher
+
+    def _publish_shared_graph(self, parquet_path: str, base_dir: str, prefix: str) -> None:
+        """Populate Arrow IPC SharedGraphStore files once on the publishing rank."""
+        import gc
+
+        import pyarrow as pa_mod
+        import pyarrow.ipc as pa_ipc_mod
+
+        from event_jepa_cube.evaluation import SharedGraphStore
+
+        edge_index_np, attr_np, time_np, numeric_np, node_list, pred_list = self._read_graph_arrays(parquet_path)
+        n_edges = int(attr_np.shape[0])
+        if n_edges <= 0:
+            raise ValueError(f"Cannot publish empty graph to SharedGraphStore: {parquet_path}")
+
+        self.num_nodes = len(node_list)
+        self.n_edges = n_edges
+        self.node_list = node_list
+        self.node_vocab = {s: i for i, s in enumerate(node_list)}
+        self.pred_list = pred_list
+        self.num_predicates = len(pred_list)
+
+        os.makedirs(base_dir, exist_ok=True)
+        stores: dict[str, SharedGraphStore] = {}
+        nodes_file = f"{prefix}_nodes.arrow"
+        nodes_path = os.path.join(base_dir, nodes_file)
+        tmp_nodes = f"{nodes_path}.{os.getpid()}.tmp"
+        meta_path = os.path.join(base_dir, f"{prefix}_meta.json")
+        tmp_meta = f"{meta_path}.{os.getpid()}.tmp"
+        try:
+            specs = [
+                ("edge_index", (2, n_edges), "int64", edge_index_np),
+                ("edge_attr", (n_edges,), "int64", attr_np),
+                ("edge_time", (n_edges,), "int64", time_np),
+                ("edge_numeric", (n_edges,), "float32", numeric_np),
+            ]
+            for field_name, shape, dtype, arr in specs:
+                store = SharedGraphStore(f"{prefix}_{field_name}", shape, dtype=dtype, create=True, directory=base_dir)
+                store.to_numpy()[:] = arr
+                store.flush()
+                stores[field_name] = store
+
+            # Store node_list in compact Arrow IPC instead of multi-GB JSON (TD-010).
+            nodes_table = pa_mod.table({"node": pa_mod.array(self.node_list, type=pa_mod.large_string())})
+            with pa_mod.OSFile(tmp_nodes, "wb") as sink:
+                with pa_ipc_mod.new_file(sink, nodes_table.schema) as writer:
+                    writer.write_table(nodes_table)
+            os.replace(tmp_nodes, nodes_path)
+
+            meta_payload = {
+                "schema_version": 2,
+                "prefix": prefix,
+                "num_nodes": self.num_nodes,
+                "n_edges": self.n_edges,
+                "num_predicates": self.num_predicates,
+                "pred_list": self.pred_list,
+                "nodes_file": nodes_file,
+            }
+            with open(tmp_meta, "w", encoding="utf-8") as f:
+                json.dump(meta_payload, f)
+            os.replace(tmp_meta, meta_path)
+        except BaseException:
+            for st in stores.values():
+                try:
+                    st.unlink()
+                except (BufferError, OSError):
+                    try:
+                        st.path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            for stale_path in (tmp_nodes, tmp_meta, nodes_path, meta_path):
+                try:
+                    if os.path.exists(stale_path):
+                        os.unlink(stale_path)
+                except OSError:
+                    pass
+            raise
+
+        self._shared_graph_stores = stores
+        self._shared_graph_aux_paths = [nodes_path, meta_path]
+        self._shared_graph_is_owner = True
+        self.edge_index = stores["edge_index"].to_torch()
+        self.edge_attr = stores["edge_attr"].to_torch()
+        self.edge_time = stores["edge_time"].to_torch()
+        self.edge_numeric = stores["edge_numeric"].to_torch()
+        print(f"  [SharedGraphStore] Published {self.n_edges:,} edges to {base_dir}/{prefix}_*.arrow")
+
+        del edge_index_np, attr_np, time_np, numeric_np
+        gc.collect()
+
+    def _attach_shared_graph(self, base_dir: str, prefix: str) -> None:
+        """Attach a worker rank zero-copy (read-only mmap) to the publishing rank's SharedGraphStore."""
+        import pyarrow as pa_mod
+        import pyarrow.ipc as pa_ipc_mod
+
+        from event_jepa_cube.evaluation import SharedGraphStore
+
+        meta_path = os.path.join(base_dir, f"{prefix}_meta.json")
+        with open(meta_path, encoding="utf-8") as f:
+            meta = json.load(f)
+
+        self.num_nodes = int(meta["num_nodes"])
+        self.n_edges = int(meta["n_edges"])
+        if "nodes_file" in meta:
+            nodes_path = os.path.join(base_dir, str(meta["nodes_file"]))
+            with pa_mod.memory_map(nodes_path, "r") as src:
+                node_col = pa_ipc_mod.open_file(src).read_all().column("node")
+            self.node_list = [str(s) for s in node_col.to_pylist()]
+        else:
+            nodes_path = ""
+            self.node_list = [str(s) for s in meta["node_list"]]
+        self.node_vocab = {s: i for i, s in enumerate(self.node_list)}
+        self.pred_list = [str(p) for p in meta["pred_list"]]
+        self.num_predicates = int(meta["num_predicates"])
+
+        stores: dict[str, SharedGraphStore] = {}
+        try:
+            for field_name, shape, dtype in (
+                ("edge_index", (2, self.n_edges), "int64"),
+                ("edge_attr", (self.n_edges,), "int64"),
+                ("edge_time", (self.n_edges,), "int64"),
+                ("edge_numeric", (self.n_edges,), "float32"),
+            ):
+                stores[field_name] = SharedGraphStore(
+                    f"{prefix}_{field_name}",
+                    shape,
+                    dtype=dtype,
+                    create=False,
+                    directory=base_dir,
+                    readonly=True,
+                )
+        except BaseException:
+            for st in stores.values():
+                try:
+                    st.close()
+                except (BufferError, OSError):
+                    pass
+            raise
+
+        self._shared_graph_stores = stores
+        self._shared_graph_aux_paths = [p for p in (nodes_path, meta_path) if p]
+        self._shared_graph_is_owner = False
+        self.edge_index = stores["edge_index"].to_torch()
+        self.edge_attr = stores["edge_attr"].to_torch()
+        self.edge_time = stores["edge_time"].to_torch()
+        self.edge_numeric = stores["edge_numeric"].to_torch()
+        print(f"  [SharedGraphStore] Rank {self.rank} attached zero-copy read-only ({self.n_edges:,} edges)")
+
+    def close_shared_graph_stores(self, *, unlink: bool | None = None, sync: bool | None = None) -> None:
+        """Release mmap-backed graph views cleanly and unlink owner files without masking errors.
+
+        When unwinding an active exception (``sys.exc_info()[0] is not None``) or
+        when ``sync=False``, skips ``dist.barrier()`` to avoid hanging peer ranks,
+        catches ``BufferError`` if a live traceback frame still holds an exported
+        mmap buffer, and still unlinks owner files on POSIX so disk space is
+        reclaimed on process exit.
+        """
+        import gc
+
+        stores = getattr(self, "_shared_graph_stores", None)
+        aux_paths = list(getattr(self, "_shared_graph_aux_paths", []) or [])
+        if not stores and not aux_paths:
+            return
+
+        in_exception = sys.exc_info()[0] is not None
+        should_unlink = bool(getattr(self, "_shared_graph_is_owner", False)) if unlink is None else bool(unlink)
+        should_sync = (not in_exception) if sync is None else bool(sync)
+
+        # Drop tensor/PyG Data references holding exported mmap buffers before closing mmaps.
+        for attr in ("graph_data", "edge_index", "edge_attr", "edge_time", "edge_numeric", "unique_src"):
+            if hasattr(self, attr):
+                setattr(self, attr, None)
+        gc.collect()
+
+        if should_unlink:
+            if should_sync:
+                # Wait for worker ranks to close their mmap views before unlinking on owner rank.
+                self._barrier_if_distributed()
+            for st in (stores or {}).values():
+                try:
+                    st.unlink()
+                except BufferError:
+                    # Live exception traceback still holds an exported buffer; on POSIX
+                    # unlinking the path is safe and frees storage when the process exits.
+                    try:
+                        st.path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                except OSError:
+                    pass
+            for aux_path in aux_paths:
+                try:
+                    if os.path.exists(aux_path):
+                        os.unlink(aux_path)
+                except OSError:
+                    pass
+        else:
+            for st in (stores or {}).values():
+                try:
+                    st.close()
+                except (BufferError, OSError):
+                    pass
+            if should_sync:
+                self._barrier_if_distributed()
+
+        self._shared_graph_stores = {}
+        self._shared_graph_aux_paths = []
+        self._shared_graph_is_owner = False
+
+    def _barrier_if_distributed(self) -> None:
+        """Run a torch.distributed barrier only when a distributed process group is active."""
+        if self.world_size > 1:
+            import torch.distributed as dist
+
+            if dist.is_available() and dist.is_initialized():
+                dist.barrier()
+
+    def _load_graph(self, parquet_path: str) -> None:
+        """Load the materialized TKG from Parquet, using zero-copy SharedGraphStore in DDP (TD-010)."""
+        import gc
+
+        import torch
+
+        use_shared = bool(self.cfg.use_shared_graph_store) and (self.world_size > 1 or bool(self.cfg.shared_graph_dir))
+        if use_shared:
+            base_dir, prefix, is_publisher = self._shared_graph_spec(parquet_path)
+            if is_publisher:
+                self._publish_shared_graph(parquet_path, base_dir, prefix)
+                self._barrier_if_distributed()
+            else:
+                self._barrier_if_distributed()
+                self._attach_shared_graph(base_dir, prefix)
+            return
+
+        edge_index_np, attr_np, time_np, numeric_np, node_list, pred_list = self._read_graph_arrays(parquet_path)
+        self.num_nodes = len(node_list)
+        self.n_edges = int(attr_np.shape[0])
+        self.node_list = node_list
+        self.node_vocab = {s: i for i, s in enumerate(node_list)}
+        self.pred_list = pred_list
+        self.num_predicates = len(pred_list)
+
+        self.edge_index = torch.from_numpy(edge_index_np).to(torch.int64)
+        self.edge_attr = torch.from_numpy(attr_np).to(torch.int64)
         self.edge_time = torch.from_numpy(time_np).to(torch.int64)
         self.edge_numeric = torch.from_numpy(numeric_np).to(torch.float32)
 
-        print(f"  {self.num_nodes:,} nodes, {self.num_predicates} predicates")
-        print(f"  Loaded in {time.time() - t0:.1f}s")
-
-        del table, subj, obj, src_idx, dst_idx, attr_idx, time_np, numeric_np
-        import gc
-
+        del edge_index_np, attr_np, time_np, numeric_np
         gc.collect()
 
     def _barrier_main(self) -> None:
@@ -1806,9 +2195,12 @@ class V6Trainer:
         if self.cfg.disable_warm_start:
             if self.is_main:
                 print("  Warm-start disabled by config")
-        elif self.cfg.hospital_filter:
+        elif self.cfg.effective_scope_filter:
             if self.is_main:
-                print("  Single-hospital mode — skipping warm-start (different node vocab)")
+                print(
+                    f"  Scoped subgraph mode ({self.cfg.effective_scope_filter}) — "
+                    "skipping warm-start (different node vocab)"
+                )
         elif warm_path is not None and os.path.exists(warm_path):
             if self.is_main:
                 print(f"  Loading warm-start embeddings from {warm_path}...")
@@ -1918,9 +2310,8 @@ class V6Trainer:
         self.frozen_embs_cache = self.node_emb.weight[self.frozen_mask].detach().clone()
 
     def _build_graph_data(self) -> None:
-        """Build PyG Data object with numeric edge attribute."""
+        """Build PyG Data (when NeighborLoader is ready) or pure-PyTorch _GraphData."""
         import torch
-        from torch_geometric.data import Data
 
         # Compute node_time: max edge timestamp per node
         print("  Computing node timestamps (max edge time per node)...")
@@ -1931,15 +2322,21 @@ class V6Trainer:
         self.node_time.scatter_reduce_(0, dst_nodes, self.edge_time, reduce="amax", include_self=False)
         print(f"  Node time range: {self.node_time.min().item()} -- {self.node_time.max().item()}")
 
-        self.graph_data = Data(
-            x=torch.arange(self.num_nodes),
-            edge_index=self.edge_index,
-            edge_attr=self.edge_attr,
-            edge_time=self.edge_time,
-            edge_numeric=self.edge_numeric,  # V6 new
-            node_time=self.node_time,
-            num_nodes=self.num_nodes,
-        )
+        graph_kwargs: dict[str, Any] = {
+            "x": torch.arange(self.num_nodes),
+            "edge_index": self.edge_index,
+            "edge_attr": self.edge_attr,
+            "edge_time": self.edge_time,
+            "edge_numeric": self.edge_numeric,  # V6 new
+            "node_time": self.node_time,
+            "num_nodes": self.num_nodes,
+        }
+        if neighbor_sampler_ready():
+            from torch_geometric.data import Data
+
+            self.graph_data: Any = Data(**graph_kwargs)
+        else:
+            self.graph_data = _GraphData(**graph_kwargs)
 
         # Nodes with edges (for training)
         self.unique_src = torch.unique(self.edge_index[0])
@@ -2043,7 +2440,8 @@ class V6Trainer:
             # several predictor forwards before one backward, which DDP's
             # reducer does not support — its (small) grads are all-reduced
             # manually in _train_step, alongside the TGN's.
-            self.encoder_fwd = DDP(self.online_encoder, device_ids=[self.rank], find_unused_parameters=True)
+            ddp_device_ids = [self.local_rank] if self.device.type == "cuda" else None
+            self.encoder_fwd = DDP(self.online_encoder, device_ids=ddp_device_ids, find_unused_parameters=True)
             if self.is_main:
                 print(
                     f"\n  DDP wrapper active: encoder grads sync across {self.world_size} ranks "
@@ -2837,34 +3235,41 @@ class V6Trainer:
             self._save_epoch_start_emb()
 
             # Create loader for this phase (auto-sharded by rank)
-            loader, input_nodes = self._create_loader(phase)
+            loader: Any = None
+            batch: Any = None
             epoch_batches = 0
             epoch_t0 = time.time()
+            try:
+                loader, _ = self._create_loader(phase)
+                for batch in loader:
+                    metrics = self._train_step(batch, phase, self.total_steps, total_expected_steps)
 
-            for batch in loader:
-                metrics = self._train_step(batch, phase, self.total_steps, total_expected_steps)
+                    self.total_steps += 1
+                    epoch_batches += 1
+                    self.losses_log.append(metrics)
 
-                self.total_steps += 1
-                epoch_batches += 1
-                self.losses_log.append(metrics)
+                    # Logging every N batches (rank 0 only)
+                    if self.is_main and epoch_batches % cfg.log_every == 0:
+                        elapsed = time.time() - epoch_t0
+                        batch_per_s = epoch_batches / elapsed if elapsed > 0 else 0
 
-                # Logging every N batches (rank 0 only)
-                if self.is_main and epoch_batches % cfg.log_every == 0:
-                    elapsed = time.time() - epoch_t0
-                    batch_per_s = epoch_batches / elapsed if elapsed > 0 else 0
-
-                    parts = [
-                        f"epoch {epoch + 1} batch {epoch_batches}",
-                        f"total={metrics['total_loss']:.4f}",
-                        f"dense={metrics['dense_loss']:.4f}",
-                        f"sigreg={metrics['sigreg_loss']:.4f}",
-                        f"lr={metrics['lr']:.2e}",
-                        f"{batch_per_s:.1f} b/s",
-                        f"phase={phase.name}",
-                    ]
-                    if self.world_size > 1:
-                        parts.append(f"rank=0/{self.world_size}")
-                    print("  " + " | ".join(parts))
+                        parts = [
+                            f"epoch {epoch + 1} batch {epoch_batches}",
+                            f"total={metrics['total_loss']:.4f}",
+                            f"dense={metrics['dense_loss']:.4f}",
+                            f"sigreg={metrics['sigreg_loss']:.4f}",
+                            f"lr={metrics['lr']:.2e}",
+                            f"{batch_per_s:.1f} b/s",
+                            f"phase={phase.name}",
+                        ]
+                        if self.world_size > 1:
+                            parts.append(f"rank=0/{self.world_size}")
+                        print("  " + " | ".join(parts))
+            finally:
+                # Release NeighborLoader and last batch before unwinding so
+                # SharedGraphStore mmap views do not hit BufferError on error exit.
+                loader = None
+                batch = None
 
             # End of epoch
             epoch_elapsed = time.time() - epoch_t0
@@ -3105,14 +3510,18 @@ def _ddp_worker(
     nn_modules = _build_nn_modules()
 
     # Create trainer on this rank's device
-    trainer = V6Trainer(cfg, nn_modules, parquet_path, ontology_path, rank=rank, world_size=world_size)
-    result = trainer.train()
+    trainer: V6Trainer | None = None
+    try:
+        trainer = V6Trainer(cfg, nn_modules, parquet_path, ontology_path, rank=rank, world_size=world_size)
+        result = trainer.train()
 
-    # Only rank 0 returns result
-    if rank == 0:
-        result_dict.update(result)
-
-    dist.destroy_process_group()
+        # Only rank 0 returns result
+        if rank == 0:
+            result_dict.update(result)
+    finally:
+        if trainer is not None:
+            trainer.close_shared_graph_stores()
+        dist.destroy_process_group()
 
 
 def _train_tkg_jepa_v6_impl(
@@ -3173,13 +3582,19 @@ def _train_tkg_jepa_v6_impl(
         # Shared dict for result from rank 0
         manager = mp.Manager()
         result_dict = manager.dict()
-
-        mp.spawn(
-            _ddp_worker,
-            args=(num_gpus, cfg, parquet_path, ontology_path, result_dict),
-            nprocs=num_gpus,
-            join=True,
-        )
+        prev_run_id = os.environ.get("JCUBE_SHARED_GRAPH_RUN_ID")
+        if prev_run_id is None:
+            os.environ["JCUBE_SHARED_GRAPH_RUN_ID"] = f"spawn-{os.getpid()}-{time.time_ns()}"
+        try:
+            mp.spawn(
+                _ddp_worker,
+                args=(num_gpus, cfg, parquet_path, ontology_path, result_dict),
+                nprocs=num_gpus,
+                join=True,
+            )
+        finally:
+            if prev_run_id is None:
+                os.environ.pop("JCUBE_SHARED_GRAPH_RUN_ID", None)
 
         result: TrainResult = dict(result_dict)  # type: ignore
     else:
@@ -3187,7 +3602,10 @@ def _train_tkg_jepa_v6_impl(
         cfg.use_ddp = False
         cfg.tgn_on_gpu = True  # Still use GPU TGN on H200
         trainer = V6Trainer(cfg, nn_modules, parquet_path, ontology_path)
-        result = trainer.train()
+        try:
+            result = trainer.train()
+        finally:
+            trainer.close_shared_graph_stores()
 
     return result
 
@@ -3365,24 +3783,65 @@ def main(
 # CLI for local-only usage
 # ---------------------------------------------------------------------------
 
-if __name__ == "__main__":
+
+def _run_local_cli(argv: list[str] | None = None) -> int:
+    """Local CLI entrypoint for V6 materialization and Modal usage guidance."""
     import argparse
+    import sys
 
     parser = argparse.ArgumentParser(description="V6 Dense Temporal JEPA Pipeline")
     parser.add_argument("--action", choices=["smoke", "materialize", "train", "full"], default="full")
     parser.add_argument("--catalog", default="data/ai_friendly_catalog.json")
-    parser.add_argument("--parquet-path", default="/data/jcube_graph_v6.parquet")
-    parser.add_argument("--ontology-path", default="/data/ontology_nodes.parquet")
+    parser.add_argument("--db-path", default="data/aggregated_fixed_union.db")
+    parser.add_argument("--parquet-path", default="data/jcube_graph_v6.parquet")
+    parser.add_argument("--ontology-path", default="data/ontology_nodes.parquet")
+    parser.add_argument(
+        "--scope-filter",
+        default="",
+        help="optional tenant/scope substring pushdown during materialize (domain-agnostic)",
+    )
+    parser.add_argument("--hospital-filter", default="", help="legacy alias for --scope-filter")
+    parser.add_argument(
+        "--tenant-column",
+        default=None,
+        help="optional tenant/partition column name for generic database materialization",
+    )
     parser.add_argument("--train-profile", choices=["default", "codebase"], default="default")
-    parser.add_argument("--config", default="", help="JSON config overrides")
-    args = parser.parse_args()
+    parser.add_argument("--config", default="", help="JSON config overrides (Modal train only)")
+    args = parser.parse_args(argv)
 
     if args.action == "materialize":
-        from event_jepa_cube.scale_pipeline import materialize
+        if args.config:
+            print(
+                "Error: --config is not supported with local --action materialize "
+                "(pass --scope-filter / --hospital-filter or use "
+                "`python -m event_jepa_cube.train_local --materialize`).",
+                file=sys.stderr,
+            )
+            return 2
 
-        materialize(catalog_path=args.catalog)
-    else:
-        print(
-            "This action requires Modal. Use: modal run event_jepa_cube/scale_pipeline_v6.py "
-            "--action smoke | --action train [--parquet-path ... --ontology-path ...]"
+        from event_jepa_cube.train_local import materialize_local
+
+        eff_scope = args.scope_filter or args.hospital_filter
+        materialize_local(
+            catalog_path=args.catalog,
+            db_path=args.db_path,
+            output_path=args.parquet_path,
+            ontology_output_path=args.ontology_path,
+            hospital_filter=eff_scope,
+            scope_filter=eff_scope,
+            tenant_column=args.tenant_column,
         )
+        return 0
+
+    print(
+        f"Action --action {args.action} requires Modal (or use `python -m event_jepa_cube.train_local`). "
+        "Modal usage: modal run event_jepa_cube/scale_pipeline_v6.py "
+        "--action smoke | --action train [--parquet-path ... --ontology-path ...]",
+        file=sys.stderr,
+    )
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(_run_local_cli())

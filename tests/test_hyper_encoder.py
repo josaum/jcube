@@ -400,3 +400,55 @@ def test_hyper_platonic_hospital_arrow_evt_ipc_and_flight_export(tmp_path: Path)
     assert len(store.calls) == 1
     first_meta = store.calls[0]["metadata_by_id"]  # type: ignore[index]
     assert "TEST-HOSP/test_0" in first_meta  # type: ignore[operator]
+
+
+def test_good_view_lejepa_loss_trapezoid_parity_rotation_invariance_and_guards():
+    from event_jepa_cube.hyper_encoder import good_view_lejepa_loss, hyper_platonic_loss
+
+    torch.manual_seed(11)
+    v1 = torch.randn(24, 12, requires_grad=True)
+    v2 = v1.detach() + 0.15 * torch.randn(24, 12)
+    v2.requires_grad_(True)
+    v3 = v1.detach() + 0.25 * torch.randn(24, 12)
+    v3.requires_grad_(True)
+
+    # 1. Exact numerical parity against torch.trapezoid under identical sliced directions
+    torch.manual_seed(99)
+    loss_fast, stats = good_view_lejepa_loss([v1, v2, v3], global_view_count=2, sigreg_weight=0.02, num_directions=32)
+    torch.manual_seed(99)
+    views = torch.stack([v1, v2, v3], dim=0)
+    flat = views.reshape(-1, 12)
+    dirs = torch.randn(12, 32)
+    dirs = dirs / dirs.norm(dim=0, keepdim=True).clamp(min=1e-8)
+    proj = flat @ dirs
+    t_grid = torch.linspace(0.0, 3.0, 17)
+    angles = proj.unsqueeze(-1) * t_grid.view(1, 1, -1)
+    phi = torch.exp(-0.5 * t_grid.pow(2)).unsqueeze(0)
+    err = (torch.cos(angles).mean(dim=0) - phi).pow(2) + torch.sin(angles).mean(dim=0).pow(2)
+    ref_sigreg = float(flat.shape[0]) * (torch.trapezoid(err * phi, t_grid, dim=-1) * 2.0).mean()
+    ref_inv = (views - views[:2].mean(dim=0, keepdim=True)).pow(2).mean()
+    ref_total = 0.98 * ref_inv + 0.02 * ref_sigreg
+    assert torch.allclose(loss_fast, ref_total, atol=1e-5, rtol=1e-5)
+    assert stats["invariance"] >= 0.0 and stats["sigreg"] >= 0.0
+
+    # 2. Finite backward gradients through all views
+    loss_fast.backward()
+    for t_v in (v1, v2, v3):
+        assert t_v.grad is not None and torch.all(torch.isfinite(t_v.grad))
+
+    # 3. Exact O(k) rotation invariance of the invariance term
+    q_mat, _ = torch.linalg.qr(torch.randn(12, 12))
+    _, stats_rot = good_view_lejepa_loss(
+        [v1.detach() @ q_mat, v2.detach() @ q_mat, v3.detach() @ q_mat], global_view_count=2
+    )
+    assert abs(stats["invariance"] - stats_rot["invariance"]) < 1e-5
+
+    # 4. hyper_platonic_loss(..., jepa_mode="good_view_lejepa") path & parameter guards
+    tot_hp, st_hp = hyper_platonic_loss(v1.detach(), v2.detach(), v1.detach(), jepa_mode="good_view_lejepa")
+    assert torch.isfinite(tot_hp) and st_hp["mem"] == 0.0 and st_hp["cov"] >= 0.0
+    with pytest.raises(ValueError, match="num_knots"):
+        good_view_lejepa_loss([v1.detach(), v2.detach()], num_knots=1)
+    with pytest.raises(ValueError, match="num_directions"):
+        good_view_lejepa_loss([v1.detach(), v2.detach()], num_directions=0)
+    with pytest.raises(ValueError, match="t_max"):
+        good_view_lejepa_loss([v1.detach(), v2.detach()], t_max=0.0)
