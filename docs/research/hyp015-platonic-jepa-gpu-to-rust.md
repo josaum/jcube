@@ -131,6 +131,19 @@ To rule out Ridge artifacts, single-dataset overfitting, and ViT-only alignment,
 3. **Zero-shot OOD MS-COCO 5k transfer (`+74%` over GPU teacher) + Table 10 `Q > A`:** On 5,000 unseen COCO images using ONLY the Flickr-fitted rotation, pure-Rust `B3(good_view_notrim)` jumped **`4.3% → 7.5%`** R@1 (`375×` chance) and cut FOSCTTM **`0.0677 → 0.0412`** (`-39%`). Moreover, for `B3(good_view_notrim)`, the **single orthogonal rotation `Q` (`7.5% / FOS 0.0412`) beat the unconstrained linear map `A` (`6.8% / FOS 0.0462`) OOD on COCO**, whereas for non-Platonic `bad_view` and `next_token` unconstrained `A` beat `Q` — directly confirming paper Table 10.
 4. **Cross-architecture vision universality (ConvNeXt-Base CNN):** Against a purely supervised ImageNet CNN (`convnext_base.fb_in22k_ft_in1k`), `B3(good_view_notrim)` hit **`val1k R@1 = 27.3%`** (`+8.5pp` over its own 33M GPU teacher's `18.8%` and `2.7×` over `bad_view`/`next_token`), proving alignment is not specific to ViT or self-supervised DINOv2.
 
+### 4.3 Regularized & Early-Stopped Teacher Control (`dropout=0.1`, `ep80` & `ep200`)
+
+To close the objection that static distillation only rescued an overfit `dropout=0` ep-200 teacher, we trained `good_view_notrim` with **`dropout=0.1`** and evaluated **both** the optimal early-stopped `ep80` checkpoint and the final `ep200` checkpoint against their distilled pure-Rust `B3` students:
+
+| `good_view_notrim` (`dropout=0.1`, s42) | m10NN | **CKA** | Flickr **`val1k` R@1** | Flickr **`cal30k` R@1 / R@5** | Flickr **FOSCTTM** | **Cosine $c$** | **Thm 3 $\rho_{32}$** | **ConvNeXt CNN R@1** | **OOD COCO-5k `Q` R@1 / FOS** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GPU Teacher (`ep 80`, early-stopped) | `0.2324` | `0.3872` | `25.4%` | `32.4% / 65.7%` | `0.0168` | `0.379` | `0.860` | `25.6%` | `5.8% / 0.0498` |
+| **Pure-Rust `B3` (`ep 80`, 30.9 MB, 0 torch)** | `0.2156` | **`0.3910`** | **`27.3%`** | **`35.1% / 68.3%`** | **`0.0134`** | **`0.383`** | `0.849` | **`28.6%`** | **`7.3% / 0.0401`** |
+| GPU Teacher (`ep 200`, regularized) | `0.2291` | `0.3650` | `21.1%` | `29.5% / 62.5%` | `0.0214` | `0.361` | `0.857` | `22.4%` | `5.5% / 0.0549` |
+| **Pure-Rust `B3` (`ep 200`, 30.9 MB, 0 torch)** | `0.2223` | **`0.3860`** | **`25.9%`** | **`35.3% / 68.6%`** | **`0.0127`** | **`0.381`** | `0.853` | **`27.1%`** | **`7.6% / 0.0383`** |
+
+Even against a properly regularized, early-stopped (`ep80`, `dropout=0.1`) 33M GPU teacher that itself beats paper Table 2 (`25.4%` vs `24.6%`), the **30.9 MB pure-Rust `B3` codec still outperforms its teacher on every retrieval, CKA, CNN, and OOD MS-COCO-5k metric** (`+1.9pp` Flickr `val1k`, `+2.7pp` `cal30k`, `+3.0pp` ConvNeXt CNN, `+26%` to `+38%` relative OOD COCO-5k R@1, with `Q > A` at ep 200: `7.6% vs 7.4%`).
+
 ---
 
 ## 5. Production Pure-Rust Implementation (`INV-002` / `INV-003` / `INV-010`)

@@ -1,0 +1,592 @@
+{
+  "date": "2026-12-18",
+  "topology": "Sounio / Darwin Lab (9 K8s nodes, 2x DGX Spark 400G RoCEv2, live-verified)",
+  "engine_1_cascading_failures": {
+    "mean_uct_wifi": {
+      "mode": "mean",
+      "enp7s7_wired": false,
+      "iterations": 2500,
+      "tail_profile": {
+        "n": 2500,
+        "mean": 14.541,
+        "p90": 18.167,
+        "p99": 21.552,
+        "cvar_90": 19.031,
+        "rust_hill_alpha": NaN,
+        "rust_regime": "mediocristan_thin_tail",
+        "rust_gpd_xi": NaN
+      },
+      "top_root_amplifiers": [
+        {
+          "fault": "r740_down",
+          "visits": 2158,
+          "mean_efficiency": 15.44,
+          "cvar80_efficiency": 18.66
+        },
+        {
+          "fault": "5860_down",
+          "visits": 68,
+          "mean_efficiency": 10.48,
+          "cvar80_efficiency": 15.66
+        },
+        {
+          "fault": "t560_down",
+          "visits": 54,
+          "mean_efficiency": 9.92,
+          "cvar80_efficiency": 14.85
+        },
+        {
+          "fault": "spark8_mem_spike",
+          "visits": 50,
+          "mean_efficiency": 9.69,
+          "cvar80_efficiency": 15.39
+        },
+        {
+          "fault": "dl380_down",
+          "visits": 41,
+          "mean_efficiency": 9.25,
+          "cvar80_efficiency": 14.09
+        }
+      ],
+      "top_3hit_cascades": [
+        {
+          "faults": [
+            "5860_down",
+            "r740_down",
+            "spark8_mem_spike"
+          ],
+          "n_evals": 812,
+          "mean_efficiency": 17.46,
+          "cvar80_efficiency": 18.17,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)",
+            "SPARK_8E54_GLOBAL_UNIFIED_OOM (qwen4-35b-a3b + training killed)"
+          ]
+        },
+        {
+          "faults": [
+            "5860_down",
+            "r740_down",
+            "wlP9s9_jitter_spike"
+          ],
+          "n_evals": 376,
+          "mean_efficiency": 16.82,
+          "cvar80_efficiency": 20.68,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)"
+          ]
+        },
+        {
+          "faults": [
+            "dl380_down",
+            "r740_down",
+            "t560_down"
+          ],
+          "n_evals": 45,
+          "mean_efficiency": 15.88,
+          "cvar80_efficiency": 15.88,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)",
+            "PRIMARY_BASTION_LOST + CLAUDE_PROXY_9500_DOWN",
+            "LITELLM_ROUTER_DOWN (direct :18200 bypass still alive)"
+          ]
+        },
+        {
+          "faults": [
+            "5860_down",
+            "r740_down",
+            "wlP9s9_drop"
+          ],
+          "n_evals": 147,
+          "mean_efficiency": 15.61,
+          "cvar80_efficiency": 15.61,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)",
+            "SPARK_3C59_ISOLATED_FROM_K8S_AND_CEPH (enP7s7 unplugged!)"
+          ]
+        },
+        {
+          "faults": [
+            "r740_down",
+            "spark8_mem_spike",
+            "t560_down"
+          ],
+          "n_evals": 51,
+          "mean_efficiency": 15.56,
+          "cvar80_efficiency": 16.21,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_API_VIP_192.168.3.168_UNREACHABLE + SLURM_CTRL_DOWN",
+            "PRIMARY_BASTION_LOST + CLAUDE_PROXY_9500_DOWN",
+            "SPARK_8E54_GLOBAL_UNIFIED_OOM (qwen4-35b-a3b + training killed)"
+          ]
+        },
+        {
+          "faults": [
+            "5860_down",
+            "r740_down",
+            "unifi_gw_flap"
+          ],
+          "n_evals": 94,
+          "mean_efficiency": 14.66,
+          "cvar80_efficiency": 14.66,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)",
+            "WAN_NAT_DROP (WireGuard direct path severed, DERP fallback)"
+          ]
+        }
+      ]
+    },
+    "cvar_uct_wifi": {
+      "mode": "cvar",
+      "enp7s7_wired": false,
+      "iterations": 2500,
+      "tail_profile": {
+        "n": 2500,
+        "mean": 14.176,
+        "p90": 19.161,
+        "p99": 21.552,
+        "cvar_90": 20.708,
+        "rust_hill_alpha": NaN,
+        "rust_regime": "mediocristan_thin_tail",
+        "rust_gpd_xi": NaN
+      },
+      "top_root_amplifiers": [
+        {
+          "fault": "5860_down",
+          "visits": 2031,
+          "mean_efficiency": 15.16,
+          "cvar80_efficiency": 19.88
+        },
+        {
+          "fault": "r740_down",
+          "visits": 187,
+          "mean_efficiency": 11.83,
+          "cvar80_efficiency": 16.92
+        },
+        {
+          "fault": "spark8_mem_spike",
+          "visits": 78,
+          "mean_efficiency": 9.97,
+          "cvar80_efficiency": 15.45
+        },
+        {
+          "fault": "t560_down",
+          "visits": 55,
+          "mean_efficiency": 10.05,
+          "cvar80_efficiency": 14.65
+        },
+        {
+          "fault": "dl380_down",
+          "visits": 30,
+          "mean_efficiency": 8.12,
+          "cvar80_efficiency": 12.83
+        }
+      ],
+      "top_3hit_cascades": [
+        {
+          "faults": [
+            "5860_down",
+            "r740_down",
+            "wlP9s9_jitter_spike"
+          ],
+          "n_evals": 1292,
+          "mean_efficiency": 16.73,
+          "cvar80_efficiency": 20.65,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)"
+          ]
+        },
+        {
+          "faults": [
+            "5860_down",
+            "r740_down",
+            "spark8_mem_spike"
+          ],
+          "n_evals": 154,
+          "mean_efficiency": 17.51,
+          "cvar80_efficiency": 18.17,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)",
+            "SPARK_8E54_GLOBAL_UNIFIED_OOM (qwen4-35b-a3b + training killed)"
+          ]
+        },
+        {
+          "faults": [
+            "5860_down",
+            "dl380_down",
+            "t560_down"
+          ],
+          "n_evals": 33,
+          "mean_efficiency": 16.88,
+          "cvar80_efficiency": 16.88,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)",
+            "PRIMARY_BASTION_LOST + CLAUDE_PROXY_9500_DOWN",
+            "LITELLM_ROUTER_DOWN (direct :18200 bypass still alive)"
+          ]
+        },
+        {
+          "faults": [
+            "5860_down",
+            "t560_down",
+            "wlP9s9_jitter_spike"
+          ],
+          "n_evals": 59,
+          "mean_efficiency": 12.52,
+          "cvar80_efficiency": 16.59,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "PRIMARY_BASTION_LOST + CLAUDE_PROXY_9500_DOWN"
+          ]
+        },
+        {
+          "faults": [
+            "r740_down",
+            "spark8_mem_spike",
+            "t560_down"
+          ],
+          "n_evals": 17,
+          "mean_efficiency": 15.72,
+          "cvar80_efficiency": 16.21,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_API_VIP_192.168.3.168_UNREACHABLE + SLURM_CTRL_DOWN",
+            "PRIMARY_BASTION_LOST + CLAUDE_PROXY_9500_DOWN",
+            "SPARK_8E54_CONTAINER_OOM"
+          ]
+        },
+        {
+          "faults": [
+            "dl380_down",
+            "r740_down",
+            "t560_down"
+          ],
+          "n_evals": 8,
+          "mean_efficiency": 15.88,
+          "cvar80_efficiency": 15.88,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)",
+            "PRIMARY_BASTION_LOST + CLAUDE_PROXY_9500_DOWN",
+            "LITELLM_ROUTER_DOWN (direct :18200 bypass still alive)"
+          ]
+        }
+      ]
+    },
+    "cvar_uct_enp7s7_wired_counterfactual": {
+      "mode": "cvar",
+      "enp7s7_wired": true,
+      "iterations": 2500,
+      "tail_profile": {
+        "n": 2500,
+        "mean": 13.702,
+        "p90": 18.167,
+        "p99": 18.167,
+        "cvar_90": 18.167,
+        "rust_hill_alpha": NaN,
+        "rust_regime": "insufficient_tail_sample",
+        "rust_gpd_xi": NaN
+      },
+      "top_root_amplifiers": [
+        {
+          "fault": "r740_down",
+          "visits": 2015,
+          "mean_efficiency": 14.76,
+          "cvar80_efficiency": 18.17
+        },
+        {
+          "fault": "5860_down",
+          "visits": 226,
+          "mean_efficiency": 11.22,
+          "cvar80_efficiency": 16.42
+        },
+        {
+          "fault": "t560_down",
+          "visits": 101,
+          "mean_efficiency": 9.77,
+          "cvar80_efficiency": 15.08
+        },
+        {
+          "fault": "dl380_down",
+          "visits": 41,
+          "mean_efficiency": 7.75,
+          "cvar80_efficiency": 12.71
+        },
+        {
+          "fault": "spark8_mem_spike",
+          "visits": 36,
+          "mean_efficiency": 7.27,
+          "cvar80_efficiency": 12.49
+        }
+      ],
+      "top_3hit_cascades": [
+        {
+          "faults": [
+            "5860_down",
+            "r740_down",
+            "spark8_mem_spike"
+          ],
+          "n_evals": 988,
+          "mean_efficiency": 17.44,
+          "cvar80_efficiency": 18.17,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)",
+            "SPARK_8E54_GLOBAL_UNIFIED_OOM (qwen4-35b-a3b + training killed)"
+          ]
+        },
+        {
+          "faults": [
+            "5860_down",
+            "dl380_down",
+            "t560_down"
+          ],
+          "n_evals": 27,
+          "mean_efficiency": 16.88,
+          "cvar80_efficiency": 16.88,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)",
+            "PRIMARY_BASTION_LOST + CLAUDE_PROXY_9500_DOWN",
+            "LITELLM_ROUTER_DOWN (direct :18200 bypass still alive)"
+          ]
+        },
+        {
+          "faults": [
+            "r740_down",
+            "spark8_mem_spike",
+            "t560_down"
+          ],
+          "n_evals": 137,
+          "mean_efficiency": 15.52,
+          "cvar80_efficiency": 16.21,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_API_VIP_192.168.3.168_UNREACHABLE + SLURM_CTRL_DOWN",
+            "PRIMARY_BASTION_LOST + CLAUDE_PROXY_9500_DOWN",
+            "SPARK_8E54_CONTAINER_OOM"
+          ]
+        },
+        {
+          "faults": [
+            "dl380_down",
+            "r740_down",
+            "t560_down"
+          ],
+          "n_evals": 60,
+          "mean_efficiency": 15.88,
+          "cvar80_efficiency": 15.88,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)",
+            "PRIMARY_BASTION_LOST + CLAUDE_PROXY_9500_DOWN",
+            "LITELLM_ROUTER_DOWN (direct :18200 bypass still alive)"
+          ]
+        },
+        {
+          "faults": [
+            "5860_down",
+            "r740_down",
+            "wlP9s9_jitter_spike"
+          ],
+          "n_evals": 83,
+          "mean_efficiency": 14.74,
+          "cvar80_efficiency": 14.74,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)"
+          ]
+        },
+        {
+          "faults": [
+            "5860_down",
+            "r740_down",
+            "unifi_gw_flap"
+          ],
+          "n_evals": 77,
+          "mean_efficiency": 14.66,
+          "cvar80_efficiency": 14.66,
+          "cascades": [
+            "CEPHFS_QUORUM_LOST (/orangefs/training frozen cluster-wide)",
+            "K8S_ETCD_QUORUM_LOST (control plane halted)",
+            "WAN_NAT_DROP (WireGuard direct path severed, DERP fallback)"
+          ]
+        }
+      ]
+    }
+  },
+  "engine_2_purple_team_minimax": {
+    "entry": "gpu-chat",
+    "baseline_attacker_ev": 27.2,
+    "baseline_optimal_pivot": [
+      "gpu-chat",
+      "L3->dl380-litellm",
+      "L3->t560-claude-proxy"
+    ],
+    "best_1_control": [
+      {
+        "defense": "split_litellm_ns",
+        "residual_risk": 3.26,
+        "risk_reduction": 23.94,
+        "best_attacker_path": [
+          "gpu-chat",
+          "L3->dl380-litellm",
+          "L3->t560-claude-proxy"
+        ]
+      },
+      {
+        "defense": "hardened_t560_bastion",
+        "residual_risk": 14.06,
+        "risk_reduction": 13.14,
+        "best_attacker_path": [
+          "gpu-chat",
+          "L3->dl380-litellm",
+          "L3->spark8-vllm",
+          "L3->spark8-root",
+          "L3->spark-weights-crown"
+        ]
+      },
+      {
+        "defense": "cut_orangefs_rwx_exec",
+        "residual_risk": 27.2,
+        "risk_reduction": 0.0,
+        "best_attacker_path": [
+          "gpu-chat",
+          "L3->dl380-litellm",
+          "L3->t560-claude-proxy"
+        ]
+      }
+    ],
+    "best_2_controls": [
+      {
+        "defenses": [
+          "hardened_t560_bastion",
+          "split_litellm_ns"
+        ],
+        "residual_risk": 0.39,
+        "risk_reduction": 26.81,
+        "best_attacker_path": [
+          "gpu-chat",
+          "L3->dl380-litellm",
+          "L3->t560-claude-proxy"
+        ]
+      },
+      {
+        "defenses": [
+          "cut_orangefs_rwx_exec",
+          "hardened_t560_bastion"
+        ],
+        "residual_risk": 3.26,
+        "risk_reduction": 23.94,
+        "best_attacker_path": [
+          "gpu-chat",
+          "L3->dl380-litellm",
+          "L3->t560-claude-proxy"
+        ]
+      },
+      {
+        "defenses": [
+          "cut_orangefs_rwx_exec",
+          "split_litellm_ns"
+        ],
+        "residual_risk": 3.26,
+        "risk_reduction": 23.94,
+        "best_attacker_path": [
+          "gpu-chat",
+          "L3->dl380-litellm",
+          "L3->t560-claude-proxy"
+        ]
+      }
+    ]
+  },
+  "engine_3_reconfiguration_planner": {
+    "optimal_zero_violation_plan": [
+      "stop_spark3_coder_vllm",
+      "stop_spark8_qwen4_vllm",
+      "plug_enP7s7_10gbe",
+      "migrate_vxlan_to_wired",
+      "pull_qwen38_135gb_on_wired_r740",
+      "replicate_weights_r740_then_400g_roce",
+      "archive_hyp015_to_macstudio",
+      "stop_hyp015_training",
+      "launch_qwen38_tp2_roce_maxjobs1"
+    ],
+    "total_estimated_minutes": 32.0,
+    "naive_wifi_pull_minutes_saved": 34.0,
+    "invariant_traps_avoided": [
+      "launch_qwen38_tp2_roce_maxjobs1: INVARIANT_VIOLATION: GLOBAL_UNIFIED_OOM (>118 GiB: existing vLLM or HYP-015 still resident)",
+      "launch_qwen38_tp2_roce_maxjobs1: INVARIANT_VIOLATION: weights not staged",
+      "launch_qwen38_tp2_roce_maxjobs1: INVARIANT_VIOLATION: weights not staged; GLOBAL_UNIFIED_OOM (>118 GiB: existing vLLM or HYP-015 still resident)",
+      "migrate_vxlan_to_wired: INVARIANT_VIOLATION: migrating vxlan8059 off Wi-Fi before enP7s7 UP isolates spark-3c59",
+      "stop_hyp015_training: INVARIANT_VIOLATION: killing HYP-015 Phase-2 before archiving loses checkpoints"
+    ]
+  },
+  "engine_4_active_fault_localization": {
+    "symptom": "End-to-end latency to qwen4-35b-a3b spiked > 50 ms",
+    "candidate_causes": [
+      "mac_en0_wifi",
+      "isp_wg_nat",
+      "t560_tailscale_ssh",
+      "spark3_wifi_powersave",
+      "vxlan_mtu_frag",
+      "spark8_gpu_contention",
+      "spark8_vllm_kv_stall"
+    ],
+    "optimal_expected_diagnosis_seconds": 1.55,
+    "first_probe": "curl_10.100.100.54_18200_from_t560",
+    "decision_tree": {
+      "probe": "curl_10.100.100.54_18200_from_t560",
+      "probe_cost_s": 0.166,
+      "if_anomalous": {
+        "probe": "nvidia_smi_on_spark8",
+        "probe_cost_s": 0.374,
+        "if_anomalous": {
+          "diagnosis": "spark8_gpu_contention"
+        },
+        "if_clean": {
+          "probe": "ping_10.100.100.54_from_t560",
+          "probe_cost_s": 2.505,
+          "if_anomalous": {
+            "diagnosis": "vxlan_mtu_frag"
+          },
+          "if_clean": {
+            "diagnosis": "spark8_vllm_kv_stall"
+          }
+        }
+      },
+      "if_clean": {
+        "probe": "tailscale_ping_t560_udp",
+        "probe_cost_s": 0.121,
+        "if_anomalous": {
+          "probe": "ping_192.168.15.1_from_mac",
+          "probe_cost_s": 0.982,
+          "if_anomalous": {
+            "diagnosis": "mac_en0_wifi"
+          },
+          "if_clean": {
+            "diagnosis": "isp_wg_nat"
+          }
+        },
+        "if_clean": {
+          "probe": "iw_power_save_on_spark3",
+          "probe_cost_s": 0.539,
+          "if_anomalous": {
+            "diagnosis": "spark3_wifi_powersave"
+          },
+          "if_clean": {
+            "diagnosis": "t560_tailscale_ssh"
+          }
+        }
+      }
+    }
+  }
+}
