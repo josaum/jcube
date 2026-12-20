@@ -101,11 +101,11 @@ def main(argv: list[str] | None = None) -> int:
     print("\n=== encoder (BERT-S, 12L d=384) ===", flush=True)
     model = TextEncoder(args.vocab, max_len=args.max_len, pad_id=0).to(dev)
     ids = torch.randint(1, args.vocab, (n_pts, args.max_len), device=dev)
-    pad = torch.zeros(n_pts, args.max_len, dtype=torch.bool, device=dev)
+    valid_mask = torch.ones(n_pts, args.max_len, dtype=torch.bool, device=dev)
 
     def enc_fwd() -> None:
         with torch.no_grad():
-            model.embed(ids, pad)
+            model.embed(ids, valid_mask)
 
     t_enc_f = cuda_time(enc_fwd, iters=5)
     print(f"  encoder fwd (no_grad) = {t_enc_f:.2f} ms", flush=True)
@@ -119,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
 
         def step(m: int = m) -> None:
             opt.zero_grad(set_to_none=True)
-            z = model.embed(ids, pad)
+            z = model.embed(ids, valid_mask)
             loss, _ = good_view_lejepa_loss(z.view(v, b, -1), num_directions=m)
             loss.backward()
             opt.step()

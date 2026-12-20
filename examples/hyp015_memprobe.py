@@ -28,12 +28,12 @@ def try_step(
         torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()
         ids = torch.randint(1, vocab, (n, width), device=dev)
-        pad = torch.zeros(n, width, dtype=torch.bool, device=dev)
+        valid_mask = torch.ones(n, width, dtype=torch.bool, device=dev)
 
         for _ in range(2):  # warmup
             opt.zero_grad(set_to_none=True)
             with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                z = model.embed(ids, pad)
+                z = model.embed(ids, valid_mask)
                 loss, _ = loss_fn(z.float().view(views, batch, -1), num_directions=64)
             loss.backward()
             opt.step()
@@ -44,7 +44,7 @@ def try_step(
         for _ in range(iters):
             opt.zero_grad(set_to_none=True)
             with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                z = model.embed(ids, pad)
+                z = model.embed(ids, valid_mask)
                 loss, _ = loss_fn(z.float().view(views, batch, -1), num_directions=64)
             loss.backward()
             opt.step()
@@ -60,7 +60,7 @@ def try_step(
     except torch.OutOfMemoryError as exc:
         return {"ok": False, "error": "OOM", "detail": str(exc)[:90]}
     finally:
-        for nm in ("ids", "pad", "z", "loss"):
+        for nm in ("ids", "valid_mask", "z", "loss"):
             if nm in dir():
                 pass
         gc.collect()

@@ -105,15 +105,15 @@ def main(argv: list[str] | None = None) -> int:
         ids = torch.randint(1, args.vocab, (n, width), device=dev)
         pos = torch.arange(width, device=dev).unsqueeze(0)
         lt = torch.from_numpy(ln).to(dev).unsqueeze(1)
-        pad = pos >= lt
-        ids = torch.where(pad, torch.zeros_like(ids), ids)
-        return ids, pad
+        valid_mask = pos < lt
+        ids = torch.where(valid_mask, ids, torch.zeros_like(ids))
+        return ids, valid_mask
 
     def step(width: int, amp: bool) -> None:
-        ids, pad = make_batch(width)
+        ids, valid_mask = make_batch(width)
         opt.zero_grad(set_to_none=True)
         with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=amp and dev.type == "cuda"):
-            z = model.embed(ids, pad)
+            z = model.embed(ids, valid_mask)
             loss, _ = good_view_lejepa_loss(z.float().view(v, b, -1), num_directions=64)
         loss.backward()
         opt.step()
