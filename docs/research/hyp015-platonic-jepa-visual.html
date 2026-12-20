@@ -443,6 +443,7 @@
       <button type="button" class="btn" role="tab" aria-pressed="false" data-step="1">2. Good vs. Bad Views (Thm 3)</button>
       <button type="button" class="btn" role="tab" aria-pressed="false" data-step="2">3. Capacity Inversion (Rust B3)</button>
       <button type="button" class="btn" role="tab" aria-pressed="false" data-step="3">4. LM Warping &amp; GW Barrier</button>
+      <button type="button" class="btn" role="tab" aria-pressed="false" data-step="4">5. Bridge to O-Laya</button>
     </div>
     <div class="explainer-layout">
       <div class="explainer-diagram">
@@ -1075,6 +1076,43 @@ const EXPLAINER_STEPS = [
       svg.appendChild(el("text", { x: 498, y: 151, fill: "var(--crimson)", "font-size": 10.5, "font-weight": 700, "font-family": "var(--mono)" }, "0.492"));
 
       svg.appendChild(el("text", { x: 416, y: 190, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 9.8 }, "Existence of Q ≠ unsupervised GW recovery"));
+    },
+  },
+  {
+    title: "5. How HYP-015 Connects Directly to O-Laya (olaya-align-v1)",
+    body: "HYP-015 explains both why the JCube + O-Laya joint stack works and how to upgrade O-Laya's offline NativeEncoder. First, Control #3 proves pair-free GW alone stalls at chance—explaining why olaya-align-v1 pairs JCube's extensional anchors (12-D Rust column signatures, RelationEncoder, DecisionAudit) with O-Laya's intensional OWL 2 RL coherence repair (103→0 unsat, 90.86% Sealed precision on OAEI ra1) and Abbreviatio warrants, hitting 1.0000 F1 on cryptic/mixed ERP tracks where either engine alone fails. Second, Capacity Inversion proves O-Laya's pure-Rust NativeEncoder (word+bigram+1L CPU projection) can match/beat billion-token LMs offline once distilled from an ontology-view Good-View JEPA teacher (shared SIGReg + Stiefel orthogonal geometry).",
+    math: "O-Laya only (cryptic ERP): 0.00 F1  |  JCube only (mixed): 0.857 F1  |  Joint olaya-align-v1: 1.000 F1 (axioms_verified=True)",
+    takeaway: "Next high-leverage merge: Distill ontology Good-View JEPA into O-Laya's Rust StaticEncoder + port 12.5× Triton SIGReg & align Arrow IPC (TD-013).",
+    warn: false,
+    draw(svg) {
+      svg.appendChild(el("rect", { x: 16, y: 18, width: 166, height: 118, rx: 8, fill: "var(--emerald-soft)", stroke: "var(--emerald)", "stroke-width": 1.6 }));
+      svg.appendChild(el("text", { x: 99, y: 40, "text-anchor": "middle", fill: "var(--emerald)", "font-size": 11.5, "font-weight": 700 }, "JCube (Extensional)"));
+      svg.appendChild(el("text", { x: 99, y: 58, "text-anchor": "middle", fill: "var(--text)", "font-size": 9.8 }, "Good-View JEPA + SIGReg"));
+      svg.appendChild(el("text", { x: 99, y: 74, "text-anchor": "middle", fill: "var(--text)", "font-size": 9.8 }, "Pure-Rust B3 (38k seq/s)"));
+      svg.appendChild(el("text", { x: 99, y: 90, "text-anchor": "middle", fill: "var(--text)", "font-size": 9.8 }, "12-D Col Sigs + RelationEnc"));
+      svg.appendChild(el("text", { x: 99, y: 106, "text-anchor": "middle", fill: "var(--text)", "font-size": 9.8 }, "DecisionAudit (Rust IPC)"));
+      svg.appendChild(el("text", { x: 99, y: 124, "text-anchor": "middle", fill: "var(--emerald)", "font-size": 9.5, "font-family": "var(--mono)", "font-weight": 700 }, "Supplies anchors + high ρ"));
+
+      svg.appendChild(el("rect", { x: 378, y: 18, width: 166, height: 118, rx: 8, fill: "var(--violet-soft)", stroke: "var(--violet)", "stroke-width": 1.6 }));
+      svg.appendChild(el("text", { x: 461, y: 40, "text-anchor": "middle", fill: "var(--violet)", "font-size": 11.5, "font-weight": 700 }, "O-Laya (Intensional)"));
+      svg.appendChild(el("text", { x: 461, y: 58, "text-anchor": "middle", fill: "var(--text)", "font-size": 9.8 }, "Poset-Sheaf + SIGRegLoss"));
+      svg.appendChild(el("text", { x: 461, y: 74, "text-anchor": "middle", fill: "var(--text)", "font-size": 9.8 }, "NativeEncoder (Rust CPU)"));
+      svg.appendChild(el("text", { x: 461, y: 90, "text-anchor": "middle", fill: "var(--text)", "font-size": 9.8 }, "Merged OWL 2 RL Repair"));
+      svg.appendChild(el("text", { x: 461, y: 106, "text-anchor": "middle", fill: "var(--text)", "font-size": 9.8 }, "Abbreviatio Warrants (●◐○)"));
+      svg.appendChild(el("text", { x: 461, y: 124, "text-anchor": "middle", fill: "var(--violet)", "font-size": 9.5, "font-family": "var(--mono)", "font-weight": 700 }, "90.86% Sealed · 0 unsat"));
+
+      svg.appendChild(el("line", { x1: 182, y1: 77, x2: 214, y2: 77, stroke: "var(--accent)", "stroke-width": 2 }));
+      svg.appendChild(el("line", { x1: 346, y1: 77, x2: 378, y2: 77, stroke: "var(--accent)", "stroke-width": 2 }));
+
+      svg.appendChild(el("rect", { x: 214, y: 38, width: 132, height: 78, rx: 8, fill: "var(--accent-soft)", stroke: "var(--accent)", "stroke-width": 1.8 }));
+      svg.appendChild(el("text", { x: 280, y: 60, "text-anchor": "middle", fill: "var(--accent)", "font-size": 11, "font-weight": 700 }, "olaya-align-v1"));
+      svg.appendChild(el("text", { x: 280, y: 76, "text-anchor": "middle", fill: "var(--text)", "font-size": 9.5 }, "Arrow IPC Wire"));
+      svg.appendChild(el("text", { x: 280, y: 92, "text-anchor": "middle", fill: "var(--text)", "font-size": 9.5, "font-family": "var(--mono)" }, "Track 1–2: 1.00 F1"));
+      svg.appendChild(el("text", { x: 280, y: 106, "text-anchor": "middle", fill: "var(--text)", "font-size": 9.5, "font-family": "var(--mono)" }, "Traps: 5/5 Passed"));
+
+      svg.appendChild(el("rect", { x: 16, y: 152, width: 528, height: 60, rx: 8, fill: "var(--surface)", stroke: "var(--border)" }));
+      svg.appendChild(el("text", { x: 280, y: 174, "text-anchor": "middle", fill: "var(--text)", "font-size": 10.8, "font-weight": 700 }, "Three Concrete Cross-Repo Transfers (jcube ↔ olaya)"));
+      svg.appendChild(el("text", { x: 280, y: 194, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 9.6 }, "1) Good-View JEPA → O-Laya NativeEncoder (beats TF-IDF/LM gap) · 2) 12.5× Triton SIGReg · 3) Arrow 58↔60 link (TD-013)"));
     },
   },
 ];
