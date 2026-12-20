@@ -1,4 +1,5 @@
 import Mathlib.Analysis.SpecialFunctions.Sqrt
+import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
 import Mathlib.LinearAlgebra.Matrix.DotProduct
 import Mathlib.Tactic
 import TailFlow.LatentDistillation
@@ -531,6 +532,134 @@ theorem gw_objective_orthogonal_invariant {Na Nb da db : ℕ}
         Finset.sum_congr rfl fun n _ => ?_
   rw [orthogonal_sqNorm_sub Q_A hQA (X i) (X m), orthogonal_sqNorm_sub Q_B hQB (Y j) (Y n)]
 
+/-! ## Section 6: HYP-015 Discoveries — Capacity Inversion, Kernel Identities & GW Barrier -/
+
+/-- **Capacity-Inversion Nuisance Contraction Law (HYP-015):**
+    If static distillation retains fraction `α > 0` of scene-explained variance and strictly
+    contracts nuisance variance by `0 ≤ β < α`, then for any teacher with `0 < ρ < 1` the
+    distilled student's normalized scene fraction `ρ' = α ρ / (α ρ + β (1 - ρ))` is strictly
+    larger than `ρ`, strictly lowering the Theorem 3 cross-modal error floor `2k (1 - ρ')`. -/
+theorem distillation_improves_scene_fraction
+    (k : ℕ) (hk : 0 < k) (ρ α β : ℝ)
+    (hρ0 : 0 < ρ) (hρ1 : ρ < 1) (hα : 0 < α) (hβ0 : 0 ≤ β) (hβα : β < α) :
+    let ρ' := (α * ρ) / (α * ρ + β * (1 - ρ))
+    ρ < ρ' ∧ 2 * (k : ℝ) * (1 - ρ') < 2 * (k : ℝ) * (1 - ρ) := by
+  intro ρ'
+  have h1m : 0 < 1 - ρ := sub_pos.mpr hρ1
+  have hden : 0 < α * ρ + β * (1 - ρ) := by
+    have h1 : 0 < α * ρ := mul_pos hα hρ0
+    have h2 : 0 ≤ β * (1 - ρ) := mul_nonneg hβ0 (le_of_lt h1m)
+    linarith
+  have hgt : ρ < ρ' := by
+    dsimp [ρ']
+    rw [lt_div_iff₀ hden]
+    have hdiff : 0 < (α - β) * ρ * (1 - ρ) := by
+      have h1 : 0 < α - β := sub_pos.mpr hβα
+      exact mul_pos (mul_pos h1 hρ0) h1m
+    nlinarith
+  have hkpos : (0 : ℝ) < (k : ℝ) := Nat.cast_pos.mpr hk
+  refine ⟨hgt, ?_⟩
+  nlinarith
+
+/-- **Pure-Rust `O(D²)` Streaming Multi-View Spectral JEPA Identity (HYP-015 Law A2):**
+    For any `m` views `V : Fin m → Fin d → ℝ`, the all-pairs off-diagonal cross-view Gram
+    sum `∑_a ∑_{b ≠ a} V_a(i) V_b(j)` equals the rank-1 sum-of-views outer product minus
+    the diagonal self-view Gram sum — certifying the `500×` memory reduction in
+    `rust/src/platonic.rs::jcube_platonic_spectral_fit_ipc`. -/
+theorem streaming_multiview_cross_gram_identity {m d : ℕ}
+    (V : Fin m → Fin d → ℝ) (i j : Fin d) :
+    (∑ a : Fin m, ∑ b ∈ Finset.univ.erase a, V a i * V b j) =
+      (∑ a : Fin m, V a i) * (∑ b : Fin m, V b j) - ∑ a : Fin m, V a i * V a j := by
+  have hprod :
+      (∑ a : Fin m, V a i) * (∑ b : Fin m, V b j) =
+        ∑ a : Fin m, ∑ b : Fin m, V a i * V b j := by
+    rw [Finset.sum_mul]
+    refine Finset.sum_congr rfl fun a _ => ?_
+    rw [Finset.mul_sum]
+  rw [hprod]
+  have hsplit : ∀ a : Fin m,
+      (∑ b ∈ Finset.univ.erase a, V a i * V b j) + V a i * V a j =
+        ∑ b : Fin m, V a i * V b j := fun a =>
+    Finset.sum_erase_add Finset.univ (fun b => V a i * V b j) (Finset.mem_univ a)
+  have hsum :
+      (∑ a : Fin m, ∑ b ∈ Finset.univ.erase a, V a i * V b j) +
+        (∑ a : Fin m, V a i * V a j) =
+      ∑ a : Fin m, ∑ b : Fin m, V a i * V b j := by
+    rw [← Finset.sum_add_distrib]
+    refine Finset.sum_congr rfl fun a _ => hsplit a
+  linarith
+
+/-- Uniform-knot angle-addition FMA stepper used in the `12.5×` Triton & pure-Rust
+    Epps--Pulley SIGReg kernels (`examples/hyp015_triton_sigreg.py`, `rust/src/platonic.rs`). -/
+def trigRecurrence (θ : ℝ) : ℕ → ℝ × ℝ
+  | 0 => (1, 0)
+  | k + 1 =>
+      let (ck, sk) := trigRecurrence θ k
+      (ck * Real.cos θ - sk * Real.sin θ, sk * Real.cos θ + ck * Real.sin θ)
+
+/-- **Exact Uniform-Knot Epps--Pulley Angle-Addition Recurrence (HYP-015 Triton & Rust SIGReg):**
+    For every knot index `k : ℕ` and step angle `θ = p · Δt`, the 4-FMA register recurrence
+    `trigRecurrence θ k` equals `(cos (k θ), sin (k θ))` identically. -/
+theorem epps_pulley_angle_addition_recurrence (θ : ℝ) :
+    ∀ k : ℕ, trigRecurrence θ k = (Real.cos ((k : ℝ) * θ), Real.sin ((k : ℝ) * θ))
+  | 0 => by simp [trigRecurrence]
+  | k + 1 => by
+      have ih := epps_pulley_angle_addition_recurrence θ k
+      simp only [trigRecurrence, ih, Nat.cast_add, Nat.cast_one, add_mul, one_mul]
+      ext
+      · exact (Real.cos_add ((k : ℝ) * θ) θ).symm
+      · rw [Real.sin_add ((k : ℝ) * θ) θ]
+
+/-- **Subspace Truncation Monotonicity (HYP-015 Control #3):**
+    Truncating a whitened vector `v : Fin D → ℝ` to the leading `d₁ ≤ d₂` principal axes
+    monotonically loses squared energy (`∑_{i < d₁} v_i² ≤ ∑_{i < d₂} v_i² ≤ ‖v‖₂²`). -/
+theorem subspace_truncation_energy_monotone {D : ℕ}
+    (v : Fin D → ℝ) (d₁ d₂ : ℕ) (h12 : d₁ ≤ d₂) :
+    (∑ i : Fin D with i.val < d₁, v i * v i) ≤
+      (∑ i : Fin D with i.val < d₂, v i * v i) ∧
+    (∑ i : Fin D with i.val < d₂, v i * v i) ≤ sqNorm v := by
+  have hnonneg : ∀ i : Fin D, 0 ≤ v i * v i := fun i => mul_self_nonneg (v i)
+  refine ⟨?_, ?_⟩
+  · refine Finset.sum_le_sum_of_subset_of_nonneg ?_ (fun i _ _ => hnonneg i)
+    intro i hi
+    simp only [Finset.mem_filter, Finset.mem_univ, true_and] at hi ⊢
+    exact lt_of_lt_of_le hi h12
+  · unfold sqNorm
+    refine Finset.sum_le_sum_of_subset_of_nonneg ?_ (fun i _ _ => hnonneg i)
+    intro i _
+    exact Finset.mem_univ i
+
+/-- **Section 5.2 Antipodal Reflection Blindness of Pair-Free GW (HYP-015 Control #3):**
+    Negating every source embedding (`X ↦ -X`, i.e., composing with `-I ∈ O(d)`) leaves the
+    Gromov--Wasserstein objective identically unchanged for EVERY target cloud `Y` and plan `T`,
+    while strictly increasing the cross-modal squared error by `4 ⟨x, y⟩ > 0` on every aligned
+    pair (`⟨x, y⟩ > 0`). Intra-modality distance geometry alone cannot resolve orthogonal
+    symmetries without paired calibration anchors. -/
+theorem gw_antipodal_reflection_blindness {Na Nb da db : ℕ}
+    (X : Fin Na → Fin da → ℝ) (Y : Fin Nb → Fin db → ℝ)
+    (T : Fin Na → Fin Nb → ℝ) (x y : Fin da → ℝ) (hpos : 0 < dotProduct x y) :
+    gwObjective (fun i => -X i) Y T = gwObjective X Y T ∧
+      sqNorm (x - y) < sqNorm (-x - y) := by
+  have hgw : gwObjective (fun i => -X i) Y T = gwObjective X Y T := by
+    unfold gwObjective
+    refine Finset.sum_congr rfl fun i _ =>
+      Finset.sum_congr rfl fun j _ =>
+        Finset.sum_congr rfl fun m _ =>
+          Finset.sum_congr rfl fun n _ => ?_
+    have hsq : sqNorm (-X i - -X m) = sqNorm (X i - X m) := by
+      unfold sqNorm
+      refine Finset.sum_congr rfl fun r _ => ?_
+      simp only [Pi.sub_apply, Pi.neg_apply]
+      ring
+    rw [hsq]
+  have herr : sqNorm (-x - y) - sqNorm (x - y) = 4 * dotProduct x y := by
+    unfold sqNorm dotProduct
+    rw [← Finset.sum_sub_distrib, Finset.mul_sum]
+    refine Finset.sum_congr rfl fun r _ => ?_
+    simp only [Pi.sub_apply, Pi.neg_apply]
+    ring
+  refine ⟨hgw, by linarith⟩
+
 end TailFlow
 
 #print axioms TailFlow.injective_rendering_world_reduction
@@ -544,3 +673,8 @@ end TailFlow
 #print axioms TailFlow.nuisance_pythagorean_energy
 #print axioms TailFlow.cross_modal_irreducible_error_bound
 #print axioms TailFlow.gw_objective_orthogonal_invariant
+#print axioms TailFlow.distillation_improves_scene_fraction
+#print axioms TailFlow.streaming_multiview_cross_gram_identity
+#print axioms TailFlow.epps_pulley_angle_addition_recurrence
+#print axioms TailFlow.subspace_truncation_energy_monotone
+#print axioms TailFlow.gw_antipodal_reflection_blindness

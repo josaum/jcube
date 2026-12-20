@@ -257,6 +257,31 @@ def extract_payload(bench: dict[str, Any]) -> dict[str, Any]:
             "Section 5.2",
             "Pair-free GW objective is invariant to independent Q_A, Q_B in O(d)",
         ),
+        (
+            "distillation_improves_scene_fraction",
+            "Capacity Inv.",
+            "0 <= beta < alpha => rho' > rho and 2k(1-rho') < 2k(1-rho)",
+        ),
+        (
+            "streaming_multiview_cross_gram_identity",
+            "Rust O(D^2)",
+            "sum_{a!=b} V_a^T V_b = (sum V_a)^T(sum V_a) - sum V_a^T V_a",
+        ),
+        (
+            "epps_pulley_angle_addition_recurrence",
+            "Triton/Rust",
+            "4-FMA register recurrence equals (cos k*theta, sin k*theta) for all k",
+        ),
+        (
+            "subspace_truncation_energy_monotone",
+            "Control #3",
+            "d1 <= d2 => sum_{i<d1} v_i^2 <= sum_{i<d2} v_i^2 <= ||v||^2",
+        ),
+        (
+            "gw_antipodal_reflection_blindness",
+            "GW Barrier",
+            "GW(-X,Y,T) = GW(X,Y,T) while ||-x-y||^2 - ||x-y||^2 = 4<x,y> > 0",
+        ),
     ]
 
     return {

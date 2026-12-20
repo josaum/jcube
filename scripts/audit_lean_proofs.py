@@ -47,6 +47,11 @@ STANDARD_THEOREMS: tuple[str, ...] = (
     "TailFlow.nuisance_pythagorean_energy",
     "TailFlow.cross_modal_irreducible_error_bound",
     "TailFlow.gw_objective_orthogonal_invariant",
+    "TailFlow.distillation_improves_scene_fraction",
+    "TailFlow.streaming_multiview_cross_gram_identity",
+    "TailFlow.epps_pulley_angle_addition_recurrence",
+    "TailFlow.subspace_truncation_energy_monotone",
+    "TailFlow.gw_antipodal_reflection_blindness",
 )
 
 ZERO_AXIOM_THEOREMS: tuple[str, ...] = (
