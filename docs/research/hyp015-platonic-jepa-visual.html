@@ -392,6 +392,18 @@
     margin-bottom: 2px;
   }
   .glossary-item span { color: var(--text-muted); }
+  .insight-bar {
+    font-size: 0.82rem;
+    line-height: 1.45;
+    padding: 8px 11px;
+    border-radius: 6px;
+    background: var(--surface-subtle);
+    border-left: 3px solid var(--emerald);
+    color: var(--text);
+    margin-top: 10px;
+  }
+  .insight-bar.warn { border-left-color: var(--crimson); }
+  .insight-bar strong { color: var(--text); }
 </style>
 </head>
 <body>
@@ -480,6 +492,7 @@
         <span class="legend-item"><span class="swatch" style="background:var(--amber)"></span>bad_view</span>
         <span class="legend-item"><span class="swatch" style="background:var(--crimson)"></span>next_token</span>
       </div>
+      <div class="insight-bar"><strong>What this proves:</strong> Same 33M model, same 29k captions, same SIGReg loss — changing <em>only</em> view pairing separates good views from bad views &amp; NTP by &gt;10σ across 3 seeds. Symmetric <code>dropout=0.1</code> still preserves a ~2× gap (<code>notrim</code> ρ₃₂ 0.857 vs. <code>next_token</code> 0.617).</div>
     </section>
 
     <section class="card" aria-labelledby="h-scaling">
@@ -496,6 +509,7 @@
         <span class="legend-item"><span class="swatch swatch-dot" style="background:var(--amber)"></span>bad_view</span>
         <span class="legend-item"><span class="swatch swatch-dot" style="background:var(--crimson)"></span>next_token</span>
       </div>
+      <div class="insight-bar"><strong>What this proves:</strong> View-invariant JEPA reaches higher alignment at 2,825 images (m10NN 0.144, R@1 11.9%) than causal next-token prediction achieves with 10.3× more scenes (29,000 images: m10NN 0.055, R@1 6.3%).</div>
     </section>
   </div>
 
@@ -515,6 +529,7 @@
       <span class="legend-item"><span class="swatch" style="background:var(--amber)"></span>Pure Lexical TF-IDF+SVD (0 JEPA)</span>
       <span class="legend-item"><span class="swatch" style="background:var(--crimson)"></span>Bad-View / Scratch NTP</span>
     </div>
+    <div class="insight-bar"><strong>What this proves:</strong> (1) Pure lexical TF-IDF+SVD fails (m10NN 0.075, ρ₃₂ 0.502), eliminating bag-of-words confounds; (2) 2.5M-token Good-View JEPA &amp; 31 MB Rust B3 beat frozen billion-token BERT-base (3.3B tok) and GPT-2 (~8B tok) by 2.6–6.6× m10NN; (3) OOD on MS-COCO 5k, only Good-View JEPA is truly orthogonal (<strong>Q 7.6% &gt; LinA 7.4%</strong>), while BERT (4.7% ≪ 7.4%) and GPT-2 (1.7% ≪ 5.6%) require affine warping.</div>
   </section>
 
   <div class="grid-2">
@@ -532,30 +547,48 @@
         <span class="legend-item"><span class="swatch swatch-dot" style="background:var(--crimson)"></span>Best Pair-Free Landmark GW (FOSCTTM ↓)</span>
         <span class="legend-item"><span class="swatch" style="background:var(--text-muted)"></span>Random chance (0.50)</span>
       </div>
+      <div class="insight-bar warn"><strong>What this falsifies (§5.2):</strong> At d=8 even the paired oracle sits near chance (0.44–0.47). At d=64 the paired oracle recovers strong alignment (FOS 0.190, R@1 5.1%), yet unpaired landmark GW remains flat at chance (0.482–0.496) — motivating paired structural anchors in <code>olaya-align-v1</code>.</div>
     </section>
 
-    <section class="card" aria-labelledby="h-lean">
+    <section class="card" aria-labelledby="h-paper2">
       <div class="card-head">
         <div>
-          <h2 id="h-lean">5. Machine-Checked Lean 4 Proof Ledger</h2>
-          <p><code>lean/TailFlow/Platonic.lean</code> · Lean v4.36.0 · 0 sorry · 0 admit · standard axioms only.</p>
+          <h2 id="h-paper2">5. Paper 2 Preview: O-Laya Platonic Ontology Universe</h2>
+          <p>Same Good-View JEPA recipe transferred to 22 ontologies (28,576 groups, 1,878 cross-ontology bridges) — Unseen Structure→Lexical Recovery (N=2,000).</p>
         </div>
       </div>
-      <div class="table-scroll">
-        <table>
-          <thead>
-            <tr><th>Theorem</th><th>Role</th><th>Verified Statement</th></tr>
-          </thead>
-          <tbody id="lean-tbody"></tbody>
-        </table>
+      <div class="controls" role="group" aria-label="Select Paper 2 ontology metric" id="p2-controls"></div>
+      <div class="svg-wrap"><svg id="svg-paper2" viewBox="0 0 540 285" role="img" aria-label="Paper 2 O-Laya Platonic Ontology chart"></svg></div>
+      <div class="legend">
+        <span class="legend-item"><span class="swatch" style="background:var(--amber)"></span>raw_tfidf (0 JEPA)</span>
+        <span class="legend-item"><span class="swatch" style="background:var(--accent)"></span>Law A2 Zero-GPU Spectral (7.2s CPU)</span>
+        <span class="legend-item"><span class="swatch" style="background:var(--emerald)"></span>Ontology good_view_notrim (100 ep GPU)</span>
       </div>
+      <div class="insight-bar"><strong>Why 2 papers:</strong> Paper 1 (<code>jcube</code>) proves Platonic boundaries on vision–language; Paper 2 (<code>olaya</code>) transfers the exact recipe to formal ontologies — lifting unseen Structure→Lexical R@1 <strong>15.6×</strong> (1.0% → 15.6%, R@5 39.0%, CKA 0.674) and zero-word-overlap OAEI <code>ra1</code> R@5 to 40.0% (Pure-Rust B1/B3 distillation running now).</div>
     </section>
   </div>
+
+  <section class="card" aria-labelledby="h-lean">
+    <div class="card-head">
+      <div>
+        <h2 id="h-lean">6. Machine-Checked Lean 4 Proof Ledger</h2>
+        <p><code>lean/TailFlow/Platonic.lean</code> · Lean v4.36.0 · 0 sorry · 0 admit · standard axioms only.</p>
+      </div>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr><th>Theorem</th><th>Role</th><th>Verified Statement</th></tr>
+        </thead>
+        <tbody id="lean-tbody"></tbody>
+      </table>
+    </div>
+  </section>
 
   <section class="card" aria-labelledby="h-fulltable">
     <div class="card-head">
       <div>
-        <h2 id="h-fulltable">6. Complete Controls &amp; OOD Comparison Table (Centered L2)</h2>
+        <h2 id="h-fulltable">7. Complete Controls &amp; OOD Comparison Table (Centered L2)</h2>
         <p>Exact audited metrics from <code>docs/benchmarks/hyp015-platonic-jepa-gpu-to-rust.json</code>.</p>
       </div>
     </div>
@@ -1142,11 +1175,73 @@ expTabs.querySelectorAll("button").forEach(btn => {
   });
 });
 
+// ======================== CHART 5: PAPER 2 O-LAYA ONTOLOGY UNIVERSE ========================
+const PAPER2_DATA = [
+  { name: "raw_tfidf", label: "raw_tfidf (0 JEPA)", color: "var(--amber)", direct_r1: 0.010, direct_r5: 0.041, foscttm: 0.3259, m10nn: 0.0789, cka: 0.3416, proc_cos: 0.1433 },
+  { name: "law_a2", label: "Law A2 Spectral (CPU)", color: "var(--accent)", direct_r1: 0.041, direct_r5: 0.176, foscttm: 0.1328, m10nn: 0.0921, cka: 0.1772, proc_cos: 0.1386 },
+  { name: "gvn_gpu", label: "good_view_notrim (GPU)", color: "var(--emerald)", direct_r1: 0.156, direct_r5: 0.390, foscttm: 0.0928, m10nn: 0.2754, cka: 0.6735, proc_cos: 0.5141 },
+];
+const P2_METRICS = [
+  { key: "direct_r1", label: "Direct R@1 ↑", fmt: v => (v * 100).toFixed(1) + "%", max: 0.18 },
+  { key: "direct_r5", label: "Direct R@5 ↑", fmt: v => (v * 100).toFixed(1) + "%", max: 0.44 },
+  { key: "m10nn", label: "m10NN ↑", fmt: v => v.toFixed(4), max: 0.32 },
+  { key: "cka", label: "Unbiased CKA ↑", fmt: v => v.toFixed(4), max: 0.76 },
+  { key: "foscttm", label: "FOSCTTM ↓", fmt: v => v.toFixed(4), max: 0.36 },
+  { key: "proc_cos", label: "Procrustes cos ↑", fmt: v => v.toFixed(3), max: 0.60 },
+];
+let curP2 = "direct_r1";
+
+function renderPaper2() {
+  const svg = document.getElementById("svg-paper2");
+  svg.innerHTML = "";
+  const m = P2_METRICS.find(x => x.key === curP2);
+  const pad = { l: 54, r: 18, t: 18, b: 48 };
+  const W = 540, H = 285;
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+
+  for (let i = 0; i <= 4; i++) {
+    const val = (m.max / 4) * i;
+    const y = pad.t + ph - (val / m.max) * ph;
+    svg.appendChild(el("line", { x1: pad.l, x2: W - pad.r, y1: y, y2: y, stroke: "var(--grid)", "stroke-dasharray": i ? "3,3" : "" }));
+    svg.appendChild(el("text", { x: pad.l - 8, y: y + 4, "text-anchor": "end", fill: "var(--text-muted)", "font-size": 10.5, "font-family": "var(--mono)" }, m.fmt(val)));
+  }
+
+  const slot = pw / PAPER2_DATA.length;
+  const bw = Math.min(82, slot * 0.52);
+  PAPER2_DATA.forEach((d, i) => {
+    const val = d[m.key];
+    const cx = pad.l + slot * (i + 0.5);
+    const barH = (val / m.max) * ph;
+    const y = pad.t + ph - barH;
+    const rect = el("rect", { x: cx - bw / 2, y, width: bw, height: Math.max(2, barH), rx: 5, fill: d.color, opacity: 0.9, style: "cursor:pointer" });
+    rect.addEventListener("mousemove", e => showTip(e, `<strong>${d.label}</strong><br>${m.label}: ${m.fmt(val)}<br>R@1 ${(d.direct_r1*100).toFixed(1)}% · R@5 ${(d.direct_r5*100).toFixed(1)}% · CKA ${d.cka.toFixed(3)}`));
+    rect.addEventListener("mouseleave", hideTip);
+    svg.appendChild(rect);
+    svg.appendChild(el("text", { x: cx, y: y - 6, "text-anchor": "middle", fill: "var(--text)", "font-size": 11, "font-weight": 700, "font-family": "var(--mono)" }, m.fmt(val)));
+    svg.appendChild(el("text", { x: cx, y: H - 22, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 10.5 }, d.label));
+  });
+}
+
+const p2Ctrl = document.getElementById("p2-controls");
+P2_METRICS.forEach(m => {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "btn"; b.textContent = m.label;
+  b.setAttribute("aria-pressed", String(m.key === curP2));
+  b.addEventListener("click", () => {
+    curP2 = m.key;
+    p2Ctrl.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", "false"));
+    b.setAttribute("aria-pressed", "true");
+    renderPaper2();
+  });
+  p2Ctrl.appendChild(b);
+});
+
 renderExplainer();
 renderMultiseed();
 renderScaling();
 renderControls();
 renderGw();
+renderPaper2();
 </script>
 </body>
 </html>
