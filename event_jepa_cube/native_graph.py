@@ -165,6 +165,25 @@ def _graph_lib() -> ctypes.CDLL | None:
                 ctypes.c_uint32,
             ]
             lib.jcube_inherited_walk_ipc.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_decision_audit_ipc"):
+            lib.jcube_decision_audit_ipc.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_uint32,
+            ]
+            lib.jcube_decision_audit_ipc.restype = arrow_ipc._IpcBuffer
+        if hasattr(lib, "jcube_relation_encode_ipc"):
+            lib.jcube_relation_encode_ipc.argtypes = [
+                ctypes.POINTER(ctypes.c_uint64),
+                ctypes.c_size_t,
+                ctypes.POINTER(ctypes.c_uint64),
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+            ]
+            lib.jcube_relation_encode_ipc.restype = arrow_ipc._IpcBuffer
         _CONFIGURED = lib
     return lib
 
@@ -759,3 +778,123 @@ def inherited_walk_native(
             raise ValueError(str(exc)) from exc
         raise
     return ipc.open_stream(pa.BufferReader(payload)).read_all()
+
+
+def decision_audit_native(
+    required: pa.Table,
+    observed: pa.Table,
+    *,
+    support_complete: bool = True,
+) -> dict[str, Any] | None:
+    """Verify finite-support decision preservation in pure Rust (`jcube_decision_audit_ipc`).
+
+    ``required`` must have non-null UInt64 columns ``(origin, required)`` and ``observed``
+    must have non-null UInt64 columns ``(origin, projection)``. Returns ``None`` when the
+    native library is disabled (``JCUBE_NO_RUST=1``) or older than this symbol.
+    """
+    lib = _graph_lib()
+    if lib is None or not hasattr(lib, "jcube_decision_audit_ipc"):
+        return None
+    req_tbl = pa.table(
+        {
+            "origin": required.column("origin").cast(pa.uint64()),
+            "required": required.column("required").cast(pa.uint64()),
+        }
+    )
+    obs_tbl = pa.table(
+        {
+            "origin": observed.column("origin").cast(pa.uint64()),
+            "projection": observed.column("projection").cast(pa.uint64()),
+        }
+    )
+    req_buf = _pack_table_ipc(req_tbl)
+    obs_buf = _pack_table_ipc(obs_tbl)
+    payload = arrow_ipc._consume_ipc_buffer(
+        lib,
+        lib.jcube_decision_audit_ipc(
+            req_buf.address,
+            req_buf.size,
+            obs_buf.address,
+            obs_buf.size,
+            1 if support_complete else 0,
+        ),
+    )
+    out = ipc.open_stream(pa.BufferReader(payload)).read_all()
+    row = {name: out.column(name)[0].as_py() for name in out.column_names}
+    witness: dict[str, Any] | None = None
+    if row["has_witness"]:
+        witness = {
+            "projection": int(row["witness_projection"]),
+            "origins": [int(row["witness_origin_a"]), int(row["witness_origin_b"])],
+            "required": [int(row["witness_required_a"]), int(row["witness_required_b"])],
+        }
+    return {
+        "finding": str(row["finding"]),
+        "required": int(row["required"]),
+        "paired": int(row["paired"]),
+        "extra": int(row["extra"]),
+        "complete": bool(row["complete"]),
+        "witness": witness,
+    }
+
+
+def relation_encode_native(
+    train_anchors: Sequence[int],
+    query_anchors: Sequence[int],
+    observations: pa.Table,
+) -> tuple[pa.Table, dict[str, Any]] | None:
+    """Fit renaming-invariant conditional path embeddings in pure Rust (`jcube_relation_encode_ipc`).
+
+    ``observations`` must contain columns ``(anchor, path, value)`` castable to UInt64
+    (``value`` may contain nulls). Returns ``(embeddings_table, metadata)`` or ``None`` when
+    the native library is unavailable.
+    """
+    lib = _graph_lib()
+    if lib is None or not hasattr(lib, "jcube_relation_encode_ipc"):
+        return None
+
+    def _validate_u64_ids(vals: Sequence[int], label: str) -> list[int]:
+        out_ids: list[int] = []
+        for x in vals:
+            if isinstance(x, bool) or not isinstance(x, int) or x < 0 or x > 0xFFFFFFFFFFFFFFFF:
+                raise ValueError(f"{label} must contain integers in [0, 2^64 - 1], got {x!r}")
+            out_ids.append(x)
+        return out_ids
+
+    clean_train = _validate_u64_ids(train_anchors, "train_anchors")
+    clean_query = _validate_u64_ids(query_anchors, "query_anchors")
+    obs_tbl = pa.table(
+        {
+            "anchor": observations.column("anchor").cast(pa.uint64()),
+            "path": observations.column("path").cast(pa.uint64()),
+            "value": observations.column("value").cast(pa.uint64()),
+        }
+    )
+    obs_buf = _pack_table_ipc(obs_tbl)
+    train_arr = (ctypes.c_uint64 * len(clean_train))(*clean_train)
+    query_arr = (ctypes.c_uint64 * len(clean_query))(*clean_query)
+    payload = arrow_ipc._consume_ipc_buffer(
+        lib,
+        lib.jcube_relation_encode_ipc(
+            train_arr if len(train_anchors) else None,
+            len(train_anchors),
+            query_arr if len(query_anchors) else None,
+            len(query_anchors),
+            obs_buf.address,
+            obs_buf.size,
+        ),
+    )
+    out = ipc.open_stream(pa.BufferReader(payload)).read_all()
+    meta_raw = out.schema.metadata or {}
+
+    def _m(k: bytes, default: str = "") -> str:
+        raw = meta_raw.get(k)
+        return raw.decode("utf-8") if raw is not None else default
+
+    meta = {
+        "training_sha256": _m(b"jcube.training_sha256"),
+        "features": int(_m(b"jcube.features", "0")),
+        "paths": int(_m(b"jcube.paths", "0")),
+        "train_anchors": int(_m(b"jcube.train_anchors", "0")),
+    }
+    return out, meta

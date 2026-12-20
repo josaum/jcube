@@ -21,11 +21,12 @@ Starting in `v0.4.2`–`v0.5.1`, every core data-profiling, tail-risk, ontology-
 | `level_split_native(child_tbl, parent_tbl)` | `rust/src/edges.rs` | Arrow IPC + Rayon | Parallel complementary fill-rate analysis separating child-owned vs. parent-inherited attributes. |
 | `detect_placeholders_native(group, target)` | `rust/src/edges.rs` | Arrow IPC | Cross-group recurring sentinel/placeholder and lexical-variant detection. |
 | `inherited_walk_native(child_tbl, parent_tbl)` | `rust/src/edges.rs` | Arrow IPC | Multi-hop inherited attribute walk with strict fan-out guard (raises `ValueError` on duplicate non-blank parent keys). |
+| `decision_audit_native(required, observed)` | `rust/src/decision.rs` | Arrow IPC (`jcube_decision_audit_ipc`) | Pure-Rust finite-support decision-preservation audit returning deterministic collision witnesses (`Finding::Collision(Witness)` vs `PreservedOnSupport` / `Incomplete`). |
+| `relation_encode_native(train, query, obs)` | `rust/src/composition.rs` | Arrow IPC (`jcube_relation_encode_ipc`) | Pure-Rust renaming-invariant conditional path embeddings (`RelationEncoder`) over `(anchor, path, value)` UInt64 batches (`MAX_WORK = 32M`, see [Relation Encoders](relation-encoders.md)). |
 | `fit_multi_view_spectral_jepa(views_by_state, ...)` | `rust/src/platonic.rs` | Arrow IPC (`jcube_platonic_spectral_fit_ipc`) | Pure-Rust exact $O(D^2)$ streaming all-pairs multi-view Spectral JEPA + Jacobi symmetric eigensolver (`500×` less RAM than pair stacking; see [`HYP-015`](research/hyp015-platonic-jepa-gpu-to-rust.md)). |
 | `PlatonicStaticEncoder.fit_distill(tokens, targets, ...)` | `rust/src/platonic.rs` | Arrow IPC (`jcube_platonic_static_distill_ipc`) | Rayon-parallel batched sparse-CG Ridge distiller mapping GPU/CPU Good-View JEPA teachers onto static TF-IDF/Hellinger unigram+bigram Arrow tables (+ optional 1-layer `tanh`-GELU residual). |
 | `PlatonicStaticEncoder.encode_csr_arrow(tokens, ...)` | `rust/src/platonic.rs` | Arrow IPC (`jcube_platonic_static_encode_ipc`) | Zero-`torch` pure-Rust CSR runtime codec (`316k seq/s` linear 384D; `38k seq/s` 1L-GELU on Apple Silicon CPU; matches/beats 33M GPU BERT-S on Flickr30k `HYP-015`). |
 | `epps_pulley_sigreg_native(embeddings, ...)` | `rust/src/platonic.rs` | Arrow IPC (`jcube_platonic_epps_pulley_sigreg_ipc`) | Deterministic sliced Epps–Pulley SIGReg using uniform-knot angle-addition recurrence (`1 cos/sin + (K-2) FMAs`, zero `(N, M, K)` allocation). |
-| `RelationEncoder` & `decision::DecisionAudit` | `rust/src/composition.rs`, `rust/src/decision.rs` | Pure-Rust `rlib` (`RecordBatch`) | Disjoint-fold conditional path embeddings (`RelationEmbedding`) and exact finite-support decision-preservation audits returning deterministic collision witnesses (see [Relation Encoders](relation-encoders.md)). |
 
 ---
 
@@ -88,6 +89,35 @@ resolved_tbl = jc.inherited_walk_native(child_tbl, parent_tbl, max_depth=2)
 
 ---
 
-## 4. Building & Installing Multi-Target Native Wheels
+## 4. JCube ↔ O-Laya Ontology Alignment Bridge (`event_jepa_cube.alignment`, `olaya-align-v1`)
+
+`event_jepa_cube.alignment` bridges JCube's pure-Rust extensional discovery and operational certification kernels to O-Laya (`leio-decision`)'s public `olaya.align.align_ontologies` engine over a typed Apache Arrow IPC contract (`olaya-align-v1`, zero hard dependency on `olaya`, zero `torch`):
+
+1. **Stage 1 (JCube Rust):** `extract_extensional_profile(...)` + `build_extensional_priors_to_tbox(...)` compute 12-D Rayon column signatures, placeholder stripping, name-free FK discovery (`score_edge_native`), Taleb SCFT tail regimes, asymmetric value containment (`<` subsumption), and optional pair-free Gromov-Wasserstein geometry (`align_without_pairs`), emitting a typed Arrow IPC priors stream.
+2. **Stage 2 (O-Laya):** `olaya.align.align_ontologies(...)` fuses intensional + extensional signals before graph structural propagation (`ppr` / `flooding_relative` / `neighbour` / `wavelet`), supports `=` and `<`/`>` subsumptions plus `1:1` / `n:1` cardinality, runs **merged-TBox OWL 2 RL coherence repair** (catching multi-hop class and property domain/range unsatisfiability), and assigns **Mirabilis Abbreviatio** warrants (`●` `SEALED`, `○` `OPEN`, `◐` `CONFLICT`, `◌` `HOLE`).
+3. **Stage 3 (JCube Rust):** `audit_alignment_decisions(...)` (`jcube_decision_audit_ipc`) verifies finite-support downstream decision preservation with deterministic collision witnesses (downgrading colliding mappings to `conflict`), and `certify_aligned_abox(...)` runs TBox governance + `TailFlow` anomaly audits on the projected ABox.
+
+```python
+import event_jepa_cube as jc
+
+report = jc.align_abox_to_ontology(
+    source_abox=legacy_erp_tables,
+    target_ontology="canonical_commerce.ttl",
+    target_abox=reference_warehouse_tables,
+    allow_subsumption=True,
+    verify_tbox_invariants=True,
+    decision_origins=origin_ids,
+    decision_source_entities=source_cols,
+    decision_required=downstream_policy_labels,
+)
+print(report.backend, report.axioms_verified, report.decision_preserved)
+arrow_tbl = report.to_arrow()
+```
+
+See the reproducible 5-track benchmark report in [docs/benchmarks/joint-ontology-alignment.md](benchmarks/joint-ontology-alignment.md) (`scripts/benchmark_joint_alignment.py`).
+
+---
+
+## 5. Building & Installing Multi-Target Native Wheels
 
 Precompiled `py3-none-<platform>` wheels (bundling `libjcube_arrow_ipc`) are published for every release across macOS (`arm64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`amd64`), built in CI via [`.github/workflows/wheels.yml`](../.github/workflows/wheels.yml) (`macos-15`, `ubuntu-latest`, `ubuntu-24.04-arm`, `windows-latest`) and [`scripts/build_wheels.py`](../scripts/build_wheels.py). See [MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md](MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md) for wheel tags and verification details.

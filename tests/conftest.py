@@ -9,6 +9,7 @@ import pytest
 
 _NATIVE_MODULES = frozenset(
     {
+        "test_alignment_bridge",
         "test_arrow_ipc",
         "test_edges_native",
         "test_embedding_artifact",

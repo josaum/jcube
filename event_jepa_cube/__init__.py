@@ -575,14 +575,36 @@ try:
 except ImportError:
     pass
 
-# Pure-Rust TBox + ABox Ontology Engine (zero torch)
+# Pure-Rust TBox + ABox Ontology Engine & JCube <-> O-Laya Alignment Bridge (zero torch)
+from .alignment import (
+    ALIGNMENT_WIRE_VERSION,
+    ColumnProfile,
+    DecisionAuditSummary,
+    DiscoveredForeignKey,
+    ExtensionalPriorRecord,
+    ExtensionalProfile,
+    JointAlignmentReport,
+    align_abox_to_abox,
+    align_abox_to_ontology,
+    align_views_via_relation_encoder,
+    audit_alignment_decisions,
+    build_extensional_priors_abox_to_abox,
+    build_extensional_priors_to_tbox,
+    certify_aligned_abox,
+    extensional_priors_schema,
+    extract_extensional_profile,
+    pack_extensional_priors,
+    priors_to_ipc,
+)
 from .native_graph import (
     column_signature,
+    decision_audit_native,
     detect_placeholders_native,
     evt_calibrate_native,
     inherited_walk_native,
     level_split_native,
     parse_tbox_native,
+    relation_encode_native,
     rolling_evt_calibrate_native,
     score_edge_native,
     table_column_signatures,
@@ -592,6 +614,24 @@ from .native_graph import (
 from .ontology import OntologyModel, PropertyContract, TBoxContract, bind_ontology, load_tbox
 
 __all__ += [
+    "ALIGNMENT_WIRE_VERSION",
+    "ColumnProfile",
+    "DecisionAuditSummary",
+    "DiscoveredForeignKey",
+    "ExtensionalPriorRecord",
+    "ExtensionalProfile",
+    "JointAlignmentReport",
+    "align_abox_to_abox",
+    "align_abox_to_ontology",
+    "align_views_via_relation_encoder",
+    "audit_alignment_decisions",
+    "build_extensional_priors_abox_to_abox",
+    "build_extensional_priors_to_tbox",
+    "certify_aligned_abox",
+    "extensional_priors_schema",
+    "extract_extensional_profile",
+    "pack_extensional_priors",
+    "priors_to_ipc",
     "OntologyModel",
     "PropertyContract",
     "TBoxContract",
@@ -608,4 +648,6 @@ __all__ += [
     "level_split_native",
     "detect_placeholders_native",
     "inherited_walk_native",
+    "decision_audit_native",
+    "relation_encode_native",
 ]

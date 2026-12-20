@@ -15,6 +15,7 @@
   "documentation": {
     "hub": "https://github.com/josaum/jcube/blob/main/docs/README.md",
     "ontology_and_rust_kernels": "https://github.com/josaum/jcube/blob/main/docs/ontology-and-rust-kernels.md",
+    "joint_ontology_alignment_benchmark": "https://github.com/josaum/jcube/blob/main/docs/benchmarks/joint-ontology-alignment.md",
     "relation_encoders": "https://github.com/josaum/jcube/blob/main/docs/relation-encoders.md",
     "multi_target_wheels": "https://github.com/josaum/jcube/blob/main/docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md",
     "llms_txt": "https://raw.githubusercontent.com/josaum/jcube/main/llms.txt",
@@ -65,6 +66,7 @@
     "pure-rust-arrow-c-data-ontology-tbox-abox-engine",
     "pure-rust-edge-discovery-level-split-placeholder-inherited-walk",
     "pure-rust-relational-path-encoders-and-decision-preservation-audit",
+    "extensional-ontology-alignment-bridge-olaya-arrow-ipc",
     "pure-rust-latent-distillation-and-margin-trust-region",
     "universal-zero-hardcoding-multi-database-graph-materializer",
     "taleb-scft-pareto-lognormal-student-t-density-selector",

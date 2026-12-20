@@ -16,7 +16,7 @@
 - **Preprints & Docs:**
   - **Flagship Paper:** [*TailFlow: A Single-Pass Heavy-Tailed Normalizing Flow for Unified Multidimensional Density Estimation, Classification, Forecasting, and Anomaly Detection*](https://doi.org/10.5281/zenodo.24993685) ([PDF/A-2b](paper/Agourakis_2026_TailFlow_Unified_Single_Pass_SOTA_PDFA.pdf) · [arXiv Source](paper/Agourakis_2026_TailFlow_arXiv_source.tar.gz) · [Lean 4 Proofs](docs/formal-verification.md))
   - **Companion Paper:** [*HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams*](https://doi.org/10.5281/zenodo.24989226)
-  - **Developer Docs & AI Index:** [Docs Hub](docs/README.md) · [Ontology & Rust Kernels](docs/ontology-and-rust-kernels.md) · [Relational Encoders & Decision Audit](docs/relation-encoders.md) · [Multi-Target Wheels](docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md) · [Database Connectors](docs/database-connectors.md) · [Databricks Integration](docs/databricks.md) · [TailFlow Guide](docs/tailflow-guide.md) · [Formal Verification](docs/formal-verification.md) · [`llms.txt`](llms.txt) · [`llms-full.txt`](llms-full.txt) · [`.well-known/agent-card.json`](.well-known/agent-card.json)
+  - **Developer Docs & AI Index:** [Docs Hub](docs/README.md) · [Ontology & Rust Kernels](docs/ontology-and-rust-kernels.md) · [Joint Ontology Alignment Benchmark](docs/benchmarks/joint-ontology-alignment.md) · [Relational Encoders & Decision Audit](docs/relation-encoders.md) · [Multi-Target Wheels](docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md) · [Database Connectors](docs/database-connectors.md) · [Databricks Integration](docs/databricks.md) · [TailFlow Guide](docs/tailflow-guide.md) · [Formal Verification](docs/formal-verification.md) · [`llms.txt`](llms.txt) · [`llms-full.txt`](llms-full.txt) · [`.well-known/agent-card.json`](.well-known/agent-card.json)
   - **Author:** Dionisio Chiuratto Agourakis ([ORCID: 0009-0000-4863-9143](https://orcid.org/0009-0000-4863-9143)) · Sovereign namespace: `https://github.com/josaum/jcube`
 
 <p align="center">
@@ -71,10 +71,12 @@ The graph hash covers the sorted set of node names and unique undirected
 non-self edges. It does not attest to the provenance of the input.
 
 For anonymous relational data, the [Rust relation encoder and decision audit](docs/relation-encoders.md)
-(`jcube_arrow_ipc::RelationEncoder`, `jcube_arrow_ipc::decision::DecisionAudit`)
+(`jcube_arrow_ipc::RelationEncoder`, `jcube_arrow_ipc::decision::DecisionAudit`, Python Arrow IPC bindings `jc.relation_encode_native` and `jc.decision_audit_native`)
 learn conditional embeddings over paths and check decision preservation
 independently. The audit returns concrete conflicting origins when a
 projection erases a distinction required downstream.
+
+For schema and ontology alignment across opaque enterprise databases and OWL/RDF TBoxes, the zero-`torch` [JCube ↔ O-Laya ontology alignment bridge](docs/ontology-and-rust-kernels.md#4-jcube--o-laya-ontology-alignment-bridge-event_jepa_cubealignment-olaya-align-v1) (`jc.align_abox_to_ontology`, `jc.align_abox_to_abox`, `jc.extract_extensional_profile`, `jc.audit_alignment_decisions`) pairs JCube's pure-Rust extensional profiling, FK discovery, tail regimes, and `DecisionAudit` with O-Laya's merged-TBox OWL 2 RL coherence repair and Abbreviatio warrant gating over Arrow IPC (`olaya-align-v1`). See [`examples/ontology_alignment_quickstart.py`](examples/ontology_alignment_quickstart.py) and the reproducible 5-track benchmark in [`docs/benchmarks/joint-ontology-alignment.md`](docs/benchmarks/joint-ontology-alignment.md).
 
 The saved Arrow IPC file contains node IDs, fixed-size float vectors and a
 training receipt. The twin API, command-line reader, ingestion adapters and
@@ -181,7 +183,7 @@ with jc.connect("prod.duckdb") as db:
 - **Hill / GPD shape reconciliation & Smith (1985) pole guard**: negative GPD shape ($\hat{\xi} < 0$, bounded upper tail) can never be classified as `"extremistan_infinite_variance"` or `"extremistan_infinite_mean"`, and GPD MLE guards the unbounded $\xi \le -0.95$ boundary pole with tie-preserving quantiles.
 - **Burst-gated + winsorized streaming SPOT (`StreamingEVTDetector.burst_spot()`, `MultiChannelEVTDetector.burst_spot()`, `jc.rolling_evt_calibrate_native(...)`)**: single-step hard SPOT exclusion on a finite ring buffer triggers a right-tail censoring ratchet (`63.3%` stationary false alarms, `91.32%` SMD-28 flags). Opt-in `burst_spot` (`min_consecutive_to_exclude=3`, `exclude_alpha=0.02`, `winsorize_alpha=0.01`, `max_consecutive_exclusions=W`) stays calibrated on stationary $\mathcal{N}(0,1)$ / $t_3$ streams (`5.1% / 5.0%`), preserves 400-step plateau recall (`100%`) and permanent shift recovery (`5.0%`), and lifts locked 22-server held-out SMD (`556,450` events) ROC-AUC `0.7189 → 0.8129`, PR-AUC `0.1018 → 0.1512`, and F1 `0.1390 → 0.1995` ([`docs/benchmarks/hyp012-burst-spot-smd28.json`](docs/benchmarks/hyp012-burst-spot-smd28.json)); `exclude_anomalies=False` is the default across all streaming EVT APIs (`StreamingEVTDetector`, `MultiChannelEVTDetector`, `rolling_evt_calibrate_*`, and `TailFlow.fit_evt` / `score_sequence_anomalies`) for strict `<10%` alarm budgets.
 
-### Prebuilt Multi-Target Wheels (All 63 Modules, All 13 Extras)
+### Prebuilt Multi-Target Wheels (All 64 Modules, All 13 Extras)
 Every GitHub Release ships verified `py3-none-<platform>` wheels (working across Python 3.11+) plus `py3-none-any`, `tar.gz`, and `SHA256SUMS.txt`:
 - `macosx_11_0_arm64` (Apple Silicon) · `macosx_10_12_x86_64` (macOS Intel)
 - `manylinux_2_17_x86_64` (Linux x86_64) · `manylinux_2_17_aarch64` (Linux ARM64)

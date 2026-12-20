@@ -32,6 +32,7 @@ _RDFS_DOMAIN = "http://www.w3.org/2000/01/rdf-schema#domain"
 _RDFS_RANGE = "http://www.w3.org/2000/01/rdf-schema#range"
 _SKOS_RELATED = "http://www.w3.org/2004/02/skos/core#related"
 _OWL_SAME_AS = "http://www.w3.org/2002/07/owl#sameAs"
+_OWL_DISJOINT_WITH = "http://www.w3.org/2002/07/owl#disjointWith"
 _OWL_FUNCTIONAL = "http://www.w3.org/2002/07/owl#FunctionalProperty"
 
 
@@ -68,6 +69,7 @@ class TBoxContract:
     quads: pa.Table
     classes: set[str] = field(default_factory=set)
     subclass_of: dict[str, set[str]] = field(default_factory=dict)
+    disjoint_with: dict[str, set[str]] = field(default_factory=dict)
     properties: dict[str, PropertyContract] = field(default_factory=dict)
     non_additive_dimensions: set[str] = field(default_factory=set)
     freshness_columns: set[str] = field(default_factory=set)
@@ -125,6 +127,7 @@ def load_tbox(source: str | Path | pa.Table, *, fmt: str | None = None) -> TBoxC
     aliases_by_s: dict[str, set[str]] = defaultdict(set)
     units_by_s: dict[str, str] = {}
     subclass_of: dict[str, set[str]] = defaultdict(set)
+    disjoint_with: dict[str, set[str]] = defaultdict(set)
     classes: set[str] = set()
     prop_iris: set[str] = set()
 
@@ -141,6 +144,11 @@ def load_tbox(source: str | Path | pa.Table, *, fmt: str | None = None) -> TBoxC
             classes.add(s)
             classes.add(o)
             subclass_of[s].add(o)
+        elif p == _OWL_DISJOINT_WITH or pl == "disjointwith":
+            classes.add(s)
+            classes.add(o)
+            disjoint_with[s].add(o)
+            disjoint_with[o].add(s)
         elif p == _RDFS_DOMAIN:
             prop_iris.add(s)
             domains_by_s[s].add(o)
@@ -212,6 +220,7 @@ def load_tbox(source: str | Path | pa.Table, *, fmt: str | None = None) -> TBoxC
         quads=quads,
         classes=classes,
         subclass_of=dict(subclass_of),
+        disjoint_with=dict(disjoint_with),
         properties=properties,
         non_additive_dimensions=non_additive,
         freshness_columns=freshness,

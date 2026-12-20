@@ -11,6 +11,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice;
 use std::sync::Arc;
 
+use arrow_array::cast::AsArray;
 use arrow_array::{
     Array, ArrayRef, BooleanArray, Date32Array, Date64Array, Decimal128Array, Float32Array,
     Float64Array, Int16Array, Int32Array, Int64Array, Int8Array, LargeListArray, LargeStringArray,
@@ -508,6 +509,20 @@ fn extract_column_values(
                     }
                     vals.push(Some(format!("[{}]", elems.join(","))));
                     multi.push(true);
+                }
+            }
+        } else if let Some(dict) = chunk.as_any_dictionary_opt() {
+            // Decode dictionary values once O(D), then project per-row keys O(N) preserving nulls.
+            let (dict_vals, dict_multi) =
+                extract_column_values(&[dict.values().as_ref()], normalize_key, placeholders);
+            let keys = dict.normalized_keys();
+            for (i, k) in keys.into_iter().enumerate() {
+                if dict.is_null(i) || k >= dict_vals.len() {
+                    vals.push(None);
+                    multi.push(false);
+                } else {
+                    vals.push(dict_vals[k].clone());
+                    multi.push(dict_multi[k]);
                 }
             }
         } else {
@@ -1863,6 +1878,73 @@ mod tests {
         assert_eq!(origins.value(4), "gap");
         assert_eq!(gaps.value(4), "unresolved_reference");
 
+        crate::jcube_ipc_free_buffer(buf);
+    }
+
+    #[test]
+    fn test_score_edge_ipc_handles_dictionary_encoded_columns() {
+        use arrow_array::types::Int32Type;
+        use arrow_array::DictionaryArray;
+
+        let from_dict: DictionaryArray<Int32Type> =
+            vec![Some("C-1"), Some("C-2"), None, Some("C-1")]
+                .into_iter()
+                .collect();
+        let to_dict: DictionaryArray<Int32Type> = vec![Some("C-1"), Some("C-2"), Some("C-3")]
+            .into_iter()
+            .collect();
+
+        let f_schema = Arc::new(Schema::new(vec![Field::new(
+            "ref",
+            from_dict.data_type().clone(),
+            true,
+        )]));
+        let t_schema = Arc::new(Schema::new(vec![Field::new(
+            "key",
+            to_dict.data_type().clone(),
+            true,
+        )]));
+        let f_batch =
+            RecordBatch::try_new(f_schema, vec![Arc::new(from_dict) as ArrayRef]).unwrap();
+        let t_batch = RecordBatch::try_new(t_schema, vec![Arc::new(to_dict) as ArrayRef]).unwrap();
+
+        let f_ipc = batch_to_ipc(&f_batch);
+        let t_ipc = batch_to_ipc(&t_batch);
+        let buf = unsafe {
+            jcube_score_edge_ipc(
+                f_ipc.as_ptr(),
+                f_ipc.len(),
+                t_ipc.as_ptr(),
+                t_ipc.len(),
+                std::ptr::null(),
+                0,
+                0,
+                16,
+            )
+        };
+        assert_eq!(buf.status, 0);
+        let out_bytes = unsafe { slice::from_raw_parts(buf.ptr, buf.len) };
+        let (_, batches) = read_ipc_batches(out_bytes).unwrap();
+        let b = &batches[0];
+        let cont = b
+            .column_by_name("row_containment")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap()
+            .value(0);
+        let key_uniq = b
+            .column_by_name("key_unique")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<BooleanArray>()
+            .unwrap()
+            .value(0);
+        assert!(
+            (cont - 1.0).abs() < 1e-9,
+            "expected 1.0 containment, got {cont}"
+        );
+        assert!(key_uniq);
         crate::jcube_ipc_free_buffer(buf);
     }
 }

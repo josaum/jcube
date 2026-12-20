@@ -5,9 +5,20 @@
 //! Each row means that an anonymous anchor reached a value by one path.
 //! Repetitions have mass. Anchor IDs are alignment keys only. A path ID
 //! scopes its vocabulary, and neither ID is a numeric input to the model.
-use arrow_array::{Array, RecordBatch, UInt64Array};
+use arrow_array::{
+    Array, ArrayRef, BooleanArray, FixedSizeListArray, Float64Array, RecordBatch, UInt64Array,
+};
+use arrow_ipc::reader::StreamReader;
+use arrow_ipc::writer::StreamWriter;
+use arrow_schema::{DataType, Field, Schema};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Cursor;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::slice;
+use std::sync::Arc;
+
+use crate::IpcBuffer;
 
 const MAX_ANCHORS: usize = 2048;
 const MAX_OBSERVATIONS: usize = 131072;
@@ -223,6 +234,136 @@ impl RelationEmbedding {
     }
 }
 
+/// Fit [`RelationEncoder`] over an Arrow IPC stream of `(anchor, path, value)` UInt64 batches
+/// and return an Arrow IPC stream of `(anchor, is_train, embedding)` with training receipt metadata.
+pub fn relation_encode_ipc(
+    train_ids: &[u64],
+    query_ids: &[u64],
+    observations_ipc: &[u8],
+) -> Result<Vec<u8>, String> {
+    let mut encoder = RelationEncoder::new(train_ids, query_ids)?;
+    if !observations_ipc.is_empty() {
+        let reader = StreamReader::try_new(Cursor::new(observations_ipc), None)
+            .map_err(|e| format!("relation observations Arrow IPC read failed: {e}"))?;
+        for batch in reader {
+            let batch =
+                batch.map_err(|e| format!("relation observations batch decode failed: {e}"))?;
+            encoder.observe(&batch)?;
+        }
+    }
+    let emb = encoder.fit()?;
+    let dim = i32::try_from(emb.train).map_err(|_| "train anchor count overflow".to_string())?;
+    let mut anchors = Vec::with_capacity(emb.anchors.len());
+    let mut is_train = Vec::with_capacity(emb.anchors.len());
+    let mut flat = Vec::with_capacity(emb.anchors.len() * emb.train);
+    for (&anchor_id, &idx) in &emb.anchors {
+        anchors.push(anchor_id);
+        is_train.push(idx < emb.train);
+        flat.extend_from_slice(&emb.vectors[idx]);
+    }
+    let item_field = Arc::new(Field::new("item", DataType::Float64, false));
+    let mut meta = HashMap::new();
+    meta.insert("jcube.training_sha256".to_string(), emb.training_sha256);
+    meta.insert("jcube.features".to_string(), emb.features.to_string());
+    meta.insert("jcube.paths".to_string(), emb.paths.to_string());
+    meta.insert("jcube.train_anchors".to_string(), emb.train.to_string());
+    let schema = Arc::new(Schema::new_with_metadata(
+        vec![
+            Field::new("anchor", DataType::UInt64, false),
+            Field::new("is_train", DataType::Boolean, false),
+            Field::new(
+                "embedding",
+                DataType::FixedSizeList(item_field.clone(), dim),
+                false,
+            ),
+        ],
+        meta,
+    ));
+    let flat_arr: ArrayRef = Arc::new(Float64Array::from(flat));
+    let fsl = FixedSizeListArray::try_new(item_field, dim, flat_arr, None)
+        .map_err(|e| format!("relation embedding list build failed: {e}"))?;
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![
+            Arc::new(UInt64Array::from(anchors)) as ArrayRef,
+            Arc::new(BooleanArray::from(is_train)) as ArrayRef,
+            Arc::new(fsl) as ArrayRef,
+        ],
+    )
+    .map_err(|e| format!("relation embedding output batch failed: {e}"))?;
+
+    let mut out = Vec::new();
+    {
+        let mut writer = StreamWriter::try_new(&mut out, &schema)
+            .map_err(|e| format!("relation embedding IPC writer init failed: {e}"))?;
+        writer
+            .write(&batch)
+            .map_err(|e| format!("relation embedding IPC write failed: {e}"))?;
+        writer
+            .finish()
+            .map_err(|e| format!("relation embedding IPC finish failed: {e}"))?;
+    }
+    Ok(out)
+}
+
+/// Pure-Rust C-ABI entrypoint for [`relation_encode_ipc`].
+///
+/// Fails closed on null pointers with non-zero lengths, misaligned `*const u64` pointers,
+/// or buffer lengths exceeding `isize::MAX`.
+///
+/// # Safety
+/// `train_ptr`, `query_ptr`, and `obs_ptr` must be valid, properly aligned slices of their
+/// respective lengths (or null when length is 0).
+#[no_mangle]
+pub unsafe extern "C" fn jcube_relation_encode_ipc(
+    train_ptr: *const u64,
+    train_len: usize,
+    query_ptr: *const u64,
+    query_len: usize,
+    obs_ptr: *const u8,
+    obs_len: usize,
+) -> IpcBuffer {
+    catch_unwind(AssertUnwindSafe(|| {
+        if (train_ptr.is_null() && train_len != 0)
+            || (query_ptr.is_null() && query_len != 0)
+            || (obs_ptr.is_null() && obs_len != 0)
+        {
+            return IpcBuffer::err(
+                "null pointer with non-zero length in jcube_relation_encode_ipc",
+            );
+        }
+        let max_u64_len = (isize::MAX as usize) / std::mem::size_of::<u64>();
+        if train_len > max_u64_len || query_len > max_u64_len || obs_len > isize::MAX as usize {
+            return IpcBuffer::err("slice length overflow in jcube_relation_encode_ipc");
+        }
+        if (train_len != 0 && !train_ptr.is_aligned())
+            || (query_len != 0 && !query_ptr.is_aligned())
+        {
+            return IpcBuffer::err("unaligned u64 pointer in jcube_relation_encode_ipc");
+        }
+        let train_ids = if train_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(train_ptr, train_len) }
+        };
+        let query_ids = if query_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(query_ptr, query_len) }
+        };
+        let obs_bytes = if obs_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(obs_ptr, obs_len) }
+        };
+        match relation_encode_ipc(train_ids, query_ids, obs_bytes) {
+            Ok(bytes) => IpcBuffer::ok(bytes),
+            Err(msg) => IpcBuffer::err(msg),
+        }
+    }))
+    .unwrap_or_else(|_| IpcBuffer::err("panic in jcube_relation_encode_ipc"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +447,61 @@ mod tests {
         let b = batch(&[(1, 0, None)]);
         assert!(e.observe(&b.project(&[0, 2, 1]).unwrap()).is_err());
         assert!(e.observe(&b.project(&[1, 2]).unwrap()).is_err());
+    }
+
+    #[test]
+    fn relation_encode_ipc_roundtrip() {
+        let rows = [
+            (1, 10, Some(100)),
+            (2, 10, Some(100)),
+            (3, 10, Some(200)),
+            (4, 10, Some(200)),
+            (5, 10, Some(100)),
+            (6, 10, Some(200)),
+        ];
+        let b = batch(&rows);
+        let mut ipc_bytes = Vec::new();
+        {
+            let mut w = StreamWriter::try_new(&mut ipc_bytes, &b.schema()).unwrap();
+            w.write(&b).unwrap();
+            w.finish().unwrap();
+        }
+        let out = relation_encode_ipc(&[1, 2, 3, 4], &[5, 6], &ipc_bytes).unwrap();
+        let mut rdr = StreamReader::try_new(Cursor::new(out), None).unwrap();
+        let schema = rdr.schema();
+        assert_eq!(
+            schema.metadata().get("jcube.paths").map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            schema.metadata().get("jcube.features").map(String::as_str),
+            Some("2")
+        );
+        let res = rdr.next().unwrap().unwrap();
+        assert_eq!(res.num_rows(), 6);
+    }
+
+    #[test]
+    fn relation_encode_c_abi_rejects_null_and_misaligned() {
+        let null_err = unsafe {
+            jcube_relation_encode_ipc(
+                std::ptr::null(),
+                2,
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                0,
+            )
+        };
+        assert_ne!(null_err.status, 0);
+        crate::jcube_ipc_free_buffer(null_err);
+
+        let buf = [0_u8; 32];
+        let unaligned = unsafe { buf.as_ptr().add(1).cast::<u64>() };
+        let align_err = unsafe {
+            jcube_relation_encode_ipc(unaligned, 2, std::ptr::null(), 0, std::ptr::null(), 0)
+        };
+        assert_ne!(align_err.status, 0);
+        crate::jcube_ipc_free_buffer(align_err);
     }
 }

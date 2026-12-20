@@ -38,7 +38,7 @@ pub mod tail_flow;
 
 mod composition;
 pub mod decision;
-pub use composition::{RelationEmbedding, RelationEncoder};
+pub use composition::{relation_encode_ipc, RelationEmbedding, RelationEncoder};
 mod graph;
 mod learning;
 pub use latent_distill::{
