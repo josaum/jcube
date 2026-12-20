@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>HYP-015 · Platonic Representation Boundaries &amp; Pure-Rust Transfer</title>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --surface: #ffffff;
+    --surface-subtle: #f1f5f9;
+    --border: #cbd5e1;
+    --border-subtle: #e2e8f0;
+    --text: #0f172a;
+    --text-muted: #475569;
+    --accent: #1d4ed8;
+    --accent-soft: #dbeafe;
+    --emerald: #047857;
+    --emerald-soft: #d1fae5;
+    --amber: #b45309;
+    --amber-soft: #fef3c7;
+    --crimson: #b91c1c;
+    --crimson-soft: #fee2e2;
+    --violet: #6d28d9;
+    --violet-soft: #ede9fe;
+    --grid: #e2e8f0;
+    --focus: #2563eb;
+    --radius: 10px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-subtle: #1e293b;
+      --border: #334155;
+      --border-subtle: #1f2937;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent: #60a5fa;
+      --accent-soft: #1e3a8a;
+      --emerald: #34d399;
+      --emerald-soft: #064e3b;
+      --amber: #fbbf24;
+      --amber-soft: #78350f;
+      --crimson: #f87171;
+      --crimson-soft: #7f1d1d;
+      --violet: #a78bfa;
+      --violet-soft: #4c1d95;
+      --grid: #1e293b;
+      --focus: #93c5fd;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0b1120;
+    --surface: #111827;
+    --surface-subtle: #1e293b;
+    --border: #334155;
+    --border-subtle: #1f2937;
+    --text: #f1f5f9;
+    --text-muted: #94a3b8;
+    --accent: #60a5fa;
+    --accent-soft: #1e3a8a;
+    --emerald: #34d399;
+    --emerald-soft: #064e3b;
+    --amber: #fbbf24;
+    --amber-soft: #78350f;
+    --crimson: #f87171;
+    --crimson-soft: #7f1d1d;
+    --violet: #a78bfa;
+    --violet-soft: #4c1d95;
+    --grid: #1e293b;
+    --focus: #93c5fd;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+    font-size: 15px;
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .wrap {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 24px 20px 56px;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 22px;
+  }
+  .title-block h1 {
+    margin: 0 0 6px;
+    font-size: clamp(1.35rem, 2.5vw, 1.8rem);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .title-block p {
+    margin: 0;
+    color: var(--text-muted);
+    max-width: 760px;
+    font-size: 0.94rem;
+  }
+  .meta-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-muted);
+  }
+  .btn {
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.82rem;
+    font-weight: 600;
+    padding: 6px 12px;
+    min-height: 34px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+  }
+  .btn:hover { background: var(--surface-subtle); }
+  .btn[aria-pressed="true"] {
+    background: var(--accent);
+    color: #ffffff;
+    border-color: var(--accent);
+  }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 14px;
+    margin-bottom: 24px;
+  }
+  .kpi {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+  .kpi-label {
+    font-size: 0.76rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    margin-bottom: 4px;
+  }
+  .kpi-value {
+    font-size: 1.45rem;
+    font-weight: 700;
+    font-family: var(--mono);
+    line-height: 1.2;
+    margin-bottom: 4px;
+  }
+  .kpi-sub {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+  .c-accent { color: var(--accent); }
+  .c-emerald { color: var(--emerald); }
+  .c-crimson { color: var(--crimson); }
+  .c-amber { color: var(--amber); }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+    gap: 20px;
+    margin-bottom: 22px;
+  }
+  @media (max-width: 540px) {
+    .grid-2 { grid-template-columns: 1fr; }
+  }
+  section.card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 20px;
+    margin-bottom: 22px;
+  }
+  .grid-2 section.card { margin-bottom: 0; }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .card-head h2 {
+    margin: 0 0 3px;
+    font-size: 1.06rem;
+    font-weight: 700;
+  }
+  .card-head p {
+    margin: 0;
+    font-size: 0.84rem;
+    color: var(--text-muted);
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .svg-wrap {
+    width: 100%;
+    overflow-x: auto;
+  }
+  svg { display: block; width: 100%; height: auto; }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    margin-top: 8px;
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .swatch {
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    display: inline-block;
+  }
+  .swatch-dot { border-radius: 50%; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.83rem;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  th {
+    font-size: 0.74rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  td.num, th.num { text-align: right; font-family: var(--mono); }
+  tr:hover td { background: var(--surface-subtle); }
+  .badge {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 0.73rem;
+    font-weight: 600;
+    font-family: var(--mono);
+  }
+  .b-ok { background: var(--emerald-soft); color: var(--emerald); }
+  .b-warn { background: var(--amber-soft); color: var(--amber); }
+  .b-bad { background: var(--crimson-soft); color: var(--crimson); }
+  .b-info { background: var(--accent-soft); color: var(--accent); }
+  .table-scroll { overflow-x: auto; }
+
+  #tooltip {
+    position: fixed;
+    pointer-events: none;
+    z-index: 50;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 11px;
+    font-size: 0.79rem;
+    font-family: var(--mono);
+    max-width: 290px;
+    opacity: 0;
+    transition: opacity 0.1s ease;
+  }
+  #tooltip.show { opacity: 1; }
+  .sr-only {
+    position: absolute;
+    width: 1px; height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title-block">
+      <h1>When Does Platonic Alignment Emerge? (HYP-015 Interactive Audit)</h1>
+      <p>Multi-seed Karpathy Flickr30k (12/12 runs), Controls #1–#3 (BERT-base, GPT-2, TF-IDF+SVD, Pair-Free GW Oracle Sweep), Pure-Rust static distillation, and 11 machine-checked Lean 4 theorems.</p>
+    </div>
+    <div class="meta-bar">
+      <span class="pill">Receipt: <code id="updated-date"></code></span>
+      <span class="pill">josaum/jcube</span>
+      <button type="button" class="btn" id="theme-toggle" aria-label="Toggle color theme">Toggle theme</button>
+    </div>
+  </header>
+
+  <section class="kpi-grid" aria-label="Headline empirical verdicts">
+    <div class="kpi">
+      <div class="kpi-label">12/12 Multi-Seed Matrix (SD &lt; 0.01)</div>
+      <div class="kpi-value c-accent">0.2014 ± 0.004</div>
+      <div class="kpi-sub"><code>good_view_notrim</code> m10NN (2.6× vs bad_view 0.0774 &amp; NTP 0.0758; ρ₃₂ = 0.804)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Capacity Inversion (Pure-Rust B3)</div>
+      <div class="kpi-value c-emerald">35.3% cal30k R@1</div>
+      <div class="kpi-sub">31 MB zero-torch CPU (38k seq/s) beats 33M GPU teacher (32.4%), ConvNeXt 27.1%, COCO-5k Q 7.6% &gt; LinA 7.4%</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">vs. Billion-Token Pretrained LMs</div>
+      <div class="kpi-value c-emerald">2.6× – 6.6× m10NN</div>
+      <div class="kpi-sub">2.5M-token Good-View JEPA beats BERT-base (3.3B tok, 0.085, A ≫ Q) &amp; GPT-2 (~8B tok, 0.034, A ≫ Q)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Anchor-Free GW Barrier (64D)</div>
+      <div class="kpi-value c-crimson">0.190 vs 0.492</div>
+      <div class="kpi-sub">Paired 64D oracle FOSCTTM 0.190 (R@1 5.1%) vs best unpaired landmark GW 0.492 (chance 0.500)</div>
+    </div>
+  </section>
+
+  <div class="grid-2">
+    <section class="card" aria-labelledby="h-multiseed">
+      <div class="card-head">
+        <div>
+          <h2 id="h-multiseed">1. 12/12 Multi-Seed Matrix (Seeds 42, 43, 44)</h2>
+          <p>Individual seed dots overlaid on Mean ± SD bars (backbone_384, 200 ep, ZCA protocol).</p>
+        </div>
+      </div>
+      <div class="controls" role="group" aria-label="Select multi-seed metric" id="ms-controls"></div>
+      <div class="svg-wrap"><svg id="svg-multiseed" viewBox="0 0 540 285" role="img" aria-label="Multi-seed comparison bar chart"></svg></div>
+      <div class="legend">
+        <span class="legend-item"><span class="swatch" style="background:var(--emerald)"></span>good_view_notrim</span>
+        <span class="legend-item"><span class="swatch" style="background:var(--accent)"></span>good_view</span>
+        <span class="legend-item"><span class="swatch" style="background:var(--amber)"></span>bad_view</span>
+        <span class="legend-item"><span class="swatch" style="background:var(--crimson)"></span>next_token</span>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="h-scaling">
+      <div class="card-head">
+        <div>
+          <h2 id="h-scaling">2. Track B Scaling Law (&gt;10× Sample Efficiency)</h2>
+          <p>Good-View JEPA at 2.8k images beats next_token at 29k images by 2× (log N scale).</p>
+        </div>
+      </div>
+      <div class="controls" role="group" aria-label="Select scaling metric" id="sc-controls"></div>
+      <div class="svg-wrap"><svg id="svg-scaling" viewBox="0 0 540 285" role="img" aria-label="Sample efficiency scaling chart"></svg></div>
+      <div class="legend">
+        <span class="legend-item"><span class="swatch swatch-dot" style="background:var(--accent)"></span>good_view</span>
+        <span class="legend-item"><span class="swatch swatch-dot" style="background:var(--amber)"></span>bad_view</span>
+        <span class="legend-item"><span class="swatch swatch-dot" style="background:var(--crimson)"></span>next_token</span>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" aria-labelledby="h-controls">
+    <div class="card-head">
+      <div>
+        <h2 id="h-controls">3. Controls #1 &amp; #2 + Capacity Inversion: Orthogonality &amp; OOD MS-COCO 5k</h2>
+        <p>Compare Flickr30k DINOv2, supervised ConvNeXt-Base CNN, Theorem 3 ρ₃₂, and zero-shot MS-COCO 5k orthogonal Q vs. unconstrained linear Ridge A.</p>
+      </div>
+    </div>
+    <div class="controls" role="group" aria-label="Select controls view" id="ctrl-controls"></div>
+    <div class="svg-wrap"><svg id="svg-controls" viewBox="0 0 1100 355" role="img" aria-label="Controls and orthogonality chart"></svg></div>
+    <div class="legend">
+      <span class="legend-item"><span class="swatch" style="background:var(--emerald)"></span>Pure-Rust Distilled (B3, 31 MB CPU)</span>
+      <span class="legend-item"><span class="swatch" style="background:var(--accent)"></span>Good-View JEPA (33M GPU)</span>
+      <span class="legend-item"><span class="swatch" style="background:var(--violet)"></span>Frozen Pretrained LM (BERT 3.3B / GPT-2 ~8B)</span>
+      <span class="legend-item"><span class="swatch" style="background:var(--amber)"></span>Pure Lexical TF-IDF+SVD (0 JEPA)</span>
+      <span class="legend-item"><span class="swatch" style="background:var(--crimson)"></span>Bad-View / Scratch NTP</span>
+    </div>
+  </section>
+
+  <div class="grid-2">
+    <section class="card" aria-labelledby="h-gw">
+      <div class="card-head">
+        <div>
+          <h2 id="h-gw">4. Control #3: The Anchor-Free GW Barrier (§5.2)</h2>
+          <p>Paired PCA-subspace oracle vs. best unpaired landmark GW across d ∈ {8, 16, 32, 64} (FOSCTTM ↓; chance = 0.50).</p>
+        </div>
+      </div>
+      <div class="controls" role="group" aria-label="Select checkpoint for GW sweep" id="gw-controls"></div>
+      <div class="svg-wrap"><svg id="svg-gw" viewBox="0 0 540 285" role="img" aria-label="Paired oracle vs pair-free GW chart"></svg></div>
+      <div class="legend">
+        <span class="legend-item"><span class="swatch swatch-dot" style="background:var(--emerald)"></span>Paired Oracle in R^d (FOSCTTM ↓)</span>
+        <span class="legend-item"><span class="swatch swatch-dot" style="background:var(--crimson)"></span>Best Pair-Free Landmark GW (FOSCTTM ↓)</span>
+        <span class="legend-item"><span class="swatch" style="background:var(--text-muted)"></span>Random chance (0.50)</span>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="h-lean">
+      <div class="card-head">
+        <div>
+          <h2 id="h-lean">5. Machine-Checked Lean 4 Proof Ledger</h2>
+          <p><code>lean/TailFlow/Platonic.lean</code> · Lean v4.36.0 · 0 sorry · 0 admit · standard axioms only.</p>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr><th>Theorem</th><th>Role</th><th>Verified Statement</th></tr>
+          </thead>
+          <tbody id="lean-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" aria-labelledby="h-fulltable">
+    <div class="card-head">
+      <div>
+        <h2 id="h-fulltable">6. Complete Controls &amp; OOD Comparison Table (Centered L2)</h2>
+        <p>Exact audited metrics from <code>docs/benchmarks/hyp015-platonic-jepa-gpu-to-rust.json</code>.</p>
+      </div>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Model / Control</th>
+            <th>Data / Runtime</th>
+            <th class="num">m10NN</th>
+            <th class="num">CKA</th>
+            <th class="num">val1k R@1</th>
+            <th class="num">cal30k R@1</th>
+            <th class="num">Thm3 ρ₃₂</th>
+            <th class="num">ConvNeXt</th>
+            <th class="num">COCO-5k Q</th>
+            <th class="num">COCO-5k LinA</th>
+            <th>Geometry</th>
+          </tr>
+        </thead>
+        <tbody id="ctrl-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<div id="tooltip" role="status" aria-live="polite"></div>
+
+<script>
+/* __HYP015_DATA_START__ */
+const DATA = {"updated":"2026-12-20","multiseed":{"good_view_notrim":{"per_seed":{"42":{"val1k_r1":0.139,"val1k_r5":0.388,"val1k_foscttm":0.0892,"cal30k_r1":0.266,"cal30k_r5":0.583,"cal30k_foscttm":0.04,"mutual_10nn":0.1973,"unbiased_linear_cka":0.1613,"rho32":0.8052,"theorem3_error_lower_bound":12.4674,"pair_free_gw_foscttm":0.5159,"elapsed_s":11618.6},"43":{"val1k_r1":0.142,"val1k_r5":0.405,"val1k_foscttm":0.0833,"cal30k_r1":0.264,"cal30k_r5":0.576,"cal30k_foscttm":0.0379,"mutual_10nn":0.2052,"unbiased_linear_cka":0.1658,"rho32":0.8,"theorem3_error_lower_bound":12.7977,"pair_free_gw_foscttm":0.4795,"elapsed_s":16279.9},"44":{"val1k_r1":0.156,"val1k_r5":0.42,"val1k_foscttm":0.0835,"cal30k_r1":0.271,"cal30k_r5":0.569,"cal30k_foscttm":0.0412,"mutual_10nn":0.2017,"unbiased_linear_cka":0.1692,"rho32":0.8079,"theorem3_error_lower_bound":12.2947,"pair_free_gw_foscttm":0.4886,"elapsed_s":16197.8}},"mean_sd":{"val1k_r1":{"mean":0.1457,"sd":0.0091,"n":3},"val1k_r5":{"mean":0.4043,"sd":0.016,"n":3},"val1k_foscttm":{"mean":0.0853,"sd":0.0034,"n":3},"cal30k_r1":{"mean":0.267,"sd":0.0036,"n":3},"cal30k_r5":{"mean":0.576,"sd":0.007,"n":3},"cal30k_foscttm":{"mean":0.0397,"sd":0.0017,"n":3},"mutual_10nn":{"mean":0.2014,"sd":0.004,"n":3},"unbiased_linear_cka":{"mean":0.1654,"sd":0.004,"n":3},"rho32":{"mean":0.8044,"sd":0.004,"n":3},"theorem3_error_lower_bound":{"mean":12.5199,"sd":0.2556,"n":3}}},"good_view":{"per_seed":{"42":{"val1k_r1":0.141,"val1k_r5":0.364,"val1k_foscttm":0.0936,"cal30k_r1":0.248,"cal30k_r5":0.559,"cal30k_foscttm":0.0531,"mutual_10nn":0.187,"unbiased_linear_cka":0.1334,"rho32":0.7525,"theorem3_error_lower_bound":15.8382,"pair_free_gw_foscttm":0.4744,"elapsed_s":11396.0},"43":{"val1k_r1":0.14,"val1k_r5":0.371,"val1k_foscttm":0.0934,"cal30k_r1":0.269,"cal30k_r5":0.568,"cal30k_foscttm":0.0419,"mutual_10nn":0.1897,"unbiased_linear_cka":0.1349,"rho32":0.7487,"theorem3_error_lower_bound":16.0838,"pair_free_gw_foscttm":0.5231,"elapsed_s":11451.6},"44":{"val1k_r1":0.133,"val1k_r5":0.385,"val1k_foscttm":0.0974,"cal30k_r1":0.251,"cal30k_r5":0.567,"cal30k_foscttm":0.0431,"mutual_10nn":0.1916,"unbiased_linear_cka":0.145,"rho32":0.7592,"theorem3_error_lower_bound":15.4122,"pair_free_gw_foscttm":0.5002,"elapsed_s":11424.1}},"mean_sd":{"val1k_r1":{"mean":0.138,"sd":0.0044,"n":3},"val1k_r5":{"mean":0.3733,"sd":0.0107,"n":3},"val1k_foscttm":{"mean":0.0948,"sd":0.0023,"n":3},"cal30k_r1":{"mean":0.256,"sd":0.0114,"n":3},"cal30k_r5":{"mean":0.5647,"sd":0.0049,"n":3},"cal30k_foscttm":{"mean":0.046,"sd":0.0061,"n":3},"mutual_10nn":{"mean":0.1894,"sd":0.0023,"n":3},"unbiased_linear_cka":{"mean":0.1378,"sd":0.0063,"n":3},"rho32":{"mean":0.7535,"sd":0.0053,"n":3},"theorem3_error_lower_bound":{"mean":15.7781,"sd":0.3398,"n":3}}},"bad_view":{"per_seed":{"42":{"val1k_r1":0.051,"val1k_r5":0.159,"val1k_foscttm":0.1756,"cal30k_r1":0.148,"cal30k_r5":0.344,"cal30k_foscttm":0.0845,"mutual_10nn":0.0766,"unbiased_linear_cka":0.0731,"rho32":0.5231,"theorem3_error_lower_bound":30.5215,"pair_free_gw_foscttm":0.504,"elapsed_s":11406.7},"43":{"val1k_r1":0.053,"val1k_r5":0.154,"val1k_foscttm":0.1736,"cal30k_r1":0.15,"cal30k_r5":0.353,"cal30k_foscttm":0.081,"mutual_10nn":0.0753,"unbiased_linear_cka":0.071,"rho32":0.5204,"theorem3_error_lower_bound":30.693,"pair_free_gw_foscttm":0.5005,"elapsed_s":16142.0},"44":{"val1k_r1":0.05,"val1k_r5":0.148,"val1k_foscttm":0.1831,"cal30k_r1":0.14,"cal30k_r5":0.32,"cal30k_foscttm":0.0874,"mutual_10nn":0.0804,"unbiased_linear_cka":0.073,"rho32":0.5174,"theorem3_error_lower_bound":30.8874,"pair_free_gw_foscttm":0.5002,"elapsed_s":10774.5}},"mean_sd":{"val1k_r1":{"mean":0.0513,"sd":0.0015,"n":3},"val1k_r5":{"mean":0.1537,"sd":0.0055,"n":3},"val1k_foscttm":{"mean":0.1774,"sd":0.005,"n":3},"cal30k_r1":{"mean":0.146,"sd":0.0053,"n":3},"cal30k_r5":{"mean":0.339,"sd":0.0171,"n":3},"cal30k_foscttm":{"mean":0.0843,"sd":0.0032,"n":3},"mutual_10nn":{"mean":0.0774,"sd":0.0027,"n":3},"unbiased_linear_cka":{"mean":0.0724,"sd":0.0012,"n":3},"rho32":{"mean":0.5203,"sd":0.0029,"n":3},"theorem3_error_lower_bound":{"mean":30.7006,"sd":0.1831,"n":3}}},"next_token":{"per_seed":{"42":{"val1k_r1":0.025,"val1k_r5":0.098,"val1k_foscttm":0.2558,"cal30k_r1":0.124,"cal30k_r5":0.308,"cal30k_foscttm":0.1164,"mutual_10nn":0.077,"unbiased_linear_cka":0.0547,"rho32":0.5157,"theorem3_error_lower_bound":30.9954,"pair_free_gw_foscttm":0.4952,"elapsed_s":3404.2},"43":{"val1k_r1":0.036,"val1k_r5":0.1,"val1k_foscttm":0.2556,"cal30k_r1":0.138,"cal30k_r5":0.308,"cal30k_foscttm":0.1206,"mutual_10nn":0.072,"unbiased_linear_cka":0.0565,"rho32":0.5132,"theorem3_error_lower_bound":31.1555,"pair_free_gw_foscttm":0.5008,"elapsed_s":3328.9},"44":{"val1k_r1":0.036,"val1k_r5":0.095,"val1k_foscttm":0.2605,"cal30k_r1":0.139,"cal30k_r5":0.298,"cal30k_foscttm":0.1203,"mutual_10nn":0.0783,"unbiased_linear_cka":0.0586,"rho32":0.5203,"theorem3_error_lower_bound":30.702,"pair_free_gw_foscttm":0.4885,"elapsed_s":3019.9}},"mean_sd":{"val1k_r1":{"mean":0.0323,"sd":0.0064,"n":3},"val1k_r5":{"mean":0.0977,"sd":0.0025,"n":3},"val1k_foscttm":{"mean":0.2573,"sd":0.0028,"n":3},"cal30k_r1":{"mean":0.1337,"sd":0.0084,"n":3},"cal30k_r5":{"mean":0.3047,"sd":0.0058,"n":3},"cal30k_foscttm":{"mean":0.1191,"sd":0.0023,"n":3},"mutual_10nn":{"mean":0.0758,"sd":0.0033,"n":3},"unbiased_linear_cka":{"mean":0.0566,"sd":0.002,"n":3},"rho32":{"mean":0.5164,"sd":0.0036,"n":3},"theorem3_error_lower_bound":{"mean":30.951,"sd":0.23,"n":3}}}},"scaling":{"good_view":[{"n":2825,"m10nn":0.1443,"val1k_l2_r1":0.119,"foscttm":0.0743,"cosine":0.2181},{"n":7500,"m10nn":0.1735,"val1k_l2_r1":0.162,"foscttm":0.0528,"cosine":0.2538},{"n":15000,"m10nn":0.1864,"val1k_l2_r1":0.173,"foscttm":0.0422,"cosine":0.2749},{"n":29000,"m10nn":0.2004,"val1k_l2_r1":0.168,"foscttm":0.0435,"cosine":0.2557}],"bad_view":[{"n":2825,"m10nn":0.0598,"val1k_l2_r1":0.041,"foscttm":0.1583,"cosine":0.1265},{"n":7500,"m10nn":0.0685,"val1k_l2_r1":0.056,"foscttm":0.124,"cosine":0.1422},{"n":15000,"m10nn":0.0725,"val1k_l2_r1":0.061,"foscttm":0.1209,"cosine":0.1443},{"n":29000,"m10nn":0.0659,"val1k_l2_r1":0.065,"foscttm":0.1027,"cosine":0.1493}],"next_token":[{"n":2825,"m10nn":0.0543,"val1k_l2_r1":0.05,"foscttm":0.1747,"cosine":0.1033},{"n":7500,"m10nn":0.0672,"val1k_l2_r1":0.052,"foscttm":0.1543,"cosine":0.1022},{"n":15000,"m10nn":0.0767,"val1k_l2_r1":0.061,"foscttm":0.1376,"cosine":0.1089},{"n":29000,"m10nn":0.0556,"val1k_l2_r1":0.063,"foscttm":0.1274,"cosine":0.1135}]},"controls":[{"label":"Pure-Rust B3 (notrim, drop=0.1)","group":"rust","data":"2.5M tok \u00b7 31 MB CPU","m10nn":0.2223,"cka":0.386,"val1k_r1":0.259,"cal30k_r1":0.353,"cal30k_fos":0.0127,"rho32":0.8532,"convnext_r1":0.271,"coco5k_q_r1":0.0756,"coco5k_q_fos":0.0383,"coco5k_a_r1":0.0736,"coco1k_q_r1":0.153},{"label":"GPU notrim (drop=0.1, ep80)","group":"jepa","data":"2.5M tok \u00b7 33M GPU","m10nn":0.2324,"cka":0.3872,"val1k_r1":0.254,"cal30k_r1":0.324,"cal30k_fos":0.0168,"rho32":0.8597,"convnext_r1":0.256,"coco5k_q_r1":0.0584,"coco5k_q_fos":0.0498,"coco5k_a_r1":0.0618,"coco1k_q_r1":0.135},{"label":"Pure-Rust B3 (notrim, s42)","group":"rust","data":"2.5M tok \u00b7 31 MB CPU","m10nn":0.1909,"cka":0.3708,"val1k_r1":0.26,"cal30k_r1":0.346,"cal30k_fos":0.0139,"rho32":0.8492,"convnext_r1":0.273,"coco5k_q_r1":0.0746,"coco5k_q_fos":0.0412,"coco5k_a_r1":0.0684,"coco1k_q_r1":0.145},{"label":"GPU notrim (s42, ep200)","group":"jepa","data":"2.5M tok \u00b7 33M GPU","m10nn":0.2139,"cka":0.3214,"val1k_r1":0.196,"cal30k_r1":0.248,"cal30k_fos":0.0258,"rho32":0.8052,"convnext_r1":0.188,"coco5k_q_r1":0.0428,"coco5k_q_fos":0.0677,"coco5k_a_r1":0.0432,"coco1k_q_r1":0.107},{"label":"BERT-base (mean pool)","group":"lm","data":"3.3B tok \u00b7 110M frozen","m10nn":0.0848,"cka":0.2175,"val1k_r1":0.158,"cal30k_r1":0.279,"cal30k_fos":0.0285,"rho32":0.5773,"convnext_r1":0.161,"coco5k_q_r1":0.0472,"coco5k_q_fos":0.0463,"coco5k_a_r1":0.0744,"coco1k_q_r1":0.12},{"label":"BERT-base (CLS pool)","group":"lm","data":"3.3B tok \u00b7 110M frozen","m10nn":0.042,"cka":0.0787,"val1k_r1":0.081,"cal30k_r1":0.183,"cal30k_fos":0.0694,"rho32":0.449,"convnext_r1":0.082,"coco5k_q_r1":0.0232,"coco5k_q_fos":0.121,"coco5k_a_r1":0.049,"coco1k_q_r1":0.075},{"label":"GPT-2 (mean pool)","group":"lm","data":"~8B tok \u00b7 124M frozen","m10nn":0.0337,"cka":0.0175,"val1k_r1":0.052,"cal30k_r1":0.087,"cal30k_fos":0.1414,"rho32":0.5436,"convnext_r1":0.057,"coco5k_q_r1":0.0172,"coco5k_q_fos":0.1723,"coco5k_a_r1":0.0564,"coco1k_q_r1":0.04},{"label":"GPT-2 (last token)","group":"lm","data":"~8B tok \u00b7 124M frozen","m10nn":0.0228,"cka":0.0065,"val1k_r1":0.037,"cal30k_r1":0.053,"cal30k_fos":0.2465,"rho32":0.3962,"convnext_r1":0.037,"coco5k_q_r1":0.0116,"coco5k_q_fos":0.3031,"coco5k_a_r1":0.0384,"coco1k_q_r1":0.025},{"label":"TF-IDF + SVD(384) unigram","group":"lexical","data":"29k cap \u00b7 0 JEPA","m10nn":0.0747,"cka":0.1405,"val1k_r1":0.095,"cal30k_r1":0.224,"cal30k_fos":0.0389,"rho32":0.5019,"convnext_r1":0.099,"coco5k_q_r1":0.039,"coco5k_q_fos":0.1097,"coco5k_a_r1":0.0442,"coco1k_q_r1":0.091},{"label":"TF-IDF + SVD(384) uni+bi","group":"lexical","data":"29k cap \u00b7 0 JEPA","m10nn":0.067,"cka":0.134,"val1k_r1":0.077,"cal30k_r1":0.197,"cal30k_fos":0.045,"rho32":0.5173,"convnext_r1":0.089,"coco5k_q_r1":0.0292,"coco5k_q_fos":0.1264,"coco5k_a_r1":0.0366,"coco1k_q_r1":0.069},{"label":"GPU bad_view (s42)","group":"bad","data":"2.5M tok \u00b7 33M GPU","m10nn":0.0659,"cka":0.1644,"val1k_r1":0.065,"cal30k_r1":0.136,"cal30k_fos":0.0671,"rho32":0.5231,"convnext_r1":0.073,"coco5k_q_r1":0.0162,"coco5k_q_fos":0.1468,"coco5k_a_r1":0.0248,"coco1k_q_r1":0.052},{"label":"GPU next_token (s42)","group":"bad","data":"2.5M tok \u00b7 33M GPU","m10nn":0.0556,"cka":0.1501,"val1k_r1":0.063,"cal30k_r1":0.138,"cal30k_fos":0.0718,"rho32":0.5157,"convnext_r1":0.059,"coco5k_q_r1":0.0154,"coco5k_q_fos":0.161,"coco5k_a_r1":0.0218,"coco1k_q_r1":0.049}],"gw_sweep":{"good_view_notrim_s42":[{"dim":8,"oracle_fos":0.466,"oracle_r1":0.001,"oracle_cos":0.0407,"gw_fos":0.5116,"gw_r1":0.003,"gw_lm":128,"gw_eps":0.04},{"dim":16,"oracle_fos":0.3936,"oracle_r1":0.006,"oracle_cos":0.0952,"gw_fos":0.4654,"gw_r1":0.002,"gw_lm":64,"gw_eps":0.1},{"dim":32,"oracle_fos":0.2911,"oracle_r1":0.012,"oracle_cos":0.1464,"gw_fos":0.4949,"gw_r1":0.002,"gw_lm":64,"gw_eps":0.1},{"dim":64,"oracle_fos":0.1898,"oracle_r1":0.051,"oracle_cos":0.1889,"gw_fos":0.4922,"gw_r1":0.001,"gw_lm":64,"gw_eps":0.1}],"good_view_notrim_drop01_s42":[{"dim":8,"oracle_fos":0.4427,"oracle_r1":0.002,"oracle_cos":0.0712,"gw_fos":0.4921,"gw_r1":0.001,"gw_lm":128,"gw_eps":0.04},{"dim":16,"oracle_fos":0.402,"oracle_r1":0.002,"oracle_cos":0.0892,"gw_fos":0.4822,"gw_r1":0.0,"gw_lm":64,"gw_eps":0.1},{"dim":32,"oracle_fos":0.3224,"oracle_r1":0.008,"oracle_cos":0.1201,"gw_fos":0.4922,"gw_r1":0.0,"gw_lm":64,"gw_eps":0.1},{"dim":64,"oracle_fos":0.2126,"oracle_r1":0.04,"oracle_cos":0.173,"gw_fos":0.4816,"gw_r1":0.0,"gw_lm":64,"gw_eps":0.1}],"good_view_s42":[{"dim":8,"oracle_fos":0.4415,"oracle_r1":0.001,"oracle_cos":0.0713,"gw_fos":0.4731,"gw_r1":0.0,"gw_lm":128,"gw_eps":0.04},{"dim":16,"oracle_fos":0.3998,"oracle_r1":0.005,"oracle_cos":0.0899,"gw_fos":0.4836,"gw_r1":0.0,"gw_lm":64,"gw_eps":0.04},{"dim":32,"oracle_fos":0.3053,"oracle_r1":0.014,"oracle_cos":0.1343,"gw_fos":0.4875,"gw_r1":0.0,"gw_lm":64,"gw_eps":0.01},{"dim":64,"oracle_fos":0.19,"oracle_r1":0.052,"oracle_cos":0.1814,"gw_fos":0.491,"gw_r1":0.001,"gw_lm":64,"gw_eps":0.01}],"bad_view_s42":[{"dim":8,"oracle_fos":0.4632,"oracle_r1":0.002,"oracle_cos":0.0459,"gw_fos":0.491,"gw_r1":0.001,"gw_lm":64,"gw_eps":0.1},{"dim":16,"oracle_fos":0.4623,"oracle_r1":0.004,"oracle_cos":0.033,"gw_fos":0.5001,"gw_r1":0.0,"gw_lm":64,"gw_eps":0.01},{"dim":32,"oracle_fos":0.3769,"oracle_r1":0.003,"oracle_cos":0.0796,"gw_fos":0.5097,"gw_r1":0.001,"gw_lm":64,"gw_eps":0.04},{"dim":64,"oracle_fos":0.3107,"oracle_r1":0.012,"oracle_cos":0.0929,"gw_fos":0.4935,"gw_r1":0.001,"gw_lm":64,"gw_eps":0.1}],"next_token_s42":[{"dim":8,"oracle_fos":0.4992,"oracle_r1":0.001,"oracle_cos":0.0005,"gw_fos":0.4879,"gw_r1":0.004,"gw_lm":64,"gw_eps":0.01},{"dim":16,"oracle_fos":0.4621,"oracle_r1":0.002,"oracle_cos":0.0326,"gw_fos":0.4786,"gw_r1":0.001,"gw_lm":128,"gw_eps":0.04},{"dim":32,"oracle_fos":0.4195,"oracle_r1":0.001,"oracle_cos":0.0498,"gw_fos":0.483,"gw_r1":0.001,"gw_lm":64,"gw_eps":0.1},{"dim":64,"oracle_fos":0.3554,"oracle_r1":0.008,"oracle_cos":0.0674,"gw_fos":0.4956,"gw_r1":0.002,"gw_lm":64,"gw_eps":0.1}]},"lean_theorems":[["injective_rendering_world_reduction","World Reduction","Injective g lifts world optimizer h to f with f(g(z))=h(z) and equal L_inv"],["jepa_invariance_loss_orthogonal","Invariance","L_inv(pi, Q h) = L_inv(pi, h) for all Q^T Q = I_k"],["platonic_single_rotation_alignment","Theorem 1","f_A = Q_A h*, f_B = Q_B h* => f_B = (Q_B Q_A^T) f_A with Q in O(k)"],["jepa_spectral_decomposition","Spectral JEPA","L_inv(pi, h) = 2k - 2 sum pi(z,z') <h(z), h(z')>"],["orthogonal_preserves_isotropic_cov","SIGReg","Q in O(k) preserves isotropic covariance Sigma = I_k"],["unit_procrustes_error_eq","Procrustes","||a - Q b||^2 = 2(1 - <a, Q b>) on unit sphere S^(k-1)"],["noise_matched_sigma_identity","Section 5.1","sigma = sqrt(c^-2 - 1) => (1 + sigma^2)^(-1/2) = c"],["noise_matched_tikhonov_equivalence","Section 5.1","Isotropic noise tau^2 I_d equals Ridge penalty tau^2 ||w||^2"],["nuisance_pythagorean_energy","Theorem 3","E||f_bar + r||^2 = E||f_bar||^2 + E||r||^2 when f_bar perp r"],["cross_modal_irreducible_error_bound","Theorem 3","Exact lower bound E||f_A - Q f_B||^2 >= 2k(1 - rho)"],["gw_objective_orthogonal_invariant","Section 5.2","Pair-free GW objective is invariant to independent Q_A, Q_B in O(d)"]]};
+/* __HYP015_DATA_END__ */
+
+document.getElementById("updated-date").textContent = DATA.updated || "2026-12-20";
+
+// Theme toggle
+const themeBtn = document.getElementById("theme-toggle");
+themeBtn.addEventListener("click", () => {
+  const cur = document.documentElement.getAttribute("data-theme");
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const next = cur ? (cur === "dark" ? "light" : "dark") : (prefersDark ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme", next);
+});
+
+const tooltip = document.getElementById("tooltip");
+function showTip(evt, html) {
+  tooltip.innerHTML = html;
+  tooltip.classList.add("show");
+  const x = Math.min(window.innerWidth - 310, evt.clientX + 14);
+  const y = Math.min(window.innerHeight - 120, evt.clientY + 14);
+  tooltip.style.left = Math.max(8, x) + "px";
+  tooltip.style.top = Math.max(8, y) + "px";
+}
+function hideTip() { tooltip.classList.remove("show"); }
+
+function el(tag, attrs = {}, text = "") {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+  if (text) node.textContent = text;
+  return node;
+}
+
+const ARM_COLORS = {
+  good_view_notrim: "var(--emerald)",
+  good_view: "var(--accent)",
+  bad_view: "var(--amber)",
+  next_token: "var(--crimson)",
+};
+const GROUP_COLORS = {
+  rust: "var(--emerald)",
+  jepa: "var(--accent)",
+  lm: "var(--violet)",
+  lexical: "var(--amber)",
+  bad: "var(--crimson)",
+};
+
+// ======================== CHART 1: 12/12 MULTI-SEED ========================
+const MS_METRICS = [
+  { key: "mutual_10nn", label: "m10NN ↑", fmt: v => v.toFixed(4), max: 0.24 },
+  { key: "unbiased_linear_cka", label: "CKA ↑", fmt: v => v.toFixed(4), max: 0.20 },
+  { key: "val1k_r1", label: "val1k R@1 ↑", fmt: v => (v * 100).toFixed(2) + "%", max: 0.18 },
+  { key: "cal30k_r1", label: "cal30k R@1 ↑", fmt: v => (v * 100).toFixed(2) + "%", max: 0.30 },
+  { key: "cal30k_foscttm", label: "cal30k FOS ↓", fmt: v => v.toFixed(4), max: 0.14 },
+  { key: "rho32", label: "Thm3 ρ₃₂ ↑", fmt: v => v.toFixed(4), max: 0.90 },
+];
+let curMs = "mutual_10nn";
+
+function renderMultiseed() {
+  const svg = document.getElementById("svg-multiseed");
+  svg.innerHTML = "";
+  const m = MS_METRICS.find(x => x.key === curMs);
+  const arms = ["good_view_notrim", "good_view", "bad_view", "next_token"];
+  const pad = { l: 54, r: 18, t: 18, b: 48 };
+  const W = 540, H = 285;
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+
+  for (let i = 0; i <= 4; i++) {
+    const val = (m.max / 4) * i;
+    const y = pad.t + ph - (val / m.max) * ph;
+    svg.appendChild(el("line", { x1: pad.l, x2: W - pad.r, y1: y, y2: y, stroke: "var(--grid)", "stroke-dasharray": i ? "3,3" : "" }));
+    svg.appendChild(el("text", { x: pad.l - 8, y: y + 4, "text-anchor": "end", fill: "var(--text-muted)", "font-size": 10.5, "font-family": "var(--mono)" }, m.fmt(val)));
+  }
+
+  const slot = pw / arms.length;
+  const bw = Math.min(68, slot * 0.56);
+
+  arms.forEach((arm, i) => {
+    const blk = DATA.multiseed[arm];
+    const mean = blk.mean_sd[m.key].mean;
+    const sd = blk.mean_sd[m.key].sd;
+    const cx = pad.l + slot * (i + 0.5);
+    const barH = (mean / m.max) * ph;
+    const y = pad.t + ph - barH;
+
+    const rect = el("rect", {
+      x: cx - bw / 2, y, width: bw, height: Math.max(2, barH), rx: 5,
+      fill: ARM_COLORS[arm], opacity: 0.85, style: "cursor:pointer"
+    });
+    const seeds = Object.entries(blk.per_seed).map(([s, r]) => `s${s}: ${m.fmt(r[m.key])}`).join("<br>");
+    rect.addEventListener("mousemove", e => showTip(e, `<strong>${arm}</strong><br>${m.label}: ${m.fmt(mean)} ± ${m.fmt(sd)}<br>${seeds}`));
+    rect.addEventListener("mouseleave", hideTip);
+    svg.appendChild(rect);
+
+    // Error bar ± SD
+    const yTop = pad.t + ph - ((mean + sd) / m.max) * ph;
+    const yBot = pad.t + ph - (Math.max(0, mean - sd) / m.max) * ph;
+    svg.appendChild(el("line", { x1: cx, x2: cx, y1: yTop, y2: yBot, stroke: "var(--text)", "stroke-width": 1.6 }));
+    svg.appendChild(el("line", { x1: cx - 7, x2: cx + 7, y1: yTop, y2: yTop, stroke: "var(--text)", "stroke-width": 1.6 }));
+    svg.appendChild(el("line", { x1: cx - 7, x2: cx + 7, y1: yBot, y2: yBot, stroke: "var(--text)", "stroke-width": 1.6 }));
+
+    // Individual seed dots
+    const offsets = [-12, 0, 12];
+    Object.entries(blk.per_seed).sort((a, b) => Number(a[0]) - Number(b[0])).forEach(([s, r], idx) => {
+      const sy = pad.t + ph - (r[m.key] / m.max) * ph;
+      const dot = el("circle", {
+        cx: cx + offsets[idx], cy: sy, r: 3.6,
+        fill: "var(--surface)", stroke: "var(--text)", "stroke-width": 1.5
+      });
+      dot.addEventListener("mousemove", e => showTip(e, `<strong>${arm} (seed ${s})</strong><br>${m.label}: ${m.fmt(r[m.key])}`));
+      dot.addEventListener("mouseleave", hideTip);
+      svg.appendChild(dot);
+    });
+
+    svg.appendChild(el("text", { x: cx, y: yTop - 6, "text-anchor": "middle", fill: "var(--text)", "font-size": 10.5, "font-weight": 600, "font-family": "var(--mono)" }, m.fmt(mean)));
+    svg.appendChild(el("text", { x: cx, y: H - 22, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 10.5 }, arm.replace("good_view_", "gv_")));
+  });
+}
+
+const msCtrl = document.getElementById("ms-controls");
+MS_METRICS.forEach(m => {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "btn"; b.textContent = m.label;
+  b.setAttribute("aria-pressed", String(m.key === curMs));
+  b.addEventListener("click", () => {
+    curMs = m.key;
+    msCtrl.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", "false"));
+    b.setAttribute("aria-pressed", "true");
+    renderMultiseed();
+  });
+  msCtrl.appendChild(b);
+});
+
+// ======================== CHART 2: TRACK B SCALING ========================
+const SC_METRICS = [
+  { key: "m10nn", label: "m10NN ↑", fmt: v => v.toFixed(4), max: 0.22 },
+  { key: "val1k_l2_r1", label: "val1k L2 R@1 ↑", fmt: v => (v * 100).toFixed(1) + "%", max: 0.20 },
+  { key: "foscttm", label: "val1k FOS ↓", fmt: v => v.toFixed(4), max: 0.20 },
+  { key: "cosine", label: "Cosine c ↑", fmt: v => v.toFixed(3), max: 0.30 },
+];
+let curSc = "m10nn";
+
+function renderScaling() {
+  const svg = document.getElementById("svg-scaling");
+  svg.innerHTML = "";
+  const m = SC_METRICS.find(x => x.key === curSc);
+  const pad = { l: 54, r: 22, t: 18, b: 44 };
+  const W = 540, H = 285;
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  const logMin = Math.log10(2500), logMax = Math.log10(33000);
+  const xPos = n => pad.l + ((Math.log10(n) - logMin) / (logMax - logMin)) * pw;
+  const yPos = v => pad.t + ph - (v / m.max) * ph;
+
+  for (let i = 0; i <= 4; i++) {
+    const val = (m.max / 4) * i;
+    const y = yPos(val);
+    svg.appendChild(el("line", { x1: pad.l, x2: W - pad.r, y1: y, y2: y, stroke: "var(--grid)", "stroke-dasharray": i ? "3,3" : "" }));
+    svg.appendChild(el("text", { x: pad.l - 8, y: y + 4, "text-anchor": "end", fill: "var(--text-muted)", "font-size": 10.5, "font-family": "var(--mono)" }, m.fmt(val)));
+  }
+  [2825, 7500, 15000, 29000].forEach(n => {
+    const x = xPos(n);
+    svg.appendChild(el("line", { x1: x, x2: x, y1: pad.t, y2: pad.t + ph, stroke: "var(--grid)", "stroke-dasharray": "2,4" }));
+    svg.appendChild(el("text", { x, y: H - 20, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 10.5, "font-family": "var(--mono)" }, n >= 10000 ? (n / 1000) + "k" : (n / 1000).toFixed(1) + "k"));
+  });
+  svg.appendChild(el("text", { x: pad.l + pw / 2, y: H - 4, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 10.5 }, "Training images N (log scale)"));
+
+  const styles = {
+    good_view: { color: "var(--accent)", dash: "" },
+    bad_view: { color: "var(--amber)", dash: "6,3" },
+    next_token: { color: "var(--crimson)", dash: "2,3" },
+  };
+  Object.entries(DATA.scaling).forEach(([arm, pts]) => {
+    const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${xPos(p.n).toFixed(1)},${yPos(p[m.key]).toFixed(1)}`).join(" ");
+    svg.appendChild(el("path", { d, fill: "none", stroke: styles[arm].color, "stroke-width": arm === "good_view" ? 2.8 : 2.1, "stroke-dasharray": styles[arm].dash }));
+    pts.forEach(p => {
+      const c = el("circle", { cx: xPos(p.n), cy: yPos(p[m.key]), r: 4.5, fill: styles[arm].color, stroke: "var(--surface)", "stroke-width": 1.5, style: "cursor:pointer" });
+      c.addEventListener("mousemove", e => showTip(e, `<strong>${arm} (N=${p.n.toLocaleString()})</strong><br>${m.label}: ${m.fmt(p[m.key])}`));
+      c.addEventListener("mouseleave", hideTip);
+      svg.appendChild(c);
+    });
+  });
+}
+
+const scCtrl = document.getElementById("sc-controls");
+SC_METRICS.forEach(m => {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "btn"; b.textContent = m.label;
+  b.setAttribute("aria-pressed", String(m.key === curSc));
+  b.addEventListener("click", () => {
+    curSc = m.key;
+    scCtrl.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", "false"));
+    b.setAttribute("aria-pressed", "true");
+    renderScaling();
+  });
+  scCtrl.appendChild(b);
+});
+
+// ======================== CHART 3: CONTROLS & ORTHOGONALITY ========================
+const CTRL_VIEWS = [
+  { key: "coco_qa", label: "OOD COCO-5k: Orthogonal Q vs Linear A" },
+  { key: "m10nn", label: "Fit-Free m10NN (Flickr30k)" },
+  { key: "rho32", label: "Theorem 3 Scene Fraction ρ₃₂" },
+  { key: "convnext_r1", label: "Supervised ConvNeXt-Base CNN R@1" },
+  { key: "cal30k_r1", label: "Flickr30k cal30k L2 R@1" },
+];
+let curCtrl = "coco_qa";
+
+function renderControls() {
+  const svg = document.getElementById("svg-controls");
+  svg.innerHTML = "";
+  const rows = DATA.controls;
+  const pad = { l: 215, r: 68, t: 18, b: 34 };
+  const W = 1100, H = 355;
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  const rowH = ph / rows.length;
+
+  const isQA = curCtrl === "coco_qa";
+  const maxVal = isQA ? 0.085 : (curCtrl === "rho32" ? 0.95 : (curCtrl === "cal30k_r1" ? 0.40 : (curCtrl === "convnext_r1" ? 0.32 : 0.26)));
+  const fmt = v => (curCtrl === "m10nn" || curCtrl === "rho32") ? v.toFixed(3) : (v * 100).toFixed(1) + "%";
+
+  for (let i = 0; i <= 5; i++) {
+    const val = (maxVal / 5) * i;
+    const x = pad.l + (val / maxVal) * pw;
+    svg.appendChild(el("line", { x1: x, x2: x, y1: pad.t, y2: pad.t + ph, stroke: "var(--grid)", "stroke-dasharray": i ? "3,3" : "" }));
+    svg.appendChild(el("text", { x, y: H - 10, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 10.5, "font-family": "var(--mono)" }, fmt(val)));
+  }
+
+  rows.forEach((r, i) => {
+    const y0 = pad.t + i * rowH;
+    const cy = y0 + rowH / 2;
+    svg.appendChild(el("text", { x: pad.l - 10, y: cy + 4, "text-anchor": "end", fill: "var(--text)", "font-size": 11.5, "font-weight": (r.group === "rust" || r.group === "jepa") ? 600 : 400 }, r.label));
+
+    if (isQA) {
+      const qW = (r.coco5k_q_r1 / maxVal) * pw;
+      const aW = (r.coco5k_a_r1 / maxVal) * pw;
+      const bh = Math.max(6, rowH * 0.34);
+      const qRect = el("rect", { x: pad.l, y: cy - bh - 1, width: Math.max(2, qW), height: bh, rx: 3, fill: GROUP_COLORS[r.group], style: "cursor:pointer" });
+      const aRect = el("rect", { x: pad.l, y: cy + 1, width: Math.max(2, aW), height: bh, rx: 3, fill: "var(--text-muted)", opacity: 0.45, style: "cursor:pointer" });
+      const verdict = r.coco5k_q_r1 >= r.coco5k_a_r1 ? "Orthogonal Q ≥ LinA ✓" : "Needs affine warp (LinA > Q)";
+      const tipHtml = `<strong>${r.label}</strong> (${r.data})<br>COCO-5k Orthogonal Q: ${(r.coco5k_q_r1*100).toFixed(2)}% (FOS ${r.coco5k_q_fos.toFixed(4)})<br>COCO-5k Linear A: ${(r.coco5k_a_r1*100).toFixed(2)}%<br><em>${verdict}</em>`;
+      qRect.addEventListener("mousemove", e => showTip(e, tipHtml));
+      qRect.addEventListener("mouseleave", hideTip);
+      aRect.addEventListener("mousemove", e => showTip(e, tipHtml));
+      aRect.addEventListener("mouseleave", hideTip);
+      svg.appendChild(qRect);
+      svg.appendChild(aRect);
+      const labelX = pad.l + Math.max(qW, aW) + 8;
+      svg.appendChild(el("text", { x: labelX, y: cy + 4, fill: "var(--text-muted)", "font-size": 10.5, "font-family": "var(--mono)" }, `Q ${(r.coco5k_q_r1*100).toFixed(1)}% / A ${(r.coco5k_a_r1*100).toFixed(1)}%`));
+    } else {
+      const val = r[curCtrl];
+      const bw = (val / maxVal) * pw;
+      const bh = Math.max(10, rowH * 0.62);
+      const rect = el("rect", { x: pad.l, y: cy - bh / 2, width: Math.max(2, bw), height: bh, rx: 4, fill: GROUP_COLORS[r.group], opacity: 0.9, style: "cursor:pointer" });
+      rect.addEventListener("mousemove", e => showTip(e, `<strong>${r.label}</strong> (${r.data})<br>${curCtrl}: ${fmt(val)}<br>ρ₃₂=${r.rho32.toFixed(3)} · ConvNeXt ${(r.convnext_r1*100).toFixed(1)}%`));
+      rect.addEventListener("mouseleave", hideTip);
+      svg.appendChild(rect);
+      svg.appendChild(el("text", { x: pad.l + bw + 8, y: cy + 4, fill: "var(--text)", "font-size": 10.5, "font-family": "var(--mono)", "font-weight": 600 }, fmt(val)));
+    }
+  });
+}
+
+const ctrlCtrl = document.getElementById("ctrl-controls");
+CTRL_VIEWS.forEach(v => {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "btn"; b.textContent = v.label;
+  b.setAttribute("aria-pressed", String(v.key === curCtrl));
+  b.addEventListener("click", () => {
+    curCtrl = v.key;
+    ctrlCtrl.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", "false"));
+    b.setAttribute("aria-pressed", "true");
+    renderControls();
+  });
+  ctrlCtrl.appendChild(b);
+});
+
+// ======================== CHART 4: CONTROL #3 GW BARRIER ========================
+const GW_STEMS = Object.keys(DATA.gw_sweep);
+let curGw = GW_STEMS[0];
+
+function renderGw() {
+  const svg = document.getElementById("svg-gw");
+  svg.innerHTML = "";
+  const pts = DATA.gw_sweep[curGw];
+  const pad = { l: 54, r: 22, t: 18, b: 44 };
+  const W = 540, H = 285;
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  const yMin = 0.14, yMax = 0.56;
+  const dims = [8, 16, 32, 64];
+  const xPos = idx => pad.l + (idx / (dims.length - 1)) * pw;
+  const yPos = v => pad.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+
+  [0.20, 0.30, 0.40, 0.50].forEach(val => {
+    const y = yPos(val);
+    svg.appendChild(el("line", { x1: pad.l, x2: W - pad.r, y1: y, y2: y, stroke: val === 0.50 ? "var(--text-muted)" : "var(--grid)", "stroke-dasharray": val === 0.50 ? "4,3" : "2,3", "stroke-width": val === 0.50 ? 1.4 : 1 }));
+    svg.appendChild(el("text", { x: pad.l - 8, y: y + 4, "text-anchor": "end", fill: "var(--text-muted)", "font-size": 10.5, "font-family": "var(--mono)" }, val.toFixed(2)));
+  });
+
+  dims.forEach((d, idx) => {
+    const x = xPos(idx);
+    svg.appendChild(el("text", { x, y: H - 20, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 10.5, "font-family": "var(--mono)" }, `d=${d}`));
+  });
+  svg.appendChild(el("text", { x: pad.l + pw / 2, y: H - 4, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 10.5 }, "Top-d whitened PCA subspace (FOSCTTM ↓ better)"));
+
+  const dOracle = pts.map((p, i) => `${i === 0 ? "M" : "L"}${xPos(i).toFixed(1)},${yPos(p.oracle_fos).toFixed(1)}`).join(" ");
+  const dGw = pts.map((p, i) => `${i === 0 ? "M" : "L"}${xPos(i).toFixed(1)},${yPos(p.gw_fos).toFixed(1)}`).join(" ");
+  svg.appendChild(el("path", { d: dOracle, fill: "none", stroke: "var(--emerald)", "stroke-width": 2.8 }));
+  svg.appendChild(el("path", { d: dGw, fill: "none", stroke: "var(--crimson)", "stroke-width": 2.4, "stroke-dasharray": "6,3" }));
+
+  pts.forEach((p, i) => {
+    const x = xPos(i);
+    const c1 = el("circle", { cx: x, cy: yPos(p.oracle_fos), r: 4.8, fill: "var(--emerald)", stroke: "var(--surface)", "stroke-width": 1.5, style: "cursor:pointer" });
+    c1.addEventListener("mousemove", e => showTip(e, `<strong>Paired Oracle in R^${p.dim}</strong><br>FOSCTTM: ${p.oracle_fos.toFixed(4)}<br>R@1: ${(p.oracle_r1*100).toFixed(2)}% · cos: ${p.oracle_cos.toFixed(3)}`));
+    c1.addEventListener("mouseleave", hideTip);
+    svg.appendChild(c1);
+
+    const c2 = el("circle", { cx: x, cy: yPos(p.gw_fos), r: 4.8, fill: "var(--crimson)", stroke: "var(--surface)", "stroke-width": 1.5, style: "cursor:pointer" });
+    c2.addEventListener("mousemove", e => showTip(e, `<strong>Best Pair-Free GW in R^${p.dim}</strong><br>FOSCTTM: ${p.gw_fos.toFixed(4)} (chance 0.50)<br>R@1: ${(p.gw_r1*100).toFixed(2)}% (lm=${p.gw_lm}, ε=${p.gw_eps})`));
+    c2.addEventListener("mouseleave", hideTip);
+    svg.appendChild(c2);
+  });
+}
+
+const gwCtrl = document.getElementById("gw-controls");
+GW_STEMS.forEach(stem => {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "btn";
+  b.textContent = stem.replace("good_view_", "gv_").replace("_s42", "");
+  b.setAttribute("aria-pressed", String(stem === curGw));
+  b.addEventListener("click", () => {
+    curGw = stem;
+    gwCtrl.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", "false"));
+    b.setAttribute("aria-pressed", "true");
+    renderGw();
+  });
+  gwCtrl.appendChild(b);
+});
+
+// ======================== LEAN 4 & FULL TABLES ========================
+const leanTbody = document.getElementById("lean-tbody");
+DATA.lean_theorems.forEach(([name, role, stmt]) => {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td><code>${name}</code></td><td><span class="badge b-info">${role}</span></td><td>${stmt}</td>`;
+  leanTbody.appendChild(tr);
+});
+
+const ctrlTbody = document.getElementById("ctrl-tbody");
+DATA.controls.forEach(r => {
+  const iso = r.coco5k_q_r1 >= r.coco5k_a_r1;
+  const cls = iso ? "b-ok" : (r.coco5k_a_r1 - r.coco5k_q_r1 > 0.02 ? "b-bad" : "b-warn");
+  const tag = iso ? "Q ≥ A (iso)" : (r.coco5k_a_r1 - r.coco5k_q_r1 > 0.02 ? "A ≫ Q (warp)" : "A > Q");
+  const tr = document.createElement("tr");
+  tr.innerHTML = `
+    <td><strong>${r.label}</strong></td>
+    <td>${r.data}</td>
+    <td class="num">${r.m10nn.toFixed(4)}</td>
+    <td class="num">${r.cka.toFixed(4)}</td>
+    <td class="num">${(r.val1k_r1*100).toFixed(1)}%</td>
+    <td class="num">${(r.cal30k_r1*100).toFixed(1)}%</td>
+    <td class="num">${r.rho32.toFixed(3)}</td>
+    <td class="num">${(r.convnext_r1*100).toFixed(1)}%</td>
+    <td class="num">${(r.coco5k_q_r1*100).toFixed(1)}%</td>
+    <td class="num">${(r.coco5k_a_r1*100).toFixed(1)}%</td>
+    <td><span class="badge ${cls}">${tag}</span></td>
+  `;
+  ctrlTbody.appendChild(tr);
+});
+
+renderMultiseed();
+renderScaling();
+renderControls();
+renderGw();
+</script>
+</body>
+</html>
