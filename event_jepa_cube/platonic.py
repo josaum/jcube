@@ -1108,6 +1108,53 @@ def fit_multiview_graph_embeddings(
 # ============================================================================
 
 
+def _validate_static_encoder_params(
+    vocab_size: int,
+    bigram_buckets: int,
+    *,
+    n_rows: int | None = None,
+) -> tuple[int, int]:
+    """Validate non-negative, overflow-safe static encoder dimensions before C-ABI dispatch."""
+    max_size_t = (1 << 63) - 1
+    if isinstance(vocab_size, bool) or not isinstance(vocab_size, (int, np.integer)):
+        raise ValueError("vocab_size must be a positive integer")
+    if isinstance(bigram_buckets, bool) or not isinstance(bigram_buckets, (int, np.integer)):
+        raise ValueError("bigram_buckets must be a non-negative integer")
+    v = int(vocab_size)
+    b = int(bigram_buckets)
+    if v <= 0 or v > max_size_t:
+        raise ValueError(f"vocab_size must lie in [1, {max_size_t}], got {v}")
+    if b < 0 or b > max_size_t:
+        raise ValueError(f"bigram_buckets must lie in [0, {max_size_t}], got {b}")
+    if b > 0 and (b & (b - 1)) != 0:
+        raise ValueError(f"bigram_buckets must be 0 or a power of two, got {b}")
+    if v + b > max_size_t:
+        raise ValueError("vocab_size + bigram_buckets exceeds 2**63 - 1")
+    if n_rows is not None and v + b > n_rows:
+        raise ValueError(f"vocab_size ({v}) + bigram_buckets ({b}) exceeds table rows ({n_rows})")
+    return v, b
+
+
+def _csr_table_with_ignore_metadata(tokens_arr: Any, ignore_token_ids: Sequence[int]) -> Any:
+    """Attach optional ``jcube.ignore_token_ids`` schema metadata for pure-Rust dispatch."""
+    import pyarrow as pa
+
+    tbl = pa.table({"tokens": tokens_arr})
+    cleaned: list[int] = []
+    for tok in ignore_token_ids:
+        if isinstance(tok, bool) or not isinstance(tok, (int, np.integer)):
+            raise ValueError(f"ignore_token_ids entries must be integers, got {tok!r}")
+        iv = int(tok)
+        if iv < -(1 << 31) or iv >= (1 << 31):
+            raise ValueError(f"ignore_token_ids entry {iv} out of int32 range")
+        cleaned.append(iv)
+    if cleaned:
+        meta = dict(tbl.schema.metadata or {})
+        meta[b"jcube.ignore_token_ids"] = ",".join(str(x) for x in sorted(set(cleaned))).encode("utf-8")
+        tbl = tbl.replace_schema_metadata(meta)
+    return tbl
+
+
 @dataclass
 class PlatonicStaticEncoder:
     """Zero-torch, pure-Rust distilled Platonic encoder (``HYP-015``).
@@ -1117,6 +1164,10 @@ class PlatonicStaticEncoder:
     ``tanh``-GELU residual head ``[z_lin, gelu(z_lin @ w1 + b1)] @ w2``.
     Dispatches directly to ``jcube_platonic_static_encode_ipc`` in pure Rust (Rayon)
     with an exact NumPy fallback.
+
+    Token IDs ``<= 0`` (padding/negative), ``>= vocab_size``, or explicitly listed in
+    ``ignore_token_ids`` are skipped. For BERT WordPiece vocabularies where ``[CLS]``
+    and ``[SEP]`` should be stripped, pass ``ignore_token_ids=(101, 102)`` explicitly.
     """
 
     token_weights: NDArray[np.float32]  # (vocab_size + bigram_buckets, d_lin)
@@ -1127,6 +1178,20 @@ class PlatonicStaticEncoder:
     w1: NDArray[np.float32] | None = None  # (d_lin, h)
     b1: NDArray[np.float32] | None = None  # (h,)
     w2: NDArray[np.float32] | None = None  # (d_lin + h, d_out)
+    ignore_token_ids: tuple[int, ...] = ()
+
+    def __post_init__(self) -> None:
+        w_tok = np.asarray(self.token_weights, dtype=np.float32)
+        if w_tok.ndim != 2 or w_tok.shape[0] == 0 or w_tok.shape[1] == 0:
+            raise ValueError("token_weights must be a non-empty 2D array")
+        v, b = _validate_static_encoder_params(self.vocab_size, self.bigram_buckets, n_rows=int(w_tok.shape[0]))
+        self.vocab_size = v
+        self.bigram_buckets = b
+        self.ignore_token_ids = tuple(int(t) for t in self.ignore_token_ids)
+        if self.w2 is not None:
+            w2_arr = np.asarray(self.w2, dtype=np.float32)
+            if w2_arr.ndim != 2 or w2_arr.shape[1] <= 0:
+                raise ValueError("w2 must be a 2D array with output_dim > 0")
 
     @property
     def output_dim(self) -> int:
@@ -1153,6 +1218,8 @@ class PlatonicStaticEncoder:
             w1 = np.ascontiguousarray(self.w1, dtype=np.float32)
             b1 = np.ascontiguousarray(self.b1, dtype=np.float32).reshape(1, -1)
             w2 = np.ascontiguousarray(self.w2, dtype=np.float32)
+            if w2.ndim != 2 or w2.shape[1] <= 0:
+                raise ValueError("w2 must be a 2D array with output_dim > 0")
             rows_col = pa.array([w1.shape[0], b1.shape[0], w2.shape[0]], type=pa.int32())
             cols_col = pa.array([w1.shape[1], b1.shape[1], w2.shape[1]], type=pa.int32())
             vals_list = pa.array(
@@ -1176,6 +1243,14 @@ class PlatonicStaticEncoder:
 
         from .arrow_ipc import _consume_ipc_buffer, _get_rust_lib
 
+        w_tok = np.asarray(self.token_weights, dtype=np.float32)
+        if w_tok.ndim != 2 or w_tok.shape[0] == 0 or w_tok.shape[1] == 0:
+            raise ValueError("token_weights must be a non-empty 2D array")
+        vocab_size, bigram_buckets = _validate_static_encoder_params(
+            self.vocab_size,
+            self.bigram_buckets,
+            n_rows=int(w_tok.shape[0]),
+        )
         if not isinstance(tokens_list, (pa.Array, pa.ChunkedArray)):
             tokens_arr = pa.array([list(row) for row in tokens_list], type=pa.list_(pa.int32()))
         else:
@@ -1186,7 +1261,8 @@ class PlatonicStaticEncoder:
         if use_native:
             lib = _get_rust_lib()
             if lib is not None and hasattr(lib, "jcube_platonic_static_encode_ipc"):
-                csr_ipc = _table_to_ipc_stream_bytes(pa.table({"tokens": tokens_arr}))
+                csr_tbl = _csr_table_with_ignore_metadata(tokens_arr, self.ignore_token_ids)
+                csr_ipc = _table_to_ipc_stream_bytes(csr_tbl)
                 table_ipc, nl_ipc = self._build_table_and_nl_ipc()
                 nl_ptr = ctypes.c_char_p(nl_ipc) if nl_ipc else None
                 buf = lib.jcube_platonic_static_encode_ipc(
@@ -1196,8 +1272,8 @@ class PlatonicStaticEncoder:
                     ctypes.c_size_t(len(table_ipc)),
                     nl_ptr,
                     ctypes.c_size_t(len(nl_ipc)),
-                    ctypes.c_size_t(self.vocab_size),
-                    ctypes.c_size_t(self.bigram_buckets),
+                    ctypes.c_size_t(vocab_size),
+                    ctypes.c_size_t(bigram_buckets),
                     ctypes.c_int32(1 if self.hellinger else 0),
                     ctypes.c_int32(1 if l2_normalize else 0),
                 )
@@ -1211,21 +1287,22 @@ class PlatonicStaticEncoder:
 
         # Exact NumPy fallback matching the pure-Rust kernel bit-for-bit
         n_seq = len(tokens_arr)
-        d_lin = int(self.token_weights.shape[1])
+        d_lin = int(w_tok.shape[1])
         z_lin = np.zeros((n_seq, d_lin), dtype=np.float32)
         non_empty = np.zeros(n_seq, dtype=bool)
-        bi_mask = (self.bigram_buckets - 1) if self.bigram_buckets > 0 else 0
+        bi_mask = (bigram_buckets - 1) if bigram_buckets > 0 else 0
+        ignored = {int(t) for t in self.ignore_token_ids}
         for i in range(n_seq):
             raw = tokens_arr[i].as_py() or []
-            clean = [int(t) for t in raw if 0 < int(t) < self.vocab_size and int(t) not in (101, 102)]
+            clean = [int(t) for t in raw if 0 < int(t) < vocab_size and int(t) not in ignored]
             if not clean:
                 continue
             non_empty[i] = True
             buckets = list(clean)
-            if self.bigram_buckets > 0 and len(clean) >= 2:
+            if bigram_buckets > 0 and len(clean) >= 2:
                 for a, b in zip(clean[:-1], clean[1:], strict=False):
                     h = (((a * 1_000_003) & 0xFFFFFFFFFFFFFFFF) ^ ((b * 2_654_435_761) & 0xFFFFFFFFFFFFFFFF)) & bi_mask
-                    buckets.append(self.vocab_size + int(h))
+                    buckets.append(vocab_size + int(h))
             uniq, cnts = np.unique(np.asarray(buckets, dtype=np.int64), return_counts=True)
             w = np.log1p(cnts.astype(np.float32))
             if self.idf is not None:
@@ -1294,6 +1371,7 @@ class PlatonicStaticEncoder:
             "has_nl": bool(has_nl),
             "d_lin": int(w_tok.shape[1]),
             "output_dim": int(self.output_dim),
+            "ignore_token_ids": [int(t) for t in self.ignore_token_ids],
         }
         (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
         return out_dir
@@ -1333,6 +1411,7 @@ class PlatonicStaticEncoder:
             w1=w1,
             b1=b1,
             w2=w2,
+            ignore_token_ids=tuple(int(t) for t in meta.get("ignore_token_ids", ())),
         )
 
     @classmethod
@@ -1349,6 +1428,7 @@ class PlatonicStaticEncoder:
         hidden_dim: int = 0,
         nl_ridge: float = 50.0,
         seed: int = 7,
+        ignore_token_ids: Sequence[int] = (),
         use_native: bool = True,
     ) -> PlatonicStaticEncoder:
         """Distill teacher embeddings into a zero-torch pure-Rust ``PlatonicStaticEncoder``.
@@ -1378,18 +1458,30 @@ class PlatonicStaticEncoder:
             if tokens_arr.type != pa.list_(pa.int32()):
                 tokens_arr = tokens_arr.cast(pa.list_(pa.int32()))
 
+        vocab_size, bigram_buckets = _validate_static_encoder_params(vocab_size, bigram_buckets)
+        if not math.isfinite(float(ridge_lambda)) or float(ridge_lambda) <= 0.0:
+            raise ValueError("ridge_lambda must be finite and > 0")
+        if isinstance(max_iter, bool) or not isinstance(max_iter, (int, np.integer)) or int(max_iter) < 1:
+            raise ValueError("max_iter must be an integer >= 1")
+        if isinstance(hidden_dim, bool) or not isinstance(hidden_dim, (int, np.integer)) or int(hidden_dim) < 0:
+            raise ValueError("hidden_dim must be an integer >= 0")
+        if not math.isfinite(float(nl_ridge)) or float(nl_ridge) < 0.0:
+            raise ValueError("nl_ridge must be finite and >= 0")
+        ignored_tuple = tuple(int(t) for t in ignore_token_ids)
+
         n_seq, dim = y_arr.shape
         if len(tokens_arr) != n_seq:
             raise ValueError(f"tokens_list length {len(tokens_arr)} != teacher_embeddings rows {n_seq}")
 
-        n_cols = int(vocab_size) + int(bigram_buckets)
+        n_cols = vocab_size + bigram_buckets
         w_tok: NDArray[np.float32] | None = None
         idf: NDArray[np.float32] | None = None
 
         if use_native:
             lib = _get_rust_lib()
             if lib is not None and hasattr(lib, "jcube_platonic_static_distill_ipc"):
-                csr_ipc = _table_to_ipc_stream_bytes(pa.table({"tokens": tokens_arr}))
+                csr_tbl = _csr_table_with_ignore_metadata(tokens_arr, ignored_tuple)
+                csr_ipc = _table_to_ipc_stream_bytes(csr_tbl)
                 y_contig = np.ascontiguousarray(y_arr, dtype=np.float32)
                 fsl_y = pa.FixedSizeListArray.from_arrays(pa.array(y_contig.reshape(-1), type=pa.float32()), int(dim))
                 tgt_ipc = _table_to_ipc_stream_bytes(pa.table({"embeddings": fsl_y}))
@@ -1398,8 +1490,8 @@ class PlatonicStaticEncoder:
                     ctypes.c_size_t(len(csr_ipc)),
                     ctypes.c_char_p(tgt_ipc),
                     ctypes.c_size_t(len(tgt_ipc)),
-                    ctypes.c_size_t(int(vocab_size)),
-                    ctypes.c_size_t(int(bigram_buckets)),
+                    ctypes.c_size_t(vocab_size),
+                    ctypes.c_size_t(bigram_buckets),
                     ctypes.c_int32(1 if hellinger else 0),
                     ctypes.c_double(float(ridge_lambda)),
                     ctypes.c_size_t(int(max_iter)),
@@ -1415,12 +1507,13 @@ class PlatonicStaticEncoder:
 
         if w_tok is None or idf is None:
             # Pure-NumPy exact fallback (matching Rust CG bit-for-bit)
-            bi_mask = (int(bigram_buckets) - 1) if bigram_buckets > 0 else 0
+            bi_mask = (bigram_buckets - 1) if bigram_buckets > 0 else 0
+            ignored_set = set(ignored_tuple)
             raw_rows: list[tuple[NDArray[np.int64], NDArray[np.float32]]] = []
             df = np.zeros(n_cols, dtype=np.float32)
             for i in range(n_seq):
                 raw = tokens_arr[i].as_py() or []
-                clean = [int(t) for t in raw if 0 < int(t) < vocab_size and int(t) not in (101, 102)]
+                clean = [int(t) for t in raw if 0 < int(t) < vocab_size and int(t) not in ignored_set]
                 if not clean:
                     raw_rows.append((np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float32)))
                     continue
@@ -1482,10 +1575,11 @@ class PlatonicStaticEncoder:
 
         codec = cls(
             token_weights=w_tok,
-            vocab_size=int(vocab_size),
-            bigram_buckets=int(bigram_buckets),
+            vocab_size=vocab_size,
+            bigram_buckets=bigram_buckets,
             idf=idf,
             hellinger=bool(hellinger),
+            ignore_token_ids=ignored_tuple,
         )
 
         if int(hidden_dim) > 0:
@@ -1528,14 +1622,30 @@ def epps_pulley_sigreg_native(
     from .arrow_ipc import _consume_ipc_buffer, _get_rust_lib
 
     arr = np.asarray(embeddings, dtype=np.float64)
-    if arr.ndim != 2 or len(arr) < 2:
-        raise ValueError("embeddings must be a 2D array with at least 2 rows")
+    if arr.ndim != 2 or len(arr) < 2 or arr.shape[1] == 0:
+        raise ValueError("embeddings must be a 2D array with at least 2 rows and 1 column")
     _require_finite(arr, "embeddings")
+    if isinstance(num_directions, bool) or not isinstance(num_directions, (int, np.integer)) or int(num_directions) < 1:
+        raise ValueError("num_directions must be an integer >= 1")
+    if isinstance(num_knots, bool) or not isinstance(num_knots, (int, np.integer)) or int(num_knots) < 2:
+        raise ValueError("num_knots must be an integer >= 2")
+    if int(num_knots) > 65_536:
+        raise ValueError("num_knots exceeds 65_536 limit")
+    t_max_f = float(t_max)
+    if not math.isfinite(t_max_f) or t_max_f <= 0.0:
+        raise ValueError("t_max must be finite and > 0")
+    if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or int(seed) < 0 or int(seed) >= (1 << 64):
+        raise ValueError("seed must be an integer in [0, 2**64 - 1]")
+    n_pts, dim = arr.shape
+    n_dir = int(num_directions)
+    n_knots = int(num_knots)
+    seed_u64 = int(seed)
+    if n_dir * int(dim) > 32_000_000:
+        raise ValueError(f"num_directions * dim ({n_dir * int(dim)}) exceeds 32_000_000 element cap")
 
     if use_native:
         lib = _get_rust_lib()
         if lib is not None and hasattr(lib, "jcube_platonic_epps_pulley_sigreg_ipc"):
-            n_pts, dim = arr.shape
             fsl = pa.FixedSizeListArray.from_arrays(
                 pa.array(np.ascontiguousarray(arr).reshape(-1), type=pa.float64()), dim
             )
@@ -1543,25 +1653,24 @@ def epps_pulley_sigreg_native(
             buf = lib.jcube_platonic_epps_pulley_sigreg_ipc(
                 ctypes.c_char_p(ipc_in),
                 ctypes.c_size_t(len(ipc_in)),
-                ctypes.c_size_t(int(num_directions)),
-                ctypes.c_size_t(int(num_knots)),
-                ctypes.c_double(float(t_max)),
-                ctypes.c_uint64(int(seed)),
+                ctypes.c_size_t(n_dir),
+                ctypes.c_size_t(n_knots),
+                ctypes.c_double(t_max_f),
+                ctypes.c_uint64(seed_u64),
             )
             ipc_out = _consume_ipc_buffer(lib, buf)
             out_tbl = _ipc_stream_bytes_to_table(ipc_out)
             return float(out_tbl.column("sigreg")[0].as_py())
 
     # Exact NumPy fallback using the same symmetric trapezoid formula
-    rng = np.random.default_rng(seed)
-    n_pts, dim = arr.shape
-    dirs = rng.standard_normal((dim, int(num_directions)))
+    rng = np.random.default_rng(seed_u64)
+    dirs = rng.standard_normal((dim, n_dir))
     dirs /= np.maximum(np.linalg.norm(dirs, axis=0, keepdims=True), 1e-12)
     proj = arr @ dirs  # (N, M)
-    t_grid = np.linspace(0.0, float(t_max), int(num_knots))
+    t_grid = np.linspace(0.0, t_max_f, n_knots)
     phi = np.exp(-0.5 * t_grid * t_grid)
-    dt = float(t_max) / float(max(int(num_knots) - 1, 1))
-    trap_w = np.full(int(num_knots), 2.0 * dt)
+    dt = t_max_f / float(n_knots - 1)
+    trap_w = np.full(n_knots, 2.0 * dt)
     trap_w[0] = dt
     trap_w[-1] = dt
     angles = proj[:, :, None] * t_grid[None, None, :]

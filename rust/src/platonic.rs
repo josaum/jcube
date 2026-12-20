@@ -19,7 +19,7 @@
 //!    element + exact angle-addition recurrence ($c_{k+1} = c_k c_1 - s_k s_1$) across uniform
 //!    knots $t_k = k \Delta t$, with zero `(N, M, K)` allocation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::slice;
 use std::sync::Arc;
@@ -41,14 +41,17 @@ const MAX_ELEMENTS: usize = 32_000_000;
 const MAX_TABLE_ELEMENTS: usize = 64_000_000;
 /// Maximum feature dimension for the symmetric Jacobi eigensolver (`D x D`).
 const MAX_SPECTRAL_DIM: usize = 2048;
+/// Maximum quadrature knots for sliced Epps-Pulley SIGReg (bounds per-thread buffers).
+const MAX_SIGREG_KNOTS: usize = 65_536;
 
-fn read_ipc_batches(bytes: &[u8]) -> Result<Vec<RecordBatch>, String> {
+fn read_ipc_batches_with_schema(bytes: &[u8]) -> Result<(Arc<Schema>, Vec<RecordBatch>), String> {
     if bytes.is_empty() {
         return Err("Empty Arrow IPC buffer".to_string());
     }
     let cursor = Cursor::new(bytes);
     let reader =
         StreamReader::try_new(cursor, None).map_err(|e| format!("Arrow IPC read error: {e}"))?;
+    let schema = reader.schema();
     let mut batches = Vec::new();
     for item in reader {
         let batch = item.map_err(|e| format!("Arrow IPC batch error: {e}"))?;
@@ -56,7 +59,36 @@ fn read_ipc_batches(bytes: &[u8]) -> Result<Vec<RecordBatch>, String> {
             batches.push(batch);
         }
     }
-    Ok(batches)
+    Ok((schema, batches))
+}
+
+fn read_ipc_batches(bytes: &[u8]) -> Result<Vec<RecordBatch>, String> {
+    Ok(read_ipc_batches_with_schema(bytes)?.1)
+}
+
+/// Parse optional comma-separated `jcube.ignore_token_ids` Arrow schema metadata.
+///
+/// When absent or empty, no positive token IDs are stripped beyond `t <= 0` and `t >= vocab_size`.
+fn parse_ignore_token_ids(schema: &Schema) -> Result<HashSet<i32>, String> {
+    let mut out = HashSet::new();
+    let Some(raw) = schema.metadata().get("jcube.ignore_token_ids") else {
+        return Ok(out);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(out);
+    }
+    for part in trimmed.split(',') {
+        let tok = part.trim();
+        if tok.is_empty() {
+            continue;
+        }
+        let id = tok
+            .parse::<i32>()
+            .map_err(|_| format!("Invalid integer '{tok}' in jcube.ignore_token_ids metadata"))?;
+        out.insert(id);
+    }
+    Ok(out)
 }
 
 fn write_ipc_batch(batch: &RecordBatch) -> Result<Vec<u8>, String> {
@@ -210,10 +242,11 @@ fn extract_fsl_f32(
             let sl = &arr.values()[start..start + len];
             out.reserve(len);
             for &v in sl {
-                if !v.is_finite() {
-                    return Err(format!("Non-finite value in '{col_name}'"));
+                let vf = v as f32;
+                if !v.is_finite() || !vf.is_finite() {
+                    return Err(format!("Non-finite or f32-overflow value in '{col_name}'"));
                 }
-                out.push(v as f32);
+                out.push(vf);
             }
         } else {
             return Err(format!(
@@ -270,10 +303,11 @@ fn extract_optional_f32_col(
             out.extend_from_slice(a.values());
         } else if let Some(a) = col.as_any().downcast_ref::<Float64Array>() {
             for &v in a.values() {
-                if !v.is_finite() {
-                    return Err(format!("Non-finite value in '{col_name}'"));
+                let vf = v as f32;
+                if !v.is_finite() || !vf.is_finite() {
+                    return Err(format!("Non-finite or f32-overflow value in '{col_name}'"));
                 }
-                out.push(v as f32);
+                out.push(vf);
             }
         } else {
             return Err(format!("Column '{col_name}' must be Float32 or Float64"));
@@ -667,7 +701,8 @@ pub fn platonic_static_encode_ipc(
     hellinger: bool,
     l2_normalize_out: bool,
 ) -> Result<Vec<u8>, String> {
-    let csr_batches = read_ipc_batches(csr_ipc)?;
+    let (csr_schema, csr_batches) = read_ipc_batches_with_schema(csr_ipc)?;
+    let ignored_ids = parse_ignore_token_ids(&csr_schema)?;
     let table_batches = read_ipc_batches(table_ipc)?;
     let (w_tok, n_buckets, d_lin) = extract_fsl_f32(&table_batches, "token_weights")?;
     let idf = extract_optional_f32_col(&table_batches, "idf")?;
@@ -679,7 +714,13 @@ pub fn platonic_static_encode_ipc(
             ));
         }
     }
-    if vocab_size + bigram_buckets > n_buckets {
+    let total_buckets = vocab_size.checked_add(bigram_buckets).ok_or_else(|| {
+        format!("vocab_size ({vocab_size}) + bigram_buckets ({bigram_buckets}) overflow")
+    })?;
+    if vocab_size == 0 {
+        return Err("vocab_size must be > 0".to_string());
+    }
+    if total_buckets > n_buckets {
         return Err(format!(
             "vocab_size ({vocab_size}) + bigram_buckets ({bigram_buckets}) exceeds table rows ({n_buckets})"
         ));
@@ -733,15 +774,28 @@ pub fn platonic_static_encode_ipc(
             .as_any()
             .downcast_ref::<Float32Array>()
             .ok_or("nl_ipc 'values' inner type must be Float32")?;
+        if rows_col.null_count() > 0
+            || cols_col.null_count() > 0
+            || vals_list.null_count() > 0
+            || inner.null_count() > 0
+        {
+            return Err("nl_ipc columns and values must not contain nulls".to_string());
+        }
 
         let nl_offs = vals_list.value_offsets();
         let extract_row = |idx: usize| -> Result<(usize, usize, Vec<f32>), String> {
             let r = usize::try_from(rows_col.value(idx)).map_err(|_| "negative rows")?;
             let c = usize::try_from(cols_col.value(idx)).map_err(|_| "negative cols")?;
-            let s = nl_offs[idx] as usize;
-            let e = nl_offs[idx + 1] as usize;
+            let expected = r
+                .checked_mul(c)
+                .ok_or_else(|| format!("nl_ipc row {idx} shape overflow ({r}*{c})"))?;
+            let s = usize::try_from(nl_offs[idx]).map_err(|_| "negative nl_ipc offset")?;
+            let e = usize::try_from(nl_offs[idx + 1]).map_err(|_| "negative nl_ipc offset")?;
+            if s > e || e > inner.len() {
+                return Err(format!("nl_ipc row {idx} invalid offsets ({s}..{e})"));
+            }
             let sl = &inner.values()[s..e];
-            if sl.len() != r * c {
+            if sl.len() != expected {
                 return Err(format!("nl_ipc row {idx} length {} != {r}*{c}", sl.len()));
             }
             for &v in sl {
@@ -755,9 +809,14 @@ pub fn platonic_static_encode_ipc(
         let (r1, h, w1) = extract_row(0)?;
         let (rb, cb, b1) = extract_row(1)?;
         let (r2, d_out, w2) = extract_row(2)?;
-        if r1 != d_lin || rb * cb != h || r2 != d_lin + h {
+        if r1 != d_lin
+            || rb.checked_mul(cb) != Some(h)
+            || d_lin.checked_add(h) != Some(r2)
+            || d_out == 0
+            || d_out > i32::MAX as usize
+        {
             return Err(format!(
-                "nl_ipc shape mismatch: w1=({r1},{h}) b1=({rb},{cb}) w2=({r2},{d_out}) for d_lin={d_lin}"
+                "nl_ipc shape mismatch or invalid d_out: w1=({r1},{h}) b1=({rb},{cb}) w2=({r2},{d_out}) for d_lin={d_lin}"
             ));
         }
         Some(NonlinearHead {
@@ -805,7 +864,13 @@ pub fn platonic_static_encode_ipc(
     let _ = &mut seq_slices;
     let n_seq = flat_offsets.len() - 1;
     let d_out = nl_head.as_ref().map_or(d_lin, |nl| nl.d_out);
-    if n_seq.saturating_mul(d_out) > MAX_ELEMENTS {
+    if d_out == 0 || d_out > i32::MAX as usize {
+        return Err(format!("Invalid output dimension d_out={d_out}"));
+    }
+    let out_elems = n_seq
+        .checked_mul(d_out)
+        .ok_or_else(|| "Output size overflow".to_string())?;
+    if out_elems > MAX_ELEMENTS {
         return Err(format!("Output exceeds MAX_ELEMENTS ({MAX_ELEMENTS})"));
     }
 
@@ -815,7 +880,7 @@ pub fn platonic_static_encode_ipc(
         0
     };
 
-    let mut out_flat = vec![0.0_f32; n_seq * d_out];
+    let mut out_flat = vec![0.0_f32; out_elems];
     out_flat
         .par_chunks_mut(d_out)
         .enumerate()
@@ -824,10 +889,10 @@ pub fn platonic_static_encode_ipc(
             let e = flat_offsets[seq_i + 1];
             let toks = &flat_tokens[s..e];
 
-            // Filter special tokens (0=PAD, 101=CLS, 102=SEP) and collect bucket IDs
+            // Filter padding/OOV tokens and any caller-configured ignored token IDs
             let mut clean: Vec<u64> = Vec::with_capacity(toks.len());
             for &t in toks {
-                if t > 0 && t != 101 && t != 102 && (t as usize) < vocab_size {
+                if t > 0 && (t as usize) < vocab_size && !ignored_ids.contains(&t) {
                     clean.push(t as u64);
                 }
             }
@@ -970,16 +1035,29 @@ pub fn epps_pulley_sigreg_cpu(
     t_max: f64,
     seed: u64,
 ) -> Result<f64, String> {
-    if n_pts < 2 || dim == 0 || embeddings.len() != n_pts * dim {
+    if n_pts < 2 || dim == 0 || n_pts.checked_mul(dim) != Some(embeddings.len()) {
         return Err("Invalid embeddings shape".to_string());
     }
     if num_directions == 0 || num_knots < 2 || !t_max.is_finite() || t_max <= 0.0 {
         return Err("Invalid Epps-Pulley parameters".to_string());
     }
+    if num_knots > MAX_SIGREG_KNOTS {
+        return Err(format!(
+            "num_knots ({num_knots}) exceeds MAX_SIGREG_KNOTS ({MAX_SIGREG_KNOTS})"
+        ));
+    }
+    let dir_elems = num_directions
+        .checked_mul(dim)
+        .ok_or_else(|| "num_directions * dim overflow".to_string())?;
+    if dir_elems > MAX_ELEMENTS {
+        return Err(format!(
+            "num_directions * dim ({dir_elems}) exceeds MAX_ELEMENTS ({MAX_ELEMENTS})"
+        ));
+    }
 
     // Generate deterministic unit directions via SplitMix64 + Box-Muller
     let mut rng = seed;
-    let mut dirs = vec![0.0_f64; num_directions * dim];
+    let mut dirs = vec![0.0_f64; dir_elems];
     for m in 0..num_directions {
         let row = &mut dirs[m * dim..(m + 1) * dim];
         let mut sq = 0.0_f64;
@@ -1086,12 +1164,15 @@ pub fn platonic_epps_pulley_sigreg_ipc(
         Field::new("n_points", DataType::Int64, false),
         Field::new("num_directions", DataType::Int64, false),
     ]));
+    let n_pts_i64 = i64::try_from(n_pts).map_err(|_| "n_points exceeds i64::MAX".to_string())?;
+    let n_dir_i64 =
+        i64::try_from(num_directions).map_err(|_| "num_directions exceeds i64::MAX".to_string())?;
     let batch = RecordBatch::try_new(
         schema,
         vec![
             Arc::new(Float64Array::from(vec![val])) as ArrayRef,
-            Arc::new(Int64Array::from(vec![n_pts as i64])) as ArrayRef,
-            Arc::new(Int64Array::from(vec![num_directions as i64])) as ArrayRef,
+            Arc::new(Int64Array::from(vec![n_pts_i64])) as ArrayRef,
+            Arc::new(Int64Array::from(vec![n_dir_i64])) as ArrayRef,
         ],
     )
     .map_err(|e| format!("RecordBatch build error: {e}"))?;
@@ -1114,8 +1195,8 @@ pub unsafe extern "C" fn jcube_platonic_spectral_fit_ipc(
     reg: f64,
 ) -> IpcBuffer {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if ipc_ptr.is_null() || ipc_len == 0 {
-            return IpcBuffer::err("Null or empty ipc_ptr");
+        if ipc_ptr.is_null() || ipc_len == 0 || ipc_len > isize::MAX as usize {
+            return IpcBuffer::err("Null, empty, or oversized ipc_ptr");
         }
         let bytes = unsafe { slice::from_raw_parts(ipc_ptr, ipc_len) };
         match platonic_spectral_fit_ipc(bytes, latent_dim, reg) {
@@ -1144,12 +1225,24 @@ pub unsafe extern "C" fn jcube_platonic_static_encode_ipc(
     l2_normalize_out: i32,
 ) -> IpcBuffer {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if csr_ptr.is_null() || csr_len == 0 || table_ptr.is_null() || table_len == 0 {
-            return IpcBuffer::err("Null or empty csr/table buffer");
+        if csr_ptr.is_null()
+            || csr_len == 0
+            || csr_len > isize::MAX as usize
+            || table_ptr.is_null()
+            || table_len == 0
+            || table_len > isize::MAX as usize
+        {
+            return IpcBuffer::err("Null, empty, or oversized csr/table buffer");
+        }
+        if nl_len > isize::MAX as usize {
+            return IpcBuffer::err("Oversized nl buffer");
+        }
+        if nl_ptr.is_null() && nl_len > 0 {
+            return IpcBuffer::err("Null nl_ptr with non-zero nl_len");
         }
         let csr_bytes = unsafe { slice::from_raw_parts(csr_ptr, csr_len) };
         let table_bytes = unsafe { slice::from_raw_parts(table_ptr, table_len) };
-        let nl_bytes = if nl_ptr.is_null() || nl_len == 0 {
+        let nl_bytes = if nl_len == 0 {
             &[][..]
         } else {
             unsafe { slice::from_raw_parts(nl_ptr, nl_len) }
@@ -1196,14 +1289,16 @@ pub fn platonic_static_distill_ipc(
     if bigram_buckets > 0 && !bigram_buckets.is_power_of_two() {
         return Err("bigram_buckets must be 0 or a power of two".to_string());
     }
-    if !ridge_lambda.is_finite() || ridge_lambda <= 0.0 {
-        return Err("ridge_lambda must be finite and > 0".to_string());
+    let lam = ridge_lambda as f32;
+    if !ridge_lambda.is_finite() || ridge_lambda <= 0.0 || !lam.is_finite() || lam <= 0.0 {
+        return Err("ridge_lambda must be finite and > 0 in f32".to_string());
     }
     if max_iter == 0 {
         return Err("max_iter must be >= 1".to_string());
     }
 
-    let csr_batches = read_ipc_batches(csr_ipc)?;
+    let (csr_schema, csr_batches) = read_ipc_batches_with_schema(csr_ipc)?;
+    let ignored_ids = parse_ignore_token_ids(&csr_schema)?;
     let tgt_batches = read_ipc_batches(targets_ipc)?;
     let (y_flat, n_y, dim) = extract_fsl_f32(&tgt_batches, "embeddings")?;
 
@@ -1244,11 +1339,15 @@ pub fn platonic_static_distill_ipc(
             "tokens row count ({n_seq}) must match embeddings row count ({n_y}) and be > 0"
         ));
     }
-    let n_cols = vocab_size + bigram_buckets;
-    if n_cols.saturating_mul(dim) > MAX_TABLE_ELEMENTS {
+    let n_cols = vocab_size.checked_add(bigram_buckets).ok_or_else(|| {
+        format!("vocab_size ({vocab_size}) + bigram_buckets ({bigram_buckets}) overflow")
+    })?;
+    let table_elems = n_cols
+        .checked_mul(dim)
+        .ok_or_else(|| "Output table size overflow".to_string())?;
+    if table_elems > MAX_TABLE_ELEMENTS {
         return Err(format!(
-            "Output table exceeds MAX_TABLE_ELEMENTS ({} > {MAX_TABLE_ELEMENTS})",
-            n_cols.saturating_mul(dim)
+            "Output table exceeds MAX_TABLE_ELEMENTS ({table_elems} > {MAX_TABLE_ELEMENTS})"
         ));
     }
     let bi_mask = if bigram_buckets > 0 {
@@ -1264,7 +1363,7 @@ pub fn platonic_static_distill_ipc(
             let toks = &flat_tokens[flat_offsets[seq_i]..flat_offsets[seq_i + 1]];
             let mut clean: Vec<u64> = Vec::with_capacity(toks.len());
             for &t in toks {
-                if t > 0 && t != 101 && t != 102 && (t as usize) < vocab_size {
+                if t > 0 && (t as usize) < vocab_size && !ignored_ids.contains(&t) {
                     clean.push(t as u64);
                 }
             }
@@ -1343,9 +1442,8 @@ pub fn platonic_static_distill_ipc(
     }
 
     // Batched Conjugate Gradient over all `dim` columns in parallel:
-    let lam = ridge_lambda as f32;
-    let mut w_mat = vec![0.0_f32; n_cols * dim];
-    let mut r_mat = vec![0.0_f32; n_cols * dim];
+    let mut w_mat = vec![0.0_f32; table_elems];
+    let mut r_mat = vec![0.0_f32; table_elems];
     r_mat
         .par_chunks_mut(dim)
         .enumerate()
@@ -1509,8 +1607,14 @@ pub unsafe extern "C" fn jcube_platonic_static_distill_ipc(
     max_iter: usize,
 ) -> IpcBuffer {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if csr_ptr.is_null() || csr_len == 0 || targets_ptr.is_null() || targets_len == 0 {
-            return IpcBuffer::err("Null or empty csr/targets buffer");
+        if csr_ptr.is_null()
+            || csr_len == 0
+            || csr_len > isize::MAX as usize
+            || targets_ptr.is_null()
+            || targets_len == 0
+            || targets_len > isize::MAX as usize
+        {
+            return IpcBuffer::err("Null, empty, or oversized csr/targets buffer");
         }
         let csr_bytes = unsafe { slice::from_raw_parts(csr_ptr, csr_len) };
         let tgt_bytes = unsafe { slice::from_raw_parts(targets_ptr, targets_len) };
@@ -1544,8 +1648,8 @@ pub unsafe extern "C" fn jcube_platonic_epps_pulley_sigreg_ipc(
     seed: u64,
 ) -> IpcBuffer {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if ipc_ptr.is_null() || ipc_len == 0 {
-            return IpcBuffer::err("Null or empty ipc_ptr");
+        if ipc_ptr.is_null() || ipc_len == 0 || ipc_len > isize::MAX as usize {
+            return IpcBuffer::err("Null, empty, or oversized ipc_ptr");
         }
         let bytes = unsafe { slice::from_raw_parts(ipc_ptr, ipc_len) };
         match platonic_epps_pulley_sigreg_ipc(bytes, num_directions, num_knots, t_max, seed) {
@@ -1717,5 +1821,233 @@ mod tests {
                 y[i]
             );
         }
+    }
+
+    #[test]
+    fn test_platonic_ffi_safety_overflow_nulls_and_ignore_tokens() {
+        // Helper to build a tiny valid CSR IPC stream with optional metadata
+        let make_csr = |seqs: &[&[i32]], meta: Option<(&str, &str)>| -> Vec<u8> {
+            let mut offs = vec![0i32];
+            let mut vals = Vec::new();
+            for s in seqs {
+                vals.extend_from_slice(s);
+                offs.push(vals.len() as i32);
+            }
+            let item_i32 = Arc::new(Field::new("item", DataType::Int32, false));
+            let list = ListArray::new(
+                item_i32.clone(),
+                OffsetBuffer::new(offs.into()),
+                Arc::new(Int32Array::from(vals)) as ArrayRef,
+                None,
+            );
+            let mut schema =
+                Schema::new(vec![Field::new("tokens", DataType::List(item_i32), false)]);
+            if let Some((k, v)) = meta {
+                let mut m = HashMap::new();
+                m.insert(k.to_string(), v.to_string());
+                schema = schema.with_metadata(m);
+            }
+            let batch =
+                RecordBatch::try_new(Arc::new(schema), vec![Arc::new(list) as ArrayRef]).unwrap();
+            write_ipc_batch(&batch).unwrap()
+        };
+
+        // 1. Default encoding preserves tokens 101 and 102 (no hardcoded BERT stripping),
+        //    while jcube.ignore_token_ids="101,102" strips them on request.
+        let vocab = 128usize;
+        let mut w_flat = vec![0.0_f32; vocab * 2];
+        w_flat[101 * 2] = 1.0;
+        w_flat[102 * 2 + 1] = 1.0;
+        let item_f32 = Arc::new(Field::new("item", DataType::Float32, false));
+        let fsl = FixedSizeListArray::try_new(
+            item_f32.clone(),
+            2,
+            Arc::new(Float32Array::from(w_flat)) as ArrayRef,
+            None,
+        )
+        .unwrap();
+        let tab_schema = Arc::new(Schema::new(vec![Field::new(
+            "token_weights",
+            DataType::FixedSizeList(item_f32.clone(), 2),
+            false,
+        )]));
+        let tab_ipc = write_ipc_batch(
+            &RecordBatch::try_new(tab_schema, vec![Arc::new(fsl) as ArrayRef]).unwrap(),
+        )
+        .unwrap();
+
+        let csr_keep = make_csr(&[&[101, 102]], None);
+        let out_keep =
+            platonic_static_encode_ipc(&csr_keep, &tab_ipc, &[], vocab, 0, true, false).unwrap();
+        let (emb_keep, n, d) =
+            extract_fsl_f32(&read_ipc_batches(&out_keep).unwrap(), "embedding").unwrap();
+        assert_eq!((n, d), (1, 2));
+        assert!((emb_keep[0] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-5);
+        assert!((emb_keep[1] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-5);
+
+        let csr_ignore = make_csr(&[&[101, 102]], Some(("jcube.ignore_token_ids", "101,102")));
+        let out_ignore =
+            platonic_static_encode_ipc(&csr_ignore, &tab_ipc, &[], vocab, 0, true, false).unwrap();
+        let (emb_ignore, _, _) =
+            extract_fsl_f32(&read_ipc_batches(&out_ignore).unwrap(), "embedding").unwrap();
+        assert!(emb_ignore[0].abs() < 1e-6 && emb_ignore[1].abs() < 1e-6);
+
+        // 2. Checked addition rejects vocab_size = usize::MAX, bigram_buckets = 2 (no wraparound)
+        assert!(
+            platonic_static_encode_ipc(&csr_keep, &tab_ipc, &[], usize::MAX, 2, true, false)
+                .is_err()
+        );
+
+        // 3. C-ABI fails closed on (null, non-zero nl_len) and oversized lengths > isize::MAX
+        let bad_nl = unsafe {
+            jcube_platonic_static_encode_ipc(
+                csr_keep.as_ptr(),
+                csr_keep.len(),
+                tab_ipc.as_ptr(),
+                tab_ipc.len(),
+                std::ptr::null(),
+                16,
+                vocab,
+                0,
+                1,
+                0,
+            )
+        };
+        assert_ne!(bad_nl.status, 0);
+        crate::jcube_ipc_free_buffer(bad_nl);
+
+        let bad_len = unsafe {
+            jcube_platonic_spectral_fit_ipc(csr_keep.as_ptr(), (isize::MAX as usize) + 1, 2, 1e-4)
+        };
+        assert_ne!(bad_len.status, 0);
+        crate::jcube_ipc_free_buffer(bad_len);
+
+        let bad_sig_len = unsafe {
+            jcube_platonic_epps_pulley_sigreg_ipc(
+                csr_keep.as_ptr(),
+                (isize::MAX as usize) + 1,
+                16,
+                17,
+                3.0,
+                42,
+            )
+        };
+        assert_ne!(bad_sig_len.status, 0);
+        crate::jcube_ipc_free_buffer(bad_sig_len);
+
+        // 4. Epps-Pulley SIGReg rejects wraparound / oversized num_directions and num_knots
+        let pts = vec![0.0_f64; 32]; // 2 x 16
+        assert!(epps_pulley_sigreg_cpu(&pts, 2, 16, usize::MAX, 17, 3.0, 42).is_err());
+        assert!(epps_pulley_sigreg_cpu(&pts, 2, 16, 1usize << 60, 17, 3.0, 42).is_err());
+        assert!(epps_pulley_sigreg_cpu(&pts, 2, 16, 16, MAX_SIGREG_KNOTS + 1, 3.0, 42).is_err());
+
+        // 5. nl_ipc rejects d_out == 0 and null entries
+        let nl_zero_schema = Arc::new(Schema::new(vec![
+            Field::new("rows", DataType::Int32, true),
+            Field::new("cols", DataType::Int32, true),
+            Field::new(
+                "values",
+                DataType::List(Arc::new(Field::new("item", DataType::Float32, true))),
+                true,
+            ),
+        ]));
+        let list_zero = ListArray::new(
+            Arc::new(Field::new("item", DataType::Float32, true)),
+            OffsetBuffer::new(vec![0i32, 4, 6, 6].into()),
+            Arc::new(Float32Array::from(vec![0.1, 0.2, 0.3, 0.4, 0.0, 0.0])) as ArrayRef,
+            None,
+        );
+        let nl_zero_ipc = write_ipc_batch(
+            &RecordBatch::try_new(
+                nl_zero_schema.clone(),
+                vec![
+                    Arc::new(Int32Array::from(vec![Some(2), Some(1), Some(4)])) as ArrayRef,
+                    Arc::new(Int32Array::from(vec![Some(2), Some(2), Some(0)])) as ArrayRef,
+                    Arc::new(list_zero) as ArrayRef,
+                ],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(platonic_static_encode_ipc(
+            &csr_keep,
+            &tab_ipc,
+            &nl_zero_ipc,
+            vocab,
+            0,
+            true,
+            false
+        )
+        .is_err());
+
+        let list_null = ListArray::new(
+            Arc::new(Field::new("item", DataType::Float32, true)),
+            OffsetBuffer::new(vec![0i32, 4, 6, 10].into()),
+            Arc::new(Float32Array::from(vec![
+                Some(0.1),
+                None,
+                Some(0.3),
+                Some(0.4),
+                Some(0.0),
+                Some(0.0),
+                Some(0.1),
+                Some(0.2),
+                Some(0.3),
+                Some(0.4),
+            ])) as ArrayRef,
+            None,
+        );
+        let nl_null_ipc = write_ipc_batch(
+            &RecordBatch::try_new(
+                nl_zero_schema,
+                vec![
+                    Arc::new(Int32Array::from(vec![Some(2), Some(1), Some(4)])) as ArrayRef,
+                    Arc::new(Int32Array::from(vec![Some(2), Some(2), Some(1)])) as ArrayRef,
+                    Arc::new(list_null) as ArrayRef,
+                ],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(platonic_static_encode_ipc(
+            &csr_keep,
+            &tab_ipc,
+            &nl_null_ipc,
+            vocab,
+            0,
+            true,
+            false
+        )
+        .is_err());
+
+        // 6. Float64 -> Float32 overflow (> f32::MAX) rejected by extract_fsl_f32 & extract_optional_f32_col
+        let item_f64 = Arc::new(Field::new("item", DataType::Float64, false));
+        let fsl_ovf = FixedSizeListArray::try_new(
+            item_f64.clone(),
+            2,
+            Arc::new(Float64Array::from(vec![1e39_f64, 0.0, 0.0, 0.0])) as ArrayRef,
+            None,
+        )
+        .unwrap();
+        let ovf_schema = Arc::new(Schema::new(vec![Field::new(
+            "token_weights",
+            DataType::FixedSizeList(item_f64, 2),
+            false,
+        )]));
+        let ovf_batch =
+            RecordBatch::try_new(ovf_schema, vec![Arc::new(fsl_ovf) as ArrayRef]).unwrap();
+        assert!(extract_fsl_f32(&[ovf_batch], "token_weights").is_err());
+
+        let idf_ovf_schema = Arc::new(Schema::new(vec![Field::new(
+            "idf",
+            DataType::Float64,
+            false,
+        )]));
+        let idf_ovf_batch = RecordBatch::try_new(
+            idf_ovf_schema,
+            vec![Arc::new(Float64Array::from(vec![1.0_f64, 1e39_f64])) as ArrayRef],
+        )
+        .unwrap();
+        assert!(extract_optional_f32_col(&[idf_ovf_batch], "idf").is_err());
     }
 }

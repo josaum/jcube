@@ -230,3 +230,77 @@ def test_platonic_static_fit_distill_rust_numpy_parity_and_1l_gelu(tmp_path: Pat
         np.maximum(np.linalg.norm(pred, axis=1), 1e-8) * np.maximum(np.linalg.norm(y_teacher, axis=1), 1e-8)
     )
     assert float(np.mean(cos)) > 0.96
+
+
+def test_platonic_parameter_guards_and_configurable_ignore_token_ids(tmp_path: Path) -> None:
+    """Verify negative/overflow guards and non-BERT token ID 101/102 preservation vs explicit ignoring."""
+    rng = np.random.default_rng(17)
+    vocab_size = 200
+    bigram_buckets = 16
+    d = 8
+    w_tok = rng.standard_normal((vocab_size + bigram_buckets, d)).astype(np.float32)
+
+    # 1. Negative / invalid vocab_size or bigram_buckets must raise ValueError before ctypes.c_size_t
+    with pytest.raises(ValueError, match="vocab_size"):
+        PlatonicStaticEncoder(token_weights=w_tok, vocab_size=-1, bigram_buckets=2)
+    with pytest.raises(ValueError, match="bigram_buckets"):
+        PlatonicStaticEncoder(token_weights=w_tok, vocab_size=16, bigram_buckets=-4)
+
+    # 2. Epps-Pulley SIGReg validates parameters on BOTH native Rust and NumPy fallback
+    pts = rng.standard_normal((32, 8))
+    for native in (True, False):
+        with pytest.raises(ValueError, match="num_directions"):
+            epps_pulley_sigreg_native(pts, num_directions=-1, use_native=native)
+        with pytest.raises(ValueError, match="num_knots"):
+            epps_pulley_sigreg_native(pts, num_knots=1, use_native=native)
+        with pytest.raises(ValueError, match="t_max"):
+            epps_pulley_sigreg_native(pts, t_max=0.0, use_native=native)
+        with pytest.raises(ValueError, match="t_max"):
+            epps_pulley_sigreg_native(pts, t_max=float("nan"), use_native=native)
+        with pytest.raises(ValueError, match="seed"):
+            epps_pulley_sigreg_native(pts, seed=-1, use_native=native)
+
+    # 3. Non-BERT vocab (>102) preserves token IDs 101 & 102 by default (Rust == NumPy, no spurious bigrams)
+    seqs = pa.array([[101, 102], [5, 101, 6]], type=pa.list_(pa.int32()))
+    enc_default = PlatonicStaticEncoder(
+        token_weights=w_tok,
+        vocab_size=vocab_size,
+        bigram_buckets=bigram_buckets,
+        hellinger=True,
+    )
+    out_def_rs = enc_default.encode_csr_arrow(seqs, use_native=True)
+    out_def_np = enc_default.encode_csr_arrow(seqs, use_native=False)
+    np.testing.assert_allclose(out_def_rs, out_def_np, atol=1e-5)
+    assert np.linalg.norm(out_def_rs[0]) > 0.1  # [101, 102] NOT silently dropped!
+
+    # Explicit ignore_token_ids=(101, 102) strips BERT specials cleanly & round-trips via save_arrow/load_arrow
+    enc_bert = PlatonicStaticEncoder(
+        token_weights=w_tok,
+        vocab_size=vocab_size,
+        bigram_buckets=bigram_buckets,
+        hellinger=True,
+        ignore_token_ids=(101, 102),
+    )
+    saved = enc_bert.save_arrow(tmp_path / "bert_codec")
+    loaded = PlatonicStaticEncoder.load_arrow(saved)
+    assert loaded.ignore_token_ids == (101, 102)
+    out_bert_rs = loaded.encode_csr_arrow(seqs, use_native=True)
+    out_bert_np = loaded.encode_csr_arrow(seqs, use_native=False)
+    np.testing.assert_allclose(out_bert_rs, out_bert_np, atol=1e-5)
+    assert np.allclose(out_bert_rs[0], 0.0)
+    # Row 1 differs when 101 is kept vs stripped (no silent bigram fusion in default mode)
+    assert not np.allclose(out_def_rs[1], out_bert_rs[1])
+
+    # 4. fit_distill forwards ignore_token_ids identically across Rust and NumPy
+    y_small = rng.standard_normal((4, 4)).astype(np.float32)
+    toks_small = pa.array([[101, 5, 102], [101, 6, 102], [101, 7, 102], [101, 8, 102]], type=pa.list_(pa.int32()))
+    d_rs = PlatonicStaticEncoder.fit_distill(
+        toks_small, y_small, vocab_size=150, ignore_token_ids=(101, 102), max_iter=15, use_native=True
+    )
+    d_np = PlatonicStaticEncoder.fit_distill(
+        toks_small, y_small, vocab_size=150, ignore_token_ids=(101, 102), max_iter=15, use_native=False
+    )
+    assert d_rs.ignore_token_ids == (101, 102)
+    np.testing.assert_allclose(d_rs.token_weights, d_np.token_weights, atol=1e-4)
+    assert np.allclose(d_rs.token_weights[101], 0.0)
+    assert np.allclose(d_rs.token_weights[102], 0.0)
