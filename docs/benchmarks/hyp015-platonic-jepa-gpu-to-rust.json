@@ -6894,7 +6894,7 @@
   "date_updated": "2026-12-20",
   "phase2_multiseed_200ep_flickr30k_zca": {
     "date": "2026-12-20",
-    "note": "11/12 seeds complete across 4 arms x {42,43,44}. bad_view s44 was interrupted at ep ~198/200 on spark-8e54 (Dec 19 15:33 UTC) and relaunched on spark-3c59 (Dec 20 17:47 UTC, PID 17445).",
+    "note": "12/12 seeds COMPLETE across all 4 arms x {42,43,44} on 2x NVIDIA GB10 (bad_view s44 completed 2026-12-20 20:48 UTC on spark-3c59 in 10,774s).",
     "backbone_384": {
       "good_view_notrim": {
         "per_seed": {
@@ -7121,58 +7121,72 @@
             "theorem3_error_lower_bound": 30.693,
             "pair_free_gw_foscttm": 0.5005,
             "elapsed_s": 16142.0
+          },
+          "44": {
+            "val1k_r1": 0.05,
+            "val1k_r5": 0.148,
+            "val1k_foscttm": 0.1831,
+            "cal30k_r1": 0.14,
+            "cal30k_r5": 0.32,
+            "cal30k_foscttm": 0.0874,
+            "mutual_10nn": 0.0804,
+            "unbiased_linear_cka": 0.073,
+            "rho32": 0.5174,
+            "theorem3_error_lower_bound": 30.8874,
+            "pair_free_gw_foscttm": 0.5002,
+            "elapsed_s": 10774.5
           }
         },
         "mean_sd": {
           "val1k_r1": {
-            "mean": 0.052,
-            "sd": 0.0014,
-            "n": 2
+            "mean": 0.0513,
+            "sd": 0.0015,
+            "n": 3
           },
           "val1k_r5": {
-            "mean": 0.1565,
-            "sd": 0.0035,
-            "n": 2
+            "mean": 0.1537,
+            "sd": 0.0055,
+            "n": 3
           },
           "val1k_foscttm": {
-            "mean": 0.1746,
-            "sd": 0.0014,
-            "n": 2
+            "mean": 0.1774,
+            "sd": 0.005,
+            "n": 3
           },
           "cal30k_r1": {
-            "mean": 0.149,
-            "sd": 0.0014,
-            "n": 2
+            "mean": 0.146,
+            "sd": 0.0053,
+            "n": 3
           },
           "cal30k_r5": {
-            "mean": 0.3485,
-            "sd": 0.0064,
-            "n": 2
+            "mean": 0.339,
+            "sd": 0.0171,
+            "n": 3
           },
           "cal30k_foscttm": {
-            "mean": 0.0828,
-            "sd": 0.0025,
-            "n": 2
+            "mean": 0.0843,
+            "sd": 0.0032,
+            "n": 3
           },
           "mutual_10nn": {
-            "mean": 0.076,
-            "sd": 0.0009,
-            "n": 2
+            "mean": 0.0774,
+            "sd": 0.0027,
+            "n": 3
           },
           "unbiased_linear_cka": {
-            "mean": 0.0721,
-            "sd": 0.0015,
-            "n": 2
+            "mean": 0.0724,
+            "sd": 0.0012,
+            "n": 3
           },
           "rho32": {
-            "mean": 0.5217,
-            "sd": 0.0019,
-            "n": 2
+            "mean": 0.5203,
+            "sd": 0.0029,
+            "n": 3
           },
           "theorem3_error_lower_bound": {
-            "mean": 30.6073,
-            "sd": 0.1213,
-            "n": 2
+            "mean": 30.7006,
+            "sd": 0.1831,
+            "n": 3
           }
         }
       },
@@ -7501,58 +7515,72 @@
             "theorem3_error_lower_bound": 35.4773,
             "pair_free_gw_foscttm": 0.4936,
             "elapsed_s": 16142.0
+          },
+          "44": {
+            "val1k_r1": 0.034,
+            "val1k_r5": 0.116,
+            "val1k_foscttm": 0.2354,
+            "cal30k_r1": 0.091,
+            "cal30k_r5": 0.271,
+            "cal30k_foscttm": 0.1275,
+            "mutual_10nn": 0.0711,
+            "unbiased_linear_cka": 0.0639,
+            "rho32": 0.4364,
+            "theorem3_error_lower_bound": 36.0717,
+            "pair_free_gw_foscttm": 0.4956,
+            "elapsed_s": 10774.5
           }
         },
         "mean_sd": {
           "val1k_r1": {
-            "mean": 0.039,
-            "sd": 0.0071,
-            "n": 2
+            "mean": 0.0373,
+            "sd": 0.0058,
+            "n": 3
           },
           "val1k_r5": {
-            "mean": 0.13,
-            "sd": 0.0028,
-            "n": 2
+            "mean": 0.1253,
+            "sd": 0.0083,
+            "n": 3
           },
           "val1k_foscttm": {
-            "mean": 0.2313,
-            "sd": 0.0016,
-            "n": 2
+            "mean": 0.2327,
+            "sd": 0.0026,
+            "n": 3
           },
           "cal30k_r1": {
-            "mean": 0.1015,
-            "sd": 0.0021,
-            "n": 2
+            "mean": 0.098,
+            "sd": 0.0062,
+            "n": 3
           },
           "cal30k_r5": {
-            "mean": 0.269,
-            "sd": 0.0,
-            "n": 2
+            "mean": 0.2697,
+            "sd": 0.0012,
+            "n": 3
           },
           "cal30k_foscttm": {
-            "mean": 0.1205,
-            "sd": 0.0001,
-            "n": 2
+            "mean": 0.1229,
+            "sd": 0.004,
+            "n": 3
           },
           "mutual_10nn": {
-            "mean": 0.0727,
-            "sd": 0.0025,
-            "n": 2
+            "mean": 0.0722,
+            "sd": 0.002,
+            "n": 3
           },
           "unbiased_linear_cka": {
-            "mean": 0.0646,
-            "sd": 0.0004,
-            "n": 2
+            "mean": 0.0644,
+            "sd": 0.0005,
+            "n": 3
           },
           "rho32": {
-            "mean": 0.4442,
-            "sd": 0.0021,
-            "n": 2
+            "mean": 0.4416,
+            "sd": 0.0047,
+            "n": 3
           },
           "theorem3_error_lower_bound": {
-            "mean": 35.5725,
-            "sd": 0.1347,
-            "n": 2
+            "mean": 35.7389,
+            "sd": 0.3035,
+            "n": 3
           }
         }
       }
@@ -8974,18 +9002,49 @@
   },
   "active_cluster_queue_2026_12_20": {
     "spark_3c59": {
-      "active": "bad_view seed=44 (PID 17445, ep 111+/200, 53.8s/ep -> /orangefs/training/jcube-platonic-hyp015/runs/hyp015_bad_view_s44.json)",
+      "completed": "bad_view seed=44 (10,774s, 20:48 UTC -> runs/hyp015_bad_view_s44.json + ckpts/ckpt_bad_view_s44.pt)",
+      "active": "Option B.1 good_view_notrim dropout=0.1 seeds=43,44 (PID 18508, started 20:48 UTC -> runs/hyp015_drop01_gvn_s43_44.json)",
       "queued_script": "/orangefs/training/jcube-platonic-hyp015/runs/queue_3c59_ab.sh (PID 17955)",
-      "option_b_dropout01_symmetry": [
-        "good_view_notrim s=43,44 dropout=0.1 -> runs/hyp015_drop01_gvn_s43_44.json",
-        "bad_view s=42 dropout=0.1 -> runs/hyp015_drop01_bv_s42.json",
-        "next_token s=42 dropout=0.1 -> runs/hyp015_drop01_ntp_s42.json"
-      ],
-      "option_a_coco113k_scaleup": "good_view_notrim, bad_view, next_token s=42 epochs=80 dropout=0.1 on data_coco/ -> runs/hyp015_coco113k_s42.json"
+      "remaining_queue": [
+        "Option B.2: bad_view s=42 dropout=0.1 -> runs/hyp015_drop01_bv_s42.json",
+        "Option B.3: next_token s=42 dropout=0.1 -> runs/hyp015_drop01_ntp_s42.json",
+        "Option A: MS-COCO 113k good_view_notrim, bad_view, next_token s=42 epochs=80 dropout=0.1 -> runs/hyp015_coco113k_s42.json"
+      ]
     },
     "spark_8e54": {
-      "completed": "hyp015_pub_controls.py (448.3s -> runs/hyp015_pub_controls.json)",
-      "active": "hyp015_stage_coco.py staging Multimodal-Fatima/COCO_captions_{train,validation,test} (113k/5k/5k) -> /orangefs/training/jcube-platonic-hyp015/data_coco/"
+      "completed": [
+        "hyp015_pub_controls.py (448.3s -> runs/hyp015_pub_controls.json)",
+        "hyp015_stage_coco.py (123,287 images x 768D DINOv2 in 709.1s, 616,435 captions -> data_coco/)"
+      ]
+    }
+  },
+  "coco113k_karpathy_staging": {
+    "dataset": "Multimodal-Fatima/COCO_captions_{train,validation,test}",
+    "tokenizer": "bert-base-uncased",
+    "teacher": "facebook/dinov2-base",
+    "split_counts": {
+      "train": 113287,
+      "val": 5000,
+      "test": 5000
+    },
+    "split_disjoint": true,
+    "captions": {
+      "path": "/orangefs/training/jcube-platonic-hyp015/data_coco/captions.arrow",
+      "rows": 616435,
+      "vocab_size": 30522,
+      "pad_id": 0,
+      "mask_id": 103,
+      "cls_id": 101,
+      "sep_id": 102,
+      "token_len_mean": 13.811678441360403,
+      "token_len_max": 64,
+      "elapsed_s": 304.4
+    },
+    "images": {
+      "path": "/orangefs/training/jcube-platonic-hyp015/data_coco/images.arrow",
+      "rows": 123287,
+      "dim": 768,
+      "elapsed_s": 709.1
     }
   }
 }
