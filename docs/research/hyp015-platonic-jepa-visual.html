@@ -311,6 +311,87 @@
     clip: rect(0 0 0 0);
     white-space: nowrap;
   }
+
+  /* Explainer section */
+  .explainer-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 820px) {
+    .explainer-layout { grid-template-columns: 1fr; }
+  }
+  .explainer-diagram {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 12px;
+  }
+  .explainer-copy h3 {
+    margin: 0 0 8px;
+    font-size: 1rem;
+    font-weight: 700;
+  }
+  .explainer-copy p {
+    margin: 0 0 10px;
+    font-size: 0.88rem;
+    color: var(--text);
+  }
+  .explainer-math {
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    background: var(--surface-subtle);
+    border-left: 3px solid var(--accent);
+    padding: 8px 11px;
+    border-radius: 0 6px 6px 0;
+    margin: 0 0 10px;
+    color: var(--text);
+  }
+  .explainer-takeaway {
+    font-size: 0.84rem;
+    padding: 8px 11px;
+    border-radius: 6px;
+    background: var(--emerald-soft);
+    color: var(--emerald);
+    font-weight: 600;
+    margin: 0;
+  }
+  .explainer-takeaway.warn {
+    background: var(--crimson-soft);
+    color: var(--crimson);
+  }
+  details.glossary {
+    margin-top: 14px;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 10px;
+  }
+  details.glossary summary {
+    cursor: pointer;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--accent);
+    padding: 4px 0;
+  }
+  .glossary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 10px;
+    margin-top: 10px;
+    font-size: 0.81rem;
+  }
+  .glossary-item {
+    background: var(--surface-subtle);
+    border-radius: 6px;
+    padding: 8px 10px;
+  }
+  .glossary-item strong {
+    display: block;
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    margin-bottom: 2px;
+  }
+  .glossary-item span { color: var(--text-muted); }
 </style>
 </head>
 <body>
@@ -348,6 +429,38 @@
       <div class="kpi-value c-crimson">0.190 vs 0.492</div>
       <div class="kpi-sub">Paired 64D oracle FOSCTTM 0.190 (R@1 5.1%) vs best unpaired landmark GW 0.492 (chance 0.500)</div>
     </div>
+  </section>
+
+  <section class="card" aria-labelledby="h-explainer">
+    <div class="card-head">
+      <div>
+        <h2 id="h-explainer">Interactive Explainer: Why Platonic Alignment Works — and Where It Breaks</h2>
+        <p>Walk through the four core mechanisms tested in HYP-015. Every number below comes from audited receipts.</p>
+      </div>
+    </div>
+    <div class="controls" role="tablist" aria-label="Explainer steps" id="exp-tabs">
+      <button type="button" class="btn" role="tab" aria-pressed="true" data-step="0">1. Shared World State</button>
+      <button type="button" class="btn" role="tab" aria-pressed="false" data-step="1">2. Good vs. Bad Views (Thm 3)</button>
+      <button type="button" class="btn" role="tab" aria-pressed="false" data-step="2">3. Capacity Inversion (Rust B3)</button>
+      <button type="button" class="btn" role="tab" aria-pressed="false" data-step="3">4. LM Warping &amp; GW Barrier</button>
+    </div>
+    <div class="explainer-layout">
+      <div class="explainer-diagram">
+        <svg id="svg-explainer" viewBox="0 0 560 230" role="img" aria-label="Interactive mechanism diagram"></svg>
+      </div>
+      <div class="explainer-copy" id="exp-copy"></div>
+    </div>
+    <details class="glossary">
+      <summary>Metric glossary: what m10NN, CKA, Procrustes Q vs. LinA, FOSCTTM, and ρ₃₂ actually measure</summary>
+      <div class="glossary-grid">
+        <div class="glossary-item"><strong>m10NN (Mutual 10-NN, ↑)</strong><span>Fit-free local geometry: fraction of shared top-10 nearest neighbors between text and vision (random = 0.010). Zero paired calibration used.</span></div>
+        <div class="glossary-item"><strong>Unbiased Linear CKA (↑)</strong><span>Fit-free global similarity between text and image Gram matrices; invariant to orthogonal rotations and isotropic scaling.</span></div>
+        <div class="glossary-item"><strong>Orthogonal Q vs. Linear A</strong><span>Q ∈ O(d) is a rigid rotation/reflection (preserves all distances); LinA is unconstrained Ridge regression (can stretch/shear axes). Q ≥ A OOD proves true isometry.</span></div>
+        <div class="glossary-item"><strong>FOSCTTM (↓, chance = 0.50)</strong><span>Fraction of Samples Closer Than the True Match after alignment. 0.00 = perfect retrieval; 0.013 = true image ranks in top 1.3% on average; 0.50 = random guessing.</span></div>
+        <div class="glossary-item"><strong>Theorem 3 ρ₃₂ (↑, 0–1)</strong><span>Fraction of text embedding variance (top 32 whitened axes) explained by the shared scene across 5 independent captions. Sets irreducible error floor 2k(1 − ρ).</span></div>
+        <div class="glossary-item"><strong>Pair-Free GW (§5.2)</strong><span>Gromov–Wasserstein optimal transport attempts to find rotation Q using zero paired examples—matching only intra-modality distance geometry.</span></div>
+      </div>
+    </details>
   </section>
 
   <div class="grid-2">
@@ -838,6 +951,160 @@ DATA.controls.forEach(r => {
   ctrlTbody.appendChild(tr);
 });
 
+// ======================== INTERACTIVE 4-STEP EXPLAINER ========================
+const EXPLAINER_STEPS = [
+  {
+    title: "1. Two Modalities, One Underlying Scene (Zero Paired Training)",
+    body: "A single photograph shows a physical scene z (e.g., two dogs running on a beach). Vision models (frozen DINOv2 ViT or supervised ConvNeXt CNN) encode pixels; our text encoders train strictly from scratch on Flickr30k captions alone—never seeing a single image or image–caption pair. Yet both modalities observe the same world state z plus modality-specific nuisances (camera angle vs. word order/syntax).",
+    math: "Text view x_A = g_A(z, r_A)   |   Image view x_B = g_B(z, r_B)   |   Goal: f_A(x_A) ≈ Q · f_B(x_B),  Q ∈ O(d)",
+    takeaway: "Key question: What training signal forces f_A to recover z while discarding syntactic nuisance r_A?",
+    warn: false,
+    draw(svg) {
+      svg.appendChild(el("rect", { x: 200, y: 14, width: 160, height: 48, rx: 8, fill: "var(--accent-soft)", stroke: "var(--accent)", "stroke-width": 1.6 }));
+      svg.appendChild(el("text", { x: 280, y: 35, "text-anchor": "middle", fill: "var(--text)", "font-size": 12, "font-weight": 700 }, "Physical Scene z"));
+      svg.appendChild(el("text", { x: 280, y: 51, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 10 }, "objects · actions · relations"));
+
+      svg.appendChild(el("line", { x1: 240, y1: 62, x2: 130, y2: 102, stroke: "var(--text-muted)", "stroke-width": 1.6 }));
+      svg.appendChild(el("line", { x1: 320, y1: 62, x2: 430, y2: 102, stroke: "var(--text-muted)", "stroke-width": 1.6 }));
+
+      svg.appendChild(el("rect", { x: 26, y: 102, width: 208, height: 54, rx: 8, fill: "var(--surface)", stroke: "var(--emerald)", "stroke-width": 1.6 }));
+      svg.appendChild(el("text", { x: 130, y: 123, "text-anchor": "middle", fill: "var(--text)", "font-size": 11.5, "font-weight": 700 }, "Text Encoder f_A (Captions Only)"));
+      svg.appendChild(el("text", { x: 130, y: 140, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 10 }, "5 captions/scene · 0 images seen"));
+
+      svg.appendChild(el("rect", { x: 326, y: 102, width: 208, height: 54, rx: 8, fill: "var(--surface)", stroke: "var(--accent)", "stroke-width": 1.6 }));
+      svg.appendChild(el("text", { x: 430, y: 123, "text-anchor": "middle", fill: "var(--text)", "font-size": 11.5, "font-weight": 700 }, "Frozen Vision Target f_B"));
+      svg.appendChild(el("text", { x: 430, y: 140, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 10 }, "DINOv2 ViT-B/14 or ConvNeXt CNN"));
+
+      svg.appendChild(el("line", { x1: 234, y1: 129, x2: 326, y2: 129, stroke: "var(--emerald)", "stroke-width": 2.2, "stroke-dasharray": "5,3" }));
+      svg.appendChild(el("rect", { x: 248, y: 115, width: 64, height: 26, rx: 6, fill: "var(--emerald-soft)", stroke: "var(--emerald)" }));
+      svg.appendChild(el("text", { x: 280, y: 132, "text-anchor": "middle", fill: "var(--emerald)", "font-size": 11, "font-weight": 700, "font-family": "var(--mono)" }, "Q ∈ O(d)"));
+
+      svg.appendChild(el("rect", { x: 75, y: 176, width: 410, height: 38, rx: 7, fill: "var(--surface)", stroke: "var(--border)" }));
+      svg.appendChild(el("text", { x: 280, y: 199, "text-anchor": "middle", fill: "var(--text)", "font-size": 10.5 }, "Evaluated zero-leakage on Flickr30k test (1k), ConvNeXt CNN, and OOD MS-COCO (5k)"));
+    },
+  },
+  {
+    title: "2. View Choice Controls Theorem 3's Scene Fraction ρ₃₂",
+    body: "Identical 33M BERT-S models trained on the exact same 29k captions behave radically differently depending solely on which pairs the loss pulls together. Pulling together different human captions of the same scene (good_view_notrim) cancels wording nuisances (ρ₃₂ = 0.804). Pulling together masked copies of the SAME caption (bad_view) or predicting the next token (next_token) preserves ~48% syntactic nuisance (ρ₃₂ ≈ 0.52), trapping cross-modal error above 2k(1−ρ) ≥ 30.5.",
+    math: "Lean 4 verified (Thm 3):  inf_{Q∈O(k)} E‖f_A − Q f_B‖² ≥ 2k(1 − ρ)   →   notrim: 31.7 ≥ 12.5  |  bad_view: 42.6 ≥ 30.5",
+    takeaway: "12/12 multi-seed verdict (SD < 0.01): good_view_notrim beats bad_view & NTP by 2.6× m10NN and 2.8–4.5× val1k R@1.",
+    warn: false,
+    draw(svg) {
+      const bars = [
+        { name: "good_view_notrim", rho: 0.8044, color: "var(--emerald)", y: 24, note: "80.4% scene · 19.6% nuisance" },
+        { name: "good_view (trimmed)", rho: 0.7535, color: "var(--accent)", y: 74, note: "75.4% scene · 24.6% nuisance" },
+        { name: "bad_view (same cap)", rho: 0.5203, color: "var(--amber)", y: 124, note: "52.0% scene · 48.0% nuisance" },
+        { name: "next_token (causal)", rho: 0.5164, color: "var(--crimson)", y: 174, note: "51.6% scene · 48.4% nuisance" },
+      ];
+      bars.forEach(b => {
+        svg.appendChild(el("text", { x: 16, y: b.y + 14, fill: "var(--text)", "font-size": 11, "font-weight": 600 }, b.name));
+        const x0 = 158, fullW = 376;
+        const sceneW = fullW * b.rho;
+        svg.appendChild(el("rect", { x: x0, y: b.y, width: sceneW, height: 22, rx: 4, fill: b.color, opacity: 0.9 }));
+        svg.appendChild(el("rect", { x: x0 + sceneW, y: b.y, width: fullW - sceneW, height: 22, rx: 4, fill: "var(--border)", opacity: 0.7 }));
+        svg.appendChild(el("text", { x: x0 + 8, y: b.y + 15, fill: "#ffffff", "font-size": 10, "font-weight": 700, "font-family": "var(--mono)" }, `ρ₃₂ = ${b.rho.toFixed(3)}`));
+        svg.appendChild(el("text", { x: x0 + fullW - 6, y: b.y + 34, "text-anchor": "end", fill: "var(--text-muted)", "font-size": 9.5 }, b.note));
+      });
+    },
+  },
+  {
+    title: "3. Capacity Inversion: Why a 31 MB Pure-Rust Codec Beats Its 33M GPU Teacher",
+    body: "With 200 epochs on 29k scenes, 12-layer self-attention begins memorizing caption-specific phrasing after epoch 40–80. Distilling the GPU teacher onto a static unigram+bigram table plus ONE closed-form GELU residual layer (Pure-Rust B3, 30.9 MB, zero PyTorch) physically cannot memorize long-range syntax—so it projects out nuisance and raises ρ₃₂ on 4/4 arms, beating even an early-stopped dropout=0.1 GPU teacher on Flickr, ConvNeXt CNN, and OOD MS-COCO 5k.",
+    math: "33M GPU (drop=0.1, ep80): cal30k 32.4% · COCO 5.8%   →   31 MB Rust B3 (38k seq/s CPU): cal30k 35.3% · COCO 7.6% (Q > A)",
+    takeaway: "Pure lexical TF-IDF+SVD (0 JEPA) only gets m10NN 0.075 / ρ₃₂ 0.502 — proving B3's leap comes strictly from Good-View JEPA.",
+    warn: false,
+    draw(svg) {
+      svg.appendChild(el("rect", { x: 18, y: 34, width: 155, height: 84, rx: 8, fill: "var(--surface)", stroke: "var(--accent)", "stroke-width": 1.6 }));
+      svg.appendChild(el("text", { x: 95, y: 58, "text-anchor": "middle", fill: "var(--text)", "font-size": 11.5, "font-weight": 700 }, "33M GPU BERT-S"));
+      svg.appendChild(el("text", { x: 95, y: 76, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 10 }, "12L attention · 132 MB"));
+      svg.appendChild(el("text", { x: 95, y: 94, "text-anchor": "middle", fill: "var(--accent)", "font-size": 10, "font-family": "var(--mono)" }, "cal30k 24.8–32.4%"));
+      svg.appendChild(el("text", { x: 95, y: 109, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 9.5 }, "retains syntax nuisance"));
+
+      svg.appendChild(el("line", { x1: 173, y1: 76, x2: 222, y2: 76, stroke: "var(--emerald)", "stroke-width": 2.2 }));
+      svg.appendChild(el("text", { x: 198, y: 66, "text-anchor": "middle", fill: "var(--emerald)", "font-size": 9.5, "font-weight": 700 }, "Rust CG"));
+      svg.appendChild(el("text", { x: 198, y: 92, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 9 }, "distill"));
+
+      svg.appendChild(el("rect", { x: 222, y: 24, width: 178, height: 104, rx: 8, fill: "var(--emerald-soft)", stroke: "var(--emerald)", "stroke-width": 2 }));
+      svg.appendChild(el("text", { x: 311, y: 48, "text-anchor": "middle", fill: "var(--emerald)", "font-size": 12, "font-weight": 700 }, "Pure-Rust Codec B3"));
+      svg.appendChild(el("text", { x: 311, y: 66, "text-anchor": "middle", fill: "var(--text)", "font-size": 10 }, "Uni+Bi + 1L-GELU · 30.9 MB"));
+      svg.appendChild(el("text", { x: 311, y: 84, "text-anchor": "middle", fill: "var(--emerald)", "font-size": 10.5, "font-weight": 700, "font-family": "var(--mono)" }, "cal30k 35.3% · CNN 27.1%"));
+      svg.appendChild(el("text", { x: 311, y: 101, "text-anchor": "middle", fill: "var(--text)", "font-size": 10, "font-family": "var(--mono)" }, "COCO-5k Q 7.6% > LinA 7.4%"));
+      svg.appendChild(el("text", { x: 311, y: 118, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 9.5 }, "37,985 seq/s CPU · 0 torch"));
+
+      svg.appendChild(el("rect", { x: 416, y: 34, width: 128, height: 84, rx: 8, fill: "var(--surface)", stroke: "var(--amber)", "stroke-width": 1.4, "stroke-dasharray": "4,3" }));
+      svg.appendChild(el("text", { x: 480, y: 58, "text-anchor": "middle", fill: "var(--text)", "font-size": 11, "font-weight": 700 }, "TF-IDF + SVD"));
+      svg.appendChild(el("text", { x: 480, y: 75, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 9.5 }, "same features, 0 JEPA"));
+      svg.appendChild(el("text", { x: 480, y: 94, "text-anchor": "middle", fill: "var(--amber)", "font-size": 10, "font-family": "var(--mono)" }, "m10NN 0.075"));
+      svg.appendChild(el("text", { x: 480, y: 109, "text-anchor": "middle", fill: "var(--amber)", "font-size": 10, "font-family": "var(--mono)" }, "ρ₃₂ = 0.502"));
+
+      svg.appendChild(el("rect", { x: 18, y: 148, width: 526, height: 60, rx: 8, fill: "var(--surface)", stroke: "var(--border)" }));
+      svg.appendChild(el("text", { x: 281, y: 171, "text-anchor": "middle", fill: "var(--text)", "font-size": 11, "font-weight": 600 }, "Why this matters: ρ₃₂ increases on 4/4 arms after static distillation"));
+      svg.appendChild(el("text", { x: 281, y: 192, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 10 }, "Low-capacity projection filters attention nuisance while keeping 97.5% of the scene neighborhood graph."));
+    },
+  },
+  {
+    title: "4. Two Hard Boundaries: Pretrained LM Warping & the Anchor-Free GW Barrier",
+    body: "Control #1 shows frozen billion-token LMs (BERT-base 3.3B tok, GPT-2 ~8B tok) trail 2.5M-token Good-View JEPA by 2.6–6.6× on m10NN AND fail strict OOD orthogonality (linear warp LinA beats rigid rotation Q by +2.7–3.9pp on COCO-5k). Control #3 exposes a two-part §5.2 boundary: 8D truncates away the signal even for a paired oracle (FOS 0.44–0.47), while at 64D the paired oracle finds strong alignment (FOS 0.190, R@1 5.1%) yet unpaired landmark GW remains stuck at exact chance (0.492).",
+    math: "OOD COCO-5k:  BERT Q 4.7% ≪ A 7.4%  |  GPT-2 Q 1.7% ≪ A 5.6%  |  64D Oracle FOS 0.190 vs Pair-Free GW 0.492",
+    takeaway: "Boundary conclusion: Orthogonal Platonic geometry exists & transfers OOD, but discovering Q still requires paired anchors.",
+    warn: true,
+    draw(svg) {
+      svg.appendChild(el("rect", { x: 18, y: 18, width: 252, height: 192, rx: 8, fill: "var(--surface)", stroke: "var(--violet)", "stroke-width": 1.6 }));
+      svg.appendChild(el("text", { x: 144, y: 40, "text-anchor": "middle", fill: "var(--text)", "font-size": 11.5, "font-weight": 700 }, "Boundary A: Orthogonality (COCO-5k)"));
+      const items = [
+        { lbl: "Rust B3 (JEPA)", q: 7.6, a: 7.4, col: "var(--emerald)", y: 66 },
+        { lbl: "BERT-base (3.3B)", q: 4.7, a: 7.4, col: "var(--violet)", y: 112 },
+        { lbl: "GPT-2 (~8B)", q: 1.7, a: 5.6, col: "var(--violet)", y: 158 },
+      ];
+      items.forEach(it => {
+        svg.appendChild(el("text", { x: 30, y: it.y, fill: "var(--text)", "font-size": 10, "font-weight": 600 }, it.lbl));
+        svg.appendChild(el("rect", { x: 30, y: it.y + 6, width: it.q * 22, height: 10, rx: 2, fill: it.col }));
+        svg.appendChild(el("text", { x: 34 + it.q * 22, y: it.y + 15, fill: "var(--text)", "font-size": 9.5, "font-family": "var(--mono)" }, `Q ${it.q}%`));
+        svg.appendChild(el("rect", { x: 30, y: it.y + 19, width: it.a * 22, height: 10, rx: 2, fill: "var(--text-muted)", opacity: 0.45 }));
+        svg.appendChild(el("text", { x: 34 + it.a * 22, y: it.y + 28, fill: "var(--text-muted)", "font-size": 9.5, "font-family": "var(--mono)" }, `A ${it.a}%`));
+      });
+
+      svg.appendChild(el("rect", { x: 290, y: 18, width: 252, height: 192, rx: 8, fill: "var(--surface)", stroke: "var(--crimson)", "stroke-width": 1.6 }));
+      svg.appendChild(el("text", { x: 416, y: 40, "text-anchor": "middle", fill: "var(--text)", "font-size": 11.5, "font-weight": 700 }, "Boundary B: 64D Anchor-Free GW"));
+      svg.appendChild(el("text", { x: 306, y: 74, fill: "var(--text)", "font-size": 10, "font-weight": 600 }, "Paired Oracle in R^64 (FOSCTTM ↓)"));
+      svg.appendChild(el("rect", { x: 306, y: 82, width: 0.1898 * 380, height: 18, rx: 4, fill: "var(--emerald)" }));
+      svg.appendChild(el("text", { x: 384, y: 95, fill: "var(--emerald)", "font-size": 10.5, "font-weight": 700, "font-family": "var(--mono)" }, "0.190 (5.1% R@1)"));
+
+      svg.appendChild(el("text", { x: 306, y: 130, fill: "var(--text)", "font-size": 10, "font-weight": 600 }, "Best Unpaired GW in R^64 (chance 0.50)"));
+      svg.appendChild(el("rect", { x: 306, y: 138, width: 0.4922 * 380, height: 18, rx: 4, fill: "var(--crimson)" }));
+      svg.appendChild(el("text", { x: 498, y: 151, fill: "var(--crimson)", "font-size": 10.5, "font-weight": 700, "font-family": "var(--mono)" }, "0.492"));
+
+      svg.appendChild(el("text", { x: 416, y: 190, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 9.8 }, "Existence of Q ≠ unsupervised GW recovery"));
+    },
+  },
+];
+
+let curExp = 0;
+function renderExplainer() {
+  const step = EXPLAINER_STEPS[curExp];
+  const svg = document.getElementById("svg-explainer");
+  svg.innerHTML = "";
+  step.draw(svg);
+  const copy = document.getElementById("exp-copy");
+  copy.innerHTML = `
+    <h3>${step.title}</h3>
+    <p>${step.body}</p>
+    <div class="explainer-math">${step.math}</div>
+    <p class="explainer-takeaway${step.warn ? " warn" : ""}">${step.takeaway}</p>
+  `;
+}
+
+const expTabs = document.getElementById("exp-tabs");
+expTabs.querySelectorAll("button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    curExp = Number(btn.dataset.step);
+    expTabs.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", "false"));
+    btn.setAttribute("aria-pressed", "true");
+    renderExplainer();
+  });
+});
+
+renderExplainer();
 renderMultiseed();
 renderScaling();
 renderControls();
