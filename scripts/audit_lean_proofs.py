@@ -52,6 +52,11 @@ STANDARD_THEOREMS: tuple[str, ...] = (
     "TailFlow.epps_pulley_angle_addition_recurrence",
     "TailFlow.subspace_truncation_energy_monotone",
     "TailFlow.gw_antipodal_reflection_blindness",
+    "TailFlow.platonic_transitive_rotation_bound",
+    "TailFlow.anisotropic_orthogonal_error_lower_bound",
+    "TailFlow.sigreg_gw_paradox_sign_flip_group",
+    "TailFlow.single_anchor_breaks_all_sign_flips",
+    "TailFlow.capacity_inversion_iff",
 )
 
 ZERO_AXIOM_THEOREMS: tuple[str, ...] = (

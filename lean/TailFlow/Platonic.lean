@@ -660,6 +660,250 @@ theorem gw_antipodal_reflection_blindness {Na Nb da db : ℕ}
     ring
   refine ⟨hgw, by linarith⟩
 
+/-! ## Section 7: First-Principles Deductive Laws — Transitivity, Affine Illusion & SIGReg--GW Paradox -/
+
+/-- **Multi-Modality Platonic Transitivity Law (`A → B → C`):**
+    If modalities `A ↔ B` align via `Q_AB ∈ O(k)` and `B ↔ C` align via `Q_BC ∈ O(k)`,
+    then the composed rotation `Q_AC = Q_AB * Q_BC` remains strictly orthogonal (`Q_ACᵀ Q_AC = I`)
+    and yields zero-calibration transitive alignment bounded by
+    `E‖f_A - Q_AC f_C‖² ≤ 2 E‖f_A - Q_AB f_B‖² + 2 E‖f_B - Q_BC f_C‖²`. -/
+theorem platonic_transitive_rotation_bound {N k : ℕ}
+    (p : Fin N → ℝ) (hp : ∀ x, 0 ≤ p x)
+    (fA fB fC : Fin N → Fin k → ℝ)
+    (Q_AB Q_BC : Matrix (Fin k) (Fin k) ℝ)
+    (hAB : Q_ABᵀ * Q_AB = 1) (hBC : Q_BCᵀ * Q_BC = 1) :
+    let Q_AC := Q_AB * Q_BC
+    Q_ACᵀ * Q_AC = 1 ∧
+      expectedSqNorm p (fun x => fA x - Q_AC.mulVec (fC x)) ≤
+        2 * expectedSqNorm p (fun x => fA x - Q_AB.mulVec (fB x)) +
+        2 * expectedSqNorm p (fun x => fB x - Q_BC.mulVec (fC x)) := by
+  intro Q_AC
+  have hQAC : Q_ACᵀ * Q_AC = 1 := by
+    calc
+      (Q_AB * Q_BC)ᵀ * (Q_AB * Q_BC)
+          = Q_BCᵀ * (Q_ABᵀ * Q_AB) * Q_BC := by
+            simp [Matrix.transpose_mul, Matrix.mul_assoc]
+      _ = Q_BCᵀ * 1 * Q_BC := by rw [hAB]
+      _ = Q_BCᵀ * Q_BC := by simp
+      _ = 1 := hBC
+  refine ⟨hQAC, ?_⟩
+  unfold expectedSqNorm
+  rw [Finset.mul_sum, Finset.mul_sum, ← Finset.sum_add_distrib]
+  refine Finset.sum_le_sum fun x _ => ?_
+  have hstep :
+      sqNorm (fA x - Q_AC.mulVec (fC x)) ≤
+        2 * sqNorm (fA x - Q_AB.mulVec (fB x)) +
+        2 * sqNorm (fB x - Q_BC.mulVec (fC x)) := by
+    have hrot :
+        sqNorm (Q_AB.mulVec (fB x) - Q_AC.mulVec (fC x)) =
+          sqNorm (fB x - Q_BC.mulVec (fC x)) := by
+      have hmul : Q_AC.mulVec (fC x) = Q_AB.mulVec (Q_BC.mulVec (fC x)) := by
+        dsimp [Q_AC]
+        rw [Matrix.mulVec_mulVec]
+      rw [hmul]
+      exact orthogonal_sqNorm_sub Q_AB hAB (fB x) (Q_BC.mulVec (fC x))
+    rw [← hrot]
+    unfold sqNorm dotProduct
+    rw [Finset.mul_sum, Finset.mul_sum, ← Finset.sum_add_distrib]
+    refine Finset.sum_le_sum fun i _ => ?_
+    simp only [Pi.sub_apply]
+    nlinarith [sq_nonneg ((fA x i - Q_AB.mulVec (fB x) i) - (Q_AB.mulVec (fB x) i - Q_AC.mulVec (fC x) i))]
+  have hpx := hp x
+  nlinarith
+
+/-- Helper: every diagonal entry of an orthogonal matrix obeys `Q i i ≤ 1`. -/
+theorem orthogonal_diag_le_one {k : ℕ}
+    (Q : Matrix (Fin k) (Fin k) ℝ) (hQ : Qᵀ * Q = 1) (i : Fin k) :
+    Q i i ≤ 1 := by
+  have hcol : ∑ r : Fin k, Q r i * Q r i = 1 := by
+    have h1 := congrFun (congrFun hQ i) i
+    simpa [Matrix.mul_apply, Matrix.transpose_apply, Matrix.one_apply] using h1
+  have hterm : Q i i * Q i i ≤ ∑ r : Fin k, Q r i * Q r i := by
+    refine Finset.single_le_sum (f := fun r => Q r i * Q r i)
+      (fun r _ => mul_self_nonneg (Q r i)) (Finset.mem_univ i)
+  have hsq : Q i i * Q i i ≤ 1 := by linarith
+  nlinarith
+
+/-- **The Affine Illusion Theorem (Why `LinA ≫ Q` on BERT-base & GPT-2 Proves Anisotropy):**
+    Suppose a representation `f_A(z) = diag(σ) · h*(z)` scales an isotropic Platonic state `h*`
+    (`Cov(h*) = I_k`) by positive singular values `σ_i > 0`. Then:
+    (1) the unconstrained linear map `A = diag(σ⁻¹)` achieves **exact zero error**, hiding all
+        anisotropy; whereas
+    (2) **every** orthogonal rotation `Q ∈ O(k)` suffers squared alignment error at least
+        `∑_i (σ_i - 1)²` (strictly positive whenever any `σ_i ≠ 1`).
+    Thus SIGReg isotropy (`σ_i = 1`) is necessary for rigid orthogonal alignment `Q` to match
+    unconstrained linear decodability `A`. -/
+theorem anisotropic_orthogonal_error_lower_bound {N k : ℕ}
+    (p : Fin N → ℝ) (h : Fin N → Fin k → ℝ) (σ : Fin k → ℝ)
+    (hσ : ∀ i, 0 < σ i)
+    (hcov : ∀ a b : Fin k, ∑ z : Fin N, p z * (h z a * h z b) = if a = b then 1 else 0)
+    (Q : Matrix (Fin k) (Fin k) ℝ) (hQ : Qᵀ * Q = 1) :
+    let fA : Fin N → Fin k → ℝ := fun z i => σ i * h z i
+    let A_inv : Fin N → Fin k → ℝ := fun z i => (σ i)⁻¹ * fA z i
+    expectedSqNorm p (fun z => A_inv z - h z) = 0 ∧
+      ∑ i : Fin k, (σ i - 1) ^ 2 ≤ expectedSqNorm p (fun z => fA z - Q.mulVec (h z)) := by
+  intro fA A_inv
+  have hAzero : expectedSqNorm p (fun z => A_inv z - h z) = 0 := by
+    unfold expectedSqNorm sqNorm dotProduct
+    refine Finset.sum_eq_zero fun z _ => ?_
+    have h0 : ∑ i : Fin k, (A_inv z - h z) i * (A_inv z - h z) i = 0 := by
+      refine Finset.sum_eq_zero fun i _ => ?_
+      have hne : σ i ≠ 0 := ne_of_gt (hσ i)
+      simp only [Pi.sub_apply, A_inv, fA]
+      rw [inv_mul_cancel_left₀ hne]
+      ring
+    exact mul_eq_zero.mpr (Or.inr h0)
+  refine ⟨hAzero, ?_⟩
+  have hterm1 : expectedSqNorm p fA = ∑ i : Fin k, σ i * σ i := by
+    unfold expectedSqNorm sqNorm dotProduct
+    simp_rw [Finset.mul_sum]
+    rw [Finset.sum_comm]
+    refine Finset.sum_congr rfl fun i _ => ?_
+    have hstep :
+        (∑ z : Fin N, p z * (fA z i * fA z i)) =
+          (σ i * σ i) * ∑ z : Fin N, p z * (h z i * h z i) := by
+      rw [Finset.mul_sum]
+      refine Finset.sum_congr rfl fun z _ => ?_
+      dsimp [fA]; ring
+    rw [hstep, hcov i i]
+    simp
+  have hterm2 : expectedSqNorm p (fun z => Q.mulVec (h z)) = ∑ _i : Fin k, (1 : ℝ) := by
+    have hQnorm : expectedSqNorm p (fun z => Q.mulVec (h z)) = expectedSqNorm p h := by
+      unfold expectedSqNorm
+      refine Finset.sum_congr rfl fun z _ => ?_
+      rw [sqNorm_orthogonal_mulVec Q hQ (h z)]
+    rw [hQnorm]
+    unfold expectedSqNorm sqNorm dotProduct
+    simp_rw [Finset.mul_sum]
+    rw [Finset.sum_comm]
+    refine Finset.sum_congr rfl fun i _ => ?_
+    simpa using hcov i i
+  have hcross :
+      (∑ z : Fin N, p z * dotProduct (fA z) (Q.mulVec (h z))) =
+        ∑ i : Fin k, σ i * Q i i := by
+    have hexp : ∀ z : Fin N,
+        p z * dotProduct (fA z) (Q.mulVec (h z)) =
+          ∑ i : Fin k, ∑ j : Fin k, σ i * Q i j * (p z * (h z i * h z j)) := by
+      intro z
+      simp only [dotProduct, Matrix.mulVec, Finset.mul_sum]
+      refine Finset.sum_congr rfl fun i _ => ?_
+      refine Finset.sum_congr rfl fun j _ => ?_
+      dsimp [fA]; ring
+    simp_rw [hexp]
+    rw [Finset.sum_comm]
+    refine Finset.sum_congr rfl fun i _ => ?_
+    rw [Finset.sum_comm]
+    have hinner :
+        (∑ j : Fin k, ∑ z : Fin N, σ i * Q i j * (p z * (h z i * h z j))) =
+          ∑ j : Fin k, σ i * Q i j * (if i = j then (1 : ℝ) else 0) := by
+      refine Finset.sum_congr rfl fun j _ => ?_
+      rw [← Finset.mul_sum, hcov i j]
+    rw [hinner]
+    simp
+  have hmse :
+      expectedSqNorm p (fun z => fA z - Q.mulVec (h z)) =
+        ∑ i : Fin k, (σ i * σ i + 1 - 2 * σ i * Q i i) := by
+    have hexp :
+        expectedSqNorm p (fun z => fA z - Q.mulVec (h z)) =
+          expectedSqNorm p fA + expectedSqNorm p (fun z => Q.mulVec (h z)) -
+            2 * ∑ z : Fin N, p z * dotProduct (fA z) (Q.mulVec (h z)) := by
+      unfold expectedSqNorm
+      have hpt : ∀ z : Fin N,
+          p z * sqNorm (fA z - Q.mulVec (h z)) =
+            p z * sqNorm (fA z) + p z * sqNorm (Q.mulVec (h z)) -
+              2 * (p z * dotProduct (fA z) (Q.mulVec (h z))) := by
+        intro z
+        rw [sqNorm_sub_expand (fA z) (Q.mulVec (h z))]
+        ring
+      simp_rw [hpt]
+      rw [Finset.sum_sub_distrib, Finset.sum_add_distrib, ← Finset.mul_sum]
+    rw [hexp, hterm1, hterm2, hcross, Finset.mul_sum, ← Finset.sum_add_distrib, ← Finset.sum_sub_distrib]
+    refine Finset.sum_congr rfl fun i _ => by ring
+  rw [hmse]
+  refine Finset.sum_le_sum fun i _ => ?_
+  have hQi : Q i i ≤ 1 := orthogonal_diag_le_one Q hQ i
+  have hσi : 0 < σ i := hσ i
+  nlinarith
+
+/-- **The SIGReg--GW Paradox (Hyperoctahedral `2^d` Symmetry Obstruction):**
+    For EVERY coordinate sign-flip vector `s : Fin d → ℝ` with `s r ^ 2 = 1` (all `2^d` elements
+    of the hyperoctahedral sign group, e.g., `2^64 ≈ 1.8 × 10^19` symmetries in 64D),
+    `S = diag(s)` is orthogonal (`Sᵀ S = I`, preserving isotropic SIGReg Gaussianity `N(0, I_d)`),
+    leaves the Gromov--Wasserstein objective identically unchanged (`GW(S X, Y, T) = GW(X, Y, T)`),
+    and cancels cross-modal cosine identically to zero when averaged with `-S`.
+    Thus SIGReg's isotropic Gaussianity maximizes the exact symmetry group that blinds pair-free GW. -/
+theorem sigreg_gw_paradox_sign_flip_group {Na Nb d db : ℕ}
+    (s : Fin d → ℝ) (hs : ∀ r, s r * s r = 1)
+    (X : Fin Na → Fin d → ℝ) (Y : Fin Nb → Fin db → ℝ)
+    (T : Fin Na → Fin Nb → ℝ) (x y : Fin d → ℝ) :
+    let S : Matrix (Fin d) (Fin d) ℝ := Matrix.diagonal s
+    Sᵀ * S = 1 ∧
+      gwObjective (fun i => S.mulVec (X i)) Y T = gwObjective X Y T ∧
+      dotProduct (S.mulVec x) y + dotProduct ((-S).mulVec x) y = 0 := by
+  intro S
+  have hS : Sᵀ * S = 1 := by
+    ext i j
+    by_cases h : i = j
+    · subst h
+      simp [S, Matrix.mul_apply, Matrix.diagonal_apply, hs i]
+    · simp [S, Matrix.mul_apply, Matrix.diagonal_apply, h]
+  have hI : (1 : Matrix (Fin db) (Fin db) ℝ)ᵀ * 1 = 1 := by simp
+  have hgw : gwObjective (fun i => S.mulVec (X i)) Y T = gwObjective X Y T := by
+    simpa using gw_objective_orthogonal_invariant X Y T S hS (1 : Matrix (Fin db) (Fin db) ℝ) hI
+  have hcancel : dotProduct (S.mulVec x) y + dotProduct ((-S).mulVec x) y = 0 := by
+    unfold dotProduct
+    rw [← Finset.sum_add_distrib]
+    refine Finset.sum_eq_zero fun r _ => ?_
+    simp [Matrix.neg_mulVec, Pi.neg_apply]
+  exact ⟨hS, hgw, hcancel⟩
+
+/-- **Single-Anchor Sign-Symmetry Breaking Law (Formal Link to `olaya-align-v1`):**
+    While all `2^d` hyperoctahedral sign flips are indistinguishable to pair-free GW,
+    any single paired anchor `a` with `a r₀ ≠ 0` strictly separates the true identity alignment
+    from every sign flip `s` with `s r₀ = -1`: `0 = ‖a - a‖² < ‖s ⊙ a - a‖²`. -/
+theorem single_anchor_breaks_all_sign_flips {d : ℕ}
+    (s a : Fin d → ℝ) (r₀ : Fin d) (hs : s r₀ = -1) (ha : a r₀ ≠ 0) :
+    0 < sqNorm (fun r => s r * a r - a r) := by
+  unfold sqNorm dotProduct
+  have hpos : 0 < (s r₀ * a r₀ - a r₀) * (s r₀ * a r₀ - a r₀) := by
+    rw [hs]
+    have hsq : 0 < a r₀ * a r₀ := mul_self_pos.mpr ha
+    nlinarith
+  have hle :
+      (s r₀ * a r₀ - a r₀) * (s r₀ * a r₀ - a r₀) ≤
+        ∑ r : Fin d, (s r * a r - a r) * (s r * a r - a r) :=
+    Finset.single_le_sum (f := fun r => (s r * a r - a r) * (s r * a r - a r))
+      (fun r _ => mul_self_nonneg _) (Finset.mem_univ r₀)
+  linarith
+
+/-- **Exact Necessary & Sufficient Capacity-Inversion Law (`↔`):**
+    For any teacher with `0 < ρ < 1`, scene retention `α > 0`, and nuisance retention `β ≥ 0`,
+    static distillation strictly increases the scene-explained variance fraction (`ρ' > ρ`)
+    **if and only if** the static subspace contracts nuisance strictly more than signal (`β < α`). -/
+theorem capacity_inversion_iff (ρ α β : ℝ)
+    (hρ0 : 0 < ρ) (hρ1 : ρ < 1) (hα : 0 < α) (hβ0 : 0 ≤ β) :
+    ρ < (α * ρ) / (α * ρ + β * (1 - ρ)) ↔ β < α := by
+  have h1m : 0 < 1 - ρ := sub_pos.mpr hρ1
+  have hden : 0 < α * ρ + β * (1 - ρ) := by
+    have h1 : 0 < α * ρ := mul_pos hα hρ0
+    have h2 : 0 ≤ β * (1 - ρ) := mul_nonneg hβ0 (le_of_lt h1m)
+    linarith
+  rw [lt_div_iff₀ hden]
+  constructor
+  · intro hlt
+    have hdiff : 0 < (α - β) * (ρ * (1 - ρ)) := by nlinarith
+    have hρprod : 0 < ρ * (1 - ρ) := mul_pos hρ0 h1m
+    have hab : 0 < α - β := by
+      by_contra hle
+      push Not at hle
+      have : (α - β) * (ρ * (1 - ρ)) ≤ 0 := mul_nonpos_of_nonpos_of_nonneg hle (le_of_lt hρprod)
+      linarith
+    linarith
+  · intro hβα
+    have h1 : 0 < α - β := sub_pos.mpr hβα
+    have h2 : 0 < (α - β) * ρ * (1 - ρ) := mul_pos (mul_pos h1 hρ0) h1m
+    nlinarith
+
 end TailFlow
 
 #print axioms TailFlow.injective_rendering_world_reduction
@@ -678,3 +922,8 @@ end TailFlow
 #print axioms TailFlow.epps_pulley_angle_addition_recurrence
 #print axioms TailFlow.subspace_truncation_energy_monotone
 #print axioms TailFlow.gw_antipodal_reflection_blindness
+#print axioms TailFlow.platonic_transitive_rotation_bound
+#print axioms TailFlow.anisotropic_orthogonal_error_lower_bound
+#print axioms TailFlow.sigreg_gw_paradox_sign_flip_group
+#print axioms TailFlow.single_anchor_breaks_all_sign_flips
+#print axioms TailFlow.capacity_inversion_iff
