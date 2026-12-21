@@ -276,6 +276,8 @@ class TextEncoder(nn.Module):
         pad_id: int = 0,
         dropout: float = 0.0,
         grad_checkpoint: bool = False,
+        varlen: bool = False,
+        fp8: bool = False,
     ) -> None:
         super().__init__()
         self.causal = causal
@@ -283,11 +285,20 @@ class TextEncoder(nn.Module):
         self.dim = dim
         self.proj_dim = proj_dim
         self.grad_checkpoint = bool(grad_checkpoint)
+        self.varlen = bool(varlen)
+        self.fp8 = bool(fp8)
         self.token = nn.Embedding(vocab_size, dim, padding_idx=pad_id)
         self.pos = nn.Parameter(torch.zeros(1, max_len, dim))
         nn.init.normal_(self.pos, std=0.02)
         self.emb_drop = nn.Dropout(float(dropout))
-        self.blocks = nn.ModuleList([SDPABlock(dim, heads, dropout=dropout) for _ in range(depth)])
+        if self.varlen:
+            from hyp015_triton_varlen_attn import VarlenBlock
+
+            self.blocks: nn.ModuleList = nn.ModuleList(
+                [VarlenBlock(dim, heads, dropout=dropout, fp8=self.fp8) for _ in range(depth)]
+            )
+        else:
+            self.blocks = nn.ModuleList([SDPABlock(dim, heads, dropout=dropout) for _ in range(depth)])
         self.norm = nn.LayerNorm(dim)
         self.projector = nn.Sequential(
             nn.Linear(dim, proj_dim),
@@ -330,9 +341,27 @@ class TextEncoder(nn.Module):
 
     def embed(self, ids: Tensor, valid_mask: Tensor, *, use_projector: bool = True) -> Tensor:
         """Mean-pooled representation (backbone 384D or projector 512D)."""
-        h = self.backbone(ids, valid_mask)
-        keep = valid_mask.unsqueeze(-1).to(h.dtype)
-        pooled = (h * keep).sum(1) / keep.sum(1).clamp(min=1.0)
+        if self.varlen:
+            from hyp015_triton_varlen_attn import pack_padded_batch, varlen_mean_pool
+
+            safe = valid_mask.clone()
+            safe[~safe.any(dim=1), 0] = True
+            flat_ids, flat_pos, cu_seqlens, max_l = pack_padded_batch(ids, safe)
+            h = self.emb_drop(self.token(flat_ids) + self.pos[0, flat_pos])
+            pad_tail = (-h.shape[0]) % 16 if self.fp8 else 0
+            if pad_tail:
+                h = torch.cat([h, torch.zeros((pad_tail, h.shape[1]), device=h.device, dtype=h.dtype)], dim=0)
+            for blk in self.blocks:
+                if self.grad_checkpoint and self.training:
+                    h = torch.utils.checkpoint.checkpoint(blk, h, cu_seqlens, max_l, self.causal, use_reentrant=False)
+                else:
+                    h = blk(h, cu_seqlens, max_l, self.causal)
+            h = self.norm(h)
+            pooled = varlen_mean_pool(h, cu_seqlens)
+        else:
+            h = self.backbone(ids, valid_mask)
+            keep = valid_mask.unsqueeze(-1).to(h.dtype)
+            pooled = (h * keep).sum(1) / keep.sum(1).clamp(min=1.0)
         if use_projector:
             projected: Tensor = self.projector(pooled)
             return projected
@@ -564,6 +593,8 @@ class TrainConfig:
     seed: int = 42
     dropout: float = 0.0
     grad_checkpoint: bool = False
+    varlen: bool = False
+    fp8: bool = False
     amp: bool = True
     use_compile: bool = True
     log_every: int = 10
@@ -595,8 +626,11 @@ def train_arm(corpus: ArrowCorpus, cfg: TrainConfig, device: torch.device) -> tu
         pad_id=corpus.pad_id,
         dropout=cfg.dropout,
         grad_checkpoint=cfg.grad_checkpoint,
+        varlen=cfg.varlen and not causal,
+        fp8=cfg.fp8,
     ).to(device)
-    model: Any = torch.compile(raw_model, dynamic=False) if (cfg.use_compile and device.type == "cuda") else raw_model
+    use_compile = cfg.use_compile and device.type == "cuda" and not (cfg.varlen and not causal)
+    model: Any = torch.compile(raw_model, dynamic=False) if use_compile else raw_model
 
     opt = torch.optim.AdamW(
         raw_model.parameters(),
@@ -734,6 +768,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seeds", nargs="+", type=int, default=[42])
     ap.add_argument("--dropout", type=float, default=0.0)
     ap.add_argument("--grad-checkpoint", action="store_true")
+    ap.add_argument("--varlen", action="store_true", help="use zero-pad Triton varlen attention & fused norm/GELU")
+    ap.add_argument("--fp8", action="store_true", help="enable Blackwell dynamic e4m3fn FP8 Linear with --varlen")
     ap.add_argument("--save-mid-epoch", type=int, default=0)
     ap.add_argument("--ckpt-tag", default="")
     ap.add_argument("--no-amp", action="store_true")
@@ -802,6 +838,8 @@ def main(argv: list[str] | None = None) -> int:
                 seed=seed,
                 dropout=args.dropout,
                 grad_checkpoint=args.grad_checkpoint,
+                varlen=args.varlen,
+                fp8=args.fp8,
                 amp=not args.no_amp,
                 use_compile=not args.no_compile,
                 log_every=args.log_every,

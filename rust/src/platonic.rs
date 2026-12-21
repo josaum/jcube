@@ -674,6 +674,77 @@ pub fn platonic_spectral_fit_ipc(
 // 2. Pure-Rust Distilled Static + 1-Layer GELU Platonic Encoder (Zero Torch!)
 // ============================================================================
 
+#[inline(always)]
+fn axpy_f32(dst: &mut [f32], src: &[f32], alpha: f32) {
+    if alpha == 0.0 {
+        return;
+    }
+    for (d, &s) in dst.iter_mut().zip(src.iter()) {
+        *d = alpha.mul_add(s, *d);
+    }
+}
+
+/// Register-blocked small-batch GEMM accumulation: `C[0..m, 0..n] += A[0..m, 0..k] @ B[0..k, 0..n]`
+/// (row-major). Sweeps `j`-panels of `B` (`k × 8` = 12 KB, L1-resident) on the outer loop across
+/// all `m` rows of `A`, keeping a `4 × 8` accumulator tile in SIMD registers across the `k` loop.
+#[inline]
+fn gemm_accum_small(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize) {
+    const BM: usize = 4;
+    const BN: usize = 8;
+    let mut j = 0;
+    while j + BN <= n {
+        let mut i = 0;
+        while i + BM <= m {
+            let mut acc = [[0.0_f32; BN]; BM];
+            for p in 0..k {
+                let b_row = &b[p * n + j..p * n + j + BN];
+                let a0 = a[i * k + p];
+                let a1 = a[(i + 1) * k + p];
+                let a2 = a[(i + 2) * k + p];
+                let a3 = a[(i + 3) * k + p];
+                for lane in 0..BN {
+                    let bv = b_row[lane];
+                    acc[0][lane] = a0.mul_add(bv, acc[0][lane]);
+                    acc[1][lane] = a1.mul_add(bv, acc[1][lane]);
+                    acc[2][lane] = a2.mul_add(bv, acc[2][lane]);
+                    acc[3][lane] = a3.mul_add(bv, acc[3][lane]);
+                }
+            }
+            for r in 0..BM {
+                let c_slice = &mut c[(i + r) * n + j..(i + r) * n + j + BN];
+                for lane in 0..BN {
+                    c_slice[lane] += acc[r][lane];
+                }
+            }
+            i += BM;
+        }
+        while i < m {
+            let mut acc = [0.0_f32; BN];
+            for p in 0..k {
+                let av = a[i * k + p];
+                let b_row = &b[p * n + j..p * n + j + BN];
+                for lane in 0..BN {
+                    acc[lane] = av.mul_add(b_row[lane], acc[lane]);
+                }
+            }
+            let c_slice = &mut c[i * n + j..i * n + j + BN];
+            for lane in 0..BN {
+                c_slice[lane] += acc[lane];
+            }
+            i += 1;
+        }
+        j += BN;
+    }
+    if j < n {
+        for i in 0..m {
+            for p in 0..k {
+                let av = a[i * k + p];
+                axpy_f32(&mut c[i * n + j..i * n + n], &b[p * n + j..p * n + n], av);
+            }
+        }
+    }
+}
+
 #[inline]
 fn fast_tanh_gelu(x: f32) -> f32 {
     let x3 = x * x * x;
@@ -880,111 +951,141 @@ pub fn platonic_static_encode_ipc(
         0
     };
 
+    // Cache-blocked M=32 sequence micro-kernel: eliminates per-sequence heap allocations
+    // and reuses each L1-resident k×8 weight panel of W1/W2 across 32 sequences at once.
+    const BLOCK_M: usize = 32;
     let mut out_flat = vec![0.0_f32; out_elems];
     out_flat
-        .par_chunks_mut(d_out)
+        .par_chunks_mut(BLOCK_M * d_out)
         .enumerate()
-        .for_each(|(seq_i, out_row)| {
-            let s = flat_offsets[seq_i];
-            let e = flat_offsets[seq_i + 1];
-            let toks = &flat_tokens[s..e];
+        .for_each(|(blk_i, out_blk)| {
+            let seq_start = blk_i * BLOCK_M;
+            let m_eff = (n_seq - seq_start).min(BLOCK_M);
+            let mut clean: Vec<u64> = Vec::with_capacity(64);
+            let mut buckets: Vec<usize> = Vec::with_capacity(128);
+            let mut uniq: Vec<(usize, f32)> = Vec::with_capacity(128);
+            let mut z_blk = vec![0.0_f32; m_eff * d_lin];
+            let mut non_empty = [false; BLOCK_M];
 
-            // Filter padding/OOV tokens and any caller-configured ignored token IDs
-            let mut clean: Vec<u64> = Vec::with_capacity(toks.len());
-            for &t in toks {
-                if t > 0 && (t as usize) < vocab_size && !ignored_ids.contains(&t) {
-                    clean.push(t as u64);
+            for local_i in 0..m_eff {
+                let seq_i = seq_start + local_i;
+                let s = flat_offsets[seq_i];
+                let e = flat_offsets[seq_i + 1];
+                let toks = &flat_tokens[s..e];
+                clean.clear();
+                for &t in toks {
+                    if t > 0 && (t as usize) < vocab_size && !ignored_ids.contains(&t) {
+                        clean.push(t as u64);
+                    }
                 }
-            }
-            if clean.is_empty() {
-                return;
-            }
+                if clean.is_empty() {
+                    continue;
+                }
+                non_empty[local_i] = true;
+                buckets.clear();
+                for &t in &clean {
+                    buckets.push(t as usize);
+                }
+                if bigram_buckets > 0 && clean.len() >= 2 {
+                    for w in clean.windows(2) {
+                        let h = ((w[0].wrapping_mul(1_000_003))
+                            ^ (w[1].wrapping_mul(2_654_435_761)))
+                            & bi_mask;
+                        buckets.push(vocab_size + h as usize);
+                    }
+                }
+                buckets.sort_unstable();
 
-            let mut buckets: Vec<usize> = Vec::with_capacity(clean.len() * 2);
-            for &t in &clean {
-                buckets.push(t as usize);
-            }
-            if bigram_buckets > 0 && clean.len() >= 2 {
-                for w in clean.windows(2) {
-                    let h = ((w[0].wrapping_mul(1_000_003)) ^ (w[1].wrapping_mul(2_654_435_761)))
-                        & bi_mask;
-                    buckets.push(vocab_size + h as usize);
+                uniq.clear();
+                let mut i = 0;
+                let mut sq_norm = 0.0_f32;
+                while i < buckets.len() {
+                    let b_id = buckets[i];
+                    let mut cnt = 1usize;
+                    while i + cnt < buckets.len() && buckets[i + cnt] == b_id {
+                        cnt += 1;
+                    }
+                    let mut w = (cnt as f32).ln_1p();
+                    if let Some(ref idf_v) = idf {
+                        w *= idf_v[b_id];
+                    }
+                    if hellinger {
+                        w = w.max(0.0).sqrt();
+                    }
+                    sq_norm += w * w;
+                    uniq.push((b_id, w));
+                    i += cnt;
                 }
-            }
-            buckets.sort_unstable();
-
-            // Count unique buckets, apply log1p * idf (+ optional Hellinger sqrt) and row-L2 norm
-            let mut uniq: Vec<(usize, f32)> = Vec::with_capacity(buckets.len());
-            let mut i = 0;
-            let mut sq_norm = 0.0_f32;
-            while i < buckets.len() {
-                let b_id = buckets[i];
-                let mut cnt = 1usize;
-                while i + cnt < buckets.len() && buckets[i + cnt] == b_id {
-                    cnt += 1;
-                }
-                let mut w = (cnt as f32).ln_1p();
-                if let Some(ref idf_v) = idf {
-                    w *= idf_v[b_id];
-                }
-                if hellinger {
-                    w = w.max(0.0).sqrt();
-                }
-                sq_norm += w * w;
-                uniq.push((b_id, w));
-                i += cnt;
-            }
-            let inv_norm = if sq_norm > 1e-16 {
-                1.0 / sq_norm.sqrt()
-            } else {
-                0.0
-            };
-
-            // Sparse weighted lookup sum -> z_lin (d_lin,)
-            let mut z_lin = vec![0.0_f32; d_lin];
-            for (b_id, w_raw) in uniq {
-                let w = w_raw * inv_norm;
-                let row = &w_tok[b_id * d_lin..(b_id + 1) * d_lin];
-                for j in 0..d_lin {
-                    z_lin[j] += w * row[j];
+                let inv_norm = if sq_norm > 1e-16 {
+                    1.0 / sq_norm.sqrt()
+                } else {
+                    0.0
+                };
+                let z_row = &mut z_blk[local_i * d_lin..(local_i + 1) * d_lin];
+                for &(b_id, w_raw) in &uniq {
+                    let w = w_raw * inv_norm;
+                    let row = &w_tok[b_id * d_lin..(b_id + 1) * d_lin];
+                    axpy_f32(z_row, row, w);
                 }
             }
 
             if let Some(ref nl) = nl_head {
-                // Hidden layer h = gelu(z_lin @ W1 + b1)
-                let mut hidden = nl.b1.clone();
-                for (j, &zj) in z_lin.iter().enumerate() {
-                    let w1_row = &nl.w1[j * nl.h..(j + 1) * nl.h];
-                    for k in 0..nl.h {
-                        hidden[k] += zj * w1_row[k];
+                let mut h_blk = vec![0.0_f32; m_eff * nl.h];
+                for local_i in 0..m_eff {
+                    if non_empty[local_i] {
+                        h_blk[local_i * nl.h..(local_i + 1) * nl.h].copy_from_slice(&nl.b1);
                     }
                 }
-                for hk in &mut hidden {
-                    *hk = fast_tanh_gelu(*hk);
-                }
-                // Output out = [z_lin, hidden] @ W2
-                for (j, &zj) in z_lin.iter().enumerate() {
-                    let w2_row = &nl.w2[j * d_out..(j + 1) * d_out];
-                    for o in 0..d_out {
-                        out_row[o] += zj * w2_row[o];
+                // Register-blocked 4x8 GEMM: h_blk[m_eff, h] += z_blk[m_eff, d_lin] @ W1[d_lin, h]
+                gemm_accum_small(&z_blk, &nl.w1, &mut h_blk, m_eff, d_lin, nl.h);
+                for local_i in 0..m_eff {
+                    if non_empty[local_i] {
+                        for hk in &mut h_blk[local_i * nl.h..(local_i + 1) * nl.h] {
+                            *hk = fast_tanh_gelu(*hk);
+                        }
+                    } else {
+                        h_blk[local_i * nl.h..(local_i + 1) * nl.h].fill(0.0);
                     }
                 }
-                for (k, &hk) in hidden.iter().enumerate() {
-                    let w2_row = &nl.w2[(d_lin + k) * d_out..(d_lin + k + 1) * d_out];
-                    for o in 0..d_out {
-                        out_row[o] += hk * w2_row[o];
+                // Register-blocked 4x8 GEMM: out_blk += z_blk @ W2[:d_lin] + h_blk @ W2[d_lin:]
+                let out_slice = &mut out_blk[..m_eff * d_out];
+                gemm_accum_small(
+                    &z_blk,
+                    &nl.w2[..d_lin * d_out],
+                    out_slice,
+                    m_eff,
+                    d_lin,
+                    d_out,
+                );
+                gemm_accum_small(
+                    &h_blk,
+                    &nl.w2[d_lin * d_out..],
+                    out_slice,
+                    m_eff,
+                    nl.h,
+                    d_out,
+                );
+                for local_i in 0..m_eff {
+                    if !non_empty[local_i] {
+                        out_slice[local_i * d_out..(local_i + 1) * d_out].fill(0.0);
                     }
                 }
             } else {
-                out_row.copy_from_slice(&z_lin);
+                out_blk[..m_eff * d_out].copy_from_slice(&z_blk);
             }
 
             if l2_normalize_out {
-                let n2: f32 = out_row.iter().map(|&v| v * v).sum();
-                if n2 > 1e-16 {
-                    let inv = 1.0 / n2.sqrt();
-                    for v in out_row.iter_mut() {
-                        *v *= inv;
+                for local_i in 0..m_eff {
+                    if !non_empty[local_i] {
+                        continue;
+                    }
+                    let out_row = &mut out_blk[local_i * d_out..(local_i + 1) * d_out];
+                    let n2: f32 = out_row.iter().map(|&v| v * v).sum();
+                    if n2 > 1e-16 {
+                        let inv = 1.0 / n2.sqrt();
+                        for v in out_row.iter_mut() {
+                            *v *= inv;
+                        }
                     }
                 }
             }
@@ -1441,29 +1542,36 @@ pub fn platonic_static_distill_ipc(
         }
     }
 
-    // Batched Conjugate Gradient over all `dim` columns in parallel:
+    // Batched Conjugate Gradient over all `dim` columns in parallel with fused reductions:
     let mut w_mat = vec![0.0_f32; table_elems];
     let mut r_mat = vec![0.0_f32; table_elems];
-    r_mat
+    let mut rs_old: Vec<f64> = r_mat
         .par_chunks_mut(dim)
         .enumerate()
-        .for_each(|(c_i, r_row)| {
-            for &(row_i, x_val) in &csc_cols[c_i] {
-                let y_row = &y_flat[row_i * dim..(row_i + 1) * dim];
-                for j in 0..dim {
-                    r_row[j] += x_val * y_row[j];
+        .fold(
+            || vec![0.0_f64; dim],
+            |mut acc, (c_i, r_row)| {
+                for &(row_i, x_val) in &csc_cols[c_i] {
+                    let y_row = &y_flat[row_i * dim..(row_i + 1) * dim];
+                    axpy_f32(r_row, y_row, x_val);
                 }
-            }
-        });
+                for (a, &rv) in acc.iter_mut().zip(r_row.iter()) {
+                    let v = f64::from(rv);
+                    *a += v * v;
+                }
+                acc
+            },
+        )
+        .reduce(
+            || vec![0.0_f64; dim],
+            |mut a, b| {
+                for (x, y) in a.iter_mut().zip(b.iter()) {
+                    *x += *y;
+                }
+                a
+            },
+        );
     let mut p_mat = r_mat.clone();
-    let mut rs_old = vec![0.0_f64; dim];
-    for c_i in 0..n_cols {
-        let r_row = &r_mat[c_i * dim..(c_i + 1) * dim];
-        for j in 0..dim {
-            let v = f64::from(r_row[j]);
-            rs_old[j] += v * v;
-        }
-    }
 
     let mut xp_mat = vec![0.0_f32; n_seq * dim];
     let mut ap_mat = vec![0.0_f32; n_cols * dim];
@@ -1476,36 +1584,40 @@ pub fn platonic_static_distill_ipc(
                 xp_row.fill(0.0);
                 for &(c_i, x_val) in &csr_rows[r_i] {
                     let p_row = &p_mat[c_i * dim..(c_i + 1) * dim];
-                    for j in 0..dim {
-                        xp_row[j] += x_val * p_row[j];
-                    }
+                    axpy_f32(xp_row, p_row, x_val);
                 }
             });
 
-        ap_mat
+        // Fused Ap + <p, Ap> reduction eliminates an entire 150 MB RAM scan per iteration
+        let denom: Vec<f64> = ap_mat
             .par_chunks_mut(dim)
             .enumerate()
-            .for_each(|(c_i, ap_row)| {
-                let p_row = &p_mat[c_i * dim..(c_i + 1) * dim];
-                for j in 0..dim {
-                    ap_row[j] = lam * p_row[j];
-                }
-                for &(r_i, x_val) in &csc_cols[c_i] {
-                    let xp_row = &xp_mat[r_i * dim..(r_i + 1) * dim];
-                    for j in 0..dim {
-                        ap_row[j] += x_val * xp_row[j];
+            .fold(
+                || vec![0.0_f64; dim],
+                |mut acc, (c_i, ap_row)| {
+                    let p_row = &p_mat[c_i * dim..(c_i + 1) * dim];
+                    for (dst, &pv) in ap_row.iter_mut().zip(p_row.iter()) {
+                        *dst = lam * pv;
                     }
-                }
-            });
-
-        let mut denom = vec![0.0_f64; dim];
-        for c_i in 0..n_cols {
-            let p_row = &p_mat[c_i * dim..(c_i + 1) * dim];
-            let ap_row = &ap_mat[c_i * dim..(c_i + 1) * dim];
-            for j in 0..dim {
-                denom[j] += f64::from(p_row[j]) * f64::from(ap_row[j]);
-            }
-        }
+                    for &(r_i, x_val) in &csc_cols[c_i] {
+                        let xp_row = &xp_mat[r_i * dim..(r_i + 1) * dim];
+                        axpy_f32(ap_row, xp_row, x_val);
+                    }
+                    for ((d, &pv), &apv) in acc.iter_mut().zip(p_row.iter()).zip(ap_row.iter()) {
+                        *d += f64::from(pv) * f64::from(apv);
+                    }
+                    acc
+                },
+            )
+            .reduce(
+                || vec![0.0_f64; dim],
+                |mut a, b| {
+                    for (x, y) in a.iter_mut().zip(b.iter()) {
+                        *x += *y;
+                    }
+                    a
+                },
+            );
         let alpha: Vec<f32> = (0..dim)
             .map(|j| {
                 if denom[j] > 1e-14 {
@@ -1516,28 +1628,36 @@ pub fn platonic_static_distill_ipc(
             })
             .collect();
 
-        w_mat
+        // Fused W/R update + ||R||^2 reduction eliminates a second 150 MB RAM scan per iteration
+        let rs_new: Vec<f64> = w_mat
             .par_chunks_mut(dim)
             .zip(r_mat.par_chunks_mut(dim))
             .enumerate()
-            .for_each(|(c_i, (w_row, r_row))| {
-                let p_row = &p_mat[c_i * dim..(c_i + 1) * dim];
-                let ap_row = &ap_mat[c_i * dim..(c_i + 1) * dim];
-                for j in 0..dim {
-                    let a = alpha[j];
-                    w_row[j] += a * p_row[j];
-                    r_row[j] -= a * ap_row[j];
-                }
-            });
-
-        let mut rs_new = vec![0.0_f64; dim];
-        for c_i in 0..n_cols {
-            let r_row = &r_mat[c_i * dim..(c_i + 1) * dim];
-            for j in 0..dim {
-                let v = f64::from(r_row[j]);
-                rs_new[j] += v * v;
-            }
-        }
+            .fold(
+                || vec![0.0_f64; dim],
+                |mut acc, (c_i, (w_row, r_row))| {
+                    let p_row = &p_mat[c_i * dim..(c_i + 1) * dim];
+                    let ap_row = &ap_mat[c_i * dim..(c_i + 1) * dim];
+                    for j in 0..dim {
+                        let a = alpha[j];
+                        w_row[j] = a.mul_add(p_row[j], w_row[j]);
+                        let rv = (-a).mul_add(ap_row[j], r_row[j]);
+                        r_row[j] = rv;
+                        let v = f64::from(rv);
+                        acc[j] += v * v;
+                    }
+                    acc
+                },
+            )
+            .reduce(
+                || vec![0.0_f64; dim],
+                |mut a, b| {
+                    for (x, y) in a.iter_mut().zip(b.iter()) {
+                        *x += *y;
+                    }
+                    a
+                },
+            );
         let max_res = rs_new.iter().copied().fold(0.0_f64, f64::max).sqrt();
         if max_res < 1e-4 {
             break;
@@ -1556,8 +1676,8 @@ pub fn platonic_static_distill_ipc(
             .enumerate()
             .for_each(|(c_i, p_row)| {
                 let r_row = &r_mat[c_i * dim..(c_i + 1) * dim];
-                for j in 0..dim {
-                    p_row[j] = r_row[j] + beta[j] * p_row[j];
+                for ((pv, &rv), &bv) in p_row.iter_mut().zip(r_row.iter()).zip(beta.iter()) {
+                    *pv = bv.mul_add(*pv, rv);
                 }
             });
         rs_old = rs_new;
