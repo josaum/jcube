@@ -158,6 +158,8 @@ To close the objection that static distillation only rescued an overfit `dropout
 
 Even against a properly regularized, early-stopped (`ep80`, `dropout=0.1`) 33M GPU teacher that itself beats paper Table 2 (`25.4%` vs `24.6%`), the **30.9 MB pure-Rust `B3` codec still outperforms its teacher on every retrieval, CKA, CNN, and OOD MS-COCO-5k metric** (`+1.9pp` Flickr `val1k`, `+2.7pp` `cal30k`, `+3.0pp` ConvNeXt CNN, `+26%` to `+38%` relative OOD COCO-5k R@1, with `Q > A` at ep 200: `7.6% vs 7.4%`).
 
+- **Symmetric `dropout=0.1` `next_token` control (`s42`, 200 ep, ZCA protocol, `hyp015_drop01_ntp_s42.json`):** Regularizing `next_token` lifts it substantially over `dropout=0` (`val1k R@1 3.2% → 8.8%`, `cal30k R@1 13.4% → 20.5%`, `m10NN 0.0758 → 0.1175`, `CKA 0.0566 → 0.1026`, $\rho_{32}$ `0.5164 → 0.6167`), yet `good_view_notrim` (`dropout=0.1`, `s42`, exact same ZCA protocol: `val1k 16.4%`, `cal30k 30.8%`, `m10NN 0.2033`, `CKA 0.1631`, $\rho_{32} = 0.8574$) still leads by **`1.86×` `val1k` R@1, `+10.3pp` `cal30k` R@1, `1.73×` `m10NN`, and `+0.241` $\rho_{32}$**, ruling out regularization asymmetry.
+
 ### 4.4 Publication Controls: Lexical Bag-of-Words & Billion-Token Pretrained LM Calibration (`examples/hyp015_pub_controls.py`)
 
 To close two remaining reviewer critiques — (1) whether `Rust B3`'s win over the 33M teacher is merely lexical bag-of-words overlap, and (2) how scratch-trained 2.5M-token Good-View JEPA compares against billion-token pretrained language models (`bert-base-uncased` 110M / 3.3B tokens; `gpt2` 124M / ~8B tokens) — we ran all controls through the identical Flickr30k (`DINOv2` + `ConvNeXt-Base` CNN) and zero-shot OOD MS-COCO 5k evaluation suite (`448.3 s` on `spark-8e54`):
