@@ -1,7 +1,7 @@
 # `HYP-015` — Empirical Proof, Boundaries, and Pure-Rust CPU Transfer of Platonic JEPA (`arXiv:2610.39302v1`)
 
-- **Date:** 2026-12-18 (Updated 2026-12-20 with Phase 2 Multi-Seed Matrix + Publication Controls #1–#3 + MS-COCO 113k Queue)
-- **Status:** **Validated (3-Seed Phase 2 Confirmation `SD < 0.01`, Core PRH §2–§3, §4.2 >10× Sample Efficiency, Theorem 3 Bound, Pretrained BERT/GPT-2 & TF-IDF+SVD Controls, Zero-GPU $O(D^2)$ Spectral JEPA, & Pure-Rust Distillation Outperforming 33M GPU Teacher + 110M BERT-base / 124M GPT-2) · Qualified (§3.2 Trimming Reversed Under Mean Pooling + 15% Masking; §5.2 Pair-Free GW Chance Bound Confirmed Across `dim ∈ {8,16,32,64}` Against Paired Subspace Oracle)**
+- **Date:** 2026-12-18 (Updated 2026-12-21 with 12/12 Multi-Seed Matrix, Controls #1–#3, 21 Lean 4 Theorems, Affine Illusion & SIGReg–GW Paradox, Symmetric `dropout=0.1`, & MS-COCO 113k NTP)
+- **Status:** **Validated (12/12 Multi-Seed `SD < 0.01`, Core PRH §2–§3, §4.2 >10× Sample Efficiency, Theorem 3 Bound, Pretrained BERT/GPT-2 & TF-IDF+SVD Controls, Isometry Ratio `jc.compute_isometry_ratio` [`Rust B3 1.03` vs `BERT 0.64` vs `GPT-2 0.30`], 21 Machine-Checked Lean 4 Theorems [`0 sorry`], Zero-GPU $O(D^2)$ Spectral JEPA, & Pure-Rust Distillation Outperforming 33M GPU Teacher) · Qualified (§3.2 Trimming Reversed Under Mean Pooling + 15% Masking; §5.2 SIGReg–GW Paradox Proven Formally & Empirically Across `dim ∈ {8,16,32,64}`)**
 - **Paper Under Test:** Balestriero & LeCun (Oct 2026), *Proving and Improving the Platonic Representation Hypothesis with JEPAs* (`arXiv:2610.39302v1`)
 - **Audited Receipt:** [`docs/benchmarks/hyp015-platonic-jepa-gpu-to-rust.json`](../benchmarks/hyp015-platonic-jepa-gpu-to-rust.json)
 - **Pure-Rust Production Kernels:** [`rust/src/platonic.rs`](../../rust/src/platonic.rs) · [`event_jepa_cube/platonic.py`](../../event_jepa_cube/platonic.py) · [`tests/test_platonic_rust.py`](../../tests/test_platonic_rust.py)
@@ -260,16 +260,17 @@ python examples/hyp015_stage_coco.py --out-dir ./data_coco --batch-size 128 --de
 
 ---
 
-## 8. Active Lab Cluster Queue (`2026-12-20`, Sounio 2× NVIDIA GB10)
+## 8. First-Principles Lean 4 Deductive Laws (`lean/TailFlow/Platonic.lean`, 21 Theorems, `0 sorry`) & Companion Paper 2
 
-Status on shared CephFS (`/orangefs/training/jcube-platonic-hyp015/`):
+Formalizing our empirical discoveries in Lean 4 (`v4.36.0`, **21 theorems** in `TailFlow.Platonic` / **39 total live `#print axioms` audited** in `scripts/audit_lean_proofs.py`, `0 sorry`, `0 admit`, standard axioms only) yielded five deductive laws now documented in **Paper 1** ([`paper/Agourakis_2026_Platonic_JEPA_Boundaries_PDFA.pdf`](../../paper/Agourakis_2026_Platonic_JEPA_Boundaries_PDFA.pdf)):
 
-1. **`spark-3c59` (`slurm-pilot-worker-spark-sgg65`, active + queued):**
-   - **Completed (`20:48 UTC`):** `bad_view seed=44` (`10,774 s` → `runs/hyp015_bad_view_s44.json` + `runs/ckpts/ckpt_bad_view_s44.pt`, completing 12/12 Phase 2 matrix; already merged into `docs/benchmarks/hyp015-platonic-jepa-gpu-to-rust.json`).
-   - **Active (`runs/queue_3c59_ab.sh`, PID `17955` / `18508`):** **Option B.1** — `good_view_notrim` `dropout=0.1` `s=43,44` → `runs/hyp015_drop01_gvn_s43_44.json`.
-   - **Remaining in queue:**
-     - **Option B.2 / B.3 (`dropout=0.1` symmetry):** `bad_view` `s=42` (`runs/hyp015_drop01_bv_s42.json`), `next_token` `s=42` (`runs/hyp015_drop01_ntp_s42.json`).
-     - **Option A (MS-COCO Karpathy 113k scale-up):** `good_view_notrim`, `bad_view`, `next_token` (`s=42`, `epochs=80` ≈ `35.4k` steps = `1.55×` Flickr30k steps, `dropout=0.1`) on staged `data_coco/` → `runs/hyp015_coco113k_s42.json` + `runs/ckpts_coco/`.
-2. **`spark-8e54` (`slurm-pilot-worker-spark-tpvvw`) — ALL TASKS COMPLETE:**
-   - **Completed (`19:33 UTC`):** `examples/hyp015_pub_controls.py` (`448.3 s` → `runs/hyp015_pub_controls.json`, merged into `docs/benchmarks/hyp015-platonic-jepa-gpu-to-rust.json`).
-   - **Completed (`20:01 UTC`):** `examples/hyp015_stage_coco.py` staged `Multimodal-Fatima/COCO_captions_{train,validation,test}` (`113,287 / 5,000 / 5,000` disjoint `cocoid`, `616,435` captions `44 MB`, `123,287 × 768` frozen DINOv2 `363 MB` in `709.1 s`) into `/orangefs/training/jcube-platonic-hyp015/data_coco/`.
+1. **The Affine Illusion & `jc.compute_isometry_ratio` (`anisotropic_orthogonal_error_lower_bound`):** On an anisotropic scaling $f_A = \mathrm{diag}(\sigma) h^\star$, linear regression $A = \mathrm{diag}(\sigma^{-1})$ achieves exact zero error while every orthogonal $Q \in O(k)$ suffers error $\ge \sum_i (\sigma_i - 1)^2$. On OOD MS-COCO 5k, Isometry Ratio $\mathcal{I} = \mathrm{R@1}(Q)/\mathrm{R@1}(\mathrm{LinA})$ separates genuinely isotropic `Rust B3(notrim)` ($\mathcal{I} = 1.03$) from frozen `BERT-base` ($\mathcal{I} = 0.64$) and `GPT-2` ($\mathcal{I} = 0.30$).
+2. **The SIGReg–GW Paradox (`sigreg_gw_paradox_sign_flip_group` + `gw_antipodal_reflection_blindness`):** All $2^d$ hyperoctahedral sign flips $S \in \{\pm 1\}^d$ ($2^{64} \approx 1.8 \times 10^{19}$ in 64D) satisfy $S^\top S = I_d$ (preserving SIGReg's isotropic Gaussian $\mathcal{N}(0, I_d)$ identically), leave $\mathrm{GW}(SX, Y, T)$ unchanged, and cancel cosine to zero when paired with $-S$ — proving SIGReg solves §3 by creating the exact symmetry group that blinds §5.2.
+3. **Anchor Symmetry-Breaking (`single_anchor_breaks_all_sign_flips`):** Even a single paired anchor with $a_{r_0} \neq 0$ strictly separates $I$ from every sign flip with $s_{r_0} = -1$ ($0 < \|s \odot a - a\|_2^2$), formally explaining why `JCube` extensional anchors + `O-Laya` merged OWL 2 RL (`olaya-align-v1`, **Companion Paper 2** in `josaum/olaya`) achieves `1.0000` F1 where pure GW stalls at chance.
+4. **Multi-Modality Transitivity (`platonic_transitive_rotation_bound`):** $Q_{AC} = Q_{AB} Q_{BC} \in O(k)$ provides zero-calibration $A \to B \to C$ transfer with $\mathbb{E}\|f_A - Q_{AC} f_C\|_2^2 \le 2 E_{AB} + 2 E_{BC}$.
+5. **Exact Capacity-Inversion Bi-Implication (`capacity_inversion_iff` + `distillation_improves_scene_fraction`):** $\rho' > \rho \iff \beta < \alpha$ for $0 < \rho < 1$, plus machine-checked kernel proofs `streaming_multiview_cross_gram_identity` ($500\times$ Rust RAM cut) and `epps_pulley_angle_addition_recurrence` ($12.5\times$ Triton/Rust SIGReg).
+
+### Active Lab Cluster Queue (`2026-12-21`, Sounio 2× NVIDIA GB10)
+
+- **Completed:** `bad_view s=44` (12/12 matrix), `hyp015_pub_controls.py` (Controls #1–#3), `hyp015_stage_coco.py` (MS-COCO Karpathy `113,287 / 5,000 / 5,000` staged in `data_coco/`), symmetric `dropout=0.1` `next_token s=42` (`val1k 8.8%, cal30k 20.5%, ρ₃₂ 0.6167`) & `good_view_notrim s=43` (`val1k 15.9%, cal30k 29.0%, m10NN 0.2102, ρ₃₂ 0.8540`), **MS-COCO 113k `next_token` (`80 ep`, `drop=0.1`)** (`5k`-way `val5k R@1 6.28%`, `cal118k R@1 9.18% / R@5 26.22% / FOS 0.0189`, `m10NN 0.1025`, `CKA 0.1491`, `ρ₃₂ 0.6886`, `pf_FOS 0.4938`), and **Paper 2 O-Laya Stage 1+2 `good_view_notrim`** (`15.6×` Structure→Lexical R@1; Pure-Rust `B3` `22.4k seq/s` beating 33M GPU on `FOSCTTM 0.0824 vs 0.0928` & Procrustes cos `0.5419 vs 0.5141`).
+- **Running / Queued:** `spark-3c59`: `good_view_notrim drop=0.1 s=44` → MS-COCO 113k JEPA (`good_view_notrim` + `bad_view`, `80 ep`, with `0.3s` Gram `eigh` final eval). `spark-8e54`: Flickr30k `bad_view drop=0.1 s=42` (`--grad-checkpoint`) → O-Laya `bad_view` + `next_token` (`100 ep`).

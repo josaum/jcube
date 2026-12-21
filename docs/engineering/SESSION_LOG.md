@@ -23,6 +23,25 @@ Copy this 5-field template to the top of **Sessions** below at the close of ever
 
 ## Sessions (Newest First)
 
+### 2026-12-21 — Paper 1 & Paper 2 Synchronization, 10 New Lean 4 Theorems (`39` Live Audited), `jc.compute_isometry_ratio`, & `O(Nd²)` Gram `eigh`
+
+1. **Goal:** Formalize the deductive mathematical consequences of `HYP-015` from first principles in Lean 4 (`TailFlow.Platonic`), ship the derived `compute_isometry_ratio` diagnostic + `O(Nd²)` Gram `eigh` final-eval speedup, author & compile both **Paper 1** (`jcube`) and **Companion Paper 2** (`olaya`), and ingest newly completed symmetric `dropout=0.1`, MS-COCO 113k `next_token`, and O-Laya Pure-Rust `B1`/`B3` receipts.
+2. **Deliverables (Files / Commits):**
+   - **10 New Machine-Checked Lean 4 Theorems (`lean/TailFlow/Platonic.lean`, `scripts/audit_lean_proofs.py`):** Extended `TailFlow.Platonic` from `11` → **`21` theorems** (`39` total live `#print axioms` audited across `TailFlow`, `0 sorry`, `0 admit`, standard axioms only): `distillation_improves_scene_fraction`, `streaming_multiview_cross_gram_identity`, `epps_pulley_angle_addition_recurrence`, `subspace_truncation_energy_monotone`, `gw_antipodal_reflection_blindness`, `platonic_transitive_rotation_bound`, `anisotropic_orthogonal_error_lower_bound` (Affine Illusion), `sigreg_gw_paradox_sign_flip_group` (SIGReg–GW Paradox), `single_anchor_breaks_all_sign_flips`, and `capacity_inversion_iff`.
+   - **Production Python API & Performance (`event_jepa_cube/platonic.py`, `__init__.py`, `tests/test_platonic_rust.py`):** Added `jc.compute_isometry_ratio` (OOD orthogonal `Q` vs. Ridge `A` ratio + spectral anisotropy gap) with narrow-cone regression test; replaced thin `svd(X)` with Gram `eigh(X^T X)` (`_top_k_principal_axes`, `9.16e-15` subspace parity, cutting `50k × 384` `scene_explained_fraction` from `~33 min` → `0.295 s`).
+   - **Two Archival PDF/A-2b Papers & Interactive Web Explainer:** Rebuilt **Paper 1** (`jcube/paper/Agourakis_2026_Platonic_JEPA_Boundaries_PDFA.pdf`, 7 pages) and authored **Companion Paper 2** (`olaya/paper/Agourakis_2026_Platonic_Ontology_JEPA_PDFA.pdf`, 5 pages, zero warnings); added interactive 5-step explainer + Isometry Ratio column + Paper 2 O-Laya Pure-Rust `B1`/`B3` chart in `docs/research/hyp015-platonic-jepa-visual.html`.
+3. **Decisions Made:**
+   - Adopted a clean **2-paper split**: Paper 1 (`jcube`, vision–language Platonic boundaries + Lean 4 proofs + Pure-Rust capacity inversion) and Paper 2 (`olaya`, 22-ontology Platonic JEPA + Pure-Rust `B3` + `olaya-align-v1` merged OWL 2 RL).
+4. **Verification Commands & Outcomes:**
+   - `cd lean && lake build && cd .. && python3 scripts/audit_lean_proofs.py` → `Build completed successfully (6542 jobs)`, `39 live #print axioms theorems (2 zero-axiom); 0 sorry, 0 admit` (exit `0`).
+   - `.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy event_jepa_cube/ --ignore-missing-imports` → `All checks passed!`, `230 files formatted`, `0` mypy issues across `64` files.
+   - `JCUBE_REQUIRE_NATIVE=1 .venv/bin/pytest tests/test_platonic*.py tests/test_audit_lean_proofs.py` → `29 passed` in `5.86s`.
+   - `python3 -B .agents/scripts/validate_customizations.py --strict` → `48/48 passed`, `ok=True`.
+   - `olaya`: `pytest tests/test_evaluation_claims.py` → `4/4 passed`, `latexmk -pdf` → 5-page PDF/A-2b with `0` warnings & `0` overfull hboxes.
+5. **Next Concrete Step / Blockers:** Ingest remaining queued Sounio GB10 runs (`good_view_notrim drop=0.1 s=44`, `bad_view drop=0.1 s=42`, MS-COCO 113k JEPA `good_view_notrim`/`bad_view` + COCO `Rust B3` distillation, and O-Laya `bad_view`/`next_token` ontology controls) into Paper 1 `v2` and Paper 2 `v2`.
+
+---
+
 ### 2026-12-20 — `HYP-015` Phase 2 Multi-Seed Audit, Publication Controls (#1 LM, #2 TF-IDF+SVD, #3 GW Sweep) & MS-COCO 113k / `dropout=0.1` Queue
 
 1. **Goal:** Audit and consolidate the Sounio 2× NVIDIA GB10 Phase 2 multi-seed `HYP-015` runs (`seeds 42, 43, 44`), execute publication-closing reviewer controls (#1 frozen billion-token LM calibration, #2 pure lexical TF-IDF+SVD baseline, #3 paired-oracle vs pair-free GW boundary sweep across `dim ∈ {8,16,32,64}`), relaunch the interrupted 12th seed (`bad_view s=44`), queue Option B (`dropout=0.1` symmetry) + Option A (MS-COCO 113k scale-up), and record all scripts, receipts, and scientific conclusions in the `jcube` repository.
