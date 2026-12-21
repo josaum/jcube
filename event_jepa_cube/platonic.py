@@ -260,6 +260,22 @@ def unbiased_linear_cka(
     return float(max(-1.0, min(1.0, hsic_xy / denom)))
 
 
+def _top_k_principal_axes(centered: FloatArray, k: int) -> FloatArray:
+    """Return top-``k`` orthonormal right singular vectors (shape ``(d, k)``) in ``O(N d^2 + d^3)``.
+
+    Uses Gram eigendecomposition ``eigh(X^T X)`` when ``N > 2 d`` (identical principal subspace to
+    ``svd(X)``, orders of magnitude faster on ``N >= 10k`` corpora), falling back to ``svd(X)``
+    when ``N <= 2 d``.
+    """
+    n, d = centered.shape
+    if n > 2 * d:
+        gram = centered.T @ centered
+        _, eigvecs = np.linalg.eigh(gram)
+        return np.asarray(eigvecs[:, -k:][:, ::-1], dtype=np.float64)
+    _, _, vt = np.linalg.svd(centered, full_matrices=False)
+    return np.asarray(vt[:k].T, dtype=np.float64)
+
+
 def scene_explained_fraction(
     embeddings: FloatArray | Sequence[Sequence[float]],
     state_ids: Sequence[Any],
@@ -283,8 +299,7 @@ def scene_explained_fraction(
     # rather than selecting an arbitrary roundoff-dependent subspace of isotropic vectors.
     if k_eff < d:
         centered_arr = arr - arr.mean(axis=0, keepdims=True)
-        _, _, vt = np.linalg.svd(centered_arr, full_matrices=False)
-        arr = centered_arr @ vt[:k_eff].T
+        arr = centered_arr @ _top_k_principal_axes(centered_arr, k_eff)
     w_emb, _ = whiten_embeddings(arr, reg=reg)
 
     groups: dict[Any, list[int]] = {}
@@ -881,14 +896,14 @@ def align_without_pairs(
     t_mean = xt.mean(axis=0)
     xs_c = xs - s_mean
     xt_c = xt - t_mean
-    _, _, s_vt = np.linalg.svd(xs_c, full_matrices=False)
-    _, _, t_vt = np.linalg.svd(xt_c, full_matrices=False)
-    zs_raw = xs_c @ s_vt[:k].T
-    zt_raw = xt_c @ t_vt[:k].T
+    s_axes = _top_k_principal_axes(xs_c, k)
+    t_axes = _top_k_principal_axes(xt_c, k)
+    zs_raw = xs_c @ s_axes
+    zt_raw = xt_c @ t_axes
     s_rms = max(float(np.sqrt(np.mean(np.sum(zs_raw * zs_raw, axis=1)))), 1e-6)
     t_rms = max(float(np.sqrt(np.mean(np.sum(zt_raw * zt_raw, axis=1)))), 1e-6)
-    s_basis = s_vt[:k].T / s_rms
-    t_basis = t_vt[:k].T / t_rms
+    s_basis = s_axes / s_rms
+    t_basis = t_axes / t_rms
 
     zs = zs_raw / s_rms
     zt = zt_raw / t_rms
