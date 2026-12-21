@@ -1,0 +1,4 @@
+interface:
+  display_name: "ADR & Evolution"
+  short_description: "Author and maintain JCube MADR architecture decision records and release checklists."
+  default_prompt: "Use $adr-and-evolution to follow JCube engineering standards for adr & evolution."

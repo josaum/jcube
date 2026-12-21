@@ -553,7 +553,8 @@ def test_null_and_corrupt_timestamps_never_forged_to_zero_and_time64_excluded() 
     # Default policy ("drop") skips edges on rows with NULL/unparseable timestamps instead of forging 0.0
     mat_drop = jc.materialize_database_graph({"events": events, "accounts": accounts}, id_format="scoped")
     ev_edges_drop = mat_drop.edges.filter(pa.compute.starts_with(mat_drop.edges.column("subject_id"), "events:"))
-    assert set(ev_edges_drop.column("subject_id").to_pylist()) == {"events:1", "events:4"}
+    drop_ids = sorted(ev_edges_drop.column("subject_id").to_pylist())
+    assert drop_ids == ["events:1", "events:4"]
     assert all(t > 1_700_000_000.0 for t in ev_edges_drop.column("t_epoch").to_pylist())
 
     # "nan" policy emits NaN (never 0.0), so causal truncation strictly rejects those rows!
@@ -568,12 +569,13 @@ def test_null_and_corrupt_timestamps_never_forged_to_zero_and_time64_excluded() 
         )
         if math.isnan(t)
     ]
-    assert set(nan_rows) == {"events:2", "events:3"}
+    assert sorted(nan_rows) == ["events:2", "events:3"]
     cutoff = datetime.datetime(2026, 5, 2, tzinfo=datetime.UTC).timestamp()
     trunc = jc.truncate_graph_at_cutoffs(mat_nan.edges, {"accounts:a1": cutoff}, require_finite_time=True)
     # Row 2 (NULL timestamp -> NaN, account a1) MUST be rejected by causal truncation!
-    assert "events:2" not in set(trunc.column("subject_id").to_pylist())
-    assert "events:1" in set(trunc.column("subject_id").to_pylist())
+    trunc_ids = trunc.column("subject_id").to_pylist()
+    assert "events:2" not in trunc_ids
+    assert "events:1" in trunc_ids
 
 
 def test_tenant_scoped_fact_joins_unscoped_shared_dimension_table() -> None:

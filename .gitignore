@@ -1,5 +1,10 @@
 .claude/
-.leio-code/
+# LEIO Code sidecars (keep tracked config.toml + doctors/*.toml)
+.leio-code/*
+!.leio-code/.gitignore
+!.leio-code/config.toml
+!.leio-code/doctors/
+!.leio-code/doctors/*.toml
 .agents/teamwork/
 __pycache__/
 *.py[cod]
@@ -55,6 +60,7 @@ data/
 
 # Generated reports
 *.pdf
+!paper/*_PDFA.pdf
 *.aux
 *.log
 *.out

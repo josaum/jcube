@@ -1,0 +1,4 @@
+interface:
+  display_name: "Self-Critic & Tech Debt"
+  short_description: "Audit assumptions, invariants, and technical debt before shipping JCube changes."
+  default_prompt: "Use $self-critic-and-debt to follow JCube engineering standards for self-critic & tech debt."

@@ -63,7 +63,7 @@ Never invent DOIs, arXiv IDs, equation numbers, or benchmark metrics.
 
 - **Hard Rule**: Never adopt a published method directly into production `event_jepa_cube/` or `rust/src/` on paper claims alone.
 - Translate every `Adopt via Spike` candidate into a falsifiable `HYP-NNN` hypothesis and seeded micro-benchmark via `/hypothesis-and-discovery`.
-- Explicitly separate **library-scale synthetic A/B evidence** (e.g., `examples/bijepa_ab_benchmark.py`, `examples/representation_gap_experiments.py`) from **production downstream probe evidence** (e.g., hospital TKG Glosa AUC, LOS MAE) — never claim synthetic wins prove production wins.
+- Explicitly separate **library-scale synthetic A/B evidence** (e.g., `hyp015_platonic_jepa.py`, `hyp015_pub_controls.py`) from **production downstream probe evidence** (e.g., hospital TKG Glosa AUC, LOS MAE) — never claim synthetic wins prove production wins.
 - For an independent read-only audit of provenance, assumptions, and negative-result conflicts, delegate to `.agents/agents/research-synthesizer.md`.
 
 ## Reference Material

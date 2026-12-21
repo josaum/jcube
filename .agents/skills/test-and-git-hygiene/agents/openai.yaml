@@ -1,0 +1,4 @@
+interface:
+  display_name: "Test & Git Hygiene"
+  short_description: "Enforce verification matrices, ruff/cargo/pytest gates, and clean git commits."
+  default_prompt: "Use $test-and-git-hygiene to follow JCube engineering standards for test & git hygiene."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hypothesis & Discovery"
+  short_description: "Log falsifiable HYP-NNN hypotheses, isolated spikes, and empirical negative results."
+  default_prompt: "Use $hypothesis-and-discovery to follow JCube engineering standards for hypothesis & discovery."

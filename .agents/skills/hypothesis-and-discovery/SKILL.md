@@ -39,8 +39,8 @@ Load [Spike Charter, Hypothesis & Negative Results Templates](references/spike-a
 
 1. **Single Falsifiable Question**: One spike answers one question (avoid multi-variable kitchen-sink experiments).
 2. **Hard Timebox & Stop Condition**: Bound duration upfront (typically `2 hours` to `2 days`; for GPU work, enforce `docs/V63_PREFLIGHT.md`'s cheap L4 `--action smoke` and single-hospital `GHO-BRADESCO` 2-epoch gates before any full run).
-3. **Strict Throwaway Isolation**: Place spike scripts in a temporary branch or isolated scratch script (e.g., `scripts/spike_<hyp_id>.py`). Production modules (`event_jepa_cube/`, `rust/src/`) **MUST NEVER** import throwaway spike code.
-4. **Reproducibility Pinning**: Record exact git commit SHA, RNG seeds (prefer multi-seed e.g. 5 seeds as in `examples/bijepa_ab_benchmark.py`), dataset/fixture scale (explicitly tagging **synthetic** vs **production probe**), and Python/Rust/hardware specs.
+3. **Strict Throwaway Isolation**: Place spike scripts in a temporary branch or isolated scratch script (e.g., `spike_<hyp_id>.py` under `scripts/`). Production modules (`event_jepa_cube/`, `rust/src/`) **MUST NEVER** import throwaway spike code.
+4. **Reproducibility Pinning**: Record exact git commit SHA, RNG seeds (prefer multi-seed e.g. 3–5 seeds as in `hyp015_platonic_jepa.py`), dataset/fixture scale (explicitly tagging **synthetic** vs **production probe**), and Python/Rust/hardware specs.
 5. **Terminal Verdict & Throwaway Cleanup**: When the timebox expires, record `Validated`, `Falsified`, or `Inconclusive` and delete/archive throwaway code. Never merge raw spike code into production — re-implement cleanly with full tests and invariant checks if validated.
 
 ### Step 4 — Triage Ideas, Curiosities & Surprising Discoveries

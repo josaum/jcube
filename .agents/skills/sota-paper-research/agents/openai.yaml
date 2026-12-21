@@ -1,0 +1,4 @@
+interface:
+  display_name: "SOTA Paper Research"
+  short_description: "Run 3-pass literature reviews, citation audits, and paper-to-benchmark bridges."
+  default_prompt: "Use $sota-paper-research to follow JCube engineering standards for sota paper research."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Session & Milestone Ops"
+  short_description: "Track milestones, session logs, and reproducible engineering handoffs in JCube."
+  default_prompt: "Use $session-and-milestone-ops to follow JCube engineering standards for session & milestone ops."

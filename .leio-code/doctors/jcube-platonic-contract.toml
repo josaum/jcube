@@ -1,0 +1,49 @@
+schema_version = 1
+name = "jcube-platonic-contract"
+description = "Verifies JCube's Platonic JEPA Lean 4 formalization, pure-Rust static codec API, prebuilt wheel builder, and Paper 1 v2 receipt artifacts."
+suites = ["all"]
+
+[[checks]]
+id = "platonic-lean-theorems-present"
+kind = "file-contains-all"
+path = "lean/TailFlow/Platonic.lean"
+contains = [
+  "theorem anisotropic_orthogonal_error_lower_bound",
+  "theorem sigreg_gw_paradox_sign_flip_group",
+  "theorem single_anchor_breaks_all_sign_flips",
+  "theorem capacity_inversion_iff",
+]
+severity = "warning"
+
+[[checks]]
+id = "platonic-api-exports-present"
+kind = "file-contains-all"
+path = "event_jepa_cube/platonic.py"
+contains = [
+  "class PlatonicStaticEncoder",
+  "def compute_isometry_ratio",
+  "def scene_explained_fraction",
+]
+severity = "warning"
+
+[[checks]]
+id = "platonic-rust-kernel-present"
+kind = "file-contains-all"
+path = "rust/src/platonic.rs"
+contains = [
+  "pub fn platonic_static_encode_ipc",
+  "fn gemm_accum_small",
+]
+severity = "warning"
+
+[[checks]]
+id = "paper1-v2-artifacts-present"
+kind = "path-exists"
+path = "paper/Agourakis_2026_Platonic_JEPA_Boundaries_PDFA.pdf"
+severity = "warning"
+
+[[checks]]
+id = "wheel-builder-present"
+kind = "path-exists"
+path = "scripts/build_wheels.py"
+severity = "warning"

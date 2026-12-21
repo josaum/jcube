@@ -1,0 +1,42 @@
+schema_version = 1
+credential_allowlist = []
+
+[[skills]]
+path = ".agents/skills/adr-and-evolution/SKILL.md"
+name = "adr-and-evolution"
+status = "retain"
+
+[[skills]]
+path = ".agents/skills/hypothesis-and-discovery/SKILL.md"
+name = "hypothesis-and-discovery"
+status = "retain"
+
+[[skills]]
+path = ".agents/skills/self-critic-and-debt/SKILL.md"
+name = "self-critic-and-debt"
+status = "retain"
+
+[[skills]]
+path = ".agents/skills/session-and-milestone-ops/SKILL.md"
+name = "session-and-milestone-ops"
+status = "retain"
+
+[[skills]]
+path = ".agents/skills/sota-paper-research/SKILL.md"
+name = "sota-paper-research"
+status = "retain"
+
+[[skills]]
+path = ".agents/skills/swe-problem-solving/SKILL.md"
+name = "swe-problem-solving"
+status = "retain"
+
+[[skills]]
+path = ".agents/skills/swe-problem-structuring/SKILL.md"
+name = "swe-problem-structuring"
+status = "retain"
+
+[[skills]]
+path = ".agents/skills/test-and-git-hygiene/SKILL.md"
+name = "test-and-git-hygiene"
+status = "retain"

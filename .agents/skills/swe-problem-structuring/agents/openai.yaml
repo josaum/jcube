@@ -1,0 +1,4 @@
+interface:
+  display_name: "SWE Problem Structuring"
+  short_description: "Frame RFCs, invariants, and architecture tradeoffs before implementing changes."
+  default_prompt: "Use $swe-problem-structuring to follow JCube engineering standards for swe problem structuring."

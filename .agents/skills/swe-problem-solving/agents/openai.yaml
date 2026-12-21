@@ -1,0 +1,4 @@
+interface:
+  display_name: "SWE Problem Solving"
+  short_description: "Structured debugging and root-cause verification for Python/Rust/Arrow JCube code."
+  default_prompt: "Use $swe-problem-solving to follow JCube engineering standards for swe problem solving."
