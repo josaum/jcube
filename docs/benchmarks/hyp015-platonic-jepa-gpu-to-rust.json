@@ -9711,196 +9711,1098 @@
     }
   },
   "coco113k_scaleup_80ep_drop01": {
-    "next_token_s42": {
-      "train": {
-        "arm": "next_token",
-        "steps": 35440,
-        "elapsed_s": 4345.1,
-        "history": [
-          {
-            "epoch": 0,
-            "loss": 42.1464,
-            "img_per_s": 2290.9
-          },
-          {
-            "epoch": 5,
-            "loss": 3.56172,
-            "img_per_s": 2303.3
-          },
-          {
-            "epoch": 10,
-            "loss": 2.91924,
-            "img_per_s": 2078.5
-          },
-          {
-            "epoch": 15,
-            "loss": 2.75179,
-            "img_per_s": 2121.0
-          },
-          {
-            "epoch": 20,
-            "loss": 2.66429,
-            "img_per_s": 2331.8
-          },
-          {
-            "epoch": 25,
-            "loss": 2.59823,
-            "img_per_s": 2299.0
-          },
-          {
-            "epoch": 30,
-            "loss": 2.55963,
-            "img_per_s": 2112.1
-          },
-          {
-            "epoch": 35,
-            "loss": 2.51539,
-            "img_per_s": 2075.9
-          },
-          {
-            "epoch": 40,
-            "loss": 2.48033,
-            "img_per_s": 2326.0
-          },
-          {
-            "epoch": 45,
-            "loss": 2.44907,
-            "img_per_s": 2294.5
-          },
-          {
-            "epoch": 50,
-            "loss": 2.4177,
-            "img_per_s": 2321.1
-          },
-          {
-            "epoch": 55,
-            "loss": 2.39458,
-            "img_per_s": 1469.7
-          },
-          {
-            "epoch": 60,
-            "loss": 2.37638,
-            "img_per_s": 2298.1
-          },
-          {
-            "epoch": 65,
-            "loss": 2.35873,
-            "img_per_s": 1525.7
-          },
-          {
-            "epoch": 70,
-            "loss": 2.35092,
-            "img_per_s": 2225.7
-          },
-          {
-            "epoch": 75,
-            "loss": 2.35096,
-            "img_per_s": 2293.0
-          },
-          {
-            "epoch": 79,
-            "loss": 2.34649,
-            "img_per_s": 2287.5
-          }
-        ],
-        "eval_curve": [
-          {
-            "epoch": 20,
-            "eval": {
-              "backbone_384": {
-                "mutual_10nn": 0.0916,
-                "mutual_10nn_lift": 45.79,
-                "unbiased_linear_cka": 0.1438,
-                "val1k_procrustes": {
-                  "n_cal": 5000,
-                  "n_test": 5000,
-                  "r1": 0.0522,
-                  "r5": 0.1796,
-                  "foscttm": 0.0283,
-                  "mean_cosine": 0.1794,
-                  "transfer_noise_sigma": 5.485
-                }
-              }
-            }
-          },
-          {
-            "epoch": 40,
-            "eval": {
-              "backbone_384": {
-                "mutual_10nn": 0.0969,
-                "mutual_10nn_lift": 48.46,
-                "unbiased_linear_cka": 0.1469,
-                "val1k_procrustes": {
-                  "n_cal": 5000,
-                  "n_test": 5000,
-                  "r1": 0.0638,
-                  "r5": 0.1932,
-                  "foscttm": 0.0278,
-                  "mean_cosine": 0.1813,
-                  "transfer_noise_sigma": 5.423
-                }
-              }
-            }
-          },
-          {
-            "epoch": 60,
-            "eval": {
-              "backbone_384": {
-                "mutual_10nn": 0.1008,
-                "mutual_10nn_lift": 50.41,
-                "unbiased_linear_cka": 0.1486,
-                "val1k_procrustes": {
-                  "n_cal": 5000,
-                  "n_test": 5000,
-                  "r1": 0.064,
-                  "r5": 0.1962,
-                  "foscttm": 0.0281,
-                  "mean_cosine": 0.1808,
-                  "transfer_noise_sigma": 5.439
-                }
-              }
-            }
-          }
-        ]
+    "description": "MS-COCO Karpathy 4x scale-up (113,287 train / 5,000 val / 5,000 test images, 566,435 train captions, 80 epochs, dropout=0.1, frozen DINOv2-S/14 visual target).",
+    "arms": {
+      "good_view_notrim": {
+        "42": {
+          "train_elapsed_s": 16809.1,
+          "mutual_10nn": 0.1859,
+          "mutual_10nn_lift": 92.91,
+          "unbiased_linear_cka": 0.2263,
+          "val_r1": 0.1146,
+          "val_r5": 0.3332,
+          "val_foscttm": 0.0147,
+          "cal_r1": 0.1634,
+          "cal_r5": 0.3986,
+          "cal_foscttm": 0.0104,
+          "cal_mean_cosine": 0.3061,
+          "theorem3_rho_k32": 0.9117,
+          "theorem3_lb": 5.6483,
+          "pair_free_gw_foscttm": 0.5141
+        }
       },
-      "test": {
-        "backbone_384": {
+      "bad_view": {
+        "42": {
+          "train_elapsed_s": 16731.7,
+          "mutual_10nn": 0.0559,
+          "mutual_10nn_lift": 27.95,
+          "unbiased_linear_cka": 0.1124,
+          "val_r1": 0.0314,
+          "val_r5": 0.112,
+          "val_foscttm": 0.0608,
+          "cal_r1": 0.0456,
+          "cal_r5": 0.1502,
+          "cal_foscttm": 0.0456,
+          "cal_mean_cosine": 0.1689,
+          "theorem3_rho_k32": 0.4957,
+          "theorem3_lb": 32.2731,
+          "pair_free_gw_foscttm": 0.4954
+        }
+      },
+      "next_token": {
+        "42": {
+          "train_elapsed_s": 4345.1,
           "mutual_10nn": 0.1025,
           "mutual_10nn_lift": 51.26,
           "unbiased_linear_cka": 0.1491,
-          "val1k_procrustes": {
-            "n_cal": 5000,
-            "n_test": 5000,
-            "r1": 0.0628,
-            "r5": 0.1958,
-            "foscttm": 0.0277,
-            "mean_cosine": 0.1806,
-            "transfer_noise_sigma": 5.446
+          "val_r1": 0.0628,
+          "val_r5": 0.1958,
+          "val_foscttm": 0.0277,
+          "cal_r1": 0.0918,
+          "cal_r5": 0.2622,
+          "cal_foscttm": 0.0189,
+          "cal_mean_cosine": 0.2145,
+          "theorem3_rho_k32": 0.6886,
+          "theorem3_lb": 19.9286,
+          "pair_free_gw_foscttm": 0.4938
+        }
+      }
+    }
+  },
+  "flickr30k_drop01_symmetry_control": {
+    "description": "Matched dropout=0.1 symmetry control across all arms on Flickr30k (200 ep, bs=256, V=8, SIGReg 1024 dirs).",
+    "arms": {
+      "good_view_notrim": {
+        "42": {
+          "mutual_10nn": 0.2116,
+          "unbiased_linear_cka": 0.1684,
+          "val_r1": 0.167,
+          "cal_r1": 0.299,
+          "cal_foscttm": 0.0329,
+          "theorem3_rho_k32": 0.8573,
+          "pair_free_gw_foscttm": 0.4932
+        },
+        "43": {
+          "train_elapsed_s": 12961.2,
+          "mutual_10nn": 0.2102,
+          "mutual_10nn_lift": 21.0,
+          "unbiased_linear_cka": 0.1692,
+          "val_r1": 0.159,
+          "val_r5": 0.424,
+          "val_foscttm": 0.0804,
+          "cal_r1": 0.29,
+          "cal_r5": 0.634,
+          "cal_foscttm": 0.0339,
+          "cal_mean_cosine": 0.23,
+          "theorem3_rho_k32": 0.854,
+          "theorem3_lb": 9.3432,
+          "pair_free_gw_foscttm": 0.5155
+        },
+        "44": {
+          "train_elapsed_s": 12897.1,
+          "mutual_10nn": 0.206,
+          "mutual_10nn_lift": 20.58,
+          "unbiased_linear_cka": 0.1633,
+          "val_r1": 0.148,
+          "val_r5": 0.421,
+          "val_foscttm": 0.0852,
+          "cal_r1": 0.29,
+          "cal_r5": 0.635,
+          "cal_foscttm": 0.0349,
+          "cal_mean_cosine": 0.228,
+          "theorem3_rho_k32": 0.8585,
+          "theorem3_lb": 9.0544,
+          "pair_free_gw_foscttm": 0.5125
+        }
+      },
+      "bad_view": {
+        "42": {
+          "train_elapsed_s": 18859.9,
+          "mutual_10nn": 0.0819,
+          "mutual_10nn_lift": 8.18,
+          "unbiased_linear_cka": 0.0775,
+          "val_r1": 0.05,
+          "val_r5": 0.153,
+          "val_foscttm": 0.1715,
+          "cal_r1": 0.156,
+          "cal_r5": 0.332,
+          "cal_foscttm": 0.0814,
+          "cal_mean_cosine": 0.1242,
+          "theorem3_rho_k32": 0.5239,
+          "theorem3_lb": 30.4692,
+          "pair_free_gw_foscttm": 0.486
+        }
+      },
+      "next_token": {
+        "42": {
+          "train_elapsed_s": 3207.5,
+          "mutual_10nn": 0.1175,
+          "mutual_10nn_lift": 11.74,
+          "unbiased_linear_cka": 0.1026,
+          "val_r1": 0.088,
+          "val_r5": 0.223,
+          "val_foscttm": 0.1425,
+          "cal_r1": 0.205,
+          "cal_r5": 0.469,
+          "cal_foscttm": 0.0558,
+          "cal_mean_cosine": 0.1451,
+          "theorem3_rho_k32": 0.6167,
+          "theorem3_lb": 24.5327,
+          "pair_free_gw_foscttm": 0.4981
+        }
+      }
+    }
+  },
+  "coco113k_deep_audit": {
+    "dataset": "MS-COCO Karpathy 113k (113,287 train / 5,000 val / 5,000 test)",
+    "ood_dataset": "Flickr30k Karpathy test (1,000 unseen images)",
+    "arms": {
+      "good_view_notrim": {
+        "gpu_teacher": {
+          "coco_dinov2": {
+            "m10NN_5k": 0.191,
+            "m10NN_1k": 0.3981,
+            "CKA_1k": 0.4939,
+            "val5k_l2": {
+              "r1": 0.1162,
+              "r5": 0.3266,
+              "r10": 0.4738,
+              "foscttm": 0.0088,
+              "mean_cosine": 0.4362,
+              "transfer_noise_sigma": 2.063
+            },
+            "cal118k_l2_5k": {
+              "r1": 0.1424,
+              "r5": 0.3686,
+              "r10": 0.5148,
+              "foscttm": 0.0078,
+              "mean_cosine": 0.4604,
+              "transfer_noise_sigma": 1.928
+            },
+            "cal118k_l2_1k": {
+              "r1": 0.308,
+              "r5": 0.711,
+              "r10": 0.864,
+              "foscttm": 0.008,
+              "mean_cosine": 0.4614,
+              "transfer_noise_sigma": 1.923
+            },
+            "isometry_5k": {
+              "ortho_q_r1": 0.1422,
+              "ortho_q_foscttm": 0.0078,
+              "ortho_q_cosine": 0.4604,
+              "linear_a_r1": 0.1506,
+              "linear_a_foscttm": 0.0092,
+              "linear_a_cosine": 0.5271,
+              "isometry_ratio_r1": 0.9442,
+              "isometry_ratio_foscttm": 1.1854,
+              "source_spectral_anisotropy_gap": 1.2223
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.9117,
+              "theorem3_lower_bound": 5.648,
+              "measured_whitened_error": 26.866,
+              "inequality_holds": true,
+              "headroom_gap": 21.217,
+              "top16_dir_corrs": [
+                0.837,
+                0.857,
+                0.849,
+                0.762,
+                0.688,
+                0.768,
+                0.607,
+                0.784,
+                0.697,
+                0.615,
+                0.507,
+                0.596,
+                0.615,
+                0.649,
+                0.617,
+                0.603
+              ]
+            }
           },
-          "cal30k_procrustes": {
-            "n_cal": 118287,
-            "n_test": 5000,
-            "r1": 0.0918,
-            "r5": 0.2622,
-            "foscttm": 0.0189,
-            "mean_cosine": 0.2145,
-            "transfer_noise_sigma": 4.553
+          "flickr30k_ood_zero_shot": {
+            "n_ood": 1000,
+            "m10NN_1k": 0.1792,
+            "CKA_1k": 0.3642,
+            "ortho_Q_5k": {
+              "r1": 0.247,
+              "r5": 0.497,
+              "r10": 0.618,
+              "foscttm": 0.0445,
+              "cos": 0.2896
+            },
+            "linear_A_5k": {
+              "r1": 0.22,
+              "r5": 0.449,
+              "r10": 0.574,
+              "foscttm": 0.0552,
+              "cos": 0.3101
+            },
+            "ortho_Q_1k": {
+              "r1": 0.247,
+              "r5": 0.497,
+              "r10": 0.618,
+              "foscttm": 0.0445,
+              "cos": 0.2896
+            },
+            "linear_A_1k": {
+              "r1": 0.22,
+              "r5": 0.449,
+              "r10": 0.574,
+              "foscttm": 0.0552,
+              "cos": 0.3101
+            }
+          }
+        },
+        "rust_B1_static_tok": {
+          "coco_dinov2": {
+            "m10NN_5k": 0.1694,
+            "m10NN_1k": 0.3783,
+            "CKA_1k": 0.5126,
+            "val5k_l2": {
+              "r1": 0.1096,
+              "r5": 0.2984,
+              "r10": 0.427,
+              "foscttm": 0.0099,
+              "mean_cosine": 0.4394,
+              "transfer_noise_sigma": 2.044
+            },
+            "cal118k_l2_5k": {
+              "r1": 0.1324,
+              "r5": 0.3328,
+              "r10": 0.4652,
+              "foscttm": 0.0087,
+              "mean_cosine": 0.4612,
+              "transfer_noise_sigma": 1.924
+            },
+            "cal118k_l2_1k": {
+              "r1": 0.29,
+              "r5": 0.65,
+              "r10": 0.813,
+              "foscttm": 0.0098,
+              "mean_cosine": 0.4579,
+              "transfer_noise_sigma": 1.941
+            },
+            "isometry_5k": {
+              "ortho_q_r1": 0.1328,
+              "ortho_q_foscttm": 0.0087,
+              "ortho_q_cosine": 0.4612,
+              "linear_a_r1": 0.1348,
+              "linear_a_foscttm": 0.0102,
+              "linear_a_cosine": 0.515,
+              "isometry_ratio_r1": 0.9852,
+              "isometry_ratio_foscttm": 1.1742,
+              "source_spectral_anisotropy_gap": 1.6715
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.8974,
+              "theorem3_lower_bound": 6.564,
+              "measured_whitened_error": 24.409,
+              "inequality_holds": true,
+              "headroom_gap": 17.845,
+              "top16_dir_corrs": [
+                0.861,
+                0.861,
+                0.874,
+                0.786,
+                0.759,
+                0.799,
+                0.711,
+                0.794,
+                0.776,
+                0.656,
+                0.61,
+                0.66,
+                0.722,
+                0.678,
+                0.711,
+                0.67
+              ]
+            }
           },
-          "theorem3_k32": {
-            "rho": 0.6886,
-            "k": 32.0,
-            "n_multi_view_states": 10000.0,
-            "theorem3_error_lower_bound": 19.9286
+          "flickr30k_ood_zero_shot": {
+            "n_ood": 1000,
+            "m10NN_1k": 0.1582,
+            "CKA_1k": 0.3277,
+            "ortho_Q_5k": {
+              "r1": 0.239,
+              "r5": 0.489,
+              "r10": 0.625,
+              "foscttm": 0.0375,
+              "cos": 0.2782
+            },
+            "linear_A_5k": {
+              "r1": 0.227,
+              "r5": 0.477,
+              "r10": 0.598,
+              "foscttm": 0.0453,
+              "cos": 0.3068
+            },
+            "ortho_Q_1k": {
+              "r1": 0.239,
+              "r5": 0.489,
+              "r10": 0.625,
+              "foscttm": 0.0375,
+              "cos": 0.2782
+            },
+            "linear_A_1k": {
+              "r1": 0.227,
+              "r5": 0.477,
+              "r10": 0.598,
+              "foscttm": 0.0453,
+              "cos": 0.3068
+            }
+          }
+        },
+        "rust_B3_unibi_1lgelu": {
+          "coco_dinov2": {
+            "m10NN_5k": 0.1797,
+            "m10NN_1k": 0.3891,
+            "CKA_1k": 0.5085,
+            "val5k_l2": {
+              "r1": 0.1144,
+              "r5": 0.3192,
+              "r10": 0.4554,
+              "foscttm": 0.0089,
+              "mean_cosine": 0.443,
+              "transfer_noise_sigma": 2.023
+            },
+            "cal118k_l2_5k": {
+              "r1": 0.1386,
+              "r5": 0.3462,
+              "r10": 0.4908,
+              "foscttm": 0.0077,
+              "mean_cosine": 0.4657,
+              "transfer_noise_sigma": 1.9
+            },
+            "cal118k_l2_1k": {
+              "r1": 0.286,
+              "r5": 0.68,
+              "r10": 0.846,
+              "foscttm": 0.009,
+              "mean_cosine": 0.4638,
+              "transfer_noise_sigma": 1.91
+            },
+            "isometry_5k": {
+              "ortho_q_r1": 0.1388,
+              "ortho_q_foscttm": 0.0077,
+              "ortho_q_cosine": 0.4657,
+              "linear_a_r1": 0.1382,
+              "linear_a_foscttm": 0.0092,
+              "linear_a_cosine": 0.5231,
+              "isometry_ratio_r1": 1.0043,
+              "isometry_ratio_foscttm": 1.1969,
+              "source_spectral_anisotropy_gap": 1.4836
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.9036,
+              "theorem3_lower_bound": 6.167,
+              "measured_whitened_error": 24.938,
+              "inequality_holds": true,
+              "headroom_gap": 18.771,
+              "top16_dir_corrs": [
+                0.845,
+                0.857,
+                0.863,
+                0.781,
+                0.721,
+                0.788,
+                0.667,
+                0.804,
+                0.735,
+                0.658,
+                0.574,
+                0.643,
+                0.701,
+                0.67,
+                0.688,
+                0.649
+              ]
+            }
           },
-          "pair_free_gw": {
-            "subspace_dim": 8,
-            "gw_loss": 0.04566,
-            "foscttm": 0.4938,
-            "mean_cosine": 0.008
+          "flickr30k_ood_zero_shot": {
+            "n_ood": 1000,
+            "m10NN_1k": 0.1667,
+            "CKA_1k": 0.3488,
+            "ortho_Q_5k": {
+              "r1": 0.251,
+              "r5": 0.529,
+              "r10": 0.642,
+              "foscttm": 0.037,
+              "cos": 0.2921
+            },
+            "linear_A_5k": {
+              "r1": 0.229,
+              "r5": 0.504,
+              "r10": 0.623,
+              "foscttm": 0.045,
+              "cos": 0.3135
+            },
+            "ortho_Q_1k": {
+              "r1": 0.251,
+              "r5": 0.529,
+              "r10": 0.642,
+              "foscttm": 0.037,
+              "cos": 0.2921
+            },
+            "linear_A_1k": {
+              "r1": 0.229,
+              "r5": 0.504,
+              "r10": 0.623,
+              "foscttm": 0.045,
+              "cos": 0.3135
+            }
+          }
+        }
+      },
+      "bad_view": {
+        "gpu_teacher": {
+          "coco_dinov2": {
+            "m10NN_5k": 0.046,
+            "m10NN_1k": 0.1058,
+            "CKA_1k": 0.2384,
+            "val5k_l2": {
+              "r1": 0.0294,
+              "r5": 0.0984,
+              "r10": 0.168,
+              "foscttm": 0.0384,
+              "mean_cosine": 0.2397,
+              "transfer_noise_sigma": 4.05
+            },
+            "cal118k_l2_5k": {
+              "r1": 0.0356,
+              "r5": 0.127,
+              "r10": 0.2034,
+              "foscttm": 0.0334,
+              "mean_cosine": 0.2602,
+              "transfer_noise_sigma": 3.71
+            },
+            "cal118k_l2_1k": {
+              "r1": 0.117,
+              "r5": 0.348,
+              "r10": 0.516,
+              "foscttm": 0.0352,
+              "mean_cosine": 0.2533,
+              "transfer_noise_sigma": 3.82
+            },
+            "isometry_5k": {
+              "ortho_q_r1": 0.0358,
+              "ortho_q_foscttm": 0.0334,
+              "ortho_q_cosine": 0.2602,
+              "linear_a_r1": 0.058,
+              "linear_a_foscttm": 0.0215,
+              "linear_a_cosine": 0.4218,
+              "isometry_ratio_r1": 0.6172,
+              "isometry_ratio_foscttm": 0.6432,
+              "source_spectral_anisotropy_gap": 1.8214
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.4957,
+              "theorem3_lower_bound": 32.273,
+              "measured_whitened_error": 42.986,
+              "inequality_holds": true,
+              "headroom_gap": 10.712,
+              "top16_dir_corrs": [
+                0.785,
+                0.645,
+                0.554,
+                0.576,
+                0.493,
+                0.515,
+                0.416,
+                0.542,
+                0.454,
+                0.33,
+                0.24,
+                0.268,
+                0.276,
+                0.284,
+                0.283,
+                0.362
+              ]
+            }
+          },
+          "flickr30k_ood_zero_shot": {
+            "n_ood": 1000,
+            "m10NN_1k": 0.0604,
+            "CKA_1k": 0.1339,
+            "ortho_Q_5k": {
+              "r1": 0.062,
+              "r5": 0.194,
+              "r10": 0.293,
+              "foscttm": 0.1427,
+              "cos": 0.1403
+            },
+            "linear_A_5k": {
+              "r1": 0.083,
+              "r5": 0.25,
+              "r10": 0.356,
+              "foscttm": 0.1066,
+              "cos": 0.2205
+            },
+            "ortho_Q_1k": {
+              "r1": 0.062,
+              "r5": 0.194,
+              "r10": 0.293,
+              "foscttm": 0.1427,
+              "cos": 0.1403
+            },
+            "linear_A_1k": {
+              "r1": 0.083,
+              "r5": 0.25,
+              "r10": 0.356,
+              "foscttm": 0.1066,
+              "cos": 0.2205
+            }
+          }
+        },
+        "rust_B1_static_tok": {
+          "coco_dinov2": {
+            "m10NN_5k": 0.0918,
+            "m10NN_1k": 0.2088,
+            "CKA_1k": 0.3633,
+            "val5k_l2": {
+              "r1": 0.0496,
+              "r5": 0.1612,
+              "r10": 0.251,
+              "foscttm": 0.0219,
+              "mean_cosine": 0.3254,
+              "transfer_noise_sigma": 2.906
+            },
+            "cal118k_l2_5k": {
+              "r1": 0.0628,
+              "r5": 0.1912,
+              "r10": 0.2846,
+              "foscttm": 0.0192,
+              "mean_cosine": 0.3452,
+              "transfer_noise_sigma": 2.719
+            },
+            "cal118k_l2_1k": {
+              "r1": 0.156,
+              "r5": 0.438,
+              "r10": 0.643,
+              "foscttm": 0.0209,
+              "mean_cosine": 0.3364,
+              "transfer_noise_sigma": 2.799
+            },
+            "isometry_5k": {
+              "ortho_q_r1": 0.0624,
+              "ortho_q_foscttm": 0.0192,
+              "ortho_q_cosine": 0.3452,
+              "linear_a_r1": 0.0824,
+              "linear_a_foscttm": 0.0161,
+              "linear_a_cosine": 0.4572,
+              "isometry_ratio_r1": 0.7573,
+              "isometry_ratio_foscttm": 0.8391,
+              "source_spectral_anisotropy_gap": 2.5884
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.6883,
+              "theorem3_lower_bound": 19.95,
+              "measured_whitened_error": 33.972,
+              "inequality_holds": true,
+              "headroom_gap": 14.022,
+              "top16_dir_corrs": [
+                0.832,
+                0.759,
+                0.739,
+                0.682,
+                0.639,
+                0.734,
+                0.621,
+                0.69,
+                0.615,
+                0.475,
+                0.368,
+                0.433,
+                0.364,
+                0.378,
+                0.517,
+                0.489
+              ]
+            }
+          },
+          "flickr30k_ood_zero_shot": {
+            "n_ood": 1000,
+            "m10NN_1k": 0.0753,
+            "CKA_1k": 0.146,
+            "ortho_Q_5k": {
+              "r1": 0.104,
+              "r5": 0.262,
+              "r10": 0.37,
+              "foscttm": 0.1004,
+              "cos": 0.1734
+            },
+            "linear_A_5k": {
+              "r1": 0.141,
+              "r5": 0.314,
+              "r10": 0.434,
+              "foscttm": 0.08,
+              "cos": 0.2412
+            },
+            "ortho_Q_1k": {
+              "r1": 0.104,
+              "r5": 0.262,
+              "r10": 0.37,
+              "foscttm": 0.1004,
+              "cos": 0.1734
+            },
+            "linear_A_1k": {
+              "r1": 0.141,
+              "r5": 0.314,
+              "r10": 0.434,
+              "foscttm": 0.08,
+              "cos": 0.2412
+            }
+          }
+        },
+        "rust_B3_unibi_1lgelu": {
+          "coco_dinov2": {
+            "m10NN_5k": 0.0762,
+            "m10NN_1k": 0.168,
+            "CKA_1k": 0.3245,
+            "val5k_l2": {
+              "r1": 0.042,
+              "r5": 0.1398,
+              "r10": 0.2246,
+              "foscttm": 0.0253,
+              "mean_cosine": 0.2965,
+              "transfer_noise_sigma": 3.221
+            },
+            "cal118k_l2_5k": {
+              "r1": 0.052,
+              "r5": 0.1694,
+              "r10": 0.261,
+              "foscttm": 0.0221,
+              "mean_cosine": 0.318,
+              "transfer_noise_sigma": 2.981
+            },
+            "cal118k_l2_1k": {
+              "r1": 0.141,
+              "r5": 0.424,
+              "r10": 0.594,
+              "foscttm": 0.0251,
+              "mean_cosine": 0.3086,
+              "transfer_noise_sigma": 3.082
+            },
+            "isometry_5k": {
+              "ortho_q_r1": 0.0524,
+              "ortho_q_foscttm": 0.0221,
+              "ortho_q_cosine": 0.318,
+              "linear_a_r1": 0.0766,
+              "linear_a_foscttm": 0.0174,
+              "linear_a_cosine": 0.4448,
+              "isometry_ratio_r1": 0.6841,
+              "isometry_ratio_foscttm": 0.7889,
+              "source_spectral_anisotropy_gap": 2.1841
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.6394,
+              "theorem3_lower_bound": 23.077,
+              "measured_whitened_error": 36.8,
+              "inequality_holds": true,
+              "headroom_gap": 13.723,
+              "top16_dir_corrs": [
+                0.823,
+                0.742,
+                0.682,
+                0.65,
+                0.592,
+                0.683,
+                0.588,
+                0.652,
+                0.578,
+                0.452,
+                0.308,
+                0.368,
+                0.338,
+                0.334,
+                0.463,
+                0.475
+              ]
+            }
+          },
+          "flickr30k_ood_zero_shot": {
+            "n_ood": 1000,
+            "m10NN_1k": 0.0718,
+            "CKA_1k": 0.1398,
+            "ortho_Q_5k": {
+              "r1": 0.098,
+              "r5": 0.244,
+              "r10": 0.345,
+              "foscttm": 0.1127,
+              "cos": 0.1658
+            },
+            "linear_A_5k": {
+              "r1": 0.134,
+              "r5": 0.307,
+              "r10": 0.409,
+              "foscttm": 0.0881,
+              "cos": 0.2353
+            },
+            "ortho_Q_1k": {
+              "r1": 0.098,
+              "r5": 0.244,
+              "r10": 0.345,
+              "foscttm": 0.1127,
+              "cos": 0.1658
+            },
+            "linear_A_1k": {
+              "r1": 0.134,
+              "r5": 0.307,
+              "r10": 0.409,
+              "foscttm": 0.0881,
+              "cos": 0.2353
+            }
+          }
+        }
+      },
+      "next_token": {
+        "gpu_teacher": {
+          "coco_dinov2": {
+            "m10NN_5k": 0.0956,
+            "m10NN_1k": 0.2022,
+            "CKA_1k": 0.3402,
+            "val5k_l2": {
+              "r1": 0.0542,
+              "r5": 0.1818,
+              "r10": 0.28,
+              "foscttm": 0.023,
+              "mean_cosine": 0.3191,
+              "transfer_noise_sigma": 2.97
+            },
+            "cal118k_l2_5k": {
+              "r1": 0.074,
+              "r5": 0.2222,
+              "r10": 0.3306,
+              "foscttm": 0.019,
+              "mean_cosine": 0.3402,
+              "transfer_noise_sigma": 2.764
+            },
+            "cal118k_l2_1k": {
+              "r1": 0.205,
+              "r5": 0.485,
+              "r10": 0.658,
+              "foscttm": 0.0207,
+              "mean_cosine": 0.3329,
+              "transfer_noise_sigma": 2.832
+            },
+            "isometry_5k": {
+              "ortho_q_r1": 0.074,
+              "ortho_q_foscttm": 0.019,
+              "ortho_q_cosine": 0.3402,
+              "linear_a_r1": 0.0808,
+              "linear_a_foscttm": 0.0157,
+              "linear_a_cosine": 0.4481,
+              "isometry_ratio_r1": 0.9158,
+              "isometry_ratio_foscttm": 0.823,
+              "source_spectral_anisotropy_gap": 2.0502
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.6886,
+              "theorem3_lower_bound": 19.929,
+              "measured_whitened_error": 34.595,
+              "inequality_holds": true,
+              "headroom_gap": 14.667,
+              "top16_dir_corrs": [
+                0.805,
+                0.764,
+                0.672,
+                0.686,
+                0.64,
+                0.697,
+                0.682,
+                0.725,
+                0.572,
+                0.487,
+                0.388,
+                0.487,
+                0.356,
+                0.365,
+                0.47,
+                0.436
+              ]
+            }
+          },
+          "flickr30k_ood_zero_shot": {
+            "n_ood": 1000,
+            "m10NN_1k": 0.0968,
+            "CKA_1k": 0.2304,
+            "ortho_Q_5k": {
+              "r1": 0.137,
+              "r5": 0.322,
+              "r10": 0.42,
+              "foscttm": 0.0875,
+              "cos": 0.2037
+            },
+            "linear_A_5k": {
+              "r1": 0.146,
+              "r5": 0.339,
+              "r10": 0.453,
+              "foscttm": 0.079,
+              "cos": 0.2469
+            },
+            "ortho_Q_1k": {
+              "r1": 0.137,
+              "r5": 0.322,
+              "r10": 0.42,
+              "foscttm": 0.0875,
+              "cos": 0.2037
+            },
+            "linear_A_1k": {
+              "r1": 0.146,
+              "r5": 0.339,
+              "r10": 0.453,
+              "foscttm": 0.079,
+              "cos": 0.2469
+            }
+          }
+        },
+        "rust_B1_static_tok": {
+          "coco_dinov2": {
+            "m10NN_5k": 0.1053,
+            "m10NN_1k": 0.2262,
+            "CKA_1k": 0.3498,
+            "val5k_l2": {
+              "r1": 0.0666,
+              "r5": 0.2004,
+              "r10": 0.305,
+              "foscttm": 0.02,
+              "mean_cosine": 0.3345,
+              "transfer_noise_sigma": 2.817
+            },
+            "cal118k_l2_5k": {
+              "r1": 0.0816,
+              "r5": 0.247,
+              "r10": 0.3532,
+              "foscttm": 0.0171,
+              "mean_cosine": 0.3526,
+              "transfer_noise_sigma": 2.654
+            },
+            "cal118k_l2_1k": {
+              "r1": 0.192,
+              "r5": 0.534,
+              "r10": 0.714,
+              "foscttm": 0.0182,
+              "mean_cosine": 0.3462,
+              "transfer_noise_sigma": 2.71
+            },
+            "isometry_5k": {
+              "ortho_q_r1": 0.0814,
+              "ortho_q_foscttm": 0.0171,
+              "ortho_q_cosine": 0.3526,
+              "linear_a_r1": 0.1036,
+              "linear_a_foscttm": 0.0131,
+              "linear_a_cosine": 0.4724,
+              "isometry_ratio_r1": 0.7857,
+              "isometry_ratio_foscttm": 0.763,
+              "source_spectral_anisotropy_gap": 3.0866
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.7077,
+              "theorem3_lower_bound": 18.708,
+              "measured_whitened_error": 33.222,
+              "inequality_holds": true,
+              "headroom_gap": 14.513,
+              "top16_dir_corrs": [
+                0.819,
+                0.783,
+                0.717,
+                0.693,
+                0.68,
+                0.727,
+                0.707,
+                0.749,
+                0.609,
+                0.524,
+                0.402,
+                0.522,
+                0.371,
+                0.425,
+                0.554,
+                0.463
+              ]
+            }
+          },
+          "flickr30k_ood_zero_shot": {
+            "n_ood": 1000,
+            "m10NN_1k": 0.0926,
+            "CKA_1k": 0.1964,
+            "ortho_Q_5k": {
+              "r1": 0.146,
+              "r5": 0.329,
+              "r10": 0.434,
+              "foscttm": 0.0815,
+              "cos": 0.198
+            },
+            "linear_A_5k": {
+              "r1": 0.175,
+              "r5": 0.399,
+              "r10": 0.5,
+              "foscttm": 0.0644,
+              "cos": 0.2606
+            },
+            "ortho_Q_1k": {
+              "r1": 0.146,
+              "r5": 0.329,
+              "r10": 0.434,
+              "foscttm": 0.0815,
+              "cos": 0.198
+            },
+            "linear_A_1k": {
+              "r1": 0.175,
+              "r5": 0.399,
+              "r10": 0.5,
+              "foscttm": 0.0644,
+              "cos": 0.2606
+            }
+          }
+        },
+        "rust_B3_unibi_1lgelu": {
+          "coco_dinov2": {
+            "m10NN_5k": 0.0999,
+            "m10NN_1k": 0.2115,
+            "CKA_1k": 0.3484,
+            "val5k_l2": {
+              "r1": 0.0612,
+              "r5": 0.1946,
+              "r10": 0.2954,
+              "foscttm": 0.0207,
+              "mean_cosine": 0.3301,
+              "transfer_noise_sigma": 2.86
+            },
+            "cal118k_l2_5k": {
+              "r1": 0.0826,
+              "r5": 0.228,
+              "r10": 0.3432,
+              "foscttm": 0.0175,
+              "mean_cosine": 0.3488,
+              "transfer_noise_sigma": 2.687
+            },
+            "cal118k_l2_1k": {
+              "r1": 0.195,
+              "r5": 0.506,
+              "r10": 0.685,
+              "foscttm": 0.0185,
+              "mean_cosine": 0.3421,
+              "transfer_noise_sigma": 2.747
+            },
+            "isometry_5k": {
+              "ortho_q_r1": 0.0828,
+              "ortho_q_foscttm": 0.0175,
+              "ortho_q_cosine": 0.3488,
+              "linear_a_r1": 0.0948,
+              "linear_a_foscttm": 0.0137,
+              "linear_a_cosine": 0.4618,
+              "isometry_ratio_r1": 0.8734,
+              "isometry_ratio_foscttm": 0.7832,
+              "source_spectral_anisotropy_gap": 2.9765
+            },
+            "theorem3_k32": {
+              "k": 32,
+              "rho": 0.7037,
+              "theorem3_lower_bound": 18.962,
+              "measured_whitened_error": 33.598,
+              "inequality_holds": true,
+              "headroom_gap": 14.636,
+              "top16_dir_corrs": [
+                0.812,
+                0.784,
+                0.696,
+                0.697,
+                0.675,
+                0.726,
+                0.697,
+                0.738,
+                0.587,
+                0.511,
+                0.429,
+                0.496,
+                0.368,
+                0.346,
+                0.505,
+                0.458
+              ]
+            }
+          },
+          "flickr30k_ood_zero_shot": {
+            "n_ood": 1000,
+            "m10NN_1k": 0.092,
+            "CKA_1k": 0.208,
+            "ortho_Q_5k": {
+              "r1": 0.143,
+              "r5": 0.331,
+              "r10": 0.43,
+              "foscttm": 0.0814,
+              "cos": 0.2045
+            },
+            "linear_A_5k": {
+              "r1": 0.16,
+              "r5": 0.37,
+              "r10": 0.499,
+              "foscttm": 0.0693,
+              "cos": 0.255
+            },
+            "ortho_Q_1k": {
+              "r1": 0.143,
+              "r5": 0.331,
+              "r10": 0.43,
+              "foscttm": 0.0814,
+              "cos": 0.2045
+            },
+            "linear_A_1k": {
+              "r1": 0.16,
+              "r5": 0.37,
+              "r10": 0.499,
+              "foscttm": 0.0693,
+              "cos": 0.255
+            }
           }
         }
       }
     },
-    "note": "next_token s42 complete (80 ep, 5k val / 5k test / 118k cal); good_view_notrim + bad_view queued on spark-3c59"
+    "total_elapsed_s": 596.8
+  },
+  "gb10_varlen_fp8_benchmark": {
+    "hardware": "NVIDIA GB10 (Blackwell sm_121, spark-8e54)",
+    "workload": "12L BERT-S (d=384, h=6), B=256 x V=8, mean_L=16.0, padded width=32 (1.99x token density)",
+    "parity_bf16_vs_sdpa": {
+      "non_causal_fwd_max_abs": 0.0312,
+      "non_causal_bwd_max_abs": 0.0625,
+      "causal_fwd_max_abs": 0.0312,
+      "causal_bwd_max_abs": 0.0625
+    },
+    "padded_sdpa": {
+      "ms_per_step": 466.1,
+      "img_per_s": 549,
+      "peak_vram_mib": 12820
+    },
+    "varlen_bf16": {
+      "ms_per_step": 220.0,
+      "img_per_s": 1164,
+      "peak_vram_mib": 6685,
+      "speedup_vs_padded": 2.12,
+      "vram_reduction_vs_padded": 1.92
+    },
+    "varlen_fp8_eager_per_tensor": {
+      "ms_per_step": 958.4,
+      "img_per_s": 267,
+      "peak_vram_mib": 7122,
+      "speedup_vs_padded": 0.49,
+      "vram_reduction_vs_padded": 1.8,
+      "note": "Eager per-tensor cast/transpose overhead exceeds GEMM savings at narrow d=384; bf16 varlen is optimal at this width."
+    }
   }
 }

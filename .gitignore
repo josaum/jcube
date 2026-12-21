@@ -59,6 +59,10 @@ data/
 *.log
 *.out
 *.toc
+*.bbl
+*.blg
+*.xmpi
+*.synctex.gz
 
 # Lock files
 uv.lock

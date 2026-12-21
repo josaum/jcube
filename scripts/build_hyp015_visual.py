@@ -201,6 +201,59 @@ def extract_payload(bench: dict[str, Any]) -> dict[str, Any]:
             )
         gw_sweep[stem] = pts
 
+    coco_cks = bench.get("coco113k_deep_audit", {}).get("arms", {})
+    coco_runs = bench.get("coco113k_scaleup_80ep_drop01", {}).get("arms", {})
+    train_bb = {}
+    for arm, seeds in coco_runs.items():
+        bb = seeds.get("42", {})
+        train_bb[arm] = {
+            "val5k_r1": bb.get("val_r1"),
+            "cal118k_r1": bb.get("cal_r1"),
+            "m10nn": bb.get("mutual_10nn"),
+            "cka": bb.get("unbiased_linear_cka"),
+            "fos": bb.get("cal_foscttm"),
+            "rho32": bb.get("theorem3_rho_k32"),
+            "pf_fos": bb.get("pair_free_gw_foscttm"),
+        }
+
+    coco_model_names = {
+        "gpu_teacher": "GPU Teacher (33M)",
+        "rust_B1_static_tok": "Pure-Rust B1",
+        "rust_B3_unibi_1lgelu": "Pure-Rust B3",
+    }
+    coco_rows = []
+    for arm, models in coco_cks.items():
+        for mname, r in models.items():
+            c = r["coco_dinov2"]
+            f = r["flickr30k_ood_zero_shot"]
+            iso = c.get("isometry_5k", {})
+            coco_rows.append(
+                {
+                    "arm": arm,
+                    "model": coco_model_names.get(mname, mname),
+                    "m10nn_5k": c["m10NN_5k"],
+                    "m10nn_1k": c["m10NN_1k"],
+                    "cka_1k": c["CKA_1k"],
+                    "calq_5k": c["cal118k_l2_5k"]["r1"],
+                    "calq_1k": c["cal118k_l2_1k"]["r1"],
+                    "fos_5k": c["cal118k_l2_5k"]["foscttm"],
+                    "iso": iso.get("isometry_ratio_r1"),
+                    "rho32": c["theorem3_k32"]["rho"],
+                    "ood_q_r1": f["ortho_Q_5k"]["r1"],
+                    "ood_q_fos": f["ortho_Q_5k"]["foscttm"],
+                    "ood_a_r1": f["linear_A_5k"]["r1"],
+                }
+            )
+
+    gb10 = bench.get("gb10_varlen_fp8_benchmark", {})
+    bf16 = gb10.get("varlen_bf16", {})
+    fp8 = gb10.get("varlen_fp8_eager_per_tensor", {})
+    gb10_rows = [
+        {"label": "Padded SDPA (baseline)", **gb10.get("padded_sdpa", {}), "speedup": 1.0},
+        {"label": "Varlen bf16 (Triton)", **bf16, "speedup": bf16.get("speedup_vs_padded")},
+        {"label": "Varlen FP8 (eager per-tensor)", **fp8, "speedup": fp8.get("speedup_vs_padded")},
+    ]
+
     lean_theorems = [
         (
             "injective_rendering_world_reduction",
@@ -316,6 +369,10 @@ def extract_payload(bench: dict[str, Any]) -> dict[str, Any]:
         "controls": controls_rows,
         "gw_sweep": gw_sweep,
         "lean_theorems": lean_theorems,
+        "coco_train": train_bb,
+        "coco": coco_rows,
+        "gb10": gb10_rows,
+        "gb10_parity": gb10.get("parity_bf16_vs_sdpa", {}),
     }
 
 
