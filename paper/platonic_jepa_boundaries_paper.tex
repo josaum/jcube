@@ -160,9 +160,9 @@ capacity\_\allowbreak inversion\_\allowbreak iff & Exact bi-implication: $\rho' 
 \label{sec:deductive}
 Combining the formal foundation in Table~\ref{tab:lean} yields four sharp laws—each machine-checked in Lean~4—that expose a structural tension inside~\cite{balestriero2026platonic} and generate falsifiable empirical diagnostics.
 
-\begin{theorem}[Affine Illusion; \texttt{anisotropic\_orthogonal\_error\_lower\_bound}]
+\begin{theorem}[Affine Illusion]
 \label{thm:affine_illusion}
-Let $h^\star : \{1,\dots,N\} \to \mathbb{R}^k$ have isotropic covariance ($\sum_z p(z) h^\star_a(z) h^\star_b(z) = \delta_{ab}$), and let $f_A(z) = \mathrm{diag}(\sigma)\,h^\star(z)$ with $\sigma_i > 0$. Then: (i)~the unconstrained linear map $A = \mathrm{diag}(\sigma^{-1})$ achieves exact zero alignment error, $\mathbb{E}\|A f_A - h^\star\|_2^2 = 0$; whereas (ii)~every rigid orthogonal rotation $Q \in O(k)$ suffers squared error
+Let $h^\star : \{1,\dots,N\} \to \mathbb{R}^k$ have isotropic covariance ($\sum_z p(z) h^\star_a(z) h^\star_b(z) = \delta_{ab}$), and let $f_A(z) = \mathrm{diag}(\sigma)\,h^\star(z)$ with $\sigma_i > 0$. Then: (i)~the unconstrained linear map $A = \mathrm{diag}(\sigma^{-1})$ achieves exact zero alignment error, $\mathbb{E}\|A f_A - h^\star\|_2^2 = 0$; whereas (ii)~every rigid orthogonal rotation $Q \in O(k)$ suffers squared error (\texttt{anisotropic\_orthogonal\_error\_lower\_bound})
 \begin{equation}
 \label{eq:affine_illusion}
 \mathbb{E}\!\left[\|f_A - Q h^\star\|_2^2\right] \;\ge\; \sum_{i=1}^k (\sigma_i - 1)^2.
@@ -459,7 +459,9 @@ To prevent overclaiming, we document four negative findings and one active scale
 
 Platonic convergence across text and vision is real, reproducible across seeds ($\mathrm{SD} < 0.01$), invariant to vision architecture (ViT and supervised CNN), and transferable out-of-distribution (Flickr30k $\to$ MS-COCO~5k)---but it is strictly \emph{view-conditioned}, governed quantitatively by Theorem~3's scene-explained variance fraction $\rho$. Overparameterized training erodes $\rho$ via nuisance memorization, enabling a $30.9\,\text{MB}$ zero-\texttt{torch} pure-Rust static codec (\texttt{B3}, $51.4\text{k}\,\text{seq/s}$ CPU; linear \texttt{B1} $377\text{k}\,\text{seq/s}$) to outperform both its own regularized $33\text{M}$ GPU teacher and frozen billion-token pretrained LMs while uniquely preserving OOD orthogonality ($Q > A$). Yet existence of this orthogonal isomorphism does not confer anchor-free GW discoverability: even in $64\text{D}$ subspaces where paired Procrustes achieves $\mathrm{FOSCTTM}=0.190$, unpaired landmark GW remains at chance. All Lean~4 proofs (\texttt{lean/TailFlow/Platonic.lean}), pure-Rust C-ABI kernels (\texttt{rust/src/platonic.rs}), GPU/control scripts (\texttt{examples/hyp015\_*.py}), and audited JSON receipts (\texttt{docs/\allowbreak benchmarks/\allowbreak hyp015-platonic-jepa-gpu-to-rust.json}) are open-source at \url{https://github.com/josaum/jcube}.
 
+{\footnotesize
 \bibliographystyle{plain}
 \bibliography{platonic_jepa_references}
+}
 
 \end{document}
