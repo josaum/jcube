@@ -199,12 +199,12 @@ import event_jepa_cube as jc
 
 # Zero-torch end-to-end distillation -> Arrow IPC -> pure-Rust CPU inference
 codec = jc.PlatonicStaticEncoder.fit_distill(
-    tokens_csr,          # pa.ListArray<int32>
+    tokens_csr,  # pa.ListArray<int32>
     teacher_embeddings,  # (N, D) float32 from any GPU/CPU Good-View JEPA teacher
     vocab_size=30522,
     bigram_buckets=65536,
-    hidden_dim=768,      # 0 for pure static lookup; >0 adds 1-layer tanh-GELU residual
-    use_native=True,     # pure Rust jcube_platonic_static_distill_ipc
+    hidden_dim=768,  # 0 for pure static lookup; >0 adds 1-layer tanh-GELU residual
+    use_native=True,  # pure Rust jcube_platonic_static_distill_ipc
 )
 codec.save_arrow("artifacts/platonic_codec")
 loaded = jc.PlatonicStaticEncoder.load_arrow("artifacts/platonic_codec")
