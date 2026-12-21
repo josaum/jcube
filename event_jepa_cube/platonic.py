@@ -1694,3 +1694,90 @@ def epps_pulley_sigreg_native(
     err = (er - phi[None, :]) ** 2 + ei**2
     trap = np.sum(err * (phi * trap_w)[None, :], axis=-1)
     return float(n_pts * np.mean(trap))
+
+
+def compute_isometry_ratio(
+    source_cal: FloatArray | Sequence[Sequence[float]],
+    target_cal: FloatArray | Sequence[Sequence[float]],
+    source_test: FloatArray | Sequence[Sequence[float]],
+    target_test: FloatArray | Sequence[Sequence[float]],
+    *,
+    ridge_reg: float = 10.0,
+) -> dict[str, float]:
+    """Quantify orthogonal isometry vs. unconstrained affine warping (The Affine Illusion test).
+
+    Directly implements the empirical diagnostic derived from Lean 4 theorem
+    ``TailFlow.anisotropic_orthogonal_error_lower_bound``: fits both a rigid orthogonal
+    Procrustes map ``Q in O(d)`` and an unconstrained Ridge map ``A`` on identical
+    calibration pairs ``(source_cal, target_cal)``, then evaluates both on held-out
+    ``(source_test, target_test)``.
+
+    Returns:
+      - ``ortho_q_r1``, ``ortho_q_foscttm``, ``ortho_q_cosine``
+      - ``linear_a_r1``, ``linear_a_foscttm``, ``linear_a_cosine``
+      - ``isometry_ratio_r1 = ortho_q_r1 / max(linear_a_r1, 1e-12)`` (``>= 1.0`` isotropic; ``<< 1`` affine warp)
+      - ``isometry_ratio_foscttm = linear_a_foscttm / max(ortho_q_foscttm, 1e-12)``
+      - ``source_spectral_anisotropy_gap``: ``mean((sigma_i / mean(sigma) - 1)^2)`` on ``source_cal``
+    """
+    sc = np.asarray(source_cal, dtype=np.float64)
+    tc = np.asarray(target_cal, dtype=np.float64)
+    st = np.asarray(source_test, dtype=np.float64)
+    tt = np.asarray(target_test, dtype=np.float64)
+    for arr, name in ((sc, "source_cal"), (tc, "target_cal"), (st, "source_test"), (tt, "target_test")):
+        if arr.ndim != 2 or arr.shape[0] < 2:
+            raise ValueError(f"{name} must be a 2D array with >= 2 rows")
+        _require_finite(arr, name)
+    if sc.shape[0] != tc.shape[0] or st.shape[0] != tt.shape[0]:
+        raise ValueError("calibration and test pair counts must match")
+    if sc.shape[1] != st.shape[1] or tc.shape[1] != tt.shape[1]:
+        raise ValueError("calibration and test feature dimensions must match")
+
+    def _l2_rows(x: FloatArray) -> FloatArray:
+        return np.asarray(x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-12), dtype=np.float64)
+
+    ms = sc.mean(axis=0, keepdims=True)
+    mt = tc.mean(axis=0, keepdims=True)
+    sc_c = sc - ms
+    # Normalized singular value dispersion sum((sigma_i / mean(sigma) - 1)^2) / d
+    cov_s = (sc_c.T @ sc_c) / max(len(sc_c) - 1, 1)
+    svals = np.sqrt(np.maximum(np.linalg.eigvalsh(cov_s), 0.0))
+    s_mean = max(float(svals.mean()), 1e-12)
+    anisotropy_gap = float(np.mean((svals / s_mean - 1.0) ** 2))
+
+    zs_cal = _l2_rows(sc - ms)
+    zt_cal = _l2_rows(tc - mt)
+    zs_te = _l2_rows(st - ms)
+    zt_te = _l2_rows(tt - mt)
+
+    # 1. Rigid orthogonal Procrustes map Q
+    align_q = fit_orthogonal_procrustes(zs_cal, zt_cal, center=True)
+    pred_q = _l2_rows(align_q.map_source(zs_te))
+
+    # 2. Unconstrained linear Ridge map A on identical centered L2 calibration pairs
+    zs_c = zs_cal - zs_cal.mean(axis=0, keepdims=True)
+    zt_c = zt_cal - zt_cal.mean(axis=0, keepdims=True)
+    reg_mat = (zs_c.T @ zs_c) + float(ridge_reg) * np.eye(zs_c.shape[1], dtype=np.float64)
+    a_map = np.linalg.solve(reg_mat, zs_c.T @ zt_c)
+    pred_a = _l2_rows((zs_te - zs_cal.mean(axis=0, keepdims=True)) @ a_map + zt_cal.mean(axis=0, keepdims=True))
+
+    def _score(pred: FloatArray, tgt: FloatArray) -> tuple[float, float, float]:
+        cos = float(np.mean(np.sum(pred * tgt, axis=1)))
+        sim = tgt @ pred.T
+        top1 = np.argmax(sim, axis=1)
+        r1 = float(np.mean(top1 == np.arange(len(tgt))))
+        fos = float(foscttm(tgt, pred))
+        return r1, fos, cos
+
+    q_r1, q_fos, q_cos = _score(pred_q, zt_te)
+    a_r1, a_fos, a_cos = _score(pred_a, zt_te)
+    return {
+        "ortho_q_r1": round(q_r1, 4),
+        "ortho_q_foscttm": round(q_fos, 4),
+        "ortho_q_cosine": round(q_cos, 4),
+        "linear_a_r1": round(a_r1, 4),
+        "linear_a_foscttm": round(a_fos, 4),
+        "linear_a_cosine": round(a_cos, 4),
+        "isometry_ratio_r1": round(q_r1 / max(a_r1, 1e-12), 4),
+        "isometry_ratio_foscttm": round(a_fos / max(q_fos, 1e-12), 4),
+        "source_spectral_anisotropy_gap": round(anisotropy_gap, 4),
+    }

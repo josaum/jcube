@@ -304,3 +304,28 @@ def test_platonic_parameter_guards_and_configurable_ignore_token_ids(tmp_path: P
     np.testing.assert_allclose(d_rs.token_weights, d_np.token_weights, atol=1e-4)
     assert np.allclose(d_rs.token_weights[101], 0.0)
     assert np.allclose(d_rs.token_weights[102], 0.0)
+
+
+def test_compute_isometry_ratio_detects_isotropic_vs_anisotropic_cone() -> None:
+    rng = np.random.default_rng(123)
+    d = 16
+    n_cal, n_te = 250, 120
+    h_cal = rng.standard_normal((n_cal, d))
+    h_te = rng.standard_normal((n_te, d))
+    q_true, _ = np.linalg.qr(rng.standard_normal((d, d)))
+
+    # 1. Isotropic Platonic copy: rigid Q matches unconstrained Ridge A (ratio ~ 1.0, low anisotropy gap)
+    src_iso_cal = h_cal @ q_true + 0.08 * rng.standard_normal((n_cal, d))
+    src_iso_te = h_te @ q_true + 0.08 * rng.standard_normal((n_te, d))
+    iso = jc.compute_isometry_ratio(src_iso_cal, h_cal, src_iso_te, h_te, ridge_reg=1.0)
+    assert iso["isometry_ratio_r1"] >= 0.95
+    assert iso["source_spectral_anisotropy_gap"] < 0.08
+
+    # 2. Severely anisotropic narrow cone (2 dominant axes overwhelm 14 semantic axes, like BERT/GPT-2): LinA >> Q
+    sigmas = np.array([50.0, 40.0] + [1.0] * (d - 2), dtype=np.float64)
+    src_aniso_cal = (h_cal * sigmas) @ q_true
+    src_aniso_te = (h_te * sigmas) @ q_true
+    aniso = jc.compute_isometry_ratio(src_aniso_cal, h_cal, src_aniso_te, h_te, ridge_reg=1e-4)
+    assert aniso["linear_a_r1"] > aniso["ortho_q_r1"] + 0.20
+    assert aniso["isometry_ratio_r1"] < 0.75
+    assert aniso["source_spectral_anisotropy_gap"] > 1.0

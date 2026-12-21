@@ -282,6 +282,31 @@ def extract_payload(bench: dict[str, Any]) -> dict[str, Any]:
             "GW Barrier",
             "GW(-X,Y,T) = GW(X,Y,T) while ||-x-y||^2 - ||x-y||^2 = 4<x,y> > 0",
         ),
+        (
+            "platonic_transitive_rotation_bound",
+            "Transitivity",
+            "Q_AC = Q_AB Q_BC in O(k) obeys E||f_A - Q_AC f_C||^2 <= 2 E_AB + 2 E_BC",
+        ),
+        (
+            "anisotropic_orthogonal_error_lower_bound",
+            "Affine Illusion",
+            "diag(sigma^-1) gets 0 error while every Q in O(k) suffers >= sum(sigma_i - 1)^2",
+        ),
+        (
+            "sigreg_gw_paradox_sign_flip_group",
+            "SIGReg-GW Paradox",
+            "All 2^d sign flips S preserve N(0,I_d) and GW(S X,Y,T) yet cancel cosine to 0",
+        ),
+        (
+            "single_anchor_breaks_all_sign_flips",
+            "Anchor Law",
+            "Any anchor a_{r0} != 0 strictly separates I from every sign flip with s_{r0} = -1",
+        ),
+        (
+            "capacity_inversion_iff",
+            "Exact iff",
+            "rho' > rho <-> beta < alpha for 0 < rho < 1 (necessary and sufficient)",
+        ),
     ]
 
     return {
