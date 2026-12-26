@@ -1,4 +1,4 @@
-# JCube Documentation (`v0.8.0`)
+# JCube Documentation (`v0.9.0`)
 
 Welcome to the documentation hub for **JCube (`event-jepa-cube`)** — uniting **Pure-Rust Arrow Kernels & Ontology Engine (TBox + ABox)**, **TailFlow**, **HyperTailFlow**, **Arrow-First Database Connectors**, **Ultracompatible Databricks Integration**, **Lean 4 Formal Proofs (`0 sorry`)**, and **Event-JEPA-Cube**.
 

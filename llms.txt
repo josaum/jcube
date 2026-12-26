@@ -2,7 +2,7 @@
 
 > Single-pass heavy-tailed normalizing flows (`TailFlow`), zero-shot schema-agnostic Perceiver hypernetworks (`HyperTailFlow`), Arrow-native-first database connectors with automatic ODBC fallback (`jc.connect`), and Arrow-first Joint-Embedding Predictive Architectures (`Event-JEPA-Cube`) — machine-verified from first principles in Lean 4 (`v4.36.0`, `0 sorry`, standard axioms only).
 
-- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.8.0 (Universal multi-DB graph materializer, Taleb SCFT density triad, zero-torch pure-Python pixel decoders, Platonic PRH `arXiv:2610.39302v1` suite + pair-free GW + Lean 4 `Platonic.lean`, zero-leakage causal probes, DDP `SharedGraphStore`, 0 open debt)
+- **Latest Release:** https://github.com/josaum/jcube/releases/tag/v0.9.0 (Universal multi-DB graph materializer, Taleb SCFT density triad, zero-torch pure-Python pixel decoders, Platonic PRH `arXiv:2610.39302v1` suite + pair-free GW + Lean 4 `Platonic.lean`, zero-leakage causal probes, DDP `SharedGraphStore`, 0 open debt)
 - **Repository:** https://github.com/josaum/jcube
 - **Flagship Preprint (Zenodo DOI):** https://doi.org/10.5281/zenodo.24993685
 - **Companion Preprint (Zenodo DOI):** https://doi.org/10.5281/zenodo.24989226
@@ -13,7 +13,7 @@
 
 ## Developer Documentation
 
-- [Documentation Hub](https://github.com/josaum/jcube/blob/main/docs/README.md): Curated index of guides, architecture docs, benchmarks, and papers (`v0.8.0`).
+- [Documentation Hub](https://github.com/josaum/jcube/blob/main/docs/README.md): Curated index of guides, architecture docs, benchmarks, and papers (`v0.9.0`).
 - [Pure-Rust Arrow Kernels & Ontology Engine](https://github.com/josaum/jcube/blob/main/docs/ontology-and-rust-kernels.md): Zero-torch Rust Arrow C Data Interface signatures, TBox + ABox `OntologyModel`, pure-Rust tail/EVT/TailFlow scoring, Arrow IPC edge/decision/relation kernels, and the JCube ↔ O-Laya ontology alignment bridge (`olaya-align-v1`).
 - [Joint Ontology Alignment Benchmark](https://github.com/josaum/jcube/blob/main/docs/benchmarks/joint-ontology-alignment.md): Reproducible 5-track benchmark covering cryptic ERP ABoxes, mixed ABox+TBox migrations, 5,000-row shuffled stress tests, `<`/`n:1` subsumption, adversarial coherence/decision traps, and OAEI Conference (`ra1`).
 - [Relational Embeddings & Decision Preservation](https://github.com/josaum/jcube/blob/main/docs/relation-encoders.md): Pure-Rust `jcube_arrow_ipc` `RelationEncoder` conditional path embeddings and independent finite-support `decision::DecisionAudit` collision checks.
