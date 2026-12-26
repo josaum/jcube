@@ -1,0 +1,4 @@
+include CHANGELOG.md
+include rust/Cargo.toml rust/Cargo.lock
+recursive-include rust/src *.rs
+include scripts/build_wheels.py

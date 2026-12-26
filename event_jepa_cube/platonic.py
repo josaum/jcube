@@ -1582,7 +1582,7 @@ class PlatonicStaticEncoder:
                 w_tok += p_mat * alpha[None, :]
                 r_mat -= ap * alpha[None, :]
                 rs_new = np.sum(r_mat.astype(np.float64) ** 2, axis=0)
-                if float(np.sqrt(rs_new.max())) < 1e-4:
+                if float(np.sqrt(np.max(rs_new))) < 1e-4:
                     break
                 beta = np.where(rs_old > 1e-14, rs_new / rs_old, 0.0).astype(np.float32)
                 p_mat = r_mat + p_mat * beta[None, :]

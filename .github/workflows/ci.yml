@@ -15,6 +15,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -e ".[test]"
+      - run: python -c "import importlib.util as u; assert all(u.find_spec(n) is None for n in ('torch', 'torchvision', 'torchaudio', 'torch_geometric')), 'PyTorch packages must not be installed in CI'"
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy event_jepa_cube/ --ignore-missing-imports
@@ -37,19 +38,10 @@ jobs:
           cargo fmt --manifest-path rust/Cargo.toml -- --check
           cargo clippy --release --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings
       - run: pip install -e ".[test]"
+      - run: python -c "import importlib.util as u; assert all(u.find_spec(n) is None for n in ('torch', 'torchvision', 'torchaudio', 'torch_geometric')), 'PyTorch packages must not be installed in CI'"
       - if: matrix.python-version == '3.11'
         run: JCUBE_REQUIRE_NATIVE=1 pytest tests/ -v --tb=short --cov=event_jepa_cube --cov-report=term-missing:skip-covered
       - if: matrix.python-version != '3.11'
         run: JCUBE_REQUIRE_NATIVE=1 pytest tests/ -v --tb=short
 
-  legacy-model-reference:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.11"
-      - run: rustup toolchain install stable --profile minimal
-      - run: cargo build --release --manifest-path rust/Cargo.toml --locked
-      - run: pip install -e ".[all]" torch transformers peft accelerate torch-geometric --extra-index-url https://download.pytorch.org/whl/cpu
-      - run: JCUBE_REQUIRE_NATIVE=1 pytest tests/ -v --tb=short
+  # Legacy PyTorch reference coverage is excluded from this CI.

@@ -1,7 +1,8 @@
 # Project Charter — JCube (`event-jepa-cube`)
 
+
 **Status:** Active (Living Single Source of Truth)
-**Snapshot Anchor:** `2026-12-18` · Package and Git tag `v0.8.0`
+**Snapshot Anchor:** `2026-12-18` · Package and Git tag `v0.8.0`; current package v0.9.0
 **Governance Meta-ADR:** [ADR-0000: Adopt MADR 4.0.0 and 3-Tier Antigravity Engineering OS](../adr/0000-use-madr-and-engineering-os.md)
 
 ---
