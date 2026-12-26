@@ -1,0 +1,87 @@
+name: JCube lab CI preflight
+
+on:
+  push:
+    branches: [skydive/jcube-lab-ci-preflight-20261226]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    if: github.event.created == true
+    runs-on: jcube-lab
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Cache pip downloads
+        id: pip_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-${{ runner.arch }}-pip-3.11-${{ hashFiles('pyproject.toml') }}
+      - run: pip install -e ".[test]"
+      - run: python -c "import importlib.util as u; assert all(u.find_spec(n) is None for n in ('torch', 'torchvision', 'torchaudio', 'torch_geometric')), 'PyTorch packages must not be installed in CI'"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy event_jepa_cube/ --ignore-missing-imports
+      - run: python3 -B .agents/scripts/validate_customizations.py --strict
+
+  test:
+    if: github.event.created == true
+    runs-on: jcube-lab
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Cache pip downloads
+        id: pip_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-${{ runner.arch }}-pip-${{ matrix.python-version }}-${{ hashFiles('pyproject.toml') }}
+      - name: Cache Cargo downloads
+        id: cargo_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('rust/Cargo.lock') }}
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+      - run: cargo test --manifest-path rust/Cargo.toml --locked && cargo build --release --manifest-path rust/Cargo.toml --locked
+      - if: matrix.python-version == '3.11'
+        run: |
+          cargo fmt --manifest-path rust/Cargo.toml -- --check
+          cargo clippy --release --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings
+      - run: pip install -e ".[test]"
+      - run: python -c "import importlib.util as u; assert all(u.find_spec(n) is None for n in ('torch', 'torchvision', 'torchaudio', 'torch_geometric')), 'PyTorch packages must not be installed in CI'"
+      - if: matrix.python-version == '3.11'
+        run: JCUBE_REQUIRE_NATIVE=1 pytest tests/ -v --tb=short --cov=event_jepa_cube --cov-report=term-missing:skip-covered
+      - if: matrix.python-version != '3.11'
+        run: JCUBE_REQUIRE_NATIVE=1 pytest tests/ -v --tb=short
+
+      - name: Save pip downloads from trusted pushes
+        if: github.event_name == 'push' && steps.pip_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: ${{ steps.pip_cache.outputs.cache-primary-key }}
+      - name: Save Cargo downloads from trusted pushes
+        if: github.event_name == 'push' && matrix.python-version == '3.11' && steps.cargo_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
+
+  # Legacy PyTorch reference coverage is excluded from this CI.
