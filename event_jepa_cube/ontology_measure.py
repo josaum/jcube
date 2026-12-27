@@ -127,6 +127,32 @@ class OntologyGraph:
         # Cross-table summaries have no joint lineage, so they are not paired observations.
         return 0.0
 
+    def _posterior_overlap_mutual_information(self, field_id: str, sibling_id: str, observed: Measure) -> float:
+        left_ref = _parse_field_node(field_id)
+        right_ref = _parse_field_node(sibling_id)
+        if left_ref is None or right_ref is None or left_ref[0] != right_ref[0]:
+            return 0.0
+        table = self.tables.get(left_ref[0])
+        if table is None or right_ref[1] not in table.columns:
+            return 0.0
+        sibling_cells = table.columns[right_ref[1]].measures
+        if len(sibling_cells) < 2:
+            return 0.0
+        sibling_space = sibling_cells[0].space
+        if not observed.space.compatible_with(sibling_space):
+            return 0.0
+        observed_rows = [
+            tuple(float(x) for x in observed.sample(1, seed=17 + index)[0]) for index in range(len(sibling_cells))
+        ]
+        sibling_rows = [
+            tuple(float(x) for x in measure.sample(1, seed=31 + index)[0])
+            for index, measure in enumerate(sibling_cells)
+        ]
+        return mutual_information_bits(
+            Measure.empirical(observed.space, observed_rows),
+            Measure.empirical(sibling_space, sibling_rows),
+        )
+
     def parallel_information_gain(self, field_id: str, observed: Measure) -> dict[str, float]:
         """Entropy reduction on a field and overlapping schema blocks after an observation."""
         if field_id not in self.measures:
@@ -155,7 +181,10 @@ class OntologyGraph:
                 prior_mi = self._overlap_mutual_information(field_id, sibling)
                 overlapping += prior_mi
                 if observed.space.compatible_with(sibling_measure.space):
-                    post_mi = _paired_mutual_information(observed, sibling_measure)
+                    if _same_measure(observed, prior):
+                        post_mi = prior_mi
+                    else:
+                        post_mi = self._posterior_overlap_mutual_information(field_id, sibling, observed)
                     overlap_gain += max(prior_mi - post_mi, 0.0)
         return {
             "local_gain_bits": float(local_gain),
@@ -222,6 +251,15 @@ def _parse_field_node(field_id: str) -> tuple[str, str] | None:
     if not table_name or not field_name:
         return None
     return table_name, field_name
+
+
+def _same_measure(left: Measure, right: Measure) -> bool:
+    return (
+        left.space.compatible_with(right.space)
+        and left.particles == right.particles
+        and left.weights == right.weights
+        and left.kind == right.kind
+    )
 
 
 def _paired_mutual_information(left: Measure, right: Measure) -> float:
