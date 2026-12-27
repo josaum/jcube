@@ -139,6 +139,17 @@ def test_metric_is_part_of_space_compatibility() -> None:
         compare_atoms(Atom(left, (1.0, 0.0)), Atom(right, (0.0, 1.0)))
 
 
+def test_mmd_bandwidth_uses_both_measures() -> None:
+    from event_jepa_cube.measure_diagnostics import rbf_mmd
+
+    space = Space("score", "1", 1, geometry="interval")
+    left = Measure.dirac(space, (0.0,))
+    right = Measure.empirical(space, [(-8.0,), (8.0,), (-7.5,), (7.5,)])
+    forward = rbf_mmd(left, right, seed=1)
+    reverse = rbf_mmd(right, left, seed=1)
+    assert forward == pytest.approx(reverse, rel=0.25, abs=0.05)
+
+
 def test_multidimensional_mutual_information_uses_coordinates() -> None:
     from event_jepa_cube.measure_diagnostics import mutual_information_bits
 

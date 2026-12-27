@@ -261,10 +261,13 @@ def compile_ontology_graph(
             graph.add_edge(OntologyEdge(fid, "has_value_kind", vk))
             if compiled_tbox is not None and field_name in compiled_tbox.properties:
                 graph.add_edge(OntologyEdge(fid, "means", f"property:{field_name}"))
-            # Representative field measure: mixture of row means as an empirical summary.
-            means = [tuple(float(x) for x in m.mean_vector()) for m in column.measures]
-            if means:
-                summary = Measure.empirical(column.spec.space, means, provenance=fid)
+            # Representative field measure: pool cell samples so missing/distributional uncertainty survives.
+            pooled: list[tuple[float, ...]] = []
+            for row_index, measure in enumerate(column.measures):
+                draws = measure.sample(4, seed=42 + row_index)
+                pooled.extend(tuple(float(x) for x in row) for row in draws)
+            if pooled:
+                summary = Measure.empirical(column.spec.space, pooled, provenance=fid)
                 graph.measures[fid] = summary
 
     for constraint in constraints:

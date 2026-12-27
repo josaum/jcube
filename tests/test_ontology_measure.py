@@ -148,7 +148,8 @@ def test_ontology_graph_schema_blocks_and_parallel_gain() -> None:
     observed = graph.tables["labs"].measure("glucose", 0)
     gain = graph.parallel_information_gain("field:labs.glucose", observed)
     assert gain["n_schema_blocks"] >= 1.0
-    assert gain["local_gain_bits"] >= 0.0
+    assert gain["local_gain_bits"] > 0.0
+    assert generalized_entropy_bits(graph.measures["field:labs.glucose"]) > 0.0
     assert gain["n_overlapping_fields"] >= 1.0
     assert "field:labs.sodium" in overlapping_facets(graph, "field:labs.glucose")
     arrow = graph.to_arrow()

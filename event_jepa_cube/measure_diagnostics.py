@@ -205,9 +205,10 @@ def rbf_mmd(
     gamma: float | None = None,
 ) -> float:
     a, b = _aligned_samples(left, right, morphism=morphism, n=n, seed=seed)
-    stacked = np.vstack([a, b])
     if gamma is None:
-        diffs = stacked[: min(len(stacked), 32), None, :] - stacked[None, : min(len(stacked), 32), :]
+        k = min(16, len(a), len(b))
+        subset = np.vstack([a[:k], b[:k]])
+        diffs = subset[:, None, :] - subset[None, :, :]
         med = float(np.median(np.sum(diffs * diffs, axis=-1)))
         gamma = 1.0 / max(med, 1e-6)
 
