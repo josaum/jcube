@@ -514,6 +514,49 @@ def test_ratio_of_independent_distributions_is_not_identically_one() -> None:
     assert ratio.as_matrix().std() > 1e-6
 
 
+def test_anagram_source_fields_keep_independent_draws() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"ab": [2.0, 2.0, 2.0], "ba": [2.0, 2.0, 2.0]}),
+        table_name="labs",
+        specs=(
+            FieldSpec("ab", scalar_space("labs.ab"), value_kind=ValueKind.DISTRIBUTION),
+            FieldSpec("ba", scalar_space("labs.ba"), value_kind=ValueKind.DISTRIBUTION),
+            FieldSpec(
+                "ratio",
+                scalar_space("labs.ratio"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="ratio",
+                source_fields=("ab", "ba"),
+            ),
+        ),
+    )
+    ratio = compiled.measure("ratio", 0)
+    assert ratio.as_matrix().std() > 1e-6
+
+
+def test_computable_fieldspec_bounds_are_enforced() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"x": [10.0]}),
+        table_name="calc",
+        specs=(
+            FieldSpec("x", scalar_space("calc.x")),
+            FieldSpec(
+                "y",
+                scalar_space("calc.y"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="identity",
+                source_fields=("x",),
+                bounds=(0.0, 1.0),
+            ),
+        ),
+    )
+    y = compiled.measure("y", 0)
+    assert y.mean_vector()[0] == pytest.approx(1.0)
+    assert float(y.as_matrix().max()) <= 1.0
+    assert y.low == (0.0,)
+    assert y.high == (1.0,)
+
+
 def test_constraint_table_scope_is_exact() -> None:
     tables = {
         "patients": pa.table({"age": [150.0]}),

@@ -359,6 +359,27 @@ def _attach_computable_and_future(
         pending = deferred
 
 
+def _source_field_seed(field_name: str, row: int) -> int:
+    digest = hashlib.sha256(field_name.encode("utf-8")).digest()
+    name_hash = int.from_bytes(digest[:4], "little")
+    return int((42 + row * 1009 + name_hash) % (2**32))
+
+
+def _project_field_bounds(measure: Measure, spec: FieldSpec) -> Measure:
+    if spec.bounds is None:
+        return measure
+    lo, hi = spec.bounds
+    if measure.value_kind is ValueKind.MISSING:
+        return Measure.missing(spec.space, low=(lo,), high=(hi,), provenance=measure.provenance)
+    projected = ConstraintMorphism(
+        morphism_id=f"{spec.name}:field-bounds",
+        space=spec.space,
+        low=(lo,),
+        high=(hi,),
+    ).apply(measure)
+    return projected
+
+
 def _attach_one_derived_field(
     table: GeneralizedTable,
     spec: FieldSpec,
@@ -395,7 +416,7 @@ def _attach_one_derived_field(
                     if source_measure.value_kind is ValueKind.MISSING:
                         missing = True
                         break
-                    field_seed = 42 + row * 1009 + (sum(ord(ch) for ch in src) * 9176)
+                    field_seed = _source_field_seed(src, row)
                     drawn = source_measure.sample(n_particles, seed=field_seed)
                     cached_draws[src] = np.asarray(drawn[:, 0], dtype=np.float64)
                     columns_samples.append(cached_draws[src])
@@ -415,7 +436,10 @@ def _attach_one_derived_field(
             stacked = np.column_stack(columns_samples)
             source_measure = Measure.empirical(source_space, stacked, value_kind=ValueKind.DISTRIBUTION)
             measures.append(morphism.apply(source_measure))
-        table.columns[spec.name] = GeneralizedColumn(spec=spec, measures=tuple(measures))
+        table.columns[spec.name] = GeneralizedColumn(
+            spec=spec,
+            measures=tuple(_project_field_bounds(measure, spec) for measure in measures),
+        )
         return
     if spec.value_kind is ValueKind.FUTURE and spec.predictor:
         source_name = spec.source_fields[0] if spec.source_fields else spec.predictor
