@@ -141,7 +141,7 @@ def _categorical_missing(space: Space, vocabulary: tuple[str, ...], *, provenanc
 def _category_index(vocabulary: tuple[str, ...], value: str) -> float:
     if value in vocabulary:
         return float(vocabulary.index(value))
-    return float(len(vocabulary))
+    raise ValueError(f"label {value!r} is outside the declared vocabulary {vocabulary}")
 
 
 def _column_bounds(values: Sequence[float | None], spec: FieldSpec) -> tuple[float, float]:
@@ -182,13 +182,14 @@ def lift_scalar(
         if spec.bounds is None:
             return gaussian
         lo, hi = spec.bounds
+        clipped = tuple(tuple(min(max(x, lo), hi) for x in row) for row in gaussian.particles)
         return Measure(
             space=gaussian.space,
             kind=gaussian.kind,
             value_kind=ValueKind.DISTRIBUTION,
-            particles=gaussian.particles,
+            particles=clipped,
             weights=gaussian.weights,
-            mean=gaussian.mean,
+            mean=tuple(min(max(float(x), lo), hi) for x in (gaussian.mean or (numeric,))),
             scale=gaussian.scale,
             low=(lo,),
             high=(hi,),

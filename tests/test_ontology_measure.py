@@ -233,6 +233,35 @@ def test_computable_identity_preserves_distribution_uncertainty() -> None:
     assert generalized_entropy_bits(derived) > 0.0
 
 
+def test_bounded_distribution_samples_stay_inside_support() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"score": [0.0]}),
+        table_name="labs",
+        specs=(
+            FieldSpec(
+                "score",
+                scalar_space("labs.score"),
+                value_kind=ValueKind.DISTRIBUTION,
+                bounds=(0.0, 100.0),
+            ),
+        ),
+    )
+    measure = compiled.measure("score", 0)
+    draws = measure.sample(256, seed=3)
+    assert float(draws.min()) >= 0.0
+    assert float(draws.max()) <= 100.0
+    assert float(measure.as_matrix().min()) >= 0.0
+
+
+def test_unknown_vocabulary_label_is_rejected() -> None:
+    with pytest.raises(ValueError, match="outside the declared vocabulary"):
+        compile_arrow_table(
+            pa.table({"grade": ["C"]}),
+            table_name="items",
+            specs=(FieldSpec("grade", scalar_space("items.grade", geometry="discrete"), vocabulary=("A", "B")),),
+        )
+
+
 def test_repeated_source_field_reuses_draws() -> None:
     compiled = compile_arrow_table(
         pa.table({"x": [2.0, 2.0, 2.0]}),

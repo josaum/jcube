@@ -217,6 +217,14 @@ class Measure:
     def weight_array(self) -> FloatArray:
         return np.asarray(self.weights, dtype=np.float64)
 
+    def _clip_to_support(self, draws: FloatArray) -> FloatArray:
+        if self.low is None or self.high is None:
+            return draws
+        return np.asarray(
+            np.clip(draws, np.asarray(self.low, dtype=np.float64), np.asarray(self.high, dtype=np.float64)),
+            dtype=np.float64,
+        )
+
     def mean_vector(self) -> FloatArray:
         if self.mean is not None:
             return np.asarray(self.mean, dtype=np.float64)
@@ -236,9 +244,10 @@ class Measure:
             scale = np.asarray(
                 self.scale if self.scale is not None else np.ones(self.space.dimension), dtype=np.float64
             )
-            return np.asarray(
+            draws = np.asarray(
                 rng.normal(mean, np.maximum(scale, 1e-12), size=(n, self.space.dimension)), dtype=np.float64
             )
+            return self._clip_to_support(draws)
         if self.kind is MeasureKind.STUDENT_T and self.mean is not None:
             mean = np.asarray(self.mean, dtype=np.float64)
             scale = np.asarray(
@@ -246,7 +255,7 @@ class Measure:
             )
             df = float(self.df if self.df is not None else 4.0)
             draws = rng.standard_t(df, size=(n, self.space.dimension))
-            return np.asarray(mean + scale * draws, dtype=np.float64)
+            return self._clip_to_support(np.asarray(mean + scale * draws, dtype=np.float64))
         if (
             self.kind in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}
             and self.low is not None
