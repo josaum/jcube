@@ -22,7 +22,7 @@ from .generalized_table import (
     compile_arrow_table,
     evaluate_foreign_keys,
 )
-from .measure_algebra import Measure, Morphism, morphisms_to_arrow
+from .measure_algebra import Measure, MeasureKind, Morphism, morphisms_to_arrow
 from .measure_diagnostics import entropy_on_support, generalized_entropy_bits, mutual_information_bits
 from .ontology import TBoxContract, load_tbox
 
@@ -243,13 +243,34 @@ def _parse_field_node(field_id: str) -> tuple[str, str] | None:
     return table_name, field_name
 
 
+def _particle_masses(measure: Measure) -> dict[tuple[float, ...], float]:
+    masses: dict[tuple[float, ...], float] = {}
+    for particle, weight in zip(measure.particles, measure.weight_array(), strict=True):
+        key = tuple(float(x) for x in particle)
+        masses[key] = masses.get(key, 0.0) + float(weight)
+    return masses
+
+
 def _same_measure(left: Measure, right: Measure) -> bool:
-    return (
-        left.space.compatible_with(right.space)
-        and left.particles == right.particles
-        and left.weights == right.weights
-        and left.kind == right.kind
-    )
+    if not left.space.compatible_with(right.space):
+        return False
+    parametric = {
+        MeasureKind.GAUSSIAN,
+        MeasureKind.STUDENT_T,
+        MeasureKind.UNIFORM,
+        MeasureKind.UNINFORMATIVE,
+        MeasureKind.PREDICTIVE,
+    }
+    if left.kind in parametric or right.kind in parametric:
+        return (
+            left.kind == right.kind
+            and left.mean == right.mean
+            and left.scale == right.scale
+            and left.df == right.df
+            and left.low == right.low
+            and left.high == right.high
+        )
+    return _particle_masses(left) == _particle_masses(right)
 
 
 def _paired_mutual_information(left: Measure, right: Measure) -> float:

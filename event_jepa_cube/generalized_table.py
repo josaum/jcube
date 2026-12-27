@@ -568,7 +568,9 @@ def _attach_one_derived_field(
             stacked = np.column_stack(columns_samples)
             source_measure = Measure.empirical(source_space, stacked, value_kind=ValueKind.DISTRIBUTION)
             measures.append(morphism.apply(source_measure))
-        projected = tuple(_project_field_bounds(measure, spec) for measure in measures)
+        projected = tuple(
+            _project_categorical_support(_project_field_bounds(measure, spec), spec) for measure in measures
+        )
         table.columns[spec.name] = GeneralizedColumn(spec=spec, measures=projected)
         for row, measure in enumerate(projected):
             if measure.value_kind is ValueKind.MISSING:

@@ -447,6 +447,28 @@ def test_unchanged_mixed_categorical_prior_has_zero_parallel_gain() -> None:
     assert gain["parallel_gain_bits"] == pytest.approx(0.0)
 
 
+def test_reencoded_prior_has_zero_parallel_gain() -> None:
+    space = scalar_space("bits.shared", geometry="discrete")
+    graph = compile_ontology_graph(
+        {"bits": pa.table({"a": ["A", "B"], "b": ["A", "B"]})},
+        schema=GeneralizedSchema(
+            tables={
+                "bits": (
+                    FieldSpec("a", space, vocabulary=("A", "B")),
+                    FieldSpec("b", space, vocabulary=("A", "B")),
+                )
+            }
+        ),
+    )
+    prior = graph.measures["field:bits::a"]
+    reencoded = Measure.empirical(prior.space, [(0.0,), (0.0,), (1.0,), (1.0,)], weights=(0.25, 0.25, 0.25, 0.25))
+    gain = graph.parallel_information_gain("field:bits::a", reencoded)
+    assert gain["local_gain_bits"] == pytest.approx(0.0)
+    assert gain["overlap_mi_bits"] == pytest.approx(1.0)
+    assert gain["overlap_gain_bits"] == pytest.approx(0.0)
+    assert gain["parallel_gain_bits"] == pytest.approx(0.0)
+
+
 def test_independent_missing_continuous_fields_have_zero_overlap_mi() -> None:
     space = scalar_space("labs.shared")
     graph = compile_ontology_graph(
@@ -823,6 +845,29 @@ def test_computable_fieldspec_bounds_are_enforced() -> None:
     assert float(y.as_matrix().max()) <= 1.0
     assert y.low == (0.0,)
     assert y.high == (1.0,)
+
+
+def test_computable_categorical_results_stay_on_vocabulary() -> None:
+    space = scalar_space("items.grade", geometry="discrete")
+    compiled = compile_arrow_table(
+        pa.table({"x": ["B"]}),
+        table_name="items",
+        specs=(
+            FieldSpec("x", space, vocabulary=("A", "B")),
+            FieldSpec(
+                "y",
+                space,
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="sum",
+                source_fields=("x", "x"),
+                vocabulary=("A", "B"),
+            ),
+        ),
+    )
+    result = compiled.measure("y", 0)
+    assert result.value_kind is ValueKind.COMPUTABLE
+    assert result.space.compatible_with(compiled.measure("x", 0).space)
+    assert np.all(np.isin(result.as_matrix()[:, 0], (0.0, 1.0)))
 
 
 def test_future_fields_keep_declared_space_versions() -> None:
