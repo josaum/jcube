@@ -83,7 +83,7 @@ This composes with, rather than duplicating, `OntologyModel.verify_invariants` a
 
 ### John Holland — implicit parallelism
 
-Holland's schema theorem treats a schema as a building block shared by many strings. Here a **schema block** is a field plus its overlapping ontological facets (table, space, value kind, TBox property, constraints). `OntologyGraph.schema_blocks` enumerates those blocks; `parallel_information_gain` measures local entropy reduction on the observed field **and** the drop in mutual information with sibling fields that share a block. Static prior–sibling MI remains available as `overlap_mi_bits`. Updating or querying one atom therefore reports information that is already carried by overlapping facets, which is the operational content of implicit parallelism on this graph.
+Holland's schema theorem treats a schema as a building block shared by many strings. Here a **schema block** is a field plus its overlapping ontological facets (table, space, value kind, TBox property, constraints). `OntologyGraph.schema_blocks` enumerates those blocks; `parallel_information_gain` measures local entropy reduction on the observed field **and** the drop in mutual information with sibling fields that share a block. Sibling overlap MI is estimated from row-aligned cell means, so independent missing priors do not look dependent from one synthetic draw per cell. Static prior–sibling MI remains available as `overlap_mi_bits`. Updating or querying one atom therefore reports information that is already carried by overlapping facets, which is the operational content of implicit parallelism on this graph.
 
 ### Generalized Shannon information
 

@@ -447,6 +447,26 @@ def test_unchanged_mixed_categorical_prior_has_zero_parallel_gain() -> None:
     assert gain["parallel_gain_bits"] == pytest.approx(0.0)
 
 
+def test_independent_missing_continuous_fields_have_zero_overlap_mi() -> None:
+    space = scalar_space("labs.shared")
+    graph = compile_ontology_graph(
+        {"labs": pa.table({"a": [None, None], "b": [None, None]})},
+        schema=GeneralizedSchema(
+            tables={
+                "labs": (
+                    FieldSpec("a", space, bounds=(0.0, 1.0)),
+                    FieldSpec("b", space, bounds=(0.0, 1.0)),
+                )
+            }
+        ),
+    )
+    prior = graph.measures["field:labs::a"]
+    gain = graph.parallel_information_gain("field:labs::a", prior)
+    observed_gain = graph.parallel_information_gain("field:labs::a", Measure.dirac(prior.space, (0.25,)))
+    assert gain["overlap_mi_bits"] == pytest.approx(0.0)
+    assert observed_gain["overlap_gain_bits"] == pytest.approx(0.0)
+
+
 def test_discrete_entropy_counts_all_categories() -> None:
     space = scalar_space("items.grade", geometry="discrete")
     particles = [(float(i),) for i in range(32)]

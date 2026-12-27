@@ -112,14 +112,8 @@ class OntologyGraph:
                 right_space = right_cells[0].space
                 if not left_space.compatible_with(right_space):
                     return 0.0
-                left_rows = [
-                    tuple(float(x) for x in measure.sample(1, seed=17 + index)[0])
-                    for index, measure in enumerate(left_cells)
-                ]
-                right_rows = [
-                    tuple(float(x) for x in measure.sample(1, seed=31 + index)[0])
-                    for index, measure in enumerate(right_cells)
-                ]
+                left_rows = [tuple(float(x) for x in measure.mean_vector()) for measure in left_cells]
+                right_rows = [tuple(float(x) for x in measure.mean_vector()) for measure in right_cells]
                 return mutual_information_bits(
                     Measure.empirical(left_space, left_rows),
                     Measure.empirical(right_space, right_rows),
@@ -141,13 +135,9 @@ class OntologyGraph:
         sibling_space = sibling_cells[0].space
         if not observed.space.compatible_with(sibling_space):
             return 0.0
-        observed_rows = [
-            tuple(float(x) for x in observed.sample(1, seed=17 + index)[0]) for index in range(len(sibling_cells))
-        ]
-        sibling_rows = [
-            tuple(float(x) for x in measure.sample(1, seed=31 + index)[0])
-            for index, measure in enumerate(sibling_cells)
-        ]
+        observed_row = tuple(float(x) for x in observed.mean_vector())
+        observed_rows = [observed_row for _ in sibling_cells]
+        sibling_rows = [tuple(float(x) for x in measure.mean_vector()) for measure in sibling_cells]
         return mutual_information_bits(
             Measure.empirical(observed.space, observed_rows),
             Measure.empirical(sibling_space, sibling_rows),
