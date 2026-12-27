@@ -7,6 +7,7 @@ measure algebra rather than opaque sentinels.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -275,9 +276,17 @@ def compile_arrow_table(
         vocab = spec.vocabulary
         if spec.space.geometry == "discrete" and not vocab:
             vocab = tuple(sorted({str(v) for v in pylist if v is not None}))
+            vocab_tag = hashlib.sha256(",".join(vocab).encode("utf-8")).hexdigest()[:12]
             spec = FieldSpec(
                 name=spec.name,
-                space=spec.space,
+                space=Space(
+                    space_id=spec.space.space_id,
+                    version=f"{spec.space.version}:{vocab_tag}",
+                    dimension=spec.space.dimension,
+                    geometry=spec.space.geometry,
+                    metric=spec.space.metric,
+                    provenance=spec.space.provenance,
+                ),
                 value_kind=spec.value_kind,
                 bounds=spec.bounds,
                 vocabulary=vocab,

@@ -40,6 +40,15 @@ def test_space_mismatch_without_morphism() -> None:
         compare_atoms(left, right)
 
 
+def test_identity_preserves_gaussian_parameters() -> None:
+    space = _space()
+    gaussian = Measure.gaussian(space, (0.0, 0.0), (1.0, 1.0), n_particles=2, seed=1)
+    transported = IdentityMorphism(space).apply(gaussian)
+    assert transported.kind is gaussian.kind
+    assert transported.mean == gaussian.mean
+    assert transported.scale == gaussian.scale
+
+
 def test_identity_and_affine_morphisms() -> None:
     space = _space()
     atom = Atom(space, (1.0, 2.0), atom_id="x")

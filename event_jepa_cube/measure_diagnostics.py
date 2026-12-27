@@ -267,7 +267,8 @@ def embedding_drift(
     return {
         "sliced_wasserstein": sliced_wasserstein(left, right, morphism=morphism, seed=seed),
         "mmd": rbf_mmd(left, right, morphism=morphism, seed=seed),
-        "entropy_delta_bits": generalized_entropy_bits(right) - generalized_entropy_bits(left),
+        "entropy_delta_bits": generalized_entropy_bits(right if morphism is None else right.transport(morphism))
+        - generalized_entropy_bits(left),
     }
 
 

@@ -495,6 +495,10 @@ class IdentityMorphism(Morphism):
         object.__setattr__(self, "source", self.space)
         object.__setattr__(self, "target", self.space)
 
+    def apply(self, measure: Measure) -> Measure:
+        self.source.require_compatible(measure.space, context="identity.apply")
+        return measure
+
     def _map_points(self, points: FloatArray) -> FloatArray:
         return np.asarray(points, dtype=np.float64)
 
@@ -660,7 +664,9 @@ class JEPAPredictMorphism(Morphism):
             from .native_learning import predict_sequence
 
             predicted = predict_sequence(
-                table, context_length=min(self.context_length, points.shape[0]), num_steps=self.num_steps
+                table,
+                context_length=min(self.context_length, max(int(points.shape[0]) - 1, 1)),
+                num_steps=self.num_steps,
             )
             cols = [np.asarray(predicted.column(name).to_numpy(), dtype=np.float64) for name in predicted.column_names]
             return np.asarray(np.column_stack(cols), dtype=np.float64)

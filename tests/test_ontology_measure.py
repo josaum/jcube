@@ -232,6 +232,22 @@ def test_computable_identity_preserves_distribution_uncertainty() -> None:
     assert generalized_entropy_bits(derived) > 0.0
 
 
+def test_inferred_vocabularies_make_spaces_incompatible() -> None:
+    left = compile_arrow_table(
+        pa.table({"grade": ["A"]}),
+        table_name="items",
+        specs=(FieldSpec("grade", scalar_space("items.grade", geometry="discrete")),),
+    )
+    right = compile_arrow_table(
+        pa.table({"grade": ["B"]}),
+        table_name="items",
+        specs=(FieldSpec("grade", scalar_space("items.grade", geometry="discrete")),),
+    )
+    assert left.measure("grade", 0).space.version != right.measure("grade", 0).space.version
+    with pytest.raises(SpaceMismatchError):
+        left.measure("grade", 0).space.require_compatible(right.measure("grade", 0).space, context="vocab")
+
+
 def test_missing_discrete_entropy_respects_vocabulary_size() -> None:
     table = pa.table({"sex": [None, None]})
     compiled = compile_arrow_table(
