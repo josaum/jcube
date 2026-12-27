@@ -158,6 +158,16 @@ def test_weighted_mutual_information_uses_particle_mass() -> None:
     assert mi < 0.05
 
 
+def test_paired_subsampling_keeps_positive_weight_mass() -> None:
+    from event_jepa_cube.measure_diagnostics import mutual_information_bits
+
+    space = Space("grade", "1", 1, geometry="discrete")
+    particles = [(0.0,), (1.0,), *([(0.0,)] * 2000)]
+    weights = [0.5, 0.5, *([0.0] * 2000)]
+    measure = Measure.empirical(space, particles, weights=weights)
+    assert mutual_information_bits(measure, measure) == pytest.approx(1.0, abs=1e-9)
+
+
 def test_mmd_bandwidth_uses_both_measures() -> None:
     from event_jepa_cube.measure_diagnostics import rbf_mmd
 

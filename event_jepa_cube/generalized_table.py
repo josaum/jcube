@@ -392,6 +392,13 @@ def _sync_draw_cache(table: GeneralizedTable, draw_cache: dict[tuple[int, str], 
                 draw_cache[key] = np.asarray(current[np.arange(cached.shape[0]) % current.shape[0]], dtype=np.float64)
 
 
+def _resize_draws(draws: np.ndarray, n: int) -> np.ndarray:
+    column = np.asarray(draws, dtype=np.float64).reshape(-1)
+    if column.shape[0] == n:
+        return column
+    return np.asarray(column[np.arange(n) % column.shape[0]], dtype=np.float64)
+
+
 def _aligned_source_draws(measure: Measure, *, n: int, seed: int) -> np.ndarray:
     empirical_kinds = {MeasureKind.EMPIRICAL, MeasureKind.COMPUTABLE, MeasureKind.PREDICTIVE}
     derived_kinds = {ValueKind.COMPUTABLE, ValueKind.FUTURE}
@@ -480,7 +487,7 @@ def _attach_one_derived_field(
                         break
                     cache_key = (row, src)
                     if cache_key in draw_cache:
-                        cached_draws[src] = draw_cache[cache_key]
+                        cached_draws[src] = _resize_draws(draw_cache[cache_key], n_particles)
                     else:
                         field_seed = _source_field_seed(src, row)
                         cached_draws[src] = _aligned_source_draws(source_measure, n=n_particles, seed=field_seed)

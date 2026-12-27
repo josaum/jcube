@@ -586,6 +586,34 @@ def test_chained_identity_preserves_shared_uncertainty() -> None:
     assert np.allclose(compiled.measure("z", 0).as_matrix(), 1.0)
 
 
+def test_computable_fields_can_combine_forecast_and_source() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"x": [1.0, 2.0, 3.0]}),
+        table_name="calc",
+        specs=(
+            FieldSpec("x", scalar_space("calc.x"), value_kind=ValueKind.DISTRIBUTION),
+            FieldSpec(
+                "forecast",
+                scalar_space("calc.x"),
+                value_kind=ValueKind.FUTURE,
+                predictor="x",
+                source_fields=("x",),
+            ),
+            FieldSpec(
+                "z",
+                scalar_space("calc.z"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="sum",
+                source_fields=("x", "forecast"),
+            ),
+        ),
+    )
+    combined = compiled.measure("z", 0)
+    assert combined.value_kind is ValueKind.COMPUTABLE
+    assert combined.as_matrix().shape[0] == 16
+    assert np.all(np.isfinite(combined.as_matrix()))
+
+
 def test_anagram_source_fields_keep_independent_draws() -> None:
     compiled = compile_arrow_table(
         pa.table({"ab": [2.0, 2.0, 2.0], "ba": [2.0, 2.0, 2.0]}),

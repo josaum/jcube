@@ -57,10 +57,21 @@ def _paired_particles(
     if count < 1:
         raise ValueError("paired diagnostics require at least one particle on each side")
     if n is not None and count > n:
-        idx = np.random.default_rng(seed).choice(count, size=n, replace=False)
-        idx.sort()
-        chosen = np.asarray(weights[idx], dtype=np.float64)
-        chosen = chosen / chosen.sum()
+        positive = np.flatnonzero(weights[:count] > 0.0)
+        if positive.size == 0:
+            idx = np.arange(min(n, count), dtype=np.int64)
+            chosen = np.full(idx.shape[0], 1.0 / float(idx.shape[0]), dtype=np.float64)
+        elif positive.size <= n:
+            idx = np.asarray(positive, dtype=np.int64)
+            chosen = np.asarray(weights[idx], dtype=np.float64)
+            chosen = chosen / chosen.sum()
+        else:
+            probs = np.asarray(weights[positive], dtype=np.float64)
+            probs = probs / probs.sum()
+            idx = np.random.default_rng(seed).choice(positive, size=n, replace=False, p=probs)
+            idx.sort()
+            chosen = np.asarray(weights[idx], dtype=np.float64)
+            chosen = chosen / chosen.sum()
         return np.asarray(a[idx], dtype=np.float64), np.asarray(b[idx], dtype=np.float64), chosen
     chosen = np.asarray(weights[:count], dtype=np.float64)
     chosen = chosen / chosen.sum()
