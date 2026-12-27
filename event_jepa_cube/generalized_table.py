@@ -448,6 +448,34 @@ def _source_field_seed(field_name: str, row: int) -> int:
     return int((42 + row * 1009 + name_hash) % (2**32))
 
 
+def _same_declared_space(declared: Space, resolved: Space) -> bool:
+    return (
+        declared.space_id == resolved.space_id
+        and declared.geometry == resolved.geometry
+        and declared.dimension == resolved.dimension
+        and declared.metric == resolved.metric
+        and (declared.version == resolved.version or resolved.version.startswith(f"{declared.version}:"))
+    )
+
+
+def _project_categorical_support(measure: Measure, spec: FieldSpec) -> Measure:
+    if spec.space.geometry != "discrete" or not spec.vocabulary:
+        return measure
+    last = float(max(len(spec.vocabulary) - 1, 0))
+    matrix = np.asarray(measure.as_matrix(), dtype=np.float64).copy()
+    matrix[:, 0] = np.clip(np.rint(matrix[:, 0]), 0.0, last)
+    particles = tuple(tuple(float(x) for x in row) for row in matrix)
+    return Measure.empirical(
+        spec.space,
+        particles,
+        weights=measure.weights,
+        value_kind=measure.value_kind,
+        provenance=measure.provenance,
+        kind=MeasureKind.EMPIRICAL,
+        operator_id=measure.operator_id,
+    )
+
+
 def _project_field_bounds(measure: Measure, spec: FieldSpec) -> Measure:
     if spec.bounds is None:
         return measure
@@ -553,13 +581,7 @@ def _attach_one_derived_field(
             return
         source_column = table.columns[source_name]
         source_space = source_column.spec.space
-        if (
-            not spec.vocabulary
-            and spec.space.space_id == source_space.space_id
-            and spec.space.geometry == source_space.geometry
-            and spec.space.dimension == source_space.dimension
-            and spec.space.metric == source_space.metric
-        ):
+        if not spec.vocabulary and _same_declared_space(spec.space, source_space):
             spec = _bind_vocabulary(
                 FieldSpec(
                     name=spec.name,
@@ -593,7 +615,7 @@ def _attach_one_derived_field(
             np.asarray(points, dtype=np.float64),
             value_kind=ValueKind.OBSERVED,
         )
-        future = _project_field_bounds(predictor.apply(empirical), spec)
+        future = _project_categorical_support(_project_field_bounds(predictor.apply(empirical), spec), spec)
         # Broadcast the predictive measure onto each row as a future value kind.
         table.columns[spec.name] = GeneralizedColumn(
             spec=spec,

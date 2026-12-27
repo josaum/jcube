@@ -825,6 +825,54 @@ def test_computable_fieldspec_bounds_are_enforced() -> None:
     assert y.high == (1.0,)
 
 
+def test_future_fields_keep_declared_space_versions() -> None:
+    with pytest.raises(SpaceMismatchError):
+        compile_arrow_table(
+            pa.table({"x": [1.0, 2.0, 3.0]}),
+            table_name="series",
+            specs=(
+                FieldSpec("x", Space("series", "1", 1)),
+                FieldSpec(
+                    "x_future",
+                    Space("series", "2", 1),
+                    value_kind=ValueKind.FUTURE,
+                    predictor="x",
+                    source_fields=("x",),
+                ),
+            ),
+        )
+
+
+def test_discrete_future_predictions_stay_on_vocabulary(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("JCUBE_REQUIRE_NATIVE", raising=False)
+
+    def _boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("JCube learning kernel unavailable")
+
+    monkeypatch.setattr("event_jepa_cube.native_learning.predict_sequence", _boom)
+    space = scalar_space("items.grade", geometry="discrete")
+    compiled = compile_arrow_table(
+        pa.table({"grade": ["A", "B"]}),
+        table_name="items",
+        specs=(
+            FieldSpec("grade", space, vocabulary=("A", "B")),
+            FieldSpec(
+                "grade_future",
+                space,
+                value_kind=ValueKind.FUTURE,
+                predictor="grade",
+                source_fields=("grade",),
+                vocabulary=("A", "B"),
+            ),
+        ),
+    )
+    future = compiled.measure("grade_future", 0)
+    codes = future.as_matrix()[:, 0]
+    assert future.value_kind is ValueKind.FUTURE
+    assert future.space.compatible_with(compiled.measure("grade", 0).space)
+    assert np.all(np.isin(codes, (0.0, 1.0)))
+
+
 def test_future_fieldspec_bounds_are_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("JCUBE_REQUIRE_NATIVE", raising=False)
 
