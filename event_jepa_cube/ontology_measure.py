@@ -21,7 +21,7 @@ from .generalized_table import (
     evaluate_foreign_keys,
 )
 from .measure_algebra import Measure, Morphism, morphisms_to_arrow
-from .measure_diagnostics import generalized_entropy_bits, mutual_information_bits
+from .measure_diagnostics import entropy_on_support, generalized_entropy_bits, mutual_information_bits
 from .ontology import TBoxContract, load_tbox
 
 
@@ -102,8 +102,9 @@ class OntologyGraph:
             raise KeyError(f"unknown field measure {field_id}")
         prior = self.measures[field_id]
         prior.space.require_compatible(observed.space, context="parallel_information_gain")
-        prior_h = generalized_entropy_bits(prior)
-        post_h = generalized_entropy_bits(observed)
+        low, high = _support_box_for(prior)
+        prior_h = entropy_on_support(prior, low, high)
+        post_h = entropy_on_support(observed, low, high)
         local_gain = max(prior_h - post_h, 0.0)
         overlapping = 0.0
         n_overlap = 0
@@ -175,6 +176,18 @@ class OntologyGraph:
             ),
             "morphisms": morphisms_to_arrow(tuple(self.morphisms.values())),
         }
+
+
+def _support_box_for(measure: Measure) -> tuple[Any, Any]:
+    import numpy as np
+
+    if measure.low is not None and measure.high is not None:
+        return np.asarray(measure.low, dtype=np.float64), np.asarray(measure.high, dtype=np.float64)
+    samples = measure.as_matrix()
+    lo = samples.min(axis=0)
+    hi = samples.max(axis=0)
+    span = np.maximum(hi - lo, 1e-6)
+    return lo - 0.05 * span, hi + 0.05 * span
 
 
 def field_node_id(table_name: str, field_name: str) -> str:

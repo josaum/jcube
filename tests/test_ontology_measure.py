@@ -232,6 +232,44 @@ def test_computable_identity_preserves_distribution_uncertainty() -> None:
     assert generalized_entropy_bits(derived) > 0.0
 
 
+def test_bounded_distribution_keeps_uncertainty() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"score": [50.0]}),
+        table_name="labs",
+        specs=(
+            FieldSpec(
+                "score",
+                scalar_space("labs.score"),
+                value_kind=ValueKind.DISTRIBUTION,
+                bounds=(0.0, 100.0),
+            ),
+        ),
+    )
+    measure = compiled.measure("score", 0)
+    assert measure.value_kind is ValueKind.DISTRIBUTION
+    assert measure.kind.value == "gaussian"
+    assert generalized_entropy_bits(measure) > 0.0
+
+
+def test_discrete_kl_uses_exact_categories() -> None:
+    from event_jepa_cube.measure_diagnostics import kl_divergence_bits
+
+    space = scalar_space("items.grade", geometry="discrete")
+    left = Measure.empirical(space, [(0.0,), (1.0,), (63.0,)])
+    right = Measure.empirical(space, [(0.0,), (2.0,), (63.0,)])
+    assert kl_divergence_bits(left, right) > 0.2
+
+
+def test_information_gain_uses_shared_support() -> None:
+    space = scalar_space("labs.score")
+    prior = Measure.uniform(space, (0.0,), (100.0,), value_kind=ValueKind.MISSING)
+    observed = Measure.uniform(space, (49.0,), (51.0,), value_kind=ValueKind.BOUNDED)
+    graph = compile_ontology_graph({"labs": pa.table({"score": [50.0]})})
+    graph.measures["field:labs::score"] = prior
+    gain = graph.parallel_information_gain("field:labs::score", observed)
+    assert gain["local_gain_bits"] > 1.0
+
+
 def test_discrete_entropy_counts_all_categories() -> None:
     space = scalar_space("items.grade", geometry="discrete")
     particles = [(float(i),) for i in range(32)]

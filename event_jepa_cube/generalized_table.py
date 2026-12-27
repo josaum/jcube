@@ -176,6 +176,24 @@ def lift_scalar(
         code = _category_index(vocabulary or spec.vocabulary, str(value))
         return Measure.dirac(space, (code,), provenance=f"{spec.name}:observed")
     numeric = float(value)
+    if spec.value_kind is ValueKind.DISTRIBUTION:
+        width = max(bounds[1] - bounds[0], 1e-6)
+        gaussian = Measure.gaussian(space, (numeric,), (0.05 * width,), provenance=f"{spec.name}:distribution")
+        if spec.bounds is None:
+            return gaussian
+        lo, hi = spec.bounds
+        return Measure(
+            space=gaussian.space,
+            kind=gaussian.kind,
+            value_kind=ValueKind.DISTRIBUTION,
+            particles=gaussian.particles,
+            weights=gaussian.weights,
+            mean=gaussian.mean,
+            scale=gaussian.scale,
+            low=(lo,),
+            high=(hi,),
+            provenance=gaussian.provenance,
+        )
     if spec.bounds is not None:
         lo, hi = spec.bounds
         if numeric < lo or numeric > hi:
@@ -199,9 +217,6 @@ def lift_scalar(
             high=(hi,),
             provenance=atom.provenance,
         )
-    if spec.value_kind is ValueKind.DISTRIBUTION:
-        width = max(bounds[1] - bounds[0], 1e-6)
-        return Measure.gaussian(space, (numeric,), (0.05 * width,), provenance=f"{spec.name}:distribution")
     return Measure.dirac(space, (numeric,), provenance=f"{spec.name}:observed")
 
 

@@ -122,6 +122,32 @@ def generalized_entropy_bits(measure: Measure, *, bins: int = 16, n: int = 128, 
     return float(entropy)
 
 
+def _discrete_masses(measure: Measure) -> dict[tuple[int, ...], float]:
+    masses: dict[tuple[int, ...], float] = {}
+    for particle, weight in zip(measure.particles, measure.weights, strict=True):
+        key = tuple(int(round(x)) for x in particle)
+        masses[key] = masses.get(key, 0.0) + float(weight)
+    return masses
+
+
+def entropy_on_support(
+    measure: Measure,
+    low: FloatArray,
+    high: FloatArray,
+    *,
+    bins: int = 16,
+    n: int = 128,
+    seed: int = 42,
+) -> float:
+    if measure.kind is MeasureKind.DIRAC:
+        return 0.0
+    if measure.space.geometry == "discrete":
+        return shannon_entropy_bits(list(_discrete_masses(measure).values()))
+    samples = _samples(measure, n=n, seed=seed)
+    probs = _histogram_probs(samples, bins=bins, low=low, high=high)
+    return shannon_entropy_bits(probs)
+
+
 def kl_divergence_bits(
     left: Measure,
     right: Measure,
@@ -131,6 +157,17 @@ def kl_divergence_bits(
     n: int = 128,
     seed: int = 42,
 ) -> float:
+    transported = right if morphism is None else right.transport(morphism)
+    left.space.require_compatible(transported.space, context="kl_divergence_bits")
+    if left.space.geometry == "discrete":
+        pa = _discrete_masses(left)
+        pb = _discrete_masses(transported)
+        keys = sorted(set(pa) | set(pb))
+        p = np.asarray([pa.get(key, 0.0) + 1e-12 for key in keys], dtype=np.float64)
+        q = np.asarray([pb.get(key, 0.0) + 1e-12 for key in keys], dtype=np.float64)
+        p = p / p.sum()
+        q = q / q.sum()
+        return float(np.sum(p * np.log2(p / q)))
     a, b = _aligned_samples(left, right, morphism=morphism, n=n, seed=seed)
     lo = np.minimum(a.min(axis=0), b.min(axis=0))
     hi = np.maximum(a.max(axis=0), b.max(axis=0))
