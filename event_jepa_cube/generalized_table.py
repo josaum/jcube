@@ -182,12 +182,12 @@ def lift_scalar(
         if spec.bounds is None:
             return gaussian
         lo, hi = spec.bounds
-        clipped = tuple(tuple(min(max(x, lo), hi) for x in row) for row in gaussian.particles)
+        clipped_particles = tuple(tuple(min(max(x, lo), hi) for x in row) for row in gaussian.particles)
         return Measure(
             space=gaussian.space,
             kind=gaussian.kind,
             value_kind=ValueKind.DISTRIBUTION,
-            particles=clipped,
+            particles=clipped_particles,
             weights=gaussian.weights,
             mean=tuple(min(max(float(x), lo), hi) for x in (gaussian.mean or (numeric,))),
             scale=gaussian.scale,
