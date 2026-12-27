@@ -71,7 +71,7 @@ print(graph.parallel_information_gain("field:labs.glucose", observed))
 `compile_ontology_graph` binds:
 
 1. Existing `load_tbox` / `TBoxContract` classes, properties, domains, and ranges.
-2. Arrow tables lifted by `compile_arrow_table` (null → missing prior; declared bounds/vocabularies hashed into discrete space identity; computable and future fields that keep declared space versions and categorical support).
+2. Arrow tables lifted by `compile_arrow_table` (null → missing prior; declared bounds/vocabularies hashed into discrete space identity; computable and future fields that keep declared space versions, categorical support, and independent source draws).
 3. `RelationSpec` foreign keys, audited with `evaluate_foreign_keys` (missing keys stay missing).
 4. First-class morphism nodes that `OntologyGraph.execute` can apply with an audit receipt.
 

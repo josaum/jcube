@@ -729,6 +729,56 @@ def test_derived_constraints_apply_before_dependents() -> None:
     assert compiled.measure("z", 0).mean_vector()[0] == pytest.approx(1.0)
 
 
+def test_missing_computable_categorical_keeps_vocabulary_prior() -> None:
+    space = scalar_space("items.grade", geometry="discrete")
+    compiled = compile_arrow_table(
+        pa.table({"x": [None]}),
+        table_name="items",
+        specs=(
+            FieldSpec("x", space, vocabulary=("A", "B", "C")),
+            FieldSpec(
+                "y",
+                space,
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="identity",
+                source_fields=("x",),
+                vocabulary=("A", "B", "C"),
+            ),
+        ),
+    )
+    source = compiled.measure("x", 0)
+    derived = compiled.measure("y", 0)
+    assert derived.value_kind is ValueKind.MISSING
+    assert derived.particles == source.particles
+    assert derived.weights == source.weights
+    assert generalized_entropy_bits(derived) == pytest.approx(generalized_entropy_bits(source))
+
+
+def test_constrained_independent_sources_keep_separate_draws() -> None:
+    table = pa.table({"x": [2.0], "y": [2.0]})
+    compiled = compile_arrow_table(
+        table,
+        table_name="calc",
+        specs=(
+            FieldSpec("x", scalar_space("calc.x"), value_kind=ValueKind.DISTRIBUTION),
+            FieldSpec("y", scalar_space("calc.y"), value_kind=ValueKind.DISTRIBUTION),
+            FieldSpec(
+                "ratio",
+                scalar_space("calc.ratio"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="ratio",
+                source_fields=("x", "y"),
+            ),
+        ),
+        constraints=(
+            ConstraintSpec("x-bounds", "bounds", ("x",), {"low": 0.0, "high": 10.0}),
+            ConstraintSpec("y-bounds", "bounds", ("y",), {"low": 0.0, "high": 10.0}),
+        ),
+    )
+    ratio = compiled.measure("ratio", 0)
+    assert ratio.as_matrix().std() > 1e-6
+
+
 def test_ratio_of_independent_distributions_is_not_identically_one() -> None:
     table = pa.table({"num": [2.0, 2.0, 2.0], "den": [2.0, 2.0, 2.0]})
     compiled = compile_arrow_table(

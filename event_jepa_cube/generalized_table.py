@@ -185,6 +185,12 @@ def _categorical_missing(space: Space, vocabulary: tuple[str, ...], *, provenanc
     )
 
 
+def _missing_for_spec(spec: FieldSpec, *, provenance: str) -> Measure:
+    if spec.space.geometry == "discrete" and spec.vocabulary:
+        return _categorical_missing(spec.space, spec.vocabulary, provenance=provenance)
+    return Measure.missing(spec.space, provenance=provenance)
+
+
 def _category_index(vocabulary: tuple[str, ...], value: str) -> float:
     if value in vocabulary:
         return float(vocabulary.index(value))
@@ -389,7 +395,7 @@ def _attach_computable_and_future(
                 table.columns[spec.name] = GeneralizedColumn(
                     spec=spec,
                     measures=tuple(
-                        Measure.missing(spec.space, provenance=f"{spec.name}:unresolved-dependency")
+                        _missing_for_spec(spec, provenance=f"{spec.name}:unresolved-dependency")
                         for _ in range(table.n_rows)
                     ),
                 )
@@ -431,9 +437,8 @@ def _resize_draws(draws: np.ndarray, n: int) -> np.ndarray:
 
 
 def _aligned_source_draws(measure: Measure, *, n: int, seed: int) -> np.ndarray:
-    empirical_kinds = {MeasureKind.EMPIRICAL, MeasureKind.COMPUTABLE, MeasureKind.PREDICTIVE}
     derived_kinds = {ValueKind.COMPUTABLE, ValueKind.FUTURE}
-    if measure.kind in empirical_kinds or measure.value_kind in derived_kinds:
+    if measure.value_kind in derived_kinds:
         column = np.asarray(measure.as_matrix()[:, 0], dtype=np.float64)
         if column.shape[0] == n:
             return column
@@ -459,7 +464,7 @@ def _same_declared_space(declared: Space, resolved: Space) -> bool:
 
 
 def _project_categorical_support(measure: Measure, spec: FieldSpec) -> Measure:
-    if spec.space.geometry != "discrete" or not spec.vocabulary:
+    if measure.value_kind is ValueKind.MISSING or spec.space.geometry != "discrete" or not spec.vocabulary:
         return measure
     last = float(max(len(spec.vocabulary) - 1, 0))
     matrix = np.asarray(measure.as_matrix(), dtype=np.float64).copy()
@@ -563,7 +568,7 @@ def _attach_one_derived_field(
                     missing = True
                     break
             if missing:
-                measures.append(Measure.missing(spec.space, provenance=f"{spec.name}:computable-missing-input"))
+                measures.append(_missing_for_spec(spec, provenance=f"{spec.name}:computable-missing-input"))
                 continue
             stacked = np.column_stack(columns_samples)
             source_measure = Measure.empirical(source_space, stacked, value_kind=ValueKind.DISTRIBUTION)
