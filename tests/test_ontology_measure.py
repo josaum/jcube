@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pyarrow as pa
 import pytest
 
@@ -230,6 +231,25 @@ def test_computable_identity_preserves_distribution_uncertainty() -> None:
     assert source.value_kind is ValueKind.DISTRIBUTION
     assert derived.value_kind is ValueKind.COMPUTABLE
     assert generalized_entropy_bits(derived) > 0.0
+
+
+def test_repeated_source_field_reuses_draws() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"x": [2.0, 2.0, 2.0]}),
+        table_name="calc",
+        specs=(
+            FieldSpec("x", scalar_space("calc.x"), value_kind=ValueKind.DISTRIBUTION),
+            FieldSpec(
+                "ratio",
+                scalar_space("calc.ratio"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="ratio",
+                source_fields=("x", "x"),
+            ),
+        ),
+    )
+    ratio = compiled.measure("ratio", 0)
+    assert np.allclose(ratio.as_matrix(), 1.0)
 
 
 def test_bounded_distribution_keeps_uncertainty() -> None:

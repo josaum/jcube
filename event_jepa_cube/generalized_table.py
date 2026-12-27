@@ -380,20 +380,27 @@ def _attach_one_derived_field(
         for row in range(table.n_rows):
             missing = False
             columns_samples: list[np.ndarray] = []
-            for src_index, src in enumerate(spec.source_fields):
+            cached_draws: dict[str, np.ndarray] = {}
+            for src in spec.source_fields:
+                if src in cached_draws:
+                    columns_samples.append(cached_draws[src])
+                    continue
                 if src in table.columns:
                     source_measure = table.columns[src].measures[row]
                     if source_measure.value_kind is ValueKind.MISSING:
                         missing = True
                         break
-                    drawn = source_measure.sample(n_particles, seed=42 + row * 1009 + src_index * 9176)
-                    columns_samples.append(np.asarray(drawn[:, 0], dtype=np.float64))
+                    field_seed = 42 + row * 1009 + (sum(ord(ch) for ch in src) * 9176)
+                    drawn = source_measure.sample(n_particles, seed=field_seed)
+                    cached_draws[src] = np.asarray(drawn[:, 0], dtype=np.float64)
+                    columns_samples.append(cached_draws[src])
                 elif src in raw_numeric:
                     value = raw_numeric[src][row]
                     if value is None:
                         missing = True
                         break
-                    columns_samples.append(np.full(n_particles, float(value), dtype=np.float64))
+                    cached_draws[src] = np.full(n_particles, float(value), dtype=np.float64)
+                    columns_samples.append(cached_draws[src])
                 else:
                     missing = True
                     break
