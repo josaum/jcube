@@ -149,6 +149,8 @@ def test_ontology_graph_schema_blocks_and_parallel_gain() -> None:
     gain = graph.parallel_information_gain("field:labs.glucose", observed)
     assert gain["n_schema_blocks"] >= 1.0
     assert gain["local_gain_bits"] >= 0.0
+    assert gain["n_overlapping_fields"] >= 1.0
+    assert "field:labs.sodium" in overlapping_facets(graph, "field:labs.glucose")
     arrow = graph.to_arrow()
     assert arrow["nodes"].num_rows == len(graph.nodes)
     assert arrow["edges"].num_rows == len(graph.edges)
@@ -168,6 +170,81 @@ def test_geometry_diagnostics_require_shared_space_or_morphism() -> None:
     assert report["sliced_wasserstein"] == pytest.approx(0.0, abs=1e-9)
     drifted = Measure.empirical(target, [(0.1,), (0.2,), (0.0,), (0.3,)])
     assert sliced_wasserstein(scores, drifted) >= 0.0
+
+
+def test_absent_bounded_column_uses_declared_prior() -> None:
+    table = pa.table({"patient_id": ["P1", "P2"]})
+    compiled = compile_arrow_table(
+        table,
+        table_name="patients",
+        specs=(
+            FieldSpec("patient_id", scalar_space("patients.patient_id", geometry="discrete")),
+            FieldSpec("age", scalar_space("patients.age"), value_kind=ValueKind.BOUNDED, bounds=(0.0, 120.0)),
+        ),
+    )
+    missing = compiled.measure("age", 0)
+    assert missing.value_kind is ValueKind.MISSING
+    assert missing.low == (0.0,)
+    assert missing.high == (120.0,)
+    assert float(missing.as_matrix().min()) >= 0.0
+
+
+def test_vocabulary_constraint_uses_column_codes() -> None:
+    table = pa.table({"grade": ["A", "B", "C"]})
+    compiled = compile_arrow_table(
+        table,
+        table_name="items",
+        specs=(FieldSpec("grade", scalar_space("items.grade", geometry="discrete"), vocabulary=("A", "B", "C")),),
+        constraints=(ConstraintSpec("grade-vocab", "vocabulary", ("grade",), {"allowed": ("B", "C")}),),
+    )
+    codes = [compiled.measure("grade", i).mean_vector()[0] for i in range(3)]
+    assert codes[0] == pytest.approx(1.0)  # A projected onto allowed B
+    assert codes[1] == pytest.approx(1.0)
+    assert codes[2] == pytest.approx(2.0)
+
+
+def test_computable_identity_preserves_distribution_uncertainty() -> None:
+    table = pa.table({"glucose": [5.4, 6.1, 7.2]})
+    compiled = compile_arrow_table(
+        table,
+        table_name="labs",
+        specs=(
+            FieldSpec("glucose", scalar_space("labs.glucose"), value_kind=ValueKind.DISTRIBUTION),
+            FieldSpec(
+                "glucose_copy",
+                scalar_space("labs.glucose_copy"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="identity",
+                source_fields=("glucose",),
+            ),
+        ),
+    )
+    source = compiled.measure("glucose", 0)
+    derived = compiled.measure("glucose_copy", 0)
+    assert source.value_kind is ValueKind.DISTRIBUTION
+    assert derived.value_kind is ValueKind.COMPUTABLE
+    assert generalized_entropy_bits(derived) > 0.0
+
+
+def test_constraint_table_scope_is_exact() -> None:
+    tables = {
+        "patients": pa.table({"age": [150.0]}),
+        "archived_patients": pa.table({"age": [150.0]}),
+    }
+    schema = GeneralizedSchema(
+        tables={
+            "patients": (FieldSpec("age", scalar_space("patients.age")),),
+            "archived_patients": (FieldSpec("age", scalar_space("archived_patients.age")),),
+        },
+        constraints=(
+            ConstraintSpec(
+                "archive-age", "bounds", ("age",), {"table": "archived_patients", "low": 0.0, "high": 120.0}
+            ),
+        ),
+    )
+    graph = compile_ontology_graph(tables, schema=schema)
+    assert graph.tables["patients"].measure("age", 0).mean_vector()[0] == pytest.approx(150.0)
+    assert graph.tables["archived_patients"].measure("age", 0).mean_vector()[0] == pytest.approx(120.0)
 
 
 def test_example_script_runs(capsys: pytest.CaptureFixture[str]) -> None:

@@ -107,12 +107,18 @@ class OntologyGraph:
         overlapping = 0.0
         n_overlap = 0
         field_blocks = [block for block in self.schema_blocks() if field_id in block.facets]
+        own_facets = {facet for block in field_blocks for facet in block.facets}
         sibling_ids: set[str] = set()
-        for block in field_blocks:
-            sibling_ids.update(fid for fid in block.facets if fid in self.measures and fid != field_id)
+        for block in self.schema_blocks():
+            if field_id in block.facets:
+                continue
+            if own_facets.intersection(block.facets):
+                sibling_ids.update(fid for fid in block.facets if fid in self.measures and fid != field_id)
         for sibling in sibling_ids:
-            overlapping += mutual_information_bits(prior, self.measures[sibling])
+            sibling_measure = self.measures[sibling]
             n_overlap += 1
+            if prior.space.compatible_with(sibling_measure.space):
+                overlapping += mutual_information_bits(prior, sibling_measure)
         return {
             "local_gain_bits": float(local_gain),
             "overlap_mi_bits": float(overlapping),
@@ -215,7 +221,7 @@ def compile_ontology_graph(
     compiled_tables: dict[str, GeneralizedTable] = {}
     for table_name, arrow_table in tables.items():
         specs = schema.tables.get(table_name) if schema is not None else None
-        table_constraints = tuple(c for c in constraints if table_name in str(c.params.get("table", table_name)))
+        table_constraints = tuple(c for c in constraints if c.params.get("table") in (None, "", table_name))
         generalized = compile_arrow_table(
             arrow_table,
             table_name=table_name,
@@ -308,8 +314,9 @@ def compile_ontology_graph(
 
 
 def overlapping_facets(graph: OntologyGraph, field_id: str) -> tuple[str, ...]:
-    facets: set[str] = set()
+    own = {facet for block in graph.schema_blocks() if field_id in block.facets for facet in block.facets}
+    facets = set(own)
     for block in graph.schema_blocks():
-        if field_id in block.facets:
+        if own.intersection(block.facets):
             facets.update(block.facets)
     return tuple(sorted(facets))

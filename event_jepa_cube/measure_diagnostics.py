@@ -40,18 +40,22 @@ def _aligned_samples(
     return _samples(left, n=n, seed=seed), _samples(transported, n=n, seed=right_seed)
 
 
-def _histogram_probs(samples: FloatArray, *, bins: int, low: FloatArray, high: FloatArray) -> FloatArray:
+def _histogram_masses(
+    samples: FloatArray, *, bins: int, low: FloatArray, high: FloatArray
+) -> dict[tuple[int, ...], float]:
     # Shared-grid discretization so Dirac, uniform, and heavy-tailed draws are comparable in bits.
     clipped_high = np.where(high > low, high, low + 1.0)
     scaled = (samples - low) / (clipped_high - low)
     scaled = np.clip(scaled, 0.0, 0.999999)
     codes = np.floor(scaled * bins).astype(np.int64)
-    # Flatten multi-dimensional codes into a mixed-radix integer.
-    radix = bins ** np.arange(samples.shape[1], dtype=np.int64)
-    keys = codes @ radix
-    _, counts = np.unique(keys, return_counts=True)
-    probs = counts.astype(np.float64) / float(len(keys))
-    return np.asarray(probs, dtype=np.float64)
+    uniq, counts = np.unique(codes, axis=0, return_counts=True)
+    total = float(len(codes))
+    return {tuple(int(x) for x in row): float(count) / total for row, count in zip(uniq, counts, strict=True)}
+
+
+def _histogram_probs(samples: FloatArray, *, bins: int, low: FloatArray, high: FloatArray) -> FloatArray:
+    masses = _histogram_masses(samples, bins=bins, low=low, high=high)
+    return np.asarray(list(masses.values()), dtype=np.float64)
 
 
 def _support_box(measure: Measure, samples: FloatArray) -> tuple[FloatArray, FloatArray]:
@@ -97,15 +101,11 @@ def kl_divergence_bits(
     a, b = _aligned_samples(left, right, morphism=morphism, n=n, seed=seed)
     lo = np.minimum(a.min(axis=0), b.min(axis=0))
     hi = np.maximum(a.max(axis=0), b.max(axis=0))
-    pa = _histogram_probs(a, bins=bins, low=lo, high=hi)
-    pb = _histogram_probs(b, bins=bins, low=lo, high=hi)
-    # Align supports by re-binning independently then smoothing onto the union via dense grids.
-    # Use Monte Carlo KL on shared Gaussian KDE-like bin masses with additive smoothing.
-    support = max(len(pa), len(pb), 2)
-    p = np.full(support, 1e-12)
-    q = np.full(support, 1e-12)
-    p[: len(pa)] += pa
-    q[: len(pb)] += pb
+    pa = _histogram_masses(a, bins=bins, low=lo, high=hi)
+    pb = _histogram_masses(b, bins=bins, low=lo, high=hi)
+    keys = sorted(set(pa) | set(pb))
+    p = np.asarray([pa.get(key, 0.0) + 1e-12 for key in keys], dtype=np.float64)
+    q = np.asarray([pb.get(key, 0.0) + 1e-12 for key in keys], dtype=np.float64)
     p = p / p.sum()
     q = q / q.sum()
     return float(np.sum(p * np.log2(p / q)))

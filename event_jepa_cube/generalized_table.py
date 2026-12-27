@@ -241,8 +241,11 @@ def compile_arrow_table(
         if spec.value_kind is ValueKind.COMPUTABLE:
             continue
         if spec.name not in table.column_names:
+            low = (spec.bounds[0],) * spec.space.dimension if spec.bounds is not None else None
+            high = (spec.bounds[1],) * spec.space.dimension if spec.bounds is not None else None
             measures = tuple(
-                Measure.missing(spec.space, provenance=f"{spec.name}:absent-column") for _ in range(n_rows)
+                Measure.missing(spec.space, low=low, high=high, provenance=f"{spec.name}:absent-column")
+                for _ in range(n_rows)
             )
             columns[spec.name] = GeneralizedColumn(spec=spec, measures=measures)
             continue
@@ -294,29 +297,33 @@ def _attach_computable_and_future(
                 operator=spec.derivation,
             )
             measures: list[Measure] = []
+            n_particles = 16
             for row in range(table.n_rows):
-                coords: list[float] = []
                 missing = False
+                columns_samples: list[np.ndarray] = []
                 for src in spec.source_fields:
                     if src in table.columns:
-                        coords.append(float(table.columns[src].measures[row].mean_vector()[0]))
-                        if table.columns[src].measures[row].value_kind is ValueKind.MISSING:
+                        source_measure = table.columns[src].measures[row]
+                        if source_measure.value_kind is ValueKind.MISSING:
                             missing = True
+                            break
+                        drawn = source_measure.sample(n_particles, seed=42 + row)
+                        columns_samples.append(np.asarray(drawn[:, 0], dtype=np.float64))
                     elif src in raw_numeric:
                         value = raw_numeric[src][row]
                         if value is None:
                             missing = True
-                            coords.append(0.0)
-                        else:
-                            coords.append(float(value))
+                            break
+                        columns_samples.append(np.full(n_particles, float(value), dtype=np.float64))
                     else:
                         missing = True
-                        coords.append(0.0)
+                        break
                 if missing:
                     measures.append(Measure.missing(spec.space, provenance=f"{spec.name}:computable-missing-input"))
                     continue
-                atom = Measure.dirac(source_space, coords)
-                measures.append(morphism.apply(atom))
+                stacked = np.column_stack(columns_samples)
+                source_measure = Measure.empirical(source_space, stacked, value_kind=ValueKind.DISTRIBUTION)
+                measures.append(morphism.apply(source_measure))
             table.columns[spec.name] = GeneralizedColumn(spec=spec, measures=tuple(measures))
         elif spec.value_kind is ValueKind.FUTURE and spec.predictor:
             source_name = spec.source_fields[0] if spec.source_fields else spec.predictor
@@ -364,11 +371,13 @@ def _apply_constraints(table: GeneralizedTable) -> None:
                     measures=tuple(morphism.apply(m) for m in column.measures),
                 )
         elif constraint.kind == "vocabulary":
-            allowed = tuple(float(i) for i, _ in enumerate(constraint.params.get("allowed", ())))
+            allowed_labels = tuple(str(v) for v in constraint.params.get("allowed", ()))
             for field_name in constraint.fields:
                 if field_name not in table.columns:
                     continue
                 column = table.columns[field_name]
+                vocab = column.spec.vocabulary
+                allowed = tuple(float(vocab.index(label)) for label in allowed_labels if label in vocab)
                 morphism = ConstraintMorphism(
                     morphism_id=constraint.constraint_id,
                     space=column.spec.space,

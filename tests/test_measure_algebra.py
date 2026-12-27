@@ -26,6 +26,7 @@ from event_jepa_cube.measure_algebra import (
     spaces_from_arrow,
     spaces_to_arrow,
 )
+from event_jepa_cube.measure_diagnostics import generalized_entropy_bits, kl_divergence_bits
 
 
 def _space(space_id: str = "embed", dim: int = 2) -> Space:
@@ -121,3 +122,22 @@ def test_arrow_roundtrip_spaces_atoms_measures() -> None:
     assert restored_atoms[0].coordinates == pytest.approx((0.1, 0.2))
     assert [m.kind for m in restored_measures] == [m.kind for m in measures]
     assert restored_measures[2].value_kind is ValueKind.MISSING
+
+
+def test_kl_divergence_respects_disjoint_dirac_support() -> None:
+    space = Space("score", "1", 1, geometry="interval")
+    left = Measure.dirac(space, (0.0,))
+    right = Measure.dirac(space, (100.0,))
+    assert kl_divergence_bits(left, right) > 1.0
+    assert kl_divergence_bits(left, left) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_high_dimensional_entropy_uses_all_axes() -> None:
+    space = Space("embed", "1", 17)
+    particles = []
+    for i in range(8):
+        row = [0.0] * 17
+        row[16] = float(i)
+        particles.append(tuple(row))
+    measure = Measure.empirical(space, particles)
+    assert generalized_entropy_bits(measure, bins=16, n=64) > 0.5
