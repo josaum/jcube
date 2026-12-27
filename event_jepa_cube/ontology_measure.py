@@ -177,6 +177,10 @@ class OntologyGraph:
         }
 
 
+def field_node_id(table_name: str, field_name: str) -> str:
+    return f"field:{table_name}::{field_name}"
+
+
 def _node(graph: OntologyGraph, node_id: str, kind: str, label: str, **payload: Any) -> None:
     graph.add_node(OntologyNode(node_id=node_id, kind=kind, label=label, payload=payload))
 
@@ -235,7 +239,7 @@ def compile_ontology_graph(
         tid = f"table:{table_name}"
         _node(graph, tid, "table", table_name, n_rows=generalized.n_rows)
         for field_name, column in generalized.columns.items():
-            fid = f"field:{table_name}.{field_name}"
+            fid = field_node_id(table_name, field_name)
             _node(
                 graph,
                 fid,
@@ -277,7 +281,7 @@ def compile_ontology_graph(
         table_name = str(constraint.params.get("table", ""))
         for field_name in constraint.fields:
             if table_name:
-                targets = [f"field:{table_name}.{field_name}"]
+                targets = [field_node_id(table_name, field_name)]
             else:
                 targets = [n.node_id for n in graph.query(kind="field", label=field_name)]
             for constrained_id in targets:

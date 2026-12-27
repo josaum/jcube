@@ -140,23 +140,23 @@ def test_foreign_key_audit_detects_unmatched_parent() -> None:
 def test_ontology_graph_schema_blocks_and_parallel_gain() -> None:
     graph = compile_ontology_graph(_clinic_tables(), schema=_schema())
     assert "table:labs" in graph.nodes
-    assert "field:labs.glucose" in graph.nodes
+    assert "field:labs::glucose" in graph.nodes
     neighbors = {node.node_id for node in graph.neighbors("table:labs", predicate="has_field")}
-    assert "field:labs.glucose" in neighbors
-    facets = overlapping_facets(graph, "field:labs.glucose")
+    assert "field:labs::glucose" in neighbors
+    facets = overlapping_facets(graph, "field:labs::glucose")
     assert "table:labs" in facets
     observed = graph.tables["labs"].measure("glucose", 0)
-    gain = graph.parallel_information_gain("field:labs.glucose", observed)
+    gain = graph.parallel_information_gain("field:labs::glucose", observed)
     with pytest.raises(SpaceMismatchError):
         graph.parallel_information_gain(
-            "field:labs.glucose",
+            "field:labs::glucose",
             Measure.dirac(scalar_space("patients.age"), (40.0,)),
         )
     assert gain["n_schema_blocks"] >= 1.0
     assert gain["local_gain_bits"] > 0.0
-    assert generalized_entropy_bits(graph.measures["field:labs.glucose"]) > 0.0
+    assert generalized_entropy_bits(graph.measures["field:labs::glucose"]) > 0.0
     assert gain["n_overlapping_fields"] >= 1.0
-    assert "field:labs.sodium" in overlapping_facets(graph, "field:labs.glucose")
+    assert "field:labs::sodium" in overlapping_facets(graph, "field:labs::glucose")
     arrow = graph.to_arrow()
     assert arrow["nodes"].num_rows == len(graph.nodes)
     assert arrow["edges"].num_rows == len(graph.edges)
@@ -230,6 +230,33 @@ def test_computable_identity_preserves_distribution_uncertainty() -> None:
     assert source.value_kind is ValueKind.DISTRIBUTION
     assert derived.value_kind is ValueKind.COMPUTABLE
     assert generalized_entropy_bits(derived) > 0.0
+
+
+def test_discrete_entropy_counts_all_categories() -> None:
+    space = scalar_space("items.grade", geometry="discrete")
+    particles = [(float(i),) for i in range(32)]
+    measure = Measure.empirical(space, particles, value_kind=ValueKind.MISSING)
+    assert generalized_entropy_bits(measure) == pytest.approx(5.0, abs=1e-9)
+
+
+def test_empty_vocabulary_constraint_is_rejected() -> None:
+    with pytest.raises(ValueError, match="no allowed labels"):
+        compile_arrow_table(
+            pa.table({"grade": ["A"]}),
+            table_name="items",
+            specs=(FieldSpec("grade", scalar_space("items.grade", geometry="discrete"), vocabulary=("A",)),),
+            constraints=(ConstraintSpec("grade-b", "vocabulary", ("grade",), {"allowed": ("B",)}),),
+        )
+
+
+def test_dotted_table_and_column_names_do_not_collide() -> None:
+    tables = {
+        "public.patients": pa.table({"age": [40.0]}),
+        "public": pa.table({"patients.age": [41.0]}),
+    }
+    graph = compile_ontology_graph(tables)
+    assert "field:public.patients::age" in graph.nodes
+    assert "field:public::patients.age" in graph.nodes
 
 
 def test_inferred_vocabularies_make_spaces_incompatible() -> None:
@@ -314,8 +341,8 @@ def test_unscoped_constraint_edges_cover_every_matching_field() -> None:
     )
     graph = compile_ontology_graph(tables, schema=schema)
     constrained = {edge.target for edge in graph.edges if edge.predicate == "constrains"}
-    assert "field:patients.age" in constrained
-    assert "field:archived_patients.age" in constrained
+    assert "field:patients::age" in constrained
+    assert "field:archived_patients::age" in constrained
 
 
 def test_constraints_apply_before_computable_fields() -> None:

@@ -449,6 +449,10 @@ def _apply_constraints(table: GeneralizedTable) -> None:
                 column = table.columns[field_name]
                 vocab = column.spec.vocabulary
                 allowed = tuple(float(vocab.index(label)) for label in allowed_labels if label in vocab)
+                if allowed_labels and not allowed:
+                    raise ValueError(
+                        f"vocabulary constraint {constraint.constraint_id} has no allowed labels in {field_name}"
+                    )
                 morphism = ConstraintMorphism(
                     morphism_id=constraint.constraint_id,
                     space=column.spec.space,

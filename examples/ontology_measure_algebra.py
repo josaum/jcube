@@ -161,7 +161,7 @@ def main() -> None:
         jc.Measure.empirical(glucose, [(labs.measure("glucose", i).mean_vector()[0],) for i in range(labs.n_rows)]),
     )
 
-    gain = graph.parallel_information_gain("field:labs.glucose", observed)
+    gain = graph.parallel_information_gain("field:labs::glucose", observed)
     report = jc.geometry_report(observed, missing)
     blocks = graph.schema_blocks()
 

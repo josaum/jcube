@@ -106,6 +106,12 @@ def generalized_entropy_bits(measure: Measure, *, bins: int = 16, n: int = 128, 
     """Generalized Shannon entropy in bits over mixed point-mass and density measures."""
     if measure.kind is MeasureKind.DIRAC:
         return 0.0
+    if measure.space.geometry == "discrete":
+        masses: dict[tuple[int, ...], float] = {}
+        for particle, weight in zip(measure.particles, measure.weights, strict=True):
+            key = tuple(int(round(x)) for x in particle)
+            masses[key] = masses.get(key, 0.0) + float(weight)
+        return shannon_entropy_bits(list(masses.values()))
     samples = _samples(measure, n=n, seed=seed)
     low, high = _support_box(measure, samples)
     probs = _histogram_probs(samples, bins=bins, low=low, high=high)
@@ -154,6 +160,8 @@ def mutual_information_bits(
     clipped_high = np.where(hi > lo, hi, lo + 1.0)
 
     def _keys(x: FloatArray) -> list[tuple[int, ...]]:
+        if left.space.geometry == "discrete":
+            return [tuple(int(round(v)) for v in row) for row in x]
         scaled = np.clip((x - lo) / (clipped_high - lo), 0.0, 0.999999)
         codes = np.floor(scaled * bins).astype(np.int64)
         return [tuple(int(v) for v in row) for row in codes]
