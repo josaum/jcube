@@ -209,13 +209,13 @@ def mutual_information_bits(
     if not np.array_equal(left.weight_array(), transported.weight_array()):
         raise ValueError("mutual information requires matching particle masses")
     a, b, weights = _paired_particles(left, right, morphism=morphism, n=None)
-    lo = np.minimum(a.min(axis=0), b.min(axis=0))
-    hi = np.maximum(a.max(axis=0), b.max(axis=0))
-    clipped_high = np.where(hi > lo, hi, lo + 1.0)
 
     def _keys(x: FloatArray) -> list[tuple[int, ...]]:
         if left.space.geometry == "discrete":
             return [tuple(int(round(v)) for v in row) for row in x]
+        lo = x.min(axis=0)
+        hi = x.max(axis=0)
+        clipped_high = np.where(hi > lo, hi, lo + 1.0)
         scaled = np.clip((x - lo) / (clipped_high - lo), 0.0, 0.999999)
         codes = np.floor(scaled * bins).astype(np.int64)
         return [tuple(int(v) for v in row) for row in codes]
