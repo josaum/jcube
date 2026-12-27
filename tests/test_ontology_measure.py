@@ -1,0 +1,185 @@
+"""Integration tests for generalized tables, ontology graphs, and diagnostics."""
+
+from __future__ import annotations
+
+import pyarrow as pa
+import pytest
+
+from event_jepa_cube.generalized_table import (
+    ConstraintSpec,
+    FieldSpec,
+    GeneralizedSchema,
+    RelationSpec,
+    compile_arrow_table,
+    evaluate_foreign_keys,
+    scalar_space,
+)
+from event_jepa_cube.measure_algebra import Measure, Space, SpaceMismatchError, TailFlowMorphism, ValueKind
+from event_jepa_cube.measure_diagnostics import generalized_entropy_bits, geometry_report, sliced_wasserstein
+from event_jepa_cube.ontology_measure import compile_ontology_graph, overlapping_facets
+
+
+def _clinic_tables() -> dict[str, pa.Table]:
+    return {
+        "patients": pa.table(
+            {
+                "patient_id": ["P1", "P2", "P3"],
+                "sex": ["F", "M", "F"],
+                "age": [34.0, 51.0, 29.0],
+                "weight_kg": [62.0, 81.0, 55.0],
+                "height_m": [1.64, 1.78, 1.70],
+            }
+        ),
+        "encounters": pa.table(
+            {
+                "encounter_id": ["E1", "E2", "E3"],
+                "patient_id": ["P1", "P2", "P9"],
+                "los_days": [2.0, 5.0, 1.0],
+            }
+        ),
+        "labs": pa.table(
+            {
+                "lab_id": ["L1", "L2", "L3", "L4"],
+                "encounter_id": ["E1", "E1", "E2", "E3"],
+                "glucose": [5.4, None, 6.1, 11.8],
+                "sodium": [140.0, 139.0, 141.0, 138.5],
+            }
+        ),
+    }
+
+
+def _schema() -> GeneralizedSchema:
+    return GeneralizedSchema(
+        tables={
+            "patients": (
+                FieldSpec("patient_id", scalar_space("patients.patient_id", geometry="discrete")),
+                FieldSpec("sex", scalar_space("patients.sex", geometry="discrete"), vocabulary=("F", "M")),
+                FieldSpec("age", scalar_space("patients.age"), value_kind=ValueKind.BOUNDED, bounds=(0.0, 120.0)),
+                FieldSpec("weight_kg", scalar_space("patients.weight_kg")),
+                FieldSpec("height_m", scalar_space("patients.height_m")),
+                FieldSpec(
+                    "bmi",
+                    scalar_space("patients.bmi"),
+                    value_kind=ValueKind.COMPUTABLE,
+                    derivation="bmi",
+                    source_fields=("weight_kg", "height_m"),
+                ),
+            ),
+            "encounters": (
+                FieldSpec("encounter_id", scalar_space("encounters.encounter_id", geometry="discrete")),
+                FieldSpec("patient_id", scalar_space("encounters.patient_id", geometry="discrete")),
+                FieldSpec(
+                    "los_days", scalar_space("encounters.los_days"), value_kind=ValueKind.BOUNDED, bounds=(0.0, 60.0)
+                ),
+            ),
+            "labs": (
+                FieldSpec("lab_id", scalar_space("labs.lab_id", geometry="discrete")),
+                FieldSpec("encounter_id", scalar_space("labs.encounter_id", geometry="discrete")),
+                FieldSpec("glucose", scalar_space("labs.glucose")),
+                FieldSpec("sodium", scalar_space("labs.sodium")),
+                FieldSpec(
+                    "glucose_future",
+                    scalar_space("labs.glucose"),
+                    value_kind=ValueKind.FUTURE,
+                    predictor="glucose",
+                    source_fields=("glucose",),
+                ),
+            ),
+        },
+        constraints=(
+            ConstraintSpec("age-bounds", "bounds", ("age",), {"table": "patients", "low": 0.0, "high": 120.0}),
+            ConstraintSpec("glucose-bounds", "bounds", ("glucose",), {"table": "labs", "low": 2.0, "high": 30.0}),
+        ),
+        relations=(
+            RelationSpec("enc-patient", "encounters", ("patient_id",), "patients", ("patient_id",)),
+            RelationSpec("lab-enc", "labs", ("encounter_id",), "encounters", ("encounter_id",)),
+        ),
+    )
+
+
+def test_missing_values_are_explicit_priors_not_nulls() -> None:
+    table = compile_arrow_table(_clinic_tables()["labs"], table_name="labs", specs=_schema().tables["labs"])
+    observed = table.measure("glucose", 0)
+    missing = table.measure("glucose", 1)
+    assert observed.kind.value == "dirac"
+    assert observed.value_kind is ValueKind.OBSERVED
+    assert missing.value_kind is ValueKind.MISSING
+    assert generalized_entropy_bits(missing) > generalized_entropy_bits(observed)
+
+
+def test_bounded_and_computable_and_future_fields() -> None:
+    patients = compile_arrow_table(
+        _clinic_tables()["patients"],
+        table_name="patients",
+        specs=_schema().tables["patients"],
+        constraints=(
+            ConstraintSpec("age-bounds", "bounds", ("age",), {"table": "patients", "low": 0.0, "high": 120.0}),
+        ),
+    )
+    age = patients.measure("age", 0)
+    bmi = patients.measure("bmi", 1)
+    assert age.value_kind is ValueKind.BOUNDED
+    assert bmi.value_kind is ValueKind.COMPUTABLE
+    assert bmi.mean_vector()[0] == pytest.approx(81.0 / (1.78 * 1.78), rel=1e-6)
+
+    labs = compile_arrow_table(_clinic_tables()["labs"], table_name="labs", specs=_schema().tables["labs"])
+    future = labs.measure("glucose_future", 0)
+    assert future.value_kind is ValueKind.FUTURE
+    assert future.space.space_id == "labs.glucose"
+
+
+def test_foreign_key_audit_detects_unmatched_parent() -> None:
+    findings = evaluate_foreign_keys(_clinic_tables(), _schema().relations)
+    enc = next(item for item in findings if item["relation_id"] == "enc-patient")
+    lab = next(item for item in findings if item["relation_id"] == "lab-enc")
+    assert enc["unmatched_keys"] == 1
+    assert enc["preserved"] is False
+    assert lab["preserved"] is True
+
+
+def test_ontology_graph_schema_blocks_and_parallel_gain() -> None:
+    graph = compile_ontology_graph(_clinic_tables(), schema=_schema())
+    assert "table:labs" in graph.nodes
+    assert "field:labs.glucose" in graph.nodes
+    neighbors = {node.node_id for node in graph.neighbors("table:labs", predicate="has_field")}
+    assert "field:labs.glucose" in neighbors
+    facets = overlapping_facets(graph, "field:labs.glucose")
+    assert "table:labs" in facets
+    observed = graph.tables["labs"].measure("glucose", 0)
+    gain = graph.parallel_information_gain("field:labs.glucose", observed)
+    assert gain["n_schema_blocks"] >= 1.0
+    assert gain["local_gain_bits"] >= 0.0
+    arrow = graph.to_arrow()
+    assert arrow["nodes"].num_rows == len(graph.nodes)
+    assert arrow["edges"].num_rows == len(graph.edges)
+
+
+def test_geometry_diagnostics_require_shared_space_or_morphism() -> None:
+    left = Measure.gaussian(Space("a", "1", 2), (0.0, 0.0), (1.0, 1.0), seed=1)
+    right = Measure.gaussian(Space("b", "1", 2), (0.0, 0.0), (1.0, 1.0), seed=2)
+    with pytest.raises(SpaceMismatchError):
+        sliced_wasserstein(left, right)
+    source = Space("panel", "1", 2)
+    target = Space("score", "1", 1, geometry="interval")
+    morphism = TailFlowMorphism("tf", source, target, ("glucose", "sodium"))
+    panel = Measure.empirical(source, [(5.4, 140.0), (6.1, 141.0), (11.8, 138.5), (5.9, 140.2)])
+    scores = morphism.apply(panel)
+    report = geometry_report(scores, scores)
+    assert report["sliced_wasserstein"] == pytest.approx(0.0, abs=1e-9)
+    drifted = Measure.empirical(target, [(0.1,), (0.2,), (0.0,), (0.3,)])
+    assert sliced_wasserstein(scores, drifted) >= 0.0
+
+
+def test_example_script_runs(capsys: pytest.CaptureFixture[str]) -> None:
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "examples" / "ontology_measure_algebra.py"
+    spec = importlib.util.spec_from_file_location("ontology_measure_algebra", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.main()
+    captured = capsys.readouterr()
+    assert "missing_glucose_kind" in captured.out
+    assert "tailflow_receipt" in captured.out

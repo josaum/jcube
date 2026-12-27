@@ -1,0 +1,315 @@
+"""Ontology graph compilation and querying over typed measures and morphisms.
+
+Meaning, properties, types, fields, tables, relationships, and constraints are
+nodes and edges. Schema blocks implement Holland-style overlapping facets;
+morphisms are first-class executable nodes (von Neumann data-operator duality).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import pyarrow as pa
+
+from .generalized_table import (
+    GeneralizedSchema,
+    GeneralizedTable,
+    compile_arrow_table,
+    evaluate_foreign_keys,
+)
+from .measure_algebra import Measure, Morphism, morphisms_to_arrow
+from .measure_diagnostics import generalized_entropy_bits, mutual_information_bits
+from .ontology import TBoxContract, load_tbox
+
+
+@dataclass(frozen=True)
+class OntologyNode:
+    node_id: str
+    kind: str
+    label: str
+    payload: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class OntologyEdge:
+    source: str
+    predicate: str
+    target: str
+    payload: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SchemaBlock:
+    """Holland building block: overlapping ontological facets around a field."""
+
+    block_id: str
+    facets: tuple[str, ...]
+
+
+@dataclass
+class OntologyGraph:
+    nodes: dict[str, OntologyNode] = field(default_factory=dict)
+    edges: list[OntologyEdge] = field(default_factory=list)
+    measures: dict[str, Measure] = field(default_factory=dict)
+    morphisms: dict[str, Morphism] = field(default_factory=dict)
+    tables: dict[str, GeneralizedTable] = field(default_factory=dict)
+
+    def add_node(self, node: OntologyNode) -> None:
+        self.nodes[node.node_id] = node
+
+    def add_edge(self, edge: OntologyEdge) -> None:
+        if edge.source not in self.nodes or edge.target not in self.nodes:
+            raise KeyError(f"edge {edge.predicate} references missing node")
+        self.edges.append(edge)
+
+    def neighbors(self, node_id: str, *, predicate: str | None = None) -> tuple[OntologyNode, ...]:
+        out: list[OntologyNode] = []
+        for edge in self.edges:
+            if edge.source == node_id and (predicate is None or edge.predicate == predicate):
+                out.append(self.nodes[edge.target])
+            elif edge.target == node_id and (predicate is None or edge.predicate == predicate):
+                out.append(self.nodes[edge.source])
+        return tuple(out)
+
+    def query(self, *, kind: str | None = None, label: str | None = None) -> tuple[OntologyNode, ...]:
+        hits = []
+        for node in self.nodes.values():
+            if kind is not None and node.kind != kind:
+                continue
+            if label is not None and node.label != label:
+                continue
+            hits.append(node)
+        return tuple(hits)
+
+    def schema_blocks(self) -> tuple[SchemaBlock, ...]:
+        """Overlapping facets: a field plus its table, type, constraints, and space."""
+        blocks: list[SchemaBlock] = []
+        for node in self.nodes.values():
+            if node.kind != "field":
+                continue
+            facets = {node.node_id}
+            for neighbor in self.neighbors(node.node_id):
+                facets.add(neighbor.node_id)
+            blocks.append(SchemaBlock(block_id=f"block:{node.node_id}", facets=tuple(sorted(facets))))
+        return tuple(blocks)
+
+    def parallel_information_gain(self, field_id: str, observed: Measure) -> dict[str, float]:
+        """Entropy reduction on a field and overlapping schema blocks after an observation."""
+        if field_id not in self.measures:
+            raise KeyError(f"unknown field measure {field_id}")
+        prior = self.measures[field_id]
+        prior_h = generalized_entropy_bits(prior)
+        post_h = generalized_entropy_bits(observed)
+        local_gain = max(prior_h - post_h, 0.0)
+        overlapping = 0.0
+        n_overlap = 0
+        field_blocks = [block for block in self.schema_blocks() if field_id in block.facets]
+        sibling_ids: set[str] = set()
+        for block in field_blocks:
+            sibling_ids.update(fid for fid in block.facets if fid in self.measures and fid != field_id)
+        for sibling in sibling_ids:
+            overlapping += mutual_information_bits(prior, self.measures[sibling])
+            n_overlap += 1
+        return {
+            "local_gain_bits": float(local_gain),
+            "overlap_mi_bits": float(overlapping),
+            "n_overlapping_fields": float(n_overlap),
+            "n_schema_blocks": float(len(field_blocks)),
+            "parallel_gain_bits": float(local_gain + overlapping),
+        }
+
+    def execute(self, morphism_id: str, measure: Measure) -> tuple[Measure, dict[str, Any]]:
+        """Apply a first-class morphism node and return an audit receipt."""
+        if morphism_id not in self.morphisms:
+            raise KeyError(f"unknown morphism {morphism_id}")
+        morphism = self.morphisms[morphism_id]
+        result = morphism.apply(measure)
+        receipt = {
+            "morphism_id": morphism_id,
+            "kind": morphism.kind,
+            "source_space": morphism.source.space_id,
+            "target_space": morphism.target.space_id,
+            "input_value_kind": measure.value_kind.value,
+            "output_value_kind": result.value_kind.value,
+            "output_entropy_bits": generalized_entropy_bits(result),
+        }
+        return result, receipt
+
+    def to_arrow(self) -> dict[str, pa.Table]:
+        node_rows = [
+            {
+                "node_id": node.node_id,
+                "kind": node.kind,
+                "label": node.label,
+                "payload_json": json.dumps(dict(node.payload), sort_keys=True, default=str),
+            }
+            for node in self.nodes.values()
+        ]
+        edge_rows = [
+            {
+                "source": edge.source,
+                "predicate": edge.predicate,
+                "target": edge.target,
+                "payload_json": json.dumps(dict(edge.payload), sort_keys=True, default=str),
+            }
+            for edge in self.edges
+        ]
+        nodes = pa.Table.from_pylist(node_rows) if node_rows else pa.table({"node_id": pa.array([], type=pa.string())})
+        edges = pa.Table.from_pylist(edge_rows) if edge_rows else pa.table({"source": pa.array([], type=pa.string())})
+        return {
+            "nodes": nodes.replace_schema_metadata(
+                {b"jcube.measure": b"jcube-measure-v1", b"jcube.kind": b"ontology_nodes"}
+            ),
+            "edges": edges.replace_schema_metadata(
+                {b"jcube.measure": b"jcube-measure-v1", b"jcube.kind": b"ontology_edges"}
+            ),
+            "morphisms": morphisms_to_arrow(tuple(self.morphisms.values())),
+        }
+
+
+def _node(graph: OntologyGraph, node_id: str, kind: str, label: str, **payload: Any) -> None:
+    graph.add_node(OntologyNode(node_id=node_id, kind=kind, label=label, payload=payload))
+
+
+def compile_ontology_graph(
+    tables: Mapping[str, pa.Table],
+    *,
+    schema: GeneralizedSchema | None = None,
+    tbox: str | TBoxContract | None = None,
+    morphisms: Sequence[Morphism] = (),
+) -> OntologyGraph:
+    """Compile TBox meaning, relational tables, constraints, and morphisms into one graph."""
+    compiled_tbox = tbox if isinstance(tbox, TBoxContract) or tbox is None else load_tbox(tbox)
+    graph = OntologyGraph()
+    relations = schema.relations if schema is not None else ()
+    constraints = schema.constraints if schema is not None else ()
+
+    if compiled_tbox is not None:
+        for cls in sorted(compiled_tbox.classes):
+            _node(graph, f"class:{cls}", "class", cls)
+        for prop in compiled_tbox.properties.values():
+            pid = f"property:{prop.local_name}"
+            _node(
+                graph,
+                pid,
+                "property",
+                prop.local_name,
+                iri=prop.iri,
+                unit=prop.unit,
+                functional=prop.is_functional,
+            )
+            for domain in prop.domains:
+                cid = f"class:{domain}"
+                if cid not in graph.nodes:
+                    _node(graph, cid, "class", domain)
+                graph.add_edge(OntologyEdge(pid, "domain", cid))
+            for rng in prop.ranges:
+                rid = f"type:{rng}"
+                if rid not in graph.nodes:
+                    _node(graph, rid, "type", rng)
+                graph.add_edge(OntologyEdge(pid, "range", rid))
+
+    compiled_tables: dict[str, GeneralizedTable] = {}
+    for table_name, arrow_table in tables.items():
+        specs = schema.tables.get(table_name) if schema is not None else None
+        table_constraints = tuple(c for c in constraints if table_name in str(c.params.get("table", table_name)))
+        generalized = compile_arrow_table(
+            arrow_table,
+            table_name=table_name,
+            specs=specs,
+            constraints=table_constraints,
+            tbox=compiled_tbox,
+        )
+        compiled_tables[table_name] = generalized
+        graph.tables[table_name] = generalized
+        tid = f"table:{table_name}"
+        _node(graph, tid, "table", table_name, n_rows=generalized.n_rows)
+        for field_name, column in generalized.columns.items():
+            fid = f"field:{table_name}.{field_name}"
+            _node(
+                graph,
+                fid,
+                "field",
+                field_name,
+                value_kind=column.spec.value_kind.value,
+                space_id=column.spec.space.space_id,
+            )
+            graph.add_edge(OntologyEdge(tid, "has_field", fid))
+            sid = f"space:{column.spec.space.space_id}@{column.spec.space.version}"
+            if sid not in graph.nodes:
+                _node(
+                    graph,
+                    sid,
+                    "space",
+                    column.spec.space.space_id,
+                    dimension=column.spec.space.dimension,
+                    geometry=column.spec.space.geometry,
+                )
+            graph.add_edge(OntologyEdge(fid, "in_space", sid))
+            vk = f"value_kind:{column.spec.value_kind.value}"
+            if vk not in graph.nodes:
+                _node(graph, vk, "value_kind", column.spec.value_kind.value)
+            graph.add_edge(OntologyEdge(fid, "has_value_kind", vk))
+            if compiled_tbox is not None and field_name in compiled_tbox.properties:
+                graph.add_edge(OntologyEdge(fid, "means", f"property:{field_name}"))
+            # Representative field measure: mixture of row means as an empirical summary.
+            means = [tuple(float(x) for x in m.mean_vector()) for m in column.measures]
+            if means:
+                summary = Measure.empirical(column.spec.space, means, provenance=fid)
+                graph.measures[fid] = summary
+
+    for constraint in constraints:
+        cid = f"constraint:{constraint.constraint_id}"
+        _node(graph, cid, "constraint", constraint.constraint_id, constraint_kind=constraint.kind)
+        table_name = str(constraint.params.get("table", ""))
+        for field_name in constraint.fields:
+            constrained_id: str | None = f"field:{table_name}.{field_name}" if table_name else None
+            if constrained_id is None or constrained_id not in graph.nodes:
+                matches = [n.node_id for n in graph.query(kind="field", label=field_name)]
+                constrained_id = matches[0] if matches else None
+            if constrained_id is not None and constrained_id in graph.nodes:
+                graph.add_edge(OntologyEdge(cid, "constrains", constrained_id))
+
+    for rel in relations:
+        rid = f"relation:{rel.relation_id}"
+        _node(graph, rid, "relation", rel.relation_id)
+        src = f"table:{rel.from_table}"
+        dst = f"table:{rel.to_table}"
+        if src in graph.nodes and dst in graph.nodes:
+            graph.add_edge(OntologyEdge(src, "related_to", dst, payload={"relation_id": rel.relation_id}))
+            graph.add_edge(OntologyEdge(rid, "from_table", src))
+            graph.add_edge(OntologyEdge(rid, "to_table", dst))
+
+    fk_findings = evaluate_foreign_keys(tables, relations) if relations else []
+    graph.nodes["audit:foreign_keys"] = OntologyNode(
+        node_id="audit:foreign_keys",
+        kind="audit",
+        label="foreign_keys",
+        payload={"findings": fk_findings},
+    )
+
+    for morphism in morphisms:
+        mid = f"morphism:{morphism.morphism_id}"
+        graph.morphisms[morphism.morphism_id] = morphism
+        _node(graph, mid, "morphism", morphism.morphism_id, morphism_kind=morphism.kind)
+        src = f"space:{morphism.source.space_id}@{morphism.source.version}"
+        dst = f"space:{morphism.target.space_id}@{morphism.target.version}"
+        if src not in graph.nodes:
+            _node(graph, src, "space", morphism.source.space_id, dimension=morphism.source.dimension)
+        if dst not in graph.nodes:
+            _node(graph, dst, "space", morphism.target.space_id, dimension=morphism.target.dimension)
+        graph.add_edge(OntologyEdge(mid, "maps_from", src))
+        graph.add_edge(OntologyEdge(mid, "maps_to", dst))
+
+    return graph
+
+
+def overlapping_facets(graph: OntologyGraph, field_id: str) -> tuple[str, ...]:
+    facets: set[str] = set()
+    for block in graph.schema_blocks():
+        if field_id in block.facets:
+            facets.update(block.facets)
+    return tuple(sorted(facets))

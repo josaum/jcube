@@ -1,0 +1,123 @@
+"""Unit tests for typed spaces, atoms, measures, morphisms, and Arrow interchange."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from event_jepa_cube.measure_algebra import (
+    AffineMorphism,
+    Atom,
+    ConstraintMorphism,
+    DerivationMorphism,
+    IdentityMorphism,
+    Measure,
+    OrthogonalMorphism,
+    Space,
+    SpaceMismatchError,
+    TailFlowMorphism,
+    ValueKind,
+    atoms_from_arrow,
+    atoms_to_arrow,
+    combine_measures,
+    compare_atoms,
+    measures_from_arrow,
+    measures_to_arrow,
+    spaces_from_arrow,
+    spaces_to_arrow,
+)
+
+
+def _space(space_id: str = "embed", dim: int = 2) -> Space:
+    return Space(space_id=space_id, version="1", dimension=dim, geometry="euclidean", metric="l2")
+
+
+def test_space_mismatch_without_morphism() -> None:
+    left = Atom(_space("a"), (1.0, 0.0), atom_id="L")
+    right = Atom(_space("b"), (1.0, 0.0), atom_id="R")
+    with pytest.raises(SpaceMismatchError, match="explicit Morphism"):
+        compare_atoms(left, right)
+
+
+def test_identity_and_affine_morphisms() -> None:
+    space = _space()
+    atom = Atom(space, (1.0, 2.0), atom_id="x")
+    ident = IdentityMorphism(space)
+    assert ident.apply_atom(atom).coordinates == (1.0, 2.0)
+    target = _space("proj", dim=1)
+    affine = AffineMorphism(
+        morphism_id="sum",
+        source=space,
+        target=target,
+        weight=((1.0,), (1.0,)),
+        bias=(0.0,),
+    )
+    mapped = affine.apply_atom(atom)
+    assert mapped.space.space_id == "proj"
+    assert mapped.coordinates[0] == pytest.approx(3.0)
+    composed = ident.then(affine)
+    assert composed.apply_atom(atom).coordinates[0] == pytest.approx(3.0)
+
+
+def test_combine_requires_compatible_spaces() -> None:
+    a = Measure.dirac(_space("a"), (0.0, 1.0))
+    b = Measure.dirac(_space("b"), (1.0, 0.0))
+    with pytest.raises(SpaceMismatchError):
+        combine_measures(a, b)
+    mixed = combine_measures(a, Measure.dirac(_space("a"), (1.0, 0.0)))
+    assert mixed.space.space_id == "a"
+    assert len(mixed.particles) == 2
+
+
+def test_constraint_and_derivation_morphisms() -> None:
+    space = Space("bmi.inputs", "1", 2)
+    target = Space("bmi", "1", 1, geometry="interval")
+    atom = Atom(space, (81.0, 1.8))
+    bmi = DerivationMorphism("bmi", space, target, "bmi").apply_atom(atom)
+    assert bmi.coordinates[0] == pytest.approx(81.0 / (1.8 * 1.8))
+    clipped = ConstraintMorphism("clip", target, low=(0.0,), high=(20.0,)).apply(bmi.as_measure())
+    assert clipped.mean_vector()[0] <= 20.0
+
+
+def test_tailflow_morphism_pushforward() -> None:
+    source = Space("panel", "1", 2)
+    target = Space("score", "1", 1, geometry="interval")
+    morphism = TailFlowMorphism("tf", source, target, ("glucose", "sodium"), nu=4.0)
+    measure = Measure.empirical(source, [(5.4, 140.0), (11.8, 141.0), (6.0, 139.5), (5.9, 140.2)])
+    scores = morphism.apply(measure)
+    assert scores.space.space_id == "score"
+    assert scores.as_matrix().shape == (4, 1)
+    assert np.all(np.isfinite(scores.as_matrix()))
+
+
+def test_orthogonal_morphism_from_pairs() -> None:
+    rng = np.random.default_rng(0)
+    source = rng.normal(size=(12, 3))
+    rotation = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    target = source @ rotation
+    src_space = Space("src", "1", 3)
+    tgt_space = Space("tgt", "1", 3)
+    morphism = OrthogonalMorphism.from_pairs(src_space, tgt_space, source, target)
+    mapped = morphism.apply(Measure.empirical(src_space, source))
+    assert mapped.space.compatible_with(tgt_space)
+    recon = mapped.as_matrix()
+    assert recon.shape == target.shape
+
+
+def test_arrow_roundtrip_spaces_atoms_measures() -> None:
+    space = _space()
+    atoms = [Atom(space, (0.1, 0.2), atom_id="a0"), Atom(space, (0.3, 0.4), atom_id="a1")]
+    measures = [
+        Measure.dirac(space, (0.1, 0.2)),
+        Measure.gaussian(space, (0.0, 0.0), (1.0, 1.0), seed=1),
+        Measure.missing(space),
+        Measure.uniform(space, (-1.0, -1.0), (1.0, 1.0), value_kind=ValueKind.BOUNDED),
+    ]
+    space_tbl = spaces_to_arrow([space])
+    restored_spaces = {(s.space_id, s.version): s for s in spaces_from_arrow(space_tbl)}
+    restored_atoms = atoms_from_arrow(atoms_to_arrow(atoms), restored_spaces)
+    restored_measures = measures_from_arrow(measures_to_arrow(measures), restored_spaces)
+    assert [a.atom_id for a in restored_atoms] == ["a0", "a1"]
+    assert restored_atoms[0].coordinates == pytest.approx((0.1, 0.2))
+    assert [m.kind for m in restored_measures] == [m.kind for m in measures]
+    assert restored_measures[2].value_kind is ValueKind.MISSING

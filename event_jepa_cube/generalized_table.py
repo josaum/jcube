@@ -1,0 +1,417 @@
+"""Generalized relational tables whose every field value is a typed measure.
+
+Observed cells become Dirac point masses. Nulls become explicit missing priors.
+Bounds, distributions, JEPA futures, and computable derivations share the same
+measure algebra rather than opaque sentinels.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+import pyarrow as pa
+
+from .measure_algebra import (
+    ConstraintMorphism,
+    DerivationMorphism,
+    JEPAPredictMorphism,
+    Measure,
+    Space,
+    ValueKind,
+)
+from .ontology import TBoxContract
+
+
+def scalar_space(space_id: str, *, geometry: str = "interval", provenance: str = "") -> Space:
+    metric = "hamming" if geometry == "discrete" else "l2"
+    return Space(space_id=space_id, version="1", dimension=1, geometry=geometry, metric=metric, provenance=provenance)
+
+
+@dataclass(frozen=True)
+class FieldSpec:
+    """Typed field contract: space, value kind, bounds, vocabulary, and operators."""
+
+    name: str
+    space: Space
+    value_kind: ValueKind = ValueKind.OBSERVED
+    bounds: tuple[float, float] | None = None
+    vocabulary: tuple[str, ...] = ()
+    derivation: str | None = None
+    source_fields: tuple[str, ...] = ()
+    predictor: str | None = None
+    missing_prior: str = "uninformative"
+
+
+@dataclass(frozen=True)
+class ConstraintSpec:
+    constraint_id: str
+    kind: str
+    fields: tuple[str, ...]
+    params: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class RelationSpec:
+    relation_id: str
+    from_table: str
+    from_fields: tuple[str, ...]
+    to_table: str
+    to_fields: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class GeneralizedColumn:
+    spec: FieldSpec
+    measures: tuple[Measure, ...]
+
+    def entropy_bits(self) -> float:
+        from .measure_diagnostics import generalized_entropy_bits
+
+        if not self.measures:
+            return 0.0
+        return float(sum(generalized_entropy_bits(m) for m in self.measures) / float(len(self.measures)))
+
+
+@dataclass
+class GeneralizedTable:
+    """Arrow-compiled table whose cells are typed measures."""
+
+    name: str
+    columns: dict[str, GeneralizedColumn]
+    constraints: tuple[ConstraintSpec, ...] = ()
+    n_rows: int = 0
+
+    def field_names(self) -> tuple[str, ...]:
+        return tuple(self.columns)
+
+    def measure(self, field_name: str, row: int) -> Measure:
+        return self.columns[field_name].measures[row]
+
+    def to_arrow(self) -> pa.Table:
+        rows: list[dict[str, Any]] = []
+        for i in range(self.n_rows):
+            record: dict[str, Any] = {"table": self.name, "row": i}
+            for name, column in self.columns.items():
+                measure = column.measures[i]
+                record[f"{name}__kind"] = measure.kind.value
+                record[f"{name}__value_kind"] = measure.value_kind.value
+                record[f"{name}__mean"] = float(measure.mean_vector()[0]) if measure.space.dimension == 1 else None
+                record[f"{name}__space"] = measure.space.space_id
+            rows.append(record)
+        table = pa.Table.from_pylist(rows) if rows else pa.table({"table": pa.array([], type=pa.string())})
+        return table.replace_schema_metadata(
+            {b"jcube.measure": b"jcube-measure-v1", b"jcube.kind": b"generalized_table"}
+        )
+
+
+@dataclass
+class GeneralizedSchema:
+    tables: dict[str, tuple[FieldSpec, ...]]
+    constraints: tuple[ConstraintSpec, ...] = ()
+    relations: tuple[RelationSpec, ...] = ()
+
+
+def _numeric_values(column: pa.ChunkedArray | pa.Array) -> list[float | None]:
+    values: list[float | None] = []
+    for raw in column.to_pylist():
+        if raw is None:
+            values.append(None)
+        else:
+            values.append(float(raw))
+    return values
+
+
+def _category_index(vocabulary: tuple[str, ...], value: str) -> float:
+    if value in vocabulary:
+        return float(vocabulary.index(value))
+    return float(len(vocabulary))
+
+
+def _column_bounds(values: Sequence[float | None], spec: FieldSpec) -> tuple[float, float]:
+    if spec.bounds is not None:
+        return spec.bounds
+    observed = [v for v in values if v is not None and np.isfinite(v)]
+    if not observed:
+        return (-1.0, 1.0)
+    lo = float(min(observed))
+    hi = float(max(observed))
+    if hi <= lo:
+        hi = lo + 1.0
+    return (lo, hi)
+
+
+def lift_scalar(
+    spec: FieldSpec,
+    value: float | str | None,
+    *,
+    bounds: tuple[float, float],
+    vocabulary: tuple[str, ...] = (),
+) -> Measure:
+    """Lift one Arrow cell into a typed measure of the declared value kind."""
+    space = spec.space
+    if spec.value_kind is ValueKind.COMPUTABLE:
+        raise ValueError("computable fields are produced by derivation morphisms, not raw cells")
+    if value is None:
+        return Measure.missing(space, low=(bounds[0],), high=(bounds[1],), provenance=f"{spec.name}:missing")
+    if space.geometry == "discrete":
+        code = _category_index(vocabulary or spec.vocabulary, str(value))
+        return Measure.dirac(space, (code,), provenance=f"{spec.name}:observed")
+    numeric = float(value)
+    if spec.bounds is not None:
+        lo, hi = spec.bounds
+        if numeric < lo or numeric > hi:
+            clipped = min(max(numeric, lo), hi)
+            return Measure.uniform(
+                space,
+                (lo,),
+                (hi,),
+                value_kind=ValueKind.BOUNDED,
+                provenance=f"{spec.name}:out-of-bounds:{clipped}",
+            )
+        atom = Measure.dirac(space, (numeric,), provenance=f"{spec.name}:observed")
+        return Measure(
+            space=atom.space,
+            kind=atom.kind,
+            value_kind=ValueKind.BOUNDED,
+            particles=atom.particles,
+            weights=atom.weights,
+            mean=atom.mean,
+            low=(lo,),
+            high=(hi,),
+            provenance=atom.provenance,
+        )
+    if spec.value_kind is ValueKind.DISTRIBUTION:
+        width = max(bounds[1] - bounds[0], 1e-6)
+        return Measure.gaussian(space, (numeric,), (0.05 * width,), provenance=f"{spec.name}:distribution")
+    return Measure.dirac(space, (numeric,), provenance=f"{spec.name}:observed")
+
+
+def infer_field_specs(table: pa.Table, *, table_name: str, tbox: TBoxContract | None = None) -> tuple[FieldSpec, ...]:
+    specs: list[FieldSpec] = []
+    for name in table.column_names:
+        arrow_type = table.schema.field(name).type
+        prop = tbox.properties.get(name) if tbox is not None else None
+        vocab = tuple(prop.allowed_values) if prop is not None and prop.allowed_values else ()
+        if pa.types.is_integer(arrow_type) or pa.types.is_floating(arrow_type) or pa.types.is_decimal(arrow_type):
+            specs.append(FieldSpec(name=name, space=scalar_space(f"{table_name}.{name}", provenance="arrow-numeric")))
+        elif vocab or pa.types.is_string(arrow_type) or pa.types.is_large_string(arrow_type):
+            specs.append(
+                FieldSpec(
+                    name=name,
+                    space=scalar_space(f"{table_name}.{name}", geometry="discrete", provenance="arrow-categorical"),
+                    vocabulary=vocab,
+                )
+            )
+        else:
+            specs.append(
+                FieldSpec(
+                    name=name,
+                    space=scalar_space(f"{table_name}.{name}", geometry="discrete", provenance="arrow-other"),
+                )
+            )
+    return tuple(specs)
+
+
+def compile_arrow_table(
+    table: pa.Table,
+    *,
+    table_name: str,
+    specs: Sequence[FieldSpec] | None = None,
+    constraints: Sequence[ConstraintSpec] = (),
+    tbox: TBoxContract | None = None,
+) -> GeneralizedTable:
+    """Compile an Arrow table into per-cell typed measures."""
+    resolved = tuple(specs) if specs is not None else infer_field_specs(table, table_name=table_name, tbox=tbox)
+    by_name = {spec.name: spec for spec in resolved}
+    columns: dict[str, GeneralizedColumn] = {}
+    n_rows = int(table.num_rows)
+    raw_numeric: dict[str, list[float | None]] = {}
+
+    for spec in resolved:
+        if spec.name not in table.column_names:
+            continue
+        column = table.column(spec.name)
+        if spec.space.geometry != "discrete":
+            raw_numeric[spec.name] = _numeric_values(column)
+
+    for spec in resolved:
+        if spec.value_kind is ValueKind.COMPUTABLE:
+            continue
+        if spec.name not in table.column_names:
+            measures = tuple(
+                Measure.missing(spec.space, provenance=f"{spec.name}:absent-column") for _ in range(n_rows)
+            )
+            columns[spec.name] = GeneralizedColumn(spec=spec, measures=measures)
+            continue
+        pylist = table.column(spec.name).to_pylist()
+        bounds = _column_bounds(raw_numeric.get(spec.name, []), spec)
+        vocab = spec.vocabulary
+        if spec.space.geometry == "discrete" and not vocab:
+            vocab = tuple(sorted({str(v) for v in pylist if v is not None}))
+            spec = FieldSpec(
+                name=spec.name,
+                space=spec.space,
+                value_kind=spec.value_kind,
+                bounds=spec.bounds,
+                vocabulary=vocab,
+                derivation=spec.derivation,
+                source_fields=spec.source_fields,
+                predictor=spec.predictor,
+                missing_prior=spec.missing_prior,
+            )
+        measures = tuple(lift_scalar(spec, value, bounds=bounds, vocabulary=vocab) for value in pylist)
+        columns[spec.name] = GeneralizedColumn(spec=spec, measures=measures)
+
+    compiled = GeneralizedTable(name=table_name, columns=columns, constraints=tuple(constraints), n_rows=n_rows)
+    _attach_computable_and_future(compiled, by_name, raw_numeric)
+    _apply_constraints(compiled)
+    return compiled
+
+
+def _attach_computable_and_future(
+    table: GeneralizedTable,
+    specs: Mapping[str, FieldSpec],
+    raw_numeric: Mapping[str, list[float | None]],
+) -> None:
+    for spec in specs.values():
+        if spec.value_kind is ValueKind.COMPUTABLE and spec.derivation and spec.source_fields:
+            source_dim = len(spec.source_fields)
+            source_space = Space(
+                space_id=f"{table.name}.{spec.name}.inputs",
+                version="1",
+                dimension=source_dim,
+                geometry="euclidean",
+                metric="l2",
+                provenance="computable-inputs",
+            )
+            morphism = DerivationMorphism(
+                morphism_id=f"{table.name}.{spec.name}:{spec.derivation}",
+                source=source_space,
+                target=spec.space,
+                operator=spec.derivation,
+            )
+            measures: list[Measure] = []
+            for row in range(table.n_rows):
+                coords: list[float] = []
+                missing = False
+                for src in spec.source_fields:
+                    if src in table.columns:
+                        coords.append(float(table.columns[src].measures[row].mean_vector()[0]))
+                        if table.columns[src].measures[row].value_kind is ValueKind.MISSING:
+                            missing = True
+                    elif src in raw_numeric:
+                        value = raw_numeric[src][row]
+                        if value is None:
+                            missing = True
+                            coords.append(0.0)
+                        else:
+                            coords.append(float(value))
+                    else:
+                        missing = True
+                        coords.append(0.0)
+                if missing:
+                    measures.append(Measure.missing(spec.space, provenance=f"{spec.name}:computable-missing-input"))
+                    continue
+                atom = Measure.dirac(source_space, coords)
+                measures.append(morphism.apply(atom))
+            table.columns[spec.name] = GeneralizedColumn(spec=spec, measures=tuple(measures))
+        elif spec.value_kind is ValueKind.FUTURE and spec.predictor:
+            source_name = spec.source_fields[0] if spec.source_fields else spec.predictor
+            if source_name not in table.columns:
+                continue
+            history = []
+            for measure in table.columns[source_name].measures:
+                history.append(measure.mean_vector())
+            points = np.vstack(history) if history else np.zeros((1, spec.space.dimension))
+            predictor = JEPAPredictMorphism(
+                morphism_id=f"{table.name}.{spec.name}:jepa",
+                source=spec.space,
+                target=spec.space,
+            )
+            empirical = Measure.empirical(
+                spec.space,
+                np.asarray(points, dtype=np.float64),
+                value_kind=ValueKind.OBSERVED,
+            )
+            future = predictor.apply(empirical)
+            # Broadcast the predictive measure onto each row as a future value kind.
+            table.columns[spec.name] = GeneralizedColumn(
+                spec=spec,
+                measures=tuple(future for _ in range(table.n_rows)),
+            )
+
+
+def _apply_constraints(table: GeneralizedTable) -> None:
+    for constraint in table.constraints:
+        if constraint.kind == "bounds":
+            lo = float(constraint.params["low"])
+            hi = float(constraint.params["high"])
+            for field_name in constraint.fields:
+                if field_name not in table.columns:
+                    continue
+                column = table.columns[field_name]
+                morphism = ConstraintMorphism(
+                    morphism_id=constraint.constraint_id,
+                    space=column.spec.space,
+                    low=(lo,),
+                    high=(hi,),
+                )
+                table.columns[field_name] = GeneralizedColumn(
+                    spec=column.spec,
+                    measures=tuple(morphism.apply(m) for m in column.measures),
+                )
+        elif constraint.kind == "vocabulary":
+            allowed = tuple(float(i) for i, _ in enumerate(constraint.params.get("allowed", ())))
+            for field_name in constraint.fields:
+                if field_name not in table.columns:
+                    continue
+                column = table.columns[field_name]
+                morphism = ConstraintMorphism(
+                    morphism_id=constraint.constraint_id,
+                    space=column.spec.space,
+                    allowed=allowed or None,
+                )
+                table.columns[field_name] = GeneralizedColumn(
+                    spec=column.spec,
+                    measures=tuple(morphism.apply(m) for m in column.measures),
+                )
+
+
+def evaluate_foreign_keys(
+    tables: Mapping[str, pa.Table],
+    relations: Sequence[RelationSpec],
+) -> list[dict[str, Any]]:
+    """Return FK containment findings without inventing matches for missing keys."""
+    findings: list[dict[str, Any]] = []
+    for rel in relations:
+        child = tables[rel.from_table]
+        parent = tables[rel.to_table]
+        child_keys = list(zip(*[child.column(c).to_pylist() for c in rel.from_fields], strict=True))
+        parent_keys = set(zip(*[parent.column(c).to_pylist() for c in rel.to_fields], strict=True))
+        missing = 0
+        unmatched = 0
+        for key in child_keys:
+            if any(v is None for v in key):
+                missing += 1
+            elif key not in parent_keys:
+                unmatched += 1
+        findings.append(
+            {
+                "relation_id": rel.relation_id,
+                "from_table": rel.from_table,
+                "to_table": rel.to_table,
+                "n_rows": len(child_keys),
+                "missing_keys": missing,
+                "unmatched_keys": unmatched,
+                "preserved": unmatched == 0,
+            }
+        )
+    return findings
+
+
+def column_measure_matrix(column: GeneralizedColumn) -> np.ndarray:
+    """Stack per-row mean vectors for geometry diagnostics."""
+    return np.vstack([measure.mean_vector() for measure in column.measures])
