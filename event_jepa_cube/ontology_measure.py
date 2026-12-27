@@ -107,6 +107,7 @@ class OntologyGraph:
         post_h = entropy_on_support(observed, low, high)
         local_gain = max(prior_h - post_h, 0.0)
         overlapping = 0.0
+        overlap_gain = 0.0
         n_overlap = 0
         field_blocks = [block for block in self.schema_blocks() if field_id in block.facets]
         own_facets = {facet for block in field_blocks for facet in block.facets}
@@ -120,13 +121,18 @@ class OntologyGraph:
             sibling_measure = self.measures[sibling]
             n_overlap += 1
             if prior.space.compatible_with(sibling_measure.space):
-                overlapping += mutual_information_bits(prior, sibling_measure)
+                prior_mi = mutual_information_bits(prior, sibling_measure)
+                overlapping += prior_mi
+                if observed.space.compatible_with(sibling_measure.space):
+                    post_mi = mutual_information_bits(observed, sibling_measure)
+                    overlap_gain += max(prior_mi - post_mi, 0.0)
         return {
             "local_gain_bits": float(local_gain),
             "overlap_mi_bits": float(overlapping),
+            "overlap_gain_bits": float(overlap_gain),
             "n_overlapping_fields": float(n_overlap),
             "n_schema_blocks": float(len(field_blocks)),
-            "parallel_gain_bits": float(local_gain + overlapping),
+            "parallel_gain_bits": float(local_gain + overlap_gain),
         }
 
     def execute(self, morphism_id: str, measure: Measure) -> tuple[Measure, dict[str, Any]]:

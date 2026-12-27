@@ -323,6 +323,27 @@ def test_information_gain_uses_shared_support() -> None:
     assert gain["local_gain_bits"] > 1.0
 
 
+def test_unchanged_prior_has_zero_parallel_gain() -> None:
+    space = scalar_space("bits.shared", geometry="discrete")
+    graph = compile_ontology_graph(
+        {"bits": pa.table({"a": ["0", "1", "0", "1"], "b": ["0", "1", "0", "1"]})},
+        schema=GeneralizedSchema(
+            tables={
+                "bits": (
+                    FieldSpec("a", space, vocabulary=("0", "1")),
+                    FieldSpec("b", space, vocabulary=("0", "1")),
+                )
+            }
+        ),
+    )
+    prior = graph.measures["field:bits::a"]
+    gain = graph.parallel_information_gain("field:bits::a", prior)
+    assert gain["local_gain_bits"] == pytest.approx(0.0)
+    assert gain["overlap_mi_bits"] == pytest.approx(1.0)
+    assert gain["overlap_gain_bits"] == pytest.approx(0.0)
+    assert gain["parallel_gain_bits"] == pytest.approx(0.0)
+
+
 def test_discrete_entropy_counts_all_categories() -> None:
     space = scalar_space("items.grade", geometry="discrete")
     particles = [(float(i),) for i in range(32)]
