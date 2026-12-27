@@ -7,6 +7,7 @@ morphisms are first-class executable nodes (von Neumann data-operator duality).
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -312,8 +313,9 @@ def compile_ontology_graph(
                     )
             else:
                 pooled: list[tuple[float, ...]] = []
+                field_salt = int.from_bytes(hashlib.sha256(fid.encode("utf-8")).digest()[:4], "little")
                 for row_index, measure in enumerate(column.measures):
-                    draws = measure.sample(4, seed=42 + row_index)
+                    draws = measure.sample(4, seed=(42 + row_index + field_salt) % (2**32))
                     pooled.extend(tuple(float(x) for x in row) for row in draws)
                 if pooled:
                     summary = Measure.empirical(column.spec.space, pooled, provenance=fid)

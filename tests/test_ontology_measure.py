@@ -361,6 +361,27 @@ def test_pooled_categorical_prior_keeps_vocabulary_mass() -> None:
     assert gain["local_gain_bits"] == pytest.approx(5.0)
 
 
+def test_independent_field_summaries_do_not_share_pooling_seeds() -> None:
+    from event_jepa_cube.measure_diagnostics import mutual_information_bits
+
+    space = scalar_space("labs.shared")
+    graph = compile_ontology_graph(
+        {"labs": pa.table({"a": [1.0, 2.0, 3.0], "b": [1.0, 2.0, 3.0]})},
+        schema=GeneralizedSchema(
+            tables={
+                "labs": (
+                    FieldSpec("a", space, value_kind=ValueKind.DISTRIBUTION),
+                    FieldSpec("b", space, value_kind=ValueKind.DISTRIBUTION),
+                )
+            }
+        ),
+    )
+    left = graph.measures["field:labs::a"]
+    right = graph.measures["field:labs::b"]
+    assert left.particles != right.particles
+    assert mutual_information_bits(left, right) < mutual_information_bits(left, left)
+
+
 def test_discrete_entropy_counts_all_categories() -> None:
     space = scalar_space("items.grade", geometry="discrete")
     particles = [(float(i),) for i in range(32)]
