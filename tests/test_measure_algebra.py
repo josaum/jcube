@@ -178,6 +178,18 @@ def test_mutual_information_does_not_reweight_subsampled_particles() -> None:
     assert mutual_information_bits(measure, measure) == pytest.approx(1.0, abs=1e-9)
 
 
+def test_mutual_information_requires_matching_particle_masses() -> None:
+    from event_jepa_cube.measure_diagnostics import mutual_information_bits
+
+    space = Space("grade", "1", 1, geometry="discrete")
+    left = Measure.empirical(space, [(0.0,), (1.0,)], weights=(0.5, 0.5))
+    right = Measure.empirical(space, [(0.0,), (1.0,)], weights=(0.999, 0.001))
+    with pytest.raises(ValueError, match="matching particle masses"):
+        mutual_information_bits(left, right)
+    with pytest.raises(ValueError, match="matching particle masses"):
+        mutual_information_bits(right, left)
+
+
 def test_mmd_bandwidth_uses_both_measures() -> None:
     from event_jepa_cube.measure_diagnostics import rbf_mmd
 

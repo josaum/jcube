@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+import numpy as np
 import pyarrow as pa
 
 from .generalized_table import (
@@ -121,10 +122,10 @@ class OntologyGraph:
             sibling_measure = self.measures[sibling]
             n_overlap += 1
             if prior.space.compatible_with(sibling_measure.space):
-                prior_mi = mutual_information_bits(prior, sibling_measure)
+                prior_mi = _paired_mutual_information(prior, sibling_measure)
                 overlapping += prior_mi
                 if observed.space.compatible_with(sibling_measure.space):
-                    post_mi = mutual_information_bits(observed, sibling_measure)
+                    post_mi = _paired_mutual_information(observed, sibling_measure)
                     overlap_gain += max(prior_mi - post_mi, 0.0)
         return {
             "local_gain_bits": float(local_gain),
@@ -182,6 +183,14 @@ class OntologyGraph:
             ),
             "morphisms": morphisms_to_arrow(tuple(self.morphisms.values())),
         }
+
+
+def _paired_mutual_information(left: Measure, right: Measure) -> float:
+    same_count = left.as_matrix().shape[0] == right.as_matrix().shape[0]
+    same_mass = same_count and np.array_equal(left.weight_array(), right.weight_array())
+    if same_mass:
+        return mutual_information_bits(left, right)
+    return 0.0
 
 
 def _support_box_for(measure: Measure) -> tuple[Any, Any]:
@@ -286,13 +295,29 @@ def compile_ontology_graph(
             if compiled_tbox is not None and field_name in compiled_tbox.properties:
                 graph.add_edge(OntologyEdge(fid, "means", f"property:{field_name}"))
             # Representative field measure: pool cell samples so missing/distributional uncertainty survives.
-            pooled: list[tuple[float, ...]] = []
-            for row_index, measure in enumerate(column.measures):
-                draws = measure.sample(4, seed=42 + row_index)
-                pooled.extend(tuple(float(x) for x in row) for row in draws)
-            if pooled:
-                summary = Measure.empirical(column.spec.space, pooled, provenance=fid)
-                graph.measures[fid] = summary
+            if column.spec.space.geometry == "discrete":
+                pooled_particles: list[tuple[float, ...]] = []
+                pooled_weights: list[float] = []
+                row_mass = 1.0 / float(max(len(column.measures), 1))
+                for measure in column.measures:
+                    for particle, weight in zip(measure.particles, measure.weights, strict=True):
+                        pooled_particles.append(tuple(float(x) for x in particle))
+                        pooled_weights.append(row_mass * float(weight))
+                if pooled_particles:
+                    graph.measures[fid] = Measure.empirical(
+                        column.spec.space,
+                        pooled_particles,
+                        weights=pooled_weights,
+                        provenance=fid,
+                    )
+            else:
+                pooled: list[tuple[float, ...]] = []
+                for row_index, measure in enumerate(column.measures):
+                    draws = measure.sample(4, seed=42 + row_index)
+                    pooled.extend(tuple(float(x) for x in row) for row in draws)
+                if pooled:
+                    summary = Measure.empirical(column.spec.space, pooled, provenance=fid)
+                    graph.measures[fid] = summary
 
     for constraint in constraints:
         cid = f"constraint:{constraint.constraint_id}"

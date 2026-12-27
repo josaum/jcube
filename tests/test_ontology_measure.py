@@ -344,6 +344,23 @@ def test_unchanged_prior_has_zero_parallel_gain() -> None:
     assert gain["parallel_gain_bits"] == pytest.approx(0.0)
 
 
+def test_pooled_categorical_prior_keeps_vocabulary_mass() -> None:
+    vocab = tuple(f"L{i}" for i in range(32))
+    graph = compile_ontology_graph(
+        {"items": pa.table({"grade": [None]})},
+        schema=GeneralizedSchema(
+            tables={"items": (FieldSpec("grade", scalar_space("items.grade", geometry="discrete"), vocabulary=vocab),)}
+        ),
+    )
+    cell = graph.tables["items"].measure("grade", 0)
+    representative = graph.measures["field:items::grade"]
+    observed = Measure.dirac(cell.space, (0.0,))
+    gain = graph.parallel_information_gain("field:items::grade", observed)
+    assert generalized_entropy_bits(cell) == pytest.approx(5.0)
+    assert generalized_entropy_bits(representative) == pytest.approx(5.0)
+    assert gain["local_gain_bits"] == pytest.approx(5.0)
+
+
 def test_discrete_entropy_counts_all_categories() -> None:
     space = scalar_space("items.grade", geometry="discrete")
     particles = [(float(i),) for i in range(32)]

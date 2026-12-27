@@ -202,6 +202,12 @@ def mutual_information_bits(
     """Histogram MI after optional transport into a common space."""
     # MI is linear in particle count, so aggregate the full weighted pairing.
     del n, seed
+    transported = right if morphism is None else right.transport(morphism)
+    left.space.require_compatible(transported.space, context="mutual_information_bits")
+    if left.as_matrix().shape[0] != transported.as_matrix().shape[0]:
+        raise ValueError("mutual information requires paired particles of equal count")
+    if not np.array_equal(left.weight_array(), transported.weight_array()):
+        raise ValueError("mutual information requires matching particle masses")
     a, b, weights = _paired_particles(left, right, morphism=morphism, n=None)
     lo = np.minimum(a.min(axis=0), b.min(axis=0))
     hi = np.maximum(a.max(axis=0), b.max(axis=0))
