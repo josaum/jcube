@@ -45,15 +45,21 @@ def _paired_particles(
     right: Measure,
     *,
     morphism: Morphism | None,
+    n: int | None = None,
+    seed: int = 42,
 ) -> tuple[FloatArray, FloatArray]:
     transported = right if morphism is None else right.transport(morphism)
     left.space.require_compatible(transported.space, context="paired measure diagnostics")
     a = left.as_matrix()
     b = transported.as_matrix()
-    n = min(len(a), len(b))
-    if n < 1:
+    count = min(len(a), len(b))
+    if count < 1:
         raise ValueError("paired diagnostics require at least one particle on each side")
-    return np.asarray(a[:n], dtype=np.float64), np.asarray(b[:n], dtype=np.float64)
+    if n is not None and count > n:
+        idx = np.random.default_rng(seed).choice(count, size=n, replace=False)
+        idx.sort()
+        return np.asarray(a[idx], dtype=np.float64), np.asarray(b[idx], dtype=np.float64)
+    return np.asarray(a[:count], dtype=np.float64), np.asarray(b[:count], dtype=np.float64)
 
 
 def _histogram_masses(
@@ -137,32 +143,30 @@ def mutual_information_bits(
     seed: int = 42,
 ) -> float:
     """Histogram MI after optional transport into a common space."""
-    del n, seed
-    a, b = _paired_particles(left, right, morphism=morphism)
-    if a.shape[1] != 1 or b.shape[1] != 1:
-        a = np.linalg.norm(a, axis=1, keepdims=True)
-        b = np.linalg.norm(b, axis=1, keepdims=True)
-    lo_a, hi_a = float(np.min(a)), float(np.max(a))
-    lo_b, hi_b = float(np.min(b)), float(np.max(b))
+    a, b = _paired_particles(left, right, morphism=morphism, n=n, seed=seed)
+    lo = np.minimum(a.min(axis=0), b.min(axis=0))
+    hi = np.maximum(a.max(axis=0), b.max(axis=0))
+    clipped_high = np.where(hi > lo, hi, lo + 1.0)
 
-    def _codes(x: FloatArray, lo: float, hi: float) -> NDArray[np.int64]:
-        span = hi - lo if hi > lo else 1.0
-        scaled = np.clip((x[:, 0] - lo) / span, 0.0, 0.999999)
-        return np.floor(scaled * bins).astype(np.int64)
+    def _keys(x: FloatArray) -> list[tuple[int, ...]]:
+        scaled = np.clip((x - lo) / (clipped_high - lo), 0.0, 0.999999)
+        codes = np.floor(scaled * bins).astype(np.int64)
+        return [tuple(int(v) for v in row) for row in codes]
 
-    ca = _codes(a, lo_a, hi_a)
-    cb = _codes(b, lo_b, hi_b)
-    joint = np.zeros((bins, bins), dtype=np.float64)
-    for i, j in zip(ca, cb, strict=True):
-        joint[int(i), int(j)] += 1.0
-    joint /= joint.sum()
-    px = joint.sum(axis=1)
-    py = joint.sum(axis=0)
+    keys_a = _keys(a)
+    keys_b = _keys(b)
+    joint: dict[tuple[tuple[int, ...], tuple[int, ...]], float] = {}
+    px: dict[tuple[int, ...], float] = {}
+    py: dict[tuple[int, ...], float] = {}
+    for key_a, key_b in zip(keys_a, keys_b, strict=True):
+        joint[(key_a, key_b)] = joint.get((key_a, key_b), 0.0) + 1.0
+        px[key_a] = px.get(key_a, 0.0) + 1.0
+        py[key_b] = py.get(key_b, 0.0) + 1.0
+    total = float(len(keys_a))
     mi = 0.0
-    for i in range(bins):
-        for j in range(bins):
-            if joint[i, j] > 0.0 and px[i] > 0.0 and py[j] > 0.0:
-                mi += float(joint[i, j] * math.log2(joint[i, j] / (px[i] * py[j])))
+    for (key_a, key_b), count in joint.items():
+        pxy = count / total
+        mi += pxy * math.log2(pxy / ((px[key_a] / total) * (py[key_b] / total)))
     return float(max(mi, 0.0))
 
 
@@ -231,8 +235,7 @@ def knn_overlap(
     n: int = 32,
     seed: int = 42,
 ) -> float:
-    del n, seed
-    a, b = _paired_particles(left, right, morphism=morphism)
+    a, b = _paired_particles(left, right, morphism=morphism, n=max(n, k + 2), seed=seed)
     return float(mutual_knn(a, b, k=k))
 
 
@@ -244,8 +247,7 @@ def linear_cka(
     n: int = 32,
     seed: int = 42,
 ) -> float:
-    del n, seed
-    a, b = _paired_particles(left, right, morphism=morphism)
+    a, b = _paired_particles(left, right, morphism=morphism, n=max(n, 4), seed=seed)
     return float(unbiased_linear_cka(a, b))
 
 

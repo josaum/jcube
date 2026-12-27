@@ -226,6 +226,65 @@ def test_computable_identity_preserves_distribution_uncertainty() -> None:
     assert generalized_entropy_bits(derived) > 0.0
 
 
+def test_missing_discrete_prior_stays_on_vocabulary() -> None:
+    table = pa.table({"sex": ["F", None, "M"]})
+    compiled = compile_arrow_table(
+        table,
+        table_name="patients",
+        specs=(FieldSpec("sex", scalar_space("patients.sex", geometry="discrete"), vocabulary=("F", "M")),),
+    )
+    missing = compiled.measure("sex", 1)
+    assert missing.value_kind is ValueKind.MISSING
+    codes = set(float(x) for x in missing.as_matrix()[:, 0])
+    assert codes <= {0.0, 1.0}
+
+
+def test_computable_fields_follow_dependency_order() -> None:
+    table = pa.table({"x": [3.0]})
+    compiled = compile_arrow_table(
+        table,
+        table_name="calc",
+        specs=(
+            FieldSpec("x", scalar_space("calc.x")),
+            FieldSpec(
+                "z",
+                scalar_space("calc.z"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="identity",
+                source_fields=("y",),
+            ),
+            FieldSpec(
+                "y",
+                scalar_space("calc.y"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="identity",
+                source_fields=("x",),
+            ),
+        ),
+    )
+    assert compiled.measure("y", 0).mean_vector()[0] == pytest.approx(3.0)
+    assert compiled.measure("z", 0).mean_vector()[0] == pytest.approx(3.0)
+    assert compiled.measure("z", 0).value_kind is ValueKind.COMPUTABLE
+
+
+def test_unscoped_constraint_edges_cover_every_matching_field() -> None:
+    tables = {
+        "patients": pa.table({"age": [40.0]}),
+        "archived_patients": pa.table({"age": [50.0]}),
+    }
+    schema = GeneralizedSchema(
+        tables={
+            "patients": (FieldSpec("age", scalar_space("patients.age")),),
+            "archived_patients": (FieldSpec("age", scalar_space("archived_patients.age")),),
+        },
+        constraints=(ConstraintSpec("age-bounds", "bounds", ("age",), {"low": 0.0, "high": 120.0}),),
+    )
+    graph = compile_ontology_graph(tables, schema=schema)
+    constrained = {edge.target for edge in graph.edges if edge.predicate == "constrains"}
+    assert "field:patients.age" in constrained
+    assert "field:archived_patients.age" in constrained
+
+
 def test_constraints_apply_before_computable_fields() -> None:
     table = pa.table({"weight_kg": [100.0], "height_m": [2.0]})
     compiled = compile_arrow_table(

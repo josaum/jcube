@@ -19,7 +19,9 @@ from .measure_algebra import (
     DerivationMorphism,
     JEPAPredictMorphism,
     Measure,
+    MeasureKind,
     Space,
+    SpaceMismatchError,
     ValueKind,
 )
 from .ontology import TBoxContract
@@ -124,6 +126,17 @@ def _numeric_values(column: pa.ChunkedArray | pa.Array) -> list[float | None]:
     return values
 
 
+def _categorical_missing(space: Space, vocabulary: tuple[str, ...], *, provenance: str) -> Measure:
+    codes = tuple((float(i),) for i in range(max(len(vocabulary), 1)))
+    return Measure.empirical(
+        space,
+        codes,
+        value_kind=ValueKind.MISSING,
+        provenance=provenance,
+        kind=MeasureKind.UNINFORMATIVE,
+    )
+
+
 def _category_index(vocabulary: tuple[str, ...], value: str) -> float:
     if value in vocabulary:
         return float(vocabulary.index(value))
@@ -155,6 +168,8 @@ def lift_scalar(
     if spec.value_kind is ValueKind.COMPUTABLE:
         raise ValueError("computable fields are produced by derivation morphisms, not raw cells")
     if value is None:
+        if space.geometry == "discrete":
+            return _categorical_missing(space, vocabulary or spec.vocabulary, provenance=f"{spec.name}:missing")
         return Measure.missing(space, low=(bounds[0],), high=(bounds[1],), provenance=f"{spec.name}:missing")
     if space.geometry == "discrete":
         code = _category_index(vocabulary or spec.vocabulary, str(value))
@@ -241,12 +256,18 @@ def compile_arrow_table(
         if spec.value_kind is ValueKind.COMPUTABLE:
             continue
         if spec.name not in table.column_names:
-            low = (spec.bounds[0],) * spec.space.dimension if spec.bounds is not None else None
-            high = (spec.bounds[1],) * spec.space.dimension if spec.bounds is not None else None
-            measures = tuple(
-                Measure.missing(spec.space, low=low, high=high, provenance=f"{spec.name}:absent-column")
-                for _ in range(n_rows)
-            )
+            if spec.space.geometry == "discrete":
+                measures = tuple(
+                    _categorical_missing(spec.space, spec.vocabulary, provenance=f"{spec.name}:absent-column")
+                    for _ in range(n_rows)
+                )
+            else:
+                low = (spec.bounds[0],) * spec.space.dimension if spec.bounds is not None else None
+                high = (spec.bounds[1],) * spec.space.dimension if spec.bounds is not None else None
+                measures = tuple(
+                    Measure.missing(spec.space, low=low, high=high, provenance=f"{spec.name}:absent-column")
+                    for _ in range(n_rows)
+                )
             columns[spec.name] = GeneralizedColumn(spec=spec, measures=measures)
             continue
         pylist = table.column(spec.name).to_pylist()
@@ -280,76 +301,116 @@ def _attach_computable_and_future(
     specs: Mapping[str, FieldSpec],
     raw_numeric: Mapping[str, list[float | None]],
 ) -> None:
-    for spec in specs.values():
-        if spec.value_kind is ValueKind.COMPUTABLE and spec.derivation and spec.source_fields:
-            source_dim = len(spec.source_fields)
-            source_space = Space(
-                space_id=f"{table.name}.{spec.name}.inputs",
-                version="1",
-                dimension=source_dim,
-                geometry="euclidean",
-                metric="l2",
-                provenance="computable-inputs",
-            )
-            morphism = DerivationMorphism(
-                morphism_id=f"{table.name}.{spec.name}:{spec.derivation}",
-                source=source_space,
-                target=spec.space,
-                operator=spec.derivation,
-            )
-            measures: list[Measure] = []
-            n_particles = 16
-            for row in range(table.n_rows):
-                missing = False
-                columns_samples: list[np.ndarray] = []
-                for src_index, src in enumerate(spec.source_fields):
-                    if src in table.columns:
-                        source_measure = table.columns[src].measures[row]
-                        if source_measure.value_kind is ValueKind.MISSING:
-                            missing = True
-                            break
-                        drawn = source_measure.sample(n_particles, seed=42 + row * 1009 + src_index * 9176)
-                        columns_samples.append(np.asarray(drawn[:, 0], dtype=np.float64))
-                    elif src in raw_numeric:
-                        value = raw_numeric[src][row]
-                        if value is None:
-                            missing = True
-                            break
-                        columns_samples.append(np.full(n_particles, float(value), dtype=np.float64))
-                    else:
+    pending = [
+        spec
+        for spec in specs.values()
+        if (spec.value_kind is ValueKind.COMPUTABLE and spec.derivation and spec.source_fields)
+        or (spec.value_kind is ValueKind.FUTURE and spec.predictor)
+    ]
+    while pending:
+        progressed = False
+        deferred: list[FieldSpec] = []
+        for spec in pending:
+            unresolved = [src for src in spec.source_fields if src not in table.columns and src not in raw_numeric]
+            if unresolved:
+                deferred.append(spec)
+                continue
+            _attach_one_derived_field(table, spec, raw_numeric)
+            progressed = True
+        if not progressed:
+            for spec in deferred:
+                table.columns[spec.name] = GeneralizedColumn(
+                    spec=spec,
+                    measures=tuple(
+                        Measure.missing(spec.space, provenance=f"{spec.name}:unresolved-dependency")
+                        for _ in range(table.n_rows)
+                    ),
+                )
+            break
+        pending = deferred
+
+
+def _attach_one_derived_field(
+    table: GeneralizedTable,
+    spec: FieldSpec,
+    raw_numeric: Mapping[str, list[float | None]],
+) -> None:
+    if spec.value_kind is ValueKind.COMPUTABLE and spec.derivation and spec.source_fields:
+        source_dim = len(spec.source_fields)
+        source_space = Space(
+            space_id=f"{table.name}.{spec.name}.inputs",
+            version="1",
+            dimension=source_dim,
+            geometry="euclidean",
+            metric="l2",
+            provenance="computable-inputs",
+        )
+        morphism = DerivationMorphism(
+            morphism_id=f"{table.name}.{spec.name}:{spec.derivation}",
+            source=source_space,
+            target=spec.space,
+            operator=spec.derivation,
+        )
+        measures: list[Measure] = []
+        n_particles = 16
+        for row in range(table.n_rows):
+            missing = False
+            columns_samples: list[np.ndarray] = []
+            for src_index, src in enumerate(spec.source_fields):
+                if src in table.columns:
+                    source_measure = table.columns[src].measures[row]
+                    if source_measure.value_kind is ValueKind.MISSING:
                         missing = True
                         break
-                if missing:
-                    measures.append(Measure.missing(spec.space, provenance=f"{spec.name}:computable-missing-input"))
-                    continue
-                stacked = np.column_stack(columns_samples)
-                source_measure = Measure.empirical(source_space, stacked, value_kind=ValueKind.DISTRIBUTION)
-                measures.append(morphism.apply(source_measure))
-            table.columns[spec.name] = GeneralizedColumn(spec=spec, measures=tuple(measures))
-        elif spec.value_kind is ValueKind.FUTURE and spec.predictor:
-            source_name = spec.source_fields[0] if spec.source_fields else spec.predictor
-            if source_name not in table.columns:
+                    drawn = source_measure.sample(n_particles, seed=42 + row * 1009 + src_index * 9176)
+                    columns_samples.append(np.asarray(drawn[:, 0], dtype=np.float64))
+                elif src in raw_numeric:
+                    value = raw_numeric[src][row]
+                    if value is None:
+                        missing = True
+                        break
+                    columns_samples.append(np.full(n_particles, float(value), dtype=np.float64))
+                else:
+                    missing = True
+                    break
+            if missing:
+                measures.append(Measure.missing(spec.space, provenance=f"{spec.name}:computable-missing-input"))
                 continue
-            history = []
-            for measure in table.columns[source_name].measures:
-                history.append(measure.mean_vector())
-            points = np.vstack(history) if history else np.zeros((1, spec.space.dimension))
-            predictor = JEPAPredictMorphism(
-                morphism_id=f"{table.name}.{spec.name}:jepa",
-                source=spec.space,
-                target=spec.space,
+            stacked = np.column_stack(columns_samples)
+            source_measure = Measure.empirical(source_space, stacked, value_kind=ValueKind.DISTRIBUTION)
+            measures.append(morphism.apply(source_measure))
+        table.columns[spec.name] = GeneralizedColumn(spec=spec, measures=tuple(measures))
+        return
+    if spec.value_kind is ValueKind.FUTURE and spec.predictor:
+        source_name = spec.source_fields[0] if spec.source_fields else spec.predictor
+        if source_name not in table.columns:
+            return
+        source_space = table.columns[source_name].spec.space
+        if not source_space.compatible_with(spec.space):
+            raise SpaceMismatchError(
+                f"future field {spec.name} cannot forecast {source_name} from "
+                f"{source_space.space_id} into {spec.space.space_id} without an explicit Morphism"
             )
-            empirical = Measure.empirical(
-                spec.space,
-                np.asarray(points, dtype=np.float64),
-                value_kind=ValueKind.OBSERVED,
-            )
-            future = predictor.apply(empirical)
-            # Broadcast the predictive measure onto each row as a future value kind.
-            table.columns[spec.name] = GeneralizedColumn(
-                spec=spec,
-                measures=tuple(future for _ in range(table.n_rows)),
-            )
+        history = []
+        for measure in table.columns[source_name].measures:
+            history.append(measure.mean_vector())
+        points = np.vstack(history) if history else np.zeros((1, spec.space.dimension))
+        predictor = JEPAPredictMorphism(
+            morphism_id=f"{table.name}.{spec.name}:jepa",
+            source=spec.space,
+            target=spec.space,
+        )
+        empirical = Measure.empirical(
+            spec.space,
+            np.asarray(points, dtype=np.float64),
+            value_kind=ValueKind.OBSERVED,
+        )
+        future = predictor.apply(empirical)
+        # Broadcast the predictive measure onto each row as a future value kind.
+        table.columns[spec.name] = GeneralizedColumn(
+            spec=spec,
+            measures=tuple(future for _ in range(table.n_rows)),
+        )
 
 
 def _apply_constraints(table: GeneralizedTable) -> None:

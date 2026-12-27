@@ -272,12 +272,13 @@ def compile_ontology_graph(
         _node(graph, cid, "constraint", constraint.constraint_id, constraint_kind=constraint.kind)
         table_name = str(constraint.params.get("table", ""))
         for field_name in constraint.fields:
-            constrained_id: str | None = f"field:{table_name}.{field_name}" if table_name else None
-            if constrained_id is None or constrained_id not in graph.nodes:
-                matches = [n.node_id for n in graph.query(kind="field", label=field_name)]
-                constrained_id = matches[0] if matches else None
-            if constrained_id is not None and constrained_id in graph.nodes:
-                graph.add_edge(OntologyEdge(cid, "constrains", constrained_id))
+            if table_name:
+                targets = [f"field:{table_name}.{field_name}"]
+            else:
+                targets = [n.node_id for n in graph.query(kind="field", label=field_name)]
+            for constrained_id in targets:
+                if constrained_id in graph.nodes:
+                    graph.add_edge(OntologyEdge(cid, "constrains", constrained_id))
 
     for rel in relations:
         rid = f"relation:{rel.relation_id}"

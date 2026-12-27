@@ -113,14 +113,15 @@ class Space:
             and self.version == other.version
             and self.dimension == other.dimension
             and self.geometry == other.geometry
+            and self.metric == other.metric
         )
 
     def require_compatible(self, other: Space, *, context: str) -> None:
         if not self.compatible_with(other):
             raise SpaceMismatchError(
                 f"{context}: incompatible spaces "
-                f"{self.space_id}@{self.version}/{self.geometry}/d{self.dimension} vs "
-                f"{other.space_id}@{other.version}/{other.geometry}/d{other.dimension}; "
+                f"{self.space_id}@{self.version}/{self.geometry}/{self.metric}/d{self.dimension} vs "
+                f"{other.space_id}@{other.version}/{other.geometry}/{other.metric}/d{other.dimension}; "
                 "provide an explicit Morphism"
             )
 

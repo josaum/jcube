@@ -132,6 +132,21 @@ def test_kl_divergence_respects_disjoint_dirac_support() -> None:
     assert kl_divergence_bits(left, left) == pytest.approx(0.0, abs=1e-9)
 
 
+def test_metric_is_part_of_space_compatibility() -> None:
+    left = Space("embed", "1", 2, geometry="euclidean", metric="l2")
+    right = Space("embed", "1", 2, geometry="euclidean", metric="cosine")
+    with pytest.raises(SpaceMismatchError, match="explicit Morphism"):
+        compare_atoms(Atom(left, (1.0, 0.0)), Atom(right, (0.0, 1.0)))
+
+
+def test_multidimensional_mutual_information_uses_coordinates() -> None:
+    from event_jepa_cube.measure_diagnostics import mutual_information_bits
+
+    space = Space("embed", "1", 2)
+    measure = Measure.empirical(space, [(1.0, 0.0), (0.0, 1.0), (1.0, 0.0), (0.0, 1.0)])
+    assert mutual_information_bits(measure, measure) > 0.5
+
+
 def test_hamming_distance_ignores_category_code_order() -> None:
     space = Space("grade", "1", 1, geometry="discrete", metric="hamming")
     left = Atom(space, (0.0,))
