@@ -192,7 +192,7 @@ def rbf_mmd(
 
     def _kernel(x: FloatArray, y: FloatArray) -> FloatArray:
         d = x[:, None, :] - y[None, :, :]
-        return np.exp(-gamma * np.sum(d * d, axis=-1))
+        return np.asarray(np.exp(-gamma * np.sum(d * d, axis=-1)), dtype=np.float64)
 
     kaa = _kernel(a, a)
     kbb = _kernel(b, b)
