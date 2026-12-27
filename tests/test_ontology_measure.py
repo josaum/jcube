@@ -366,6 +366,14 @@ def test_inferred_vocabularies_make_spaces_incompatible() -> None:
         left.measure("grade", 0).space.require_compatible(right.measure("grade", 0).space, context="vocab")
 
 
+def test_inferred_vocabularies_with_commas_do_not_collide() -> None:
+    left = compile_arrow_table(pa.table({"grade": ["A", "B,C"]}), table_name="items")
+    right = compile_arrow_table(pa.table({"grade": ["A,B", "C"]}), table_name="items")
+    assert left.measure("grade", 0).space.version != right.measure("grade", 0).space.version
+    with pytest.raises(SpaceMismatchError):
+        left.measure("grade", 0).space.require_compatible(right.measure("grade", 0).space, context="comma-vocab")
+
+
 def test_missing_discrete_entropy_respects_vocabulary_size() -> None:
     table = pa.table({"sex": [None, None]})
     compiled = compile_arrow_table(
@@ -456,6 +464,33 @@ def test_constraints_apply_before_computable_fields() -> None:
     )
     assert compiled.measure("weight_kg", 0).mean_vector()[0] == pytest.approx(80.0)
     assert compiled.measure("bmi", 0).mean_vector()[0] == pytest.approx(20.0)
+
+
+def test_derived_constraints_apply_before_dependents() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"x": [10.0]}),
+        table_name="calc",
+        specs=(
+            FieldSpec("x", scalar_space("calc.x")),
+            FieldSpec(
+                "y",
+                scalar_space("calc.y"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="identity",
+                source_fields=("x",),
+            ),
+            FieldSpec(
+                "z",
+                scalar_space("calc.z"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="identity",
+                source_fields=("y",),
+            ),
+        ),
+        constraints=(ConstraintSpec("y-bounds", "bounds", ("y",), {"low": 0.0, "high": 1.0}),),
+    )
+    assert compiled.measure("y", 0).mean_vector()[0] == pytest.approx(1.0)
+    assert compiled.measure("z", 0).mean_vector()[0] == pytest.approx(1.0)
 
 
 def test_ratio_of_independent_distributions_is_not_identically_one() -> None:

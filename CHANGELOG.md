@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 
 ### Fixed
 - **Bounded distribution expectations and native-required JEPA/TailFlow fallbacks (`event_jepa_cube/{measure_algebra,generalized_table}.py`):** `Measure.mean_vector()` now reports the clipped-law expectation for bounded Gaussians, and `JEPAPredictMorphism` / `TailFlowMorphism` re-raise native failures when `JCUBE_REQUIRE_NATIVE=1` (`INV-008`).
+- **Derived-field constraint order and inferred vocabulary hashing (`event_jepa_cube/generalized_table.py`):** Constraints on a computable field now apply before dependent derivations run, and inferred vocabularies are hashed from a JSON array so labels containing commas cannot collide.
 
 ### Added
 - **Typed Embedding Measure Algebra & Ontology Graph (`event_jepa_cube/{measure_algebra,generalized_table,measure_diagnostics,ontology_measure}.py`, `examples/ontology_measure_algebra.py`, `docs/ontology-measure-algebra.md`):** Added zero-`torch` first-class `Space` / `Atom` / `Measure` / `Morphism` types with fail-closed `SpaceMismatchError`, Arrow `jcube-measure-v1` interchange, generalized table compilation (Dirac observed values, explicit missing priors, bounds, JEPA futures, computable derivations), TailFlow/JEPA/orthogonal/constraint morphisms, geometry & Shannon diagnostics, and ontology-graph schema blocks with Holland implicit-parallelism queries.

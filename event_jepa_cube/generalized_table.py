@@ -8,6 +8,7 @@ measure algebra rather than opaque sentinels.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -292,7 +293,9 @@ def compile_arrow_table(
         vocab = spec.vocabulary
         if spec.space.geometry == "discrete" and not vocab:
             vocab = tuple(sorted({str(v) for v in pylist if v is not None}))
-            vocab_tag = hashlib.sha256(",".join(vocab).encode("utf-8")).hexdigest()[:12]
+            vocab_tag = hashlib.sha256(
+                json.dumps(list(vocab), ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()[:12]
             spec = FieldSpec(
                 name=spec.name,
                 space=Space(
@@ -341,6 +344,7 @@ def _attach_computable_and_future(
                 deferred.append(spec)
                 continue
             _attach_one_derived_field(table, spec, raw_numeric)
+            _apply_constraints(table)
             progressed = True
         if not progressed:
             for spec in deferred:
