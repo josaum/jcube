@@ -335,6 +335,7 @@ def _attach_computable_and_future(
         if (spec.value_kind is ValueKind.COMPUTABLE and spec.derivation and spec.source_fields)
         or (spec.value_kind is ValueKind.FUTURE and spec.predictor)
     ]
+    draw_cache: dict[tuple[int, str], np.ndarray] = {}
     while pending:
         progressed = False
         deferred: list[FieldSpec] = []
@@ -342,14 +343,15 @@ def _attach_computable_and_future(
         for spec in pending:
             unresolved = [
                 src
-                for src in spec.source_fields
+                for src in _derived_dependencies(spec)
                 if src in pending_names or (src not in table.columns and src not in raw_numeric)
             ]
             if unresolved:
                 deferred.append(spec)
                 continue
-            _attach_one_derived_field(table, spec, raw_numeric)
+            _attach_one_derived_field(table, spec, raw_numeric, draw_cache)
             _apply_constraints(table)
+            _sync_draw_cache(table, draw_cache)
             progressed = True
         if not progressed:
             for spec in deferred:
@@ -362,6 +364,44 @@ def _attach_computable_and_future(
                 )
             break
         pending = deferred
+
+
+def _derived_dependencies(spec: FieldSpec) -> tuple[str, ...]:
+    if spec.value_kind is ValueKind.FUTURE and spec.predictor:
+        return spec.source_fields if spec.source_fields else (spec.predictor,)
+    return spec.source_fields
+
+
+def _sync_draw_cache(table: GeneralizedTable, draw_cache: dict[tuple[int, str], np.ndarray]) -> None:
+    parametric = {MeasureKind.GAUSSIAN, MeasureKind.STUDENT_T, MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}
+    for name, column in table.columns.items():
+        for row, measure in enumerate(column.measures):
+            key = (row, name)
+            if key not in draw_cache:
+                continue
+            if measure.value_kind is ValueKind.MISSING:
+                draw_cache.pop(key, None)
+                continue
+            if measure.kind in parametric and measure.value_kind not in {ValueKind.COMPUTABLE, ValueKind.FUTURE}:
+                continue
+            current = np.asarray(measure.as_matrix()[:, 0], dtype=np.float64)
+            cached = draw_cache[key]
+            if current.shape[0] == cached.shape[0]:
+                draw_cache[key] = current
+            else:
+                draw_cache[key] = np.asarray(current[np.arange(cached.shape[0]) % current.shape[0]], dtype=np.float64)
+
+
+def _aligned_source_draws(measure: Measure, *, n: int, seed: int) -> np.ndarray:
+    empirical_kinds = {MeasureKind.EMPIRICAL, MeasureKind.COMPUTABLE, MeasureKind.PREDICTIVE}
+    derived_kinds = {ValueKind.COMPUTABLE, ValueKind.FUTURE}
+    if measure.kind in empirical_kinds or measure.value_kind in derived_kinds:
+        column = np.asarray(measure.as_matrix()[:, 0], dtype=np.float64)
+        if column.shape[0] == n:
+            return column
+        return np.asarray(column[np.arange(n) % column.shape[0]], dtype=np.float64)
+    drawn = measure.sample(n, seed=seed)
+    return np.asarray(drawn[:, 0], dtype=np.float64)
 
 
 def _source_field_seed(field_name: str, row: int) -> int:
@@ -405,6 +445,7 @@ def _attach_one_derived_field(
     table: GeneralizedTable,
     spec: FieldSpec,
     raw_numeric: Mapping[str, list[float | None]],
+    draw_cache: dict[tuple[int, str], np.ndarray],
 ) -> None:
     if spec.value_kind is ValueKind.COMPUTABLE and spec.derivation and spec.source_fields:
         source_dim = len(spec.source_fields)
@@ -437,9 +478,13 @@ def _attach_one_derived_field(
                     if source_measure.value_kind is ValueKind.MISSING:
                         missing = True
                         break
-                    field_seed = _source_field_seed(src, row)
-                    drawn = source_measure.sample(n_particles, seed=field_seed)
-                    cached_draws[src] = np.asarray(drawn[:, 0], dtype=np.float64)
+                    cache_key = (row, src)
+                    if cache_key in draw_cache:
+                        cached_draws[src] = draw_cache[cache_key]
+                    else:
+                        field_seed = _source_field_seed(src, row)
+                        cached_draws[src] = _aligned_source_draws(source_measure, n=n_particles, seed=field_seed)
+                        draw_cache[cache_key] = cached_draws[src]
                     columns_samples.append(cached_draws[src])
                 elif src in raw_numeric:
                     value = raw_numeric[src][row]
@@ -457,10 +502,12 @@ def _attach_one_derived_field(
             stacked = np.column_stack(columns_samples)
             source_measure = Measure.empirical(source_space, stacked, value_kind=ValueKind.DISTRIBUTION)
             measures.append(morphism.apply(source_measure))
-        table.columns[spec.name] = GeneralizedColumn(
-            spec=spec,
-            measures=tuple(_project_field_bounds(measure, spec) for measure in measures),
-        )
+        projected = tuple(_project_field_bounds(measure, spec) for measure in measures)
+        table.columns[spec.name] = GeneralizedColumn(spec=spec, measures=projected)
+        for row, measure in enumerate(projected):
+            if measure.value_kind is ValueKind.MISSING:
+                continue
+            draw_cache[(row, spec.name)] = np.asarray(measure.as_matrix()[:, 0], dtype=np.float64)
         return
     if spec.value_kind is ValueKind.FUTURE and spec.predictor:
         source_name = spec.source_fields[0] if spec.source_fields else spec.predictor
@@ -492,6 +539,9 @@ def _attach_one_derived_field(
             spec=spec,
             measures=tuple(future for _ in range(table.n_rows)),
         )
+        future_draws = np.asarray(future.as_matrix()[:, 0], dtype=np.float64)
+        for row in range(table.n_rows):
+            draw_cache[(row, spec.name)] = future_draws
 
 
 def _apply_constraints(table: GeneralizedTable) -> None:

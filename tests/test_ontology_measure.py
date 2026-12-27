@@ -455,6 +455,24 @@ def test_computable_fields_wait_for_later_future_fields() -> None:
     assert derived.mean_vector()[0] == pytest.approx(forecast.mean_vector()[0])
 
 
+def test_predictor_only_future_fields_schedule_in_dependency_order() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"x": [1.0, 2.0, 3.0]}),
+        table_name="calc",
+        specs=(
+            FieldSpec("x", scalar_space("calc.x")),
+            FieldSpec("forecast", scalar_space("calc.x"), value_kind=ValueKind.FUTURE, predictor="copy"),
+            FieldSpec("copy", scalar_space("calc.x"), value_kind=ValueKind.FUTURE, predictor="x"),
+        ),
+    )
+    assert "forecast" in compiled.columns
+    assert compiled.measure("copy", 0).value_kind is ValueKind.FUTURE
+    assert compiled.measure("forecast", 0).value_kind is ValueKind.FUTURE
+    forecast_mean = compiled.measure("forecast", 0).mean_vector()[0]
+    copy_mean = compiled.measure("copy", 0).mean_vector()[0]
+    assert forecast_mean == pytest.approx(copy_mean)
+
+
 def test_unscoped_constraint_edges_cover_every_matching_field() -> None:
     tables = {
         "patients": pa.table({"age": [40.0]}),
@@ -541,6 +559,31 @@ def test_ratio_of_independent_distributions_is_not_identically_one() -> None:
     )
     ratio = compiled.measure("ratio", 0)
     assert ratio.as_matrix().std() > 1e-6
+
+
+def test_chained_identity_preserves_shared_uncertainty() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"x": [2.0, 2.0, 2.0]}),
+        table_name="calc",
+        specs=(
+            FieldSpec("x", scalar_space("calc.x"), value_kind=ValueKind.DISTRIBUTION),
+            FieldSpec(
+                "y",
+                scalar_space("calc.y"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="identity",
+                source_fields=("x",),
+            ),
+            FieldSpec(
+                "z",
+                scalar_space("calc.z"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="ratio",
+                source_fields=("x", "y"),
+            ),
+        ),
+    )
+    assert np.allclose(compiled.measure("z", 0).as_matrix(), 1.0)
 
 
 def test_anagram_source_fields_keep_independent_draws() -> None:
