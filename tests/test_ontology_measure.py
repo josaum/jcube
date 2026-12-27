@@ -494,6 +494,29 @@ def test_dotted_table_and_column_names_do_not_collide() -> None:
     assert "field:public::patients.age" in graph.nodes
 
 
+def test_explicit_vocabularies_are_part_of_space_identity() -> None:
+    space = scalar_space("shared.cat", geometry="discrete")
+    left = compile_arrow_table(
+        pa.table({"x": ["A"]}),
+        table_name="left",
+        specs=(FieldSpec("x", space, vocabulary=("A", "B")),),
+    )
+    right = compile_arrow_table(
+        pa.table({"x": ["B"]}),
+        table_name="right",
+        specs=(FieldSpec("x", space, vocabulary=("B", "A")),),
+    )
+    same = compile_arrow_table(
+        pa.table({"x": ["A"]}),
+        table_name="same",
+        specs=(FieldSpec("x", space, vocabulary=("A", "B")),),
+    )
+    assert left.measure("x", 0).space.version != right.measure("x", 0).space.version
+    with pytest.raises(SpaceMismatchError):
+        left.measure("x", 0).space.require_compatible(right.measure("x", 0).space, context="explicit-vocab")
+    left.measure("x", 0).space.require_compatible(same.measure("x", 0).space, context="shared-vocab")
+
+
 def test_inferred_vocabularies_make_spaces_incompatible() -> None:
     left = compile_arrow_table(
         pa.table({"grade": ["A"]}),

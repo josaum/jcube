@@ -34,6 +34,52 @@ def scalar_space(space_id: str, *, geometry: str = "interval", provenance: str =
     return Space(space_id=space_id, version="1", dimension=1, geometry=geometry, metric=metric, provenance=provenance)
 
 
+def _vocabulary_tag(vocab: tuple[str, ...]) -> str:
+    payload = json.dumps(list(vocab), ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:12]
+
+
+def _bind_vocabulary(spec: FieldSpec, vocab: tuple[str, ...]) -> FieldSpec:
+    """Bind an ordered categorical vocabulary into the field's discrete space identity."""
+    if spec.space.geometry != "discrete" or not vocab:
+        if vocab == spec.vocabulary:
+            return spec
+        return FieldSpec(
+            name=spec.name,
+            space=spec.space,
+            value_kind=spec.value_kind,
+            bounds=spec.bounds,
+            vocabulary=vocab,
+            derivation=spec.derivation,
+            source_fields=spec.source_fields,
+            predictor=spec.predictor,
+            missing_prior=spec.missing_prior,
+        )
+    tag = _vocabulary_tag(vocab)
+    version = spec.space.version if spec.space.version.endswith(f":{tag}") else f"{spec.space.version}:{tag}"
+    space = Space(
+        space_id=spec.space.space_id,
+        version=version,
+        dimension=spec.space.dimension,
+        geometry=spec.space.geometry,
+        metric=spec.space.metric,
+        provenance=spec.space.provenance,
+    )
+    if space == spec.space and vocab == spec.vocabulary:
+        return spec
+    return FieldSpec(
+        name=spec.name,
+        space=space,
+        value_kind=spec.value_kind,
+        bounds=spec.bounds,
+        vocabulary=vocab,
+        derivation=spec.derivation,
+        source_fields=spec.source_fields,
+        predictor=spec.predictor,
+        missing_prior=spec.missing_prior,
+    )
+
+
 @dataclass(frozen=True)
 class FieldSpec:
     """Typed field contract: space, value kind, bounds, vocabulary, and operators."""
@@ -258,6 +304,7 @@ def compile_arrow_table(
 ) -> GeneralizedTable:
     """Compile an Arrow table into per-cell typed measures."""
     resolved = tuple(specs) if specs is not None else infer_field_specs(table, table_name=table_name, tbox=tbox)
+    resolved = tuple(_bind_vocabulary(spec, spec.vocabulary) for spec in resolved)
     by_name = {spec.name: spec for spec in resolved}
     columns: dict[str, GeneralizedColumn] = {}
     n_rows = int(table.num_rows)
@@ -275,6 +322,8 @@ def compile_arrow_table(
             continue
         if spec.name not in table.column_names:
             if spec.space.geometry == "discrete":
+                spec = _bind_vocabulary(spec, spec.vocabulary)
+                by_name[spec.name] = spec
                 measures = tuple(
                     _categorical_missing(spec.space, spec.vocabulary, provenance=f"{spec.name}:absent-column")
                     for _ in range(n_rows)
@@ -293,27 +342,9 @@ def compile_arrow_table(
         vocab = spec.vocabulary
         if spec.space.geometry == "discrete" and not vocab:
             vocab = tuple(sorted({str(v) for v in pylist if v is not None}))
-            vocab_tag = hashlib.sha256(
-                json.dumps(list(vocab), ensure_ascii=True, separators=(",", ":")).encode("utf-8")
-            ).hexdigest()[:12]
-            spec = FieldSpec(
-                name=spec.name,
-                space=Space(
-                    space_id=spec.space.space_id,
-                    version=f"{spec.space.version}:{vocab_tag}",
-                    dimension=spec.space.dimension,
-                    geometry=spec.space.geometry,
-                    metric=spec.space.metric,
-                    provenance=spec.space.provenance,
-                ),
-                value_kind=spec.value_kind,
-                bounds=spec.bounds,
-                vocabulary=vocab,
-                derivation=spec.derivation,
-                source_fields=spec.source_fields,
-                predictor=spec.predictor,
-                missing_prior=spec.missing_prior,
-            )
+        if spec.space.geometry == "discrete":
+            spec = _bind_vocabulary(spec, vocab)
+            by_name[spec.name] = spec
         measures = tuple(lift_scalar(spec, value, bounds=bounds, vocabulary=vocab) for value in pylist)
         columns[spec.name] = GeneralizedColumn(spec=spec, measures=measures)
 
@@ -520,7 +551,29 @@ def _attach_one_derived_field(
         source_name = spec.source_fields[0] if spec.source_fields else spec.predictor
         if source_name not in table.columns:
             return
-        source_space = table.columns[source_name].spec.space
+        source_column = table.columns[source_name]
+        source_space = source_column.spec.space
+        if (
+            not spec.vocabulary
+            and spec.space.space_id == source_space.space_id
+            and spec.space.geometry == source_space.geometry
+            and spec.space.dimension == source_space.dimension
+            and spec.space.metric == source_space.metric
+        ):
+            spec = _bind_vocabulary(
+                FieldSpec(
+                    name=spec.name,
+                    space=source_space,
+                    value_kind=spec.value_kind,
+                    bounds=spec.bounds,
+                    vocabulary=source_column.spec.vocabulary,
+                    derivation=spec.derivation,
+                    source_fields=spec.source_fields,
+                    predictor=spec.predictor,
+                    missing_prior=spec.missing_prior,
+                ),
+                source_column.spec.vocabulary,
+            )
         if not source_space.compatible_with(spec.space):
             raise SpaceMismatchError(
                 f"future field {spec.name} cannot forecast {source_name} from "
