@@ -426,6 +426,35 @@ def test_computable_fields_follow_dependency_order() -> None:
     assert compiled.measure("z", 0).value_kind is ValueKind.COMPUTABLE
 
 
+def test_computable_fields_wait_for_later_future_fields() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"x": [1.0, 2.0, 3.0]}),
+        table_name="calc",
+        specs=(
+            FieldSpec("x", scalar_space("calc.x")),
+            FieldSpec(
+                "z",
+                scalar_space("calc.z"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="identity",
+                source_fields=("forecast",),
+            ),
+            FieldSpec(
+                "forecast",
+                scalar_space("calc.x"),
+                value_kind=ValueKind.FUTURE,
+                predictor="x",
+                source_fields=("x",),
+            ),
+        ),
+    )
+    forecast = compiled.measure("forecast", 0)
+    derived = compiled.measure("z", 0)
+    assert forecast.value_kind is ValueKind.FUTURE
+    assert derived.value_kind is ValueKind.COMPUTABLE
+    assert derived.mean_vector()[0] == pytest.approx(forecast.mean_vector()[0])
+
+
 def test_unscoped_constraint_edges_cover_every_matching_field() -> None:
     tables = {
         "patients": pa.table({"age": [40.0]}),

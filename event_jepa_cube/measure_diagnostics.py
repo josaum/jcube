@@ -13,7 +13,7 @@ from collections.abc import Sequence
 import numpy as np
 from numpy.typing import NDArray
 
-from .measure_algebra import Measure, MeasureKind, Morphism, SpaceMismatchError, ValueKind
+from .measure_algebra import Measure, MeasureKind, Morphism, SpaceMismatchError
 from .platonic import mutual_knn, unbiased_linear_cka
 
 FloatArray = NDArray[np.float64]
@@ -113,13 +113,13 @@ def generalized_entropy_bits(measure: Measure, *, bins: int = 16, n: int = 128, 
             masses[key] = masses.get(key, 0.0) + float(weight)
         return shannon_entropy_bits(list(masses.values()))
     samples = _samples(measure, n=n, seed=seed)
+    if measure.low is not None and measure.high is not None and np.allclose(measure.low, measure.high):
+        return 0.0
+    if np.allclose(samples, samples[:1]):
+        return 0.0
     low, high = _support_box(measure, samples)
     probs = _histogram_probs(samples, bins=bins, low=low, high=high)
-    entropy = shannon_entropy_bits(probs)
-    if measure.value_kind is ValueKind.MISSING and measure.space.geometry != "discrete":
-        # Continuous uninformative missingness cannot report less uncertainty than a bounded observation.
-        entropy = max(entropy, math.log2(float(bins)))
-    return float(entropy)
+    return float(shannon_entropy_bits(probs))
 
 
 def _discrete_masses(measure: Measure) -> dict[tuple[int, ...], float]:

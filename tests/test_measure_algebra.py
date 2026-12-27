@@ -193,6 +193,15 @@ def test_constraint_preserves_missing_value_kind() -> None:
     assert clipped.value_kind is ValueKind.MISSING
 
 
+def test_collapsed_missing_constraint_has_zero_entropy() -> None:
+    space = Space("score", "1", 1, geometry="interval")
+    missing = Measure.missing(space)
+    collapsed = ConstraintMorphism("point", space, low=(0.0,), high=(0.0,)).apply(missing)
+    assert collapsed.value_kind is ValueKind.MISSING
+    assert generalized_entropy_bits(missing) > 1.0
+    assert generalized_entropy_bits(collapsed) == pytest.approx(0.0)
+
+
 def test_identity_transport_preserves_paired_cka() -> None:
     from event_jepa_cube.measure_algebra import IdentityMorphism
     from event_jepa_cube.measure_diagnostics import linear_cka

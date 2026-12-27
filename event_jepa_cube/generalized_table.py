@@ -271,7 +271,7 @@ def compile_arrow_table(
             raw_numeric[spec.name] = _numeric_values(column)
 
     for spec in resolved:
-        if spec.value_kind is ValueKind.COMPUTABLE:
+        if spec.value_kind in {ValueKind.COMPUTABLE, ValueKind.FUTURE}:
             continue
         if spec.name not in table.column_names:
             if spec.space.geometry == "discrete":
@@ -338,8 +338,13 @@ def _attach_computable_and_future(
     while pending:
         progressed = False
         deferred: list[FieldSpec] = []
+        pending_names = {spec.name for spec in pending}
         for spec in pending:
-            unresolved = [src for src in spec.source_fields if src not in table.columns and src not in raw_numeric]
+            unresolved = [
+                src
+                for src in spec.source_fields
+                if src in pending_names or (src not in table.columns and src not in raw_numeric)
+            ]
             if unresolved:
                 deferred.append(spec)
                 continue
