@@ -199,6 +199,27 @@ def test_continuous_mutual_information_uses_each_marginal_support() -> None:
     assert mutual_information_bits(left, right) == pytest.approx(1.0, abs=1e-9)
 
 
+def test_mutual_information_ignores_zero_mass_bin_outliers() -> None:
+    from event_jepa_cube.measure_diagnostics import mutual_information_bits
+
+    space = Space("score", "1", 1, geometry="interval")
+    measure = Measure.empirical(space, [(0.0,), (1.0,), (1_000_000.0,)], weights=(0.5, 0.5, 0.0))
+    assert mutual_information_bits(measure, measure) == pytest.approx(1.0, abs=1e-9)
+
+
+def test_geometry_report_entropy_uses_transported_right_measure() -> None:
+    from event_jepa_cube.measure_algebra import AffineMorphism
+    from event_jepa_cube.measure_diagnostics import geometry_report
+
+    space = Space("score", "1", 1, geometry="interval")
+    left = Measure.dirac(space, (0.0,))
+    right = Measure.empirical(space, [(0.0,), (1.0,), (2.0,)])
+    collapse = AffineMorphism("zero", space, space, weight=((0.0,),), bias=(0.0,))
+    report = geometry_report(left, right, morphism=collapse)
+    assert report["entropy_right_bits"] == pytest.approx(0.0)
+    assert report["entropy_delta_bits"] == pytest.approx(0.0)
+
+
 def test_mmd_bandwidth_uses_both_measures() -> None:
     from event_jepa_cube.measure_diagnostics import rbf_mmd
 

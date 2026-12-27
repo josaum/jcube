@@ -213,8 +213,10 @@ def mutual_information_bits(
     def _keys(x: FloatArray) -> list[tuple[int, ...]]:
         if left.space.geometry == "discrete":
             return [tuple(int(round(v)) for v in row) for row in x]
-        lo = x.min(axis=0)
-        hi = x.max(axis=0)
+        positive = weights > 0.0
+        support = x[positive] if np.any(positive) else x
+        lo = support.min(axis=0)
+        hi = support.max(axis=0)
         clipped_high = np.where(hi > lo, hi, lo + 1.0)
         scaled = np.clip((x - lo) / (clipped_high - lo), 0.0, 0.999999)
         codes = np.floor(scaled * bins).astype(np.int64)
@@ -349,7 +351,9 @@ def geometry_report(
             "cka": linear_cka(left, right, morphism=morphism, seed=seed),
             "kl_bits": kl_divergence_bits(left, right, morphism=morphism, seed=seed),
             "entropy_left_bits": generalized_entropy_bits(left, seed=seed),
-            "entropy_right_bits": generalized_entropy_bits(right, seed=seed),
+            "entropy_right_bits": generalized_entropy_bits(
+                right if morphism is None else right.transport(morphism), seed=seed
+            ),
         }
     except SpaceMismatchError:
         raise
