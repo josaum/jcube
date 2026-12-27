@@ -98,6 +98,34 @@ class OntologyGraph:
             blocks.append(SchemaBlock(block_id=f"block:{node.node_id}", facets=tuple(sorted(facets))))
         return tuple(blocks)
 
+    def _overlap_mutual_information(self, left_id: str, right_id: str) -> float:
+        left_ref = _parse_field_node(left_id)
+        right_ref = _parse_field_node(right_id)
+        if left_ref is not None and right_ref is not None and left_ref[0] == right_ref[0]:
+            table = self.tables.get(left_ref[0])
+            if table is not None and left_ref[1] in table.columns and right_ref[1] in table.columns:
+                left_cells = table.columns[left_ref[1]].measures
+                right_cells = table.columns[right_ref[1]].measures
+                if len(left_cells) != len(right_cells) or len(left_cells) < 2:
+                    return 0.0
+                left_space = left_cells[0].space
+                right_space = right_cells[0].space
+                if not left_space.compatible_with(right_space):
+                    return 0.0
+                left_rows = [
+                    tuple(float(x) for x in measure.sample(1, seed=17 + index)[0])
+                    for index, measure in enumerate(left_cells)
+                ]
+                right_rows = [
+                    tuple(float(x) for x in measure.sample(1, seed=31 + index)[0])
+                    for index, measure in enumerate(right_cells)
+                ]
+                return mutual_information_bits(
+                    Measure.empirical(left_space, left_rows),
+                    Measure.empirical(right_space, right_rows),
+                )
+        return _paired_mutual_information(self.measures[left_id], self.measures[right_id])
+
     def parallel_information_gain(self, field_id: str, observed: Measure) -> dict[str, float]:
         """Entropy reduction on a field and overlapping schema blocks after an observation."""
         if field_id not in self.measures:
@@ -123,7 +151,7 @@ class OntologyGraph:
             sibling_measure = self.measures[sibling]
             n_overlap += 1
             if prior.space.compatible_with(sibling_measure.space):
-                prior_mi = _paired_mutual_information(prior, sibling_measure)
+                prior_mi = self._overlap_mutual_information(field_id, sibling)
                 overlapping += prior_mi
                 if observed.space.compatible_with(sibling_measure.space):
                     post_mi = _paired_mutual_information(observed, sibling_measure)
@@ -184,6 +212,15 @@ class OntologyGraph:
             ),
             "morphisms": morphisms_to_arrow(tuple(self.morphisms.values())),
         }
+
+
+def _parse_field_node(field_id: str) -> tuple[str, str] | None:
+    if not field_id.startswith("field:") or "::" not in field_id:
+        return None
+    table_name, field_name = field_id[len("field:") :].split("::", 1)
+    if not table_name or not field_name:
+        return None
+    return table_name, field_name
 
 
 def _paired_mutual_information(left: Measure, right: Measure) -> float:

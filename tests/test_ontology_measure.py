@@ -382,6 +382,29 @@ def test_independent_field_summaries_do_not_share_pooling_seeds() -> None:
     assert mutual_information_bits(left, right) < mutual_information_bits(left, left)
 
 
+def test_independent_missing_categoricals_have_zero_overlap_mi() -> None:
+    space = scalar_space("items.shared", geometry="discrete")
+    graph = compile_ontology_graph(
+        {"items": pa.table({"a": [None], "b": [None]})},
+        schema=GeneralizedSchema(
+            tables={
+                "items": (
+                    FieldSpec("a", space, vocabulary=("A", "B")),
+                    FieldSpec("b", space, vocabulary=("A", "B")),
+                )
+            }
+        ),
+    )
+    prior = graph.measures["field:items::a"]
+    gain = graph.parallel_information_gain("field:items::a", prior)
+    observed = Measure.dirac(prior.space, (0.0,))
+    observed_gain = graph.parallel_information_gain("field:items::a", observed)
+    assert gain["overlap_mi_bits"] == pytest.approx(0.0)
+    assert observed_gain["overlap_gain_bits"] == pytest.approx(0.0)
+    assert observed_gain["local_gain_bits"] == pytest.approx(1.0)
+    assert observed_gain["parallel_gain_bits"] == pytest.approx(1.0)
+
+
 def test_discrete_entropy_counts_all_categories() -> None:
     space = scalar_space("items.grade", geometry="discrete")
     particles = [(float(i),) for i in range(32)]
