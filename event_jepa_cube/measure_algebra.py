@@ -162,6 +162,8 @@ class Atom:
         right = other if morphism is None else morphism.apply_atom(other)
         left.space.require_compatible(right.space, context="Atom.distance")
         delta = left.as_array() - right.as_array()
+        if left.space.metric == "hamming" or left.space.geometry == "discrete":
+            return float(np.sum(left.as_array() != right.as_array()))
         if left.space.metric == "cosine":
             ln = float(np.linalg.norm(left.as_array()))
             rn = float(np.linalg.norm(right.as_array()))
@@ -723,7 +725,11 @@ class ConstraintMorphism(Morphism):
         return Measure(
             space=pushed.space,
             kind=pushed.kind,
-            value_kind=ValueKind.BOUNDED if measure.value_kind is not ValueKind.OBSERVED else measure.value_kind,
+            value_kind=(
+                measure.value_kind
+                if measure.value_kind in {ValueKind.OBSERVED, ValueKind.MISSING}
+                else ValueKind.BOUNDED
+            ),
             particles=pushed.particles,
             weights=pushed.weights,
             mean=tuple(float(x) for x in pushed.mean_vector()),

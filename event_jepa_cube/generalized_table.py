@@ -269,6 +269,7 @@ def compile_arrow_table(
         columns[spec.name] = GeneralizedColumn(spec=spec, measures=measures)
 
     compiled = GeneralizedTable(name=table_name, columns=columns, constraints=tuple(constraints), n_rows=n_rows)
+    _apply_constraints(compiled)
     _attach_computable_and_future(compiled, by_name, raw_numeric)
     _apply_constraints(compiled)
     return compiled
@@ -301,13 +302,13 @@ def _attach_computable_and_future(
             for row in range(table.n_rows):
                 missing = False
                 columns_samples: list[np.ndarray] = []
-                for src in spec.source_fields:
+                for src_index, src in enumerate(spec.source_fields):
                     if src in table.columns:
                         source_measure = table.columns[src].measures[row]
                         if source_measure.value_kind is ValueKind.MISSING:
                             missing = True
                             break
-                        drawn = source_measure.sample(n_particles, seed=42 + row)
+                        drawn = source_measure.sample(n_particles, seed=42 + row * 1009 + src_index * 9176)
                         columns_samples.append(np.asarray(drawn[:, 0], dtype=np.float64))
                     elif src in raw_numeric:
                         value = raw_numeric[src][row]

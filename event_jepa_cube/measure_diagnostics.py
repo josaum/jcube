@@ -40,6 +40,22 @@ def _aligned_samples(
     return _samples(left, n=n, seed=seed), _samples(transported, n=n, seed=right_seed)
 
 
+def _paired_particles(
+    left: Measure,
+    right: Measure,
+    *,
+    morphism: Morphism | None,
+) -> tuple[FloatArray, FloatArray]:
+    transported = right if morphism is None else right.transport(morphism)
+    left.space.require_compatible(transported.space, context="paired measure diagnostics")
+    a = left.as_matrix()
+    b = transported.as_matrix()
+    n = min(len(a), len(b))
+    if n < 1:
+        raise ValueError("paired diagnostics require at least one particle on each side")
+    return np.asarray(a[:n], dtype=np.float64), np.asarray(b[:n], dtype=np.float64)
+
+
 def _histogram_masses(
     samples: FloatArray, *, bins: int, low: FloatArray, high: FloatArray
 ) -> dict[tuple[int, ...], float]:
@@ -121,7 +137,8 @@ def mutual_information_bits(
     seed: int = 42,
 ) -> float:
     """Histogram MI after optional transport into a common space."""
-    a, b = _aligned_samples(left, right, morphism=morphism, n=n, seed=seed)
+    del n, seed
+    a, b = _paired_particles(left, right, morphism=morphism)
     if a.shape[1] != 1 or b.shape[1] != 1:
         a = np.linalg.norm(a, axis=1, keepdims=True)
         b = np.linalg.norm(b, axis=1, keepdims=True)
@@ -214,7 +231,8 @@ def knn_overlap(
     n: int = 32,
     seed: int = 42,
 ) -> float:
-    a, b = _aligned_samples(left, right, morphism=morphism, n=max(n, k + 2), seed=seed)
+    del n, seed
+    a, b = _paired_particles(left, right, morphism=morphism)
     return float(mutual_knn(a, b, k=k))
 
 
@@ -226,7 +244,8 @@ def linear_cka(
     n: int = 32,
     seed: int = 42,
 ) -> float:
-    a, b = _aligned_samples(left, right, morphism=morphism, n=max(n, 4), seed=seed)
+    del n, seed
+    a, b = _paired_particles(left, right, morphism=morphism)
     return float(unbiased_linear_cka(a, b))
 
 

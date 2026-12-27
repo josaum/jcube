@@ -226,6 +226,49 @@ def test_computable_identity_preserves_distribution_uncertainty() -> None:
     assert generalized_entropy_bits(derived) > 0.0
 
 
+def test_constraints_apply_before_computable_fields() -> None:
+    table = pa.table({"weight_kg": [100.0], "height_m": [2.0]})
+    compiled = compile_arrow_table(
+        table,
+        table_name="patients",
+        specs=(
+            FieldSpec("weight_kg", scalar_space("patients.weight_kg")),
+            FieldSpec("height_m", scalar_space("patients.height_m")),
+            FieldSpec(
+                "bmi",
+                scalar_space("patients.bmi"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="bmi",
+                source_fields=("weight_kg", "height_m"),
+            ),
+        ),
+        constraints=(ConstraintSpec("weight-cap", "bounds", ("weight_kg",), {"low": 0.0, "high": 80.0}),),
+    )
+    assert compiled.measure("weight_kg", 0).mean_vector()[0] == pytest.approx(80.0)
+    assert compiled.measure("bmi", 0).mean_vector()[0] == pytest.approx(20.0)
+
+
+def test_ratio_of_independent_distributions_is_not_identically_one() -> None:
+    table = pa.table({"num": [2.0, 2.0, 2.0], "den": [2.0, 2.0, 2.0]})
+    compiled = compile_arrow_table(
+        table,
+        table_name="labs",
+        specs=(
+            FieldSpec("num", scalar_space("labs.num"), value_kind=ValueKind.DISTRIBUTION),
+            FieldSpec("den", scalar_space("labs.den"), value_kind=ValueKind.DISTRIBUTION),
+            FieldSpec(
+                "ratio",
+                scalar_space("labs.ratio"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="ratio",
+                source_fields=("num", "den"),
+            ),
+        ),
+    )
+    ratio = compiled.measure("ratio", 0)
+    assert ratio.as_matrix().std() > 1e-6
+
+
 def test_constraint_table_scope_is_exact() -> None:
     tables = {
         "patients": pa.table({"age": [150.0]}),

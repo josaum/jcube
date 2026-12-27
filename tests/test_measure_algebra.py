@@ -132,6 +132,31 @@ def test_kl_divergence_respects_disjoint_dirac_support() -> None:
     assert kl_divergence_bits(left, left) == pytest.approx(0.0, abs=1e-9)
 
 
+def test_hamming_distance_ignores_category_code_order() -> None:
+    space = Space("grade", "1", 1, geometry="discrete", metric="hamming")
+    left = Atom(space, (0.0,))
+    mid = Atom(space, (1.0,))
+    right = Atom(space, (2.0,))
+    assert left.distance(mid) == pytest.approx(1.0)
+    assert left.distance(right) == pytest.approx(1.0)
+
+
+def test_constraint_preserves_missing_value_kind() -> None:
+    space = Space("age", "1", 1, geometry="interval")
+    missing = Measure.missing(space, low=(0.0,), high=(120.0,))
+    clipped = ConstraintMorphism("age-bounds", space, low=(0.0,), high=(80.0,)).apply(missing)
+    assert clipped.value_kind is ValueKind.MISSING
+
+
+def test_identity_transport_preserves_paired_cka() -> None:
+    from event_jepa_cube.measure_algebra import IdentityMorphism
+    from event_jepa_cube.measure_diagnostics import linear_cka
+
+    space = Space("embed", "1", 3)
+    measure = Measure.empirical(space, [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 1.0, 0.0)])
+    assert linear_cka(measure, measure, morphism=IdentityMorphism(space)) == pytest.approx(1.0, abs=1e-9)
+
+
 def test_high_dimensional_entropy_uses_all_axes() -> None:
     space = Space("embed", "1", 17)
     particles = []
