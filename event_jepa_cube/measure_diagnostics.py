@@ -47,19 +47,24 @@ def _paired_particles(
     morphism: Morphism | None,
     n: int | None = None,
     seed: int = 42,
-) -> tuple[FloatArray, FloatArray]:
+) -> tuple[FloatArray, FloatArray, FloatArray]:
     transported = right if morphism is None else right.transport(morphism)
     left.space.require_compatible(transported.space, context="paired measure diagnostics")
     a = left.as_matrix()
     b = transported.as_matrix()
-    count = min(len(a), len(b))
+    weights = left.weight_array()
+    count = min(len(a), len(b), len(weights))
     if count < 1:
         raise ValueError("paired diagnostics require at least one particle on each side")
     if n is not None and count > n:
         idx = np.random.default_rng(seed).choice(count, size=n, replace=False)
         idx.sort()
-        return np.asarray(a[idx], dtype=np.float64), np.asarray(b[idx], dtype=np.float64)
-    return np.asarray(a[:count], dtype=np.float64), np.asarray(b[:count], dtype=np.float64)
+        chosen = np.asarray(weights[idx], dtype=np.float64)
+        chosen = chosen / chosen.sum()
+        return np.asarray(a[idx], dtype=np.float64), np.asarray(b[idx], dtype=np.float64), chosen
+    chosen = np.asarray(weights[:count], dtype=np.float64)
+    chosen = chosen / chosen.sum()
+    return np.asarray(a[:count], dtype=np.float64), np.asarray(b[:count], dtype=np.float64), chosen
 
 
 def _histogram_masses(
@@ -105,8 +110,8 @@ def generalized_entropy_bits(measure: Measure, *, bins: int = 16, n: int = 128, 
     low, high = _support_box(measure, samples)
     probs = _histogram_probs(samples, bins=bins, low=low, high=high)
     entropy = shannon_entropy_bits(probs)
-    if measure.value_kind is ValueKind.MISSING:
-        # Uninformative missingness cannot report less uncertainty than a bounded observation.
+    if measure.value_kind is ValueKind.MISSING and measure.space.geometry != "discrete":
+        # Continuous uninformative missingness cannot report less uncertainty than a bounded observation.
         entropy = max(entropy, math.log2(float(bins)))
     return float(entropy)
 
@@ -143,7 +148,7 @@ def mutual_information_bits(
     seed: int = 42,
 ) -> float:
     """Histogram MI after optional transport into a common space."""
-    a, b = _paired_particles(left, right, morphism=morphism, n=n, seed=seed)
+    a, b, weights = _paired_particles(left, right, morphism=morphism, n=n, seed=seed)
     lo = np.minimum(a.min(axis=0), b.min(axis=0))
     hi = np.maximum(a.max(axis=0), b.max(axis=0))
     clipped_high = np.where(hi > lo, hi, lo + 1.0)
@@ -158,15 +163,15 @@ def mutual_information_bits(
     joint: dict[tuple[tuple[int, ...], tuple[int, ...]], float] = {}
     px: dict[tuple[int, ...], float] = {}
     py: dict[tuple[int, ...], float] = {}
-    for key_a, key_b in zip(keys_a, keys_b, strict=True):
-        joint[(key_a, key_b)] = joint.get((key_a, key_b), 0.0) + 1.0
-        px[key_a] = px.get(key_a, 0.0) + 1.0
-        py[key_b] = py.get(key_b, 0.0) + 1.0
-    total = float(len(keys_a))
+    for key_a, key_b, weight in zip(keys_a, keys_b, weights, strict=True):
+        mass = float(weight)
+        joint[(key_a, key_b)] = joint.get((key_a, key_b), 0.0) + mass
+        px[key_a] = px.get(key_a, 0.0) + mass
+        py[key_b] = py.get(key_b, 0.0) + mass
     mi = 0.0
-    for (key_a, key_b), count in joint.items():
-        pxy = count / total
-        mi += pxy * math.log2(pxy / ((px[key_a] / total) * (py[key_b] / total)))
+    for (key_a, key_b), pxy in joint.items():
+        if pxy > 0.0 and px[key_a] > 0.0 and py[key_b] > 0.0:
+            mi += pxy * math.log2(pxy / (px[key_a] * py[key_b]))
     return float(max(mi, 0.0))
 
 
@@ -236,7 +241,7 @@ def knn_overlap(
     n: int = 32,
     seed: int = 42,
 ) -> float:
-    a, b = _paired_particles(left, right, morphism=morphism, n=max(n, k + 2), seed=seed)
+    a, b, _weights = _paired_particles(left, right, morphism=morphism, n=max(n, k + 2), seed=seed)
     return float(mutual_knn(a, b, k=k))
 
 
@@ -248,7 +253,7 @@ def linear_cka(
     n: int = 32,
     seed: int = 42,
 ) -> float:
-    a, b = _paired_particles(left, right, morphism=morphism, n=max(n, 4), seed=seed)
+    a, b, _weights = _paired_particles(left, right, morphism=morphism, n=max(n, 4), seed=seed)
     return float(unbiased_linear_cka(a, b))
 
 

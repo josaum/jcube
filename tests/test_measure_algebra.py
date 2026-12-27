@@ -139,6 +139,15 @@ def test_metric_is_part_of_space_compatibility() -> None:
         compare_atoms(Atom(left, (1.0, 0.0)), Atom(right, (0.0, 1.0)))
 
 
+def test_weighted_mutual_information_uses_particle_mass() -> None:
+    from event_jepa_cube.measure_diagnostics import mutual_information_bits
+
+    space = Space("score", "1", 1, geometry="interval")
+    measure = Measure.empirical(space, [(0.0,), (1.0,)], weights=(0.999, 0.001))
+    mi = mutual_information_bits(measure, measure)
+    assert mi < 0.05
+
+
 def test_mmd_bandwidth_uses_both_measures() -> None:
     from event_jepa_cube.measure_diagnostics import rbf_mmd
 

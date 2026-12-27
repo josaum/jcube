@@ -147,6 +147,11 @@ def test_ontology_graph_schema_blocks_and_parallel_gain() -> None:
     assert "table:labs" in facets
     observed = graph.tables["labs"].measure("glucose", 0)
     gain = graph.parallel_information_gain("field:labs.glucose", observed)
+    with pytest.raises(SpaceMismatchError):
+        graph.parallel_information_gain(
+            "field:labs.glucose",
+            Measure.dirac(scalar_space("patients.age"), (40.0,)),
+        )
     assert gain["n_schema_blocks"] >= 1.0
     assert gain["local_gain_bits"] > 0.0
     assert generalized_entropy_bits(graph.measures["field:labs.glucose"]) > 0.0
@@ -225,6 +230,17 @@ def test_computable_identity_preserves_distribution_uncertainty() -> None:
     assert source.value_kind is ValueKind.DISTRIBUTION
     assert derived.value_kind is ValueKind.COMPUTABLE
     assert generalized_entropy_bits(derived) > 0.0
+
+
+def test_missing_discrete_entropy_respects_vocabulary_size() -> None:
+    table = pa.table({"sex": [None, None]})
+    compiled = compile_arrow_table(
+        table,
+        table_name="patients",
+        specs=(FieldSpec("sex", scalar_space("patients.sex", geometry="discrete"), vocabulary=("F", "M")),),
+    )
+    entropy = generalized_entropy_bits(compiled.measure("sex", 0))
+    assert entropy == pytest.approx(1.0, abs=0.15)
 
 
 def test_missing_discrete_prior_stays_on_vocabulary() -> None:

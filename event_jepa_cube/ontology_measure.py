@@ -101,6 +101,7 @@ class OntologyGraph:
         if field_id not in self.measures:
             raise KeyError(f"unknown field measure {field_id}")
         prior = self.measures[field_id]
+        prior.space.require_compatible(observed.space, context="parallel_information_gain")
         prior_h = generalized_entropy_bits(prior)
         post_h = generalized_entropy_bits(observed)
         local_gain = max(prior_h - post_h, 0.0)
