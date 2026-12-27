@@ -66,12 +66,10 @@ def _paired_particles(
             chosen = np.asarray(weights[idx], dtype=np.float64)
             chosen = chosen / chosen.sum()
         else:
-            probs = np.asarray(weights[positive], dtype=np.float64)
-            probs = probs / probs.sum()
-            idx = np.random.default_rng(seed).choice(positive, size=n, replace=False, p=probs)
+            # Geometry monitors ignore weights; keep a uniform particle sample for CKA / kNN.
+            idx = np.random.default_rng(seed).choice(positive, size=n, replace=False)
             idx.sort()
-            chosen = np.asarray(weights[idx], dtype=np.float64)
-            chosen = chosen / chosen.sum()
+            chosen = np.full(idx.shape[0], 1.0 / float(idx.shape[0]), dtype=np.float64)
         return np.asarray(a[idx], dtype=np.float64), np.asarray(b[idx], dtype=np.float64), chosen
     chosen = np.asarray(weights[:count], dtype=np.float64)
     chosen = chosen / chosen.sum()
@@ -202,7 +200,9 @@ def mutual_information_bits(
     seed: int = 42,
 ) -> float:
     """Histogram MI after optional transport into a common space."""
-    a, b, weights = _paired_particles(left, right, morphism=morphism, n=n, seed=seed)
+    # MI is linear in particle count, so aggregate the full weighted pairing.
+    del n, seed
+    a, b, weights = _paired_particles(left, right, morphism=morphism, n=None)
     lo = np.minimum(a.min(axis=0), b.min(axis=0))
     hi = np.maximum(a.max(axis=0), b.max(axis=0))
     clipped_high = np.where(hi > lo, hi, lo + 1.0)
