@@ -382,7 +382,23 @@ def _project_field_bounds(measure: Measure, spec: FieldSpec) -> Measure:
         low=(lo,),
         high=(hi,),
     ).apply(measure)
-    return projected
+    if projected.value_kind is measure.value_kind:
+        return projected
+    return Measure(
+        space=projected.space,
+        kind=projected.kind,
+        value_kind=measure.value_kind,
+        particles=projected.particles,
+        weights=projected.weights,
+        mean=projected.mean,
+        scale=projected.scale,
+        low=projected.low,
+        high=projected.high,
+        df=projected.df,
+        provenance=projected.provenance,
+        operator_id=projected.operator_id,
+        params=projected.params,
+    )
 
 
 def _attach_one_derived_field(
@@ -470,7 +486,7 @@ def _attach_one_derived_field(
             np.asarray(points, dtype=np.float64),
             value_kind=ValueKind.OBSERVED,
         )
-        future = predictor.apply(empirical)
+        future = _project_field_bounds(predictor.apply(empirical), spec)
         # Broadcast the predictive measure onto each row as a future value kind.
         table.columns[spec.name] = GeneralizedColumn(
             spec=spec,

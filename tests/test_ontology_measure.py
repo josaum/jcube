@@ -580,10 +580,42 @@ def test_computable_fieldspec_bounds_are_enforced() -> None:
         ),
     )
     y = compiled.measure("y", 0)
+    assert y.value_kind is ValueKind.COMPUTABLE
     assert y.mean_vector()[0] == pytest.approx(1.0)
     assert float(y.as_matrix().max()) <= 1.0
     assert y.low == (0.0,)
     assert y.high == (1.0,)
+
+
+def test_future_fieldspec_bounds_are_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("JCUBE_REQUIRE_NATIVE", raising=False)
+
+    def _boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("JCube learning kernel unavailable")
+
+    monkeypatch.setattr("event_jepa_cube.native_learning.predict_sequence", _boom)
+    compiled = compile_arrow_table(
+        pa.table({"x": [0.0, 1.0]}),
+        table_name="calc",
+        specs=(
+            FieldSpec("x", scalar_space("calc.x")),
+            FieldSpec(
+                "forecast",
+                scalar_space("calc.x"),
+                value_kind=ValueKind.FUTURE,
+                predictor="x",
+                source_fields=("x",),
+                bounds=(0.0, 1.0),
+            ),
+        ),
+    )
+    future = compiled.measure("forecast", 0)
+    assert future.value_kind is ValueKind.FUTURE
+    assert future.mean_vector()[0] == pytest.approx(1.0)
+    assert float(future.as_matrix().min()) >= 0.0
+    assert float(future.as_matrix().max()) <= 1.0
+    assert future.low == (0.0,)
+    assert future.high == (1.0,)
 
 
 def test_constraint_table_scope_is_exact() -> None:

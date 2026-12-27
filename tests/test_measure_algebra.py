@@ -202,6 +202,14 @@ def test_collapsed_missing_constraint_has_zero_entropy() -> None:
     assert generalized_entropy_bits(collapsed) == pytest.approx(0.0)
 
 
+def test_entropy_degeneracy_is_translation_invariant() -> None:
+    space = Space("offset", "1", 1, geometry="interval")
+    local = Measure.uniform(space, (0.0,), (1.0,), value_kind=ValueKind.BOUNDED)
+    shifted = Measure.uniform(space, (1_000_000.0,), (1_000_001.0,), value_kind=ValueKind.BOUNDED)
+    assert generalized_entropy_bits(local) > 1.0
+    assert generalized_entropy_bits(shifted) > 1.0
+
+
 def test_identity_transport_preserves_paired_cka() -> None:
     from event_jepa_cube.measure_algebra import IdentityMorphism
     from event_jepa_cube.measure_diagnostics import linear_cka

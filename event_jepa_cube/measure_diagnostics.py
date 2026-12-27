@@ -113,9 +113,9 @@ def generalized_entropy_bits(measure: Measure, *, bins: int = 16, n: int = 128, 
             masses[key] = masses.get(key, 0.0) + float(weight)
         return shannon_entropy_bits(list(masses.values()))
     samples = _samples(measure, n=n, seed=seed)
-    if measure.low is not None and measure.high is not None and np.allclose(measure.low, measure.high):
+    if measure.low is not None and measure.high is not None and np.array_equal(measure.low, measure.high):
         return 0.0
-    if np.allclose(samples, samples[:1]):
+    if np.array_equal(samples, np.broadcast_to(samples[:1], samples.shape)):
         return 0.0
     low, high = _support_box(measure, samples)
     probs = _histogram_probs(samples, bins=bins, low=low, high=high)
