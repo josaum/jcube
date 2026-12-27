@@ -124,7 +124,8 @@ class OntologyGraph:
                     Measure.empirical(left_space, left_rows),
                     Measure.empirical(right_space, right_rows),
                 )
-        return _paired_mutual_information(self.measures[left_id], self.measures[right_id])
+        # Cross-table summaries have no joint lineage, so they are not paired observations.
+        return 0.0
 
     def parallel_information_gain(self, field_id: str, observed: Measure) -> dict[str, float]:
         """Entropy reduction on a field and overlapping schema blocks after an observation."""
