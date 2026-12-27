@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -70,6 +71,35 @@ def _as_matrix(rows: Sequence[Sequence[float]] | FloatArray, *, dim: int, name: 
     if not np.all(np.isfinite(arr)):
         raise ValueError(f"{name} must contain only finite values (no NaN or Inf)")
     return arr
+
+
+def _native_required() -> bool:
+    return os.environ.get("JCUBE_REQUIRE_NATIVE") == "1"
+
+
+def _standard_normal_cdf(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def _standard_normal_pdf(x: float) -> float:
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
+def _clipped_normal_mean(mu: float, sigma: float, low: float, high: float) -> float:
+    """Expectation of ``clip(N(mu, sigma^2), low, high)``."""
+    if high < low:
+        raise ValueError("clipped support high must be >= low")
+    scale = max(float(sigma), 1e-12)
+    alpha = (low - mu) / scale
+    beta = (high - mu) / scale
+    cdf_low = _standard_normal_cdf(alpha)
+    cdf_high = _standard_normal_cdf(beta)
+    return (
+        low * cdf_low
+        + high * (1.0 - cdf_high)
+        + mu * (cdf_high - cdf_low)
+        + scale * (_standard_normal_pdf(alpha) - _standard_normal_pdf(beta))
+    )
 
 
 def _normalize_weights(weights: Sequence[float] | None, n: int) -> tuple[float, ...]:
@@ -226,6 +256,20 @@ class Measure:
         )
 
     def mean_vector(self) -> FloatArray:
+        if (
+            self.mean is not None
+            and self.low is not None
+            and self.high is not None
+            and self.kind in {MeasureKind.GAUSSIAN, MeasureKind.PREDICTIVE, MeasureKind.COMPUTABLE}
+        ):
+            scale = self.scale if self.scale is not None else tuple(1.0 for _ in self.mean)
+            return np.asarray(
+                [
+                    _clipped_normal_mean(mu, sig, lo, hi)
+                    for mu, sig, lo, hi in zip(self.mean, scale, self.low, self.high, strict=True)
+                ],
+                dtype=np.float64,
+            )
         if self.mean is not None:
             return np.asarray(self.mean, dtype=np.float64)
         return np.asarray(self.weight_array() @ self.as_matrix(), dtype=np.float64)
@@ -640,6 +684,10 @@ class TailFlowMorphism(Morphism):
         native = tailflow_score_table(table, nu=self.nu)
         if native is not None:
             scores = np.asarray(native.to_numpy(), dtype=np.float64)
+        elif _native_required():
+            raise RuntimeError(
+                "JCUBE_REQUIRE_NATIVE=1 is set, but jcube_tailflow_score_table native library is unavailable"
+            )
         else:
             scores = _student_t_scores(table, nu=self.nu)
         return scores.reshape(-1, 1)
@@ -679,7 +727,11 @@ class JEPAPredictMorphism(Morphism):
             )
             cols = [np.asarray(predicted.column(name).to_numpy(), dtype=np.float64) for name in predicted.column_names]
             return np.asarray(np.column_stack(cols), dtype=np.float64)
-        except (RuntimeError, ValueError, ImportError):
+        except ValueError:
+            raise
+        except (RuntimeError, ImportError):
+            if _native_required():
+                raise
             # Causal AR(1) fallback: last state plus mean successive difference.
             delta = np.diff(points, axis=0).mean(axis=0)
             future = [points[-1] + (step + 1) * delta for step in range(self.num_steps)]

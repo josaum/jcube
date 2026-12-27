@@ -53,7 +53,7 @@ scores = panel.transport(flow)
 jc.compare_atoms(jc.Atom(src, (5.4, 140.0)), jc.Atom(dst, (0.2,)))
 ```
 
-`TailFlowMorphism` calls native `tailflow_score_table` when `libjcube_arrow_ipc` is loaded, otherwise a finite NumPy Student-t surrogate so the algebra remains runnable. `OrthogonalMorphism.from_pairs` reuses `fit_orthogonal_procrustes`. Geometry monitors reuse `mutual_knn` and `unbiased_linear_cka`.
+`TailFlowMorphism` calls native `tailflow_score_table` when `libjcube_arrow_ipc` is loaded, otherwise a finite NumPy Student-t surrogate so the algebra remains runnable. `JEPAPredictMorphism` likewise prefers native `predict_sequence`. When `JCUBE_REQUIRE_NATIVE=1`, a missing or failing native kernel raises instead of selecting the NumPy fallback (`INV-008`). `OrthogonalMorphism.from_pairs` reuses `fit_orthogonal_procrustes`. Geometry monitors reuse `mutual_knn` and `unbiased_linear_cka`.
 
 Compile a relational schema:
 
@@ -99,4 +99,4 @@ Computable values, constraints, TailFlow pushforwards, and JEPA predictors are `
 
 - No PyTorch runtime dependency and no replacement of Lean TailFlow proofs.
 - No silent cross-space arithmetic; callers must supply a morphism.
-- Native TailFlow / `predict_sequence` remain the preferred kernels; NumPy fallbacks exist only so the typed algebra stays executable when the Rust library is absent.
+- Native TailFlow / `predict_sequence` remain the preferred kernels; NumPy fallbacks exist only so the typed algebra stays executable when the Rust library is absent and `JCUBE_REQUIRE_NATIVE` is unset.

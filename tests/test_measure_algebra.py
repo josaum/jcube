@@ -11,6 +11,7 @@ from event_jepa_cube.measure_algebra import (
     ConstraintMorphism,
     DerivationMorphism,
     IdentityMorphism,
+    JEPAPredictMorphism,
     Measure,
     OrthogonalMorphism,
     Space,
@@ -210,3 +211,41 @@ def test_high_dimensional_entropy_uses_all_axes() -> None:
         particles.append(tuple(row))
     measure = Measure.empirical(space, particles)
     assert generalized_entropy_bits(measure, bins=16, n=64) > 0.5
+
+
+def test_jepa_required_native_reraises_kernel_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JCUBE_REQUIRE_NATIVE", "1")
+
+    def _boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("JCube learning kernel unavailable")
+
+    monkeypatch.setattr("event_jepa_cube.native_learning.predict_sequence", _boom)
+    space = Space("series", "1", 1, geometry="interval")
+    history = Measure.empirical(space, [(0.0,), (1.0,), (2.0,), (3.0,)])
+    with pytest.raises(RuntimeError, match="learning kernel unavailable"):
+        JEPAPredictMorphism("jepa", space, space).apply(history)
+
+
+def test_jepa_falls_back_when_native_is_optional(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("JCUBE_REQUIRE_NATIVE", raising=False)
+
+    def _boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("JCube learning kernel unavailable")
+
+    monkeypatch.setattr("event_jepa_cube.native_learning.predict_sequence", _boom)
+    space = Space("series", "1", 1, geometry="interval")
+    history = Measure.empirical(space, [(0.0,), (1.0,), (2.0,), (3.0,)])
+    future = JEPAPredictMorphism("jepa", space, space).apply(history)
+    assert future.value_kind is ValueKind.FUTURE
+    assert np.all(np.isfinite(future.as_matrix()))
+
+
+def test_tailflow_required_native_reraises_missing_kernel(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JCUBE_REQUIRE_NATIVE", "1")
+    monkeypatch.setattr("event_jepa_cube.native_graph.tailflow_score_table", lambda *_args, **_kwargs: None)
+    source = Space("panel", "1", 2)
+    target = Space("score", "1", 1, geometry="interval")
+    morphism = TailFlowMorphism("tf", source, target, ("glucose", "sodium"), nu=4.0)
+    measure = Measure.empirical(source, [(5.4, 140.0), (11.8, 141.0)])
+    with pytest.raises(RuntimeError, match="JCUBE_REQUIRE_NATIVE=1"):
+        morphism.apply(measure)

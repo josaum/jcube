@@ -251,6 +251,10 @@ def test_bounded_distribution_samples_stay_inside_support() -> None:
     assert float(draws.min()) >= 0.0
     assert float(draws.max()) <= 100.0
     assert float(measure.as_matrix().min()) >= 0.0
+    # clip(N(0, 5^2), 0, 100) has expectation ≈ 1.995, not the sampling location 0.
+    assert measure.mean_vector()[0] == pytest.approx(1.994711, abs=1e-5)
+    exported = compiled.to_arrow()
+    assert float(exported.column("score__mean")[0].as_py()) == pytest.approx(1.994711, abs=1e-5)
 
 
 def test_unknown_vocabulary_label_is_rejected() -> None:

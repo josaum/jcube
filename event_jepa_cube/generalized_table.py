@@ -189,7 +189,7 @@ def lift_scalar(
             value_kind=ValueKind.DISTRIBUTION,
             particles=clipped_particles,
             weights=gaussian.weights,
-            mean=tuple(min(max(float(x), lo), hi) for x in (gaussian.mean or (numeric,))),
+            mean=gaussian.mean,
             scale=gaussian.scale,
             low=(lo,),
             high=(hi,),
