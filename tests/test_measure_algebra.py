@@ -675,3 +675,24 @@ def test_bounded_gaussian_entropy_respects_support_width() -> None:
     )
     assert generalized_entropy_bits(bounded) <= 0.0
     assert generalized_entropy_bits(base) > 2.0
+
+
+def test_continuous_mixture_kl_self_divergence_is_zero() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    mixed = combine_measures(
+        Measure.gaussian(space, (0.0,), (1.0,), n_particles=8),
+        Measure.gaussian(space, (100.0,), (1.0,), n_particles=8),
+    )
+    assert kl_divergence_bits(mixed, mixed) == pytest.approx(0.0)
+
+
+def test_disjoint_uniform_mixture_entropy_uses_component_laws() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    mixed = combine_measures(
+        Measure.uniform(space, (0.0,), (1.0,)),
+        Measure.uniform(space, (10.0,), (11.0,)),
+    )
+    assert mixed.low == (0.0,)
+    assert mixed.high == (11.0,)
+    assert generalized_entropy_bits(mixed) == pytest.approx(1.0)
+    assert kl_divergence_bits(mixed, mixed) == pytest.approx(0.0)

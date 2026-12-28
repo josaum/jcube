@@ -8,7 +8,7 @@ geometry monitors reuse JCube's Platonic CKA and mutual-kNN primitives.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -123,7 +123,156 @@ def _digamma(x: float) -> float:
     return result + math.log(value) - 0.5 * inv - inv2 * (1.0 / 12.0 - inv2 * (1.0 / 120.0 - inv2 / 252.0))
 
 
+def _continuous_component_records(measure: Measure) -> list[dict[str, Any]] | None:
+    records = measure.params.get("continuous_components") if measure.params else None
+    if not records:
+        return None
+    return [dict(record) for record in records]
+
+
+def _law_record(measure: Measure) -> dict[str, Any] | None:
+    kind = measure.continuous_kind or measure.kind
+    if kind not in {
+        MeasureKind.UNIFORM,
+        MeasureKind.UNINFORMATIVE,
+        MeasureKind.GAUSSIAN,
+        MeasureKind.PREDICTIVE,
+        MeasureKind.COMPUTABLE,
+        MeasureKind.STUDENT_T,
+    }:
+        return None
+    return {
+        "kind": kind.value,
+        "mean": list(measure.mean or measure.mean_vector()),
+        "scale": list(measure.scale) if measure.scale is not None else None,
+        "low": list(measure.low) if measure.low is not None else None,
+        "high": list(measure.high) if measure.high is not None else None,
+        "df": measure.df,
+        "weight": 1.0,
+    }
+
+
+def _density_records(measure: Measure) -> list[dict[str, Any]] | None:
+    records = _continuous_component_records(measure)
+    if records is not None:
+        return records
+    record = _law_record(measure)
+    return None if record is None else [record]
+
+
+def _std_normal_cdf(value: float) -> float:
+    return 0.5 * (1.0 + math.erf(value / math.sqrt(2.0)))
+
+
+def _component_density(record: Mapping[str, Any], point: FloatArray) -> float:
+    kind = MeasureKind(str(record["kind"]))
+    coords = np.asarray(point, dtype=np.float64)
+    low = record.get("low")
+    high = record.get("high")
+    if low is not None and high is not None:
+        lo = np.asarray(low, dtype=np.float64)
+        hi = np.asarray(high, dtype=np.float64)
+        if np.any(coords < lo) or np.any(coords > hi):
+            return 0.0
+    if kind in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}:
+        if low is None or high is None:
+            return 0.0
+        density = 1.0
+        for lo_i, hi_i in zip(low, high, strict=True):
+            width = float(hi_i) - float(lo_i)
+            if width <= 0.0:
+                return 0.0
+            density /= width
+        return float(density)
+    mean = np.asarray(record["mean"], dtype=np.float64)
+    scale = np.asarray(record.get("scale") or np.ones(coords.shape[0]), dtype=np.float64)
+    density = 1.0
+    if kind in {MeasureKind.GAUSSIAN, MeasureKind.PREDICTIVE, MeasureKind.COMPUTABLE}:
+        for x, mu, sig, lo_i, hi_i in zip(
+            coords,
+            mean,
+            scale,
+            low if low is not None else [None] * coords.shape[0],
+            high if high is not None else [None] * coords.shape[0],
+            strict=True,
+        ):
+            sigma = max(float(sig), 1e-12)
+            z = (float(x) - float(mu)) / sigma
+            axis = math.exp(-0.5 * z * z) / (sigma * math.sqrt(2.0 * math.pi))
+            if lo_i is not None and hi_i is not None:
+                mass = _std_normal_cdf((float(hi_i) - float(mu)) / sigma) - _std_normal_cdf(
+                    (float(lo_i) - float(mu)) / sigma
+                )
+                if mass <= 0.0:
+                    return 0.0
+                axis /= mass
+            density *= axis
+        return float(density)
+    if kind is MeasureKind.STUDENT_T:
+        if low is not None and high is not None:
+            return math.nan
+        nu = float(record.get("df") or 4.0)
+        log_norm = math.lgamma(0.5 * (nu + 1.0)) - math.lgamma(0.5 * nu) - 0.5 * math.log(nu * math.pi)
+        for x, mu, sig in zip(coords, mean, scale, strict=True):
+            sigma = max(float(sig), 1e-12)
+            z = (float(x) - float(mu)) / sigma
+            density *= math.exp(log_norm - math.log(sigma) - 0.5 * (nu + 1.0) * math.log(1.0 + (z * z) / nu))
+        return float(density)
+    return math.nan
+
+
+def _log_density(measure: Measure, point: FloatArray) -> float | None:
+    records = _density_records(measure)
+    if records is None:
+        return None
+    total = 0.0
+    for record in records:
+        density = _component_density(record, point)
+        if math.isnan(density):
+            return None
+        total += float(record["weight"]) * density
+    if total <= 0.0:
+        return -math.inf
+    return math.log(total)
+
+
+def _mixture_entropy_bits(measure: Measure, *, n: int, seed: int) -> float | None:
+    if _continuous_component_records(measure) is None:
+        return None
+    samples = _samples(measure, n=n, seed=seed)
+    total = 0.0
+    for row in samples:
+        log_p = _log_density(measure, row)
+        if log_p is None:
+            return None
+        if not math.isfinite(log_p):
+            return 0.0
+        total -= log_p
+    return float((total / float(len(samples))) / math.log(2.0))
+
+
+def _mixture_kl_bits(left: Measure, right: Measure, *, n: int, seed: int) -> float | None:
+    if _continuous_component_records(left) is None and _continuous_component_records(right) is None:
+        return None
+    if _density_records(left) is None or _density_records(right) is None:
+        return None
+    samples = _samples(left, n=n, seed=seed)
+    total = 0.0
+    for row in samples:
+        log_p = _log_density(left, row)
+        log_q = _log_density(right, row)
+        if log_p is None or log_q is None:
+            return None
+        if not math.isfinite(log_q):
+            return math.inf
+        if math.isfinite(log_p):
+            total += log_p - log_q
+    return float((total / float(len(samples))) / math.log(2.0))
+
+
 def _analytic_continuous_entropy_bits(measure: Measure) -> float | None:
+    if _continuous_component_records(measure) is not None:
+        return None
     kind = measure.continuous_kind or measure.kind
     uniform_kinds = {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}
     if kind in uniform_kinds and measure.low is not None and measure.high is not None:
@@ -181,6 +330,9 @@ def generalized_entropy_bits(measure: Measure, *, bins: int = 16, n: int = 128, 
         atomic_h = 0.0 if atomic is None else generalized_entropy_bits(atomic, bins=bins, n=n, seed=seed)
         cont_h = 0.0 if continuous is None else generalized_entropy_bits(continuous, bins=bins, n=n, seed=seed)
         return float(atom_weight * atomic_h + (1.0 - atom_weight) * cont_h)
+    mixture_entropy = _mixture_entropy_bits(measure, n=n, seed=seed)
+    if mixture_entropy is not None:
+        return float(mixture_entropy)
     analytic = _analytic_continuous_entropy_bits(measure)
     if analytic is not None:
         return float(analytic)
@@ -227,6 +379,9 @@ def entropy_on_support(
         return 0.0
     if measure.space.geometry == "discrete":
         return shannon_entropy_bits(list(_discrete_masses(measure).values()))
+    mixture_entropy = _mixture_entropy_bits(measure, n=n, seed=seed)
+    if mixture_entropy is not None:
+        return float(mixture_entropy)
     analytic = _analytic_continuous_entropy_bits(measure)
     if analytic is not None:
         return float(analytic)
@@ -246,6 +401,8 @@ def kl_divergence_bits(
 ) -> float:
     transported = right if morphism is None else right.transport(morphism)
     left.space.require_compatible(transported.space, context="kl_divergence_bits")
+    if left is transported:
+        return 0.0
     return _mixed_kl_bits(left, transported, bins=bins, n=n, seed=seed)
 
 
@@ -317,7 +474,10 @@ def _mixed_kl_bits(left: Measure, right: Measure, *, bins: int, n: int, seed: in
     right_atom = _atomic_mass(right)
     left_cont = 1.0 - left_atom
     right_cont = 1.0 - right_atom
-    if left.kind is MeasureKind.MIXTURE or right.kind is MeasureKind.MIXTURE:
+    mixed_atomic = (left.kind is MeasureKind.MIXTURE and 0.0 < left_atom < 1.0) or (
+        right.kind is MeasureKind.MIXTURE and 0.0 < right_atom < 1.0
+    )
+    if mixed_atomic:
         atomic_kl = 0.0
         cont_kl = 0.0
         if left_atom > 0.0:
@@ -350,6 +510,9 @@ def _mixed_kl_bits(left: Measure, right: Measure, *, bins: int, n: int, seed: in
         return 0.0 if left.particles == right.particles else math.inf
     if left_cont > 0.0 and right_cont <= 0.0:
         return math.inf
+    mixture_kl = _mixture_kl_bits(left, right, n=n, seed=seed)
+    if mixture_kl is not None:
+        return float(mixture_kl)
     left_kind = left.continuous_kind or left.kind
     right_kind = right.continuous_kind or right.kind
     if left_kind in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE} and right_kind in {

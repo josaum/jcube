@@ -1786,6 +1786,11 @@ def _continuous_measure_from_records(
         particles.extend(component.particles)
         weights.extend(float(record["weight"]) * float(weight) for weight in component.weights)
     first = normalized[0]
+    low = high = None
+    if all(record.get("low") is not None and record.get("high") is not None for record in normalized):
+        dim = len(first["low"])
+        low = tuple(min(float(record["low"][axis]) for record in normalized) for axis in range(dim))
+        high = tuple(max(float(record["high"][axis]) for record in normalized) for axis in range(dim))
     return Measure(
         space=space,
         kind=MeasureKind.MIXTURE,
@@ -1794,8 +1799,8 @@ def _continuous_measure_from_records(
         weights=tuple(weights),
         mean=mean,
         scale=tuple(float(x) for x in first["scale"]) if first.get("scale") is not None else None,
-        low=tuple(float(x) for x in first["low"]) if first.get("low") is not None else None,
-        high=tuple(float(x) for x in first["high"]) if first.get("high") is not None else None,
+        low=low,
+        high=high,
         df=first.get("df"),
         provenance=provenance,
         atom_weight=0.0,
