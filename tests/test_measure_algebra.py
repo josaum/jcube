@@ -778,3 +778,17 @@ def test_scaled_affine_inverse_uses_slogdet() -> None:
     assert pushed.kind.value == "gaussian"
     assert pushed.scale is not None
     assert pushed.scale[0] == pytest.approx(0.1)
+
+
+def test_nonsquare_affine_keeps_mixture_continuous_mass() -> None:
+    source = Space("src", "1", 2)
+    target = Space("dst", "1", 1, geometry="interval")
+    mixed = Measure.mixture(
+        source,
+        Measure.dirac(source, (0.0, 0.0)),
+        Measure.gaussian(source, (100.0, 0.0), (1.0, 1.0), n_particles=8),
+        atom_weight=0.5,
+    )
+    projected = AffineMorphism("proj", source, target, ((1.0,), (0.0,)), (0.0,)).apply(mixed)
+    assert projected.mean_vector()[0] == pytest.approx(50.0, abs=15.0)
+    assert projected.sample(256, seed=1).mean() == pytest.approx(50.0, abs=15.0)

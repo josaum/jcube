@@ -814,8 +814,19 @@ class Morphism:
 
     def apply(self, measure: Measure) -> Measure:
         self.source.require_compatible(measure.space, context=f"{self.kind}.apply")
-        mapped = np.asarray(self._map_points(measure.as_matrix()), dtype=np.float64)
         value_kind = measure.value_kind
+        if measure.kind is MeasureKind.MIXTURE:
+            draws = measure.sample(max(len(measure.particles), 64), seed=42)
+            mapped = np.asarray(self._map_points(draws), dtype=np.float64)
+            return Measure.empirical(
+                self.target,
+                mapped,
+                value_kind=value_kind,
+                provenance=self.morphism_id,
+                kind=MeasureKind.EMPIRICAL,
+                operator_id=self.morphism_id,
+            )
+        mapped = np.asarray(self._map_points(measure.as_matrix()), dtype=np.float64)
         kind = MeasureKind.EMPIRICAL if measure.kind is not MeasureKind.DIRAC else MeasureKind.DIRAC
         if measure.kind is MeasureKind.DIRAC and mapped.shape[0] == 1:
             return Measure.dirac(
@@ -1443,19 +1454,6 @@ class DerivationMorphism(Morphism):
         raise ValueError(f"unsupported derivation operator {self.operator!r}")
 
     def apply(self, measure: Measure) -> Measure:
-        self.source.require_compatible(measure.space, context="derivation.apply")
-        atom_weight = 1.0 if measure.atom_weight is None else float(measure.atom_weight)
-        if measure.kind is MeasureKind.MIXTURE or atom_weight < 1.0:
-            draws = measure.sample(max(len(measure.particles), 64), seed=42)
-            mapped = np.asarray(self._map_points(draws), dtype=np.float64)
-            return Measure.empirical(
-                self.target,
-                mapped,
-                value_kind=ValueKind.COMPUTABLE,
-                provenance=self.morphism_id,
-                kind=MeasureKind.COMPUTABLE,
-                operator_id=self.morphism_id,
-            )
         pushed = super().apply(measure)
         return Measure.empirical(
             self.target,
