@@ -26,7 +26,7 @@ Comparing or combining objects from incompatible spaces **without** an explicit 
 
 - Dirac and empirical / categorical laws use `atom_weight = 1` and normalized atomic weights.
 - Gaussian, Student-t, Uniform, and uninformative continuous laws use `atom_weight = 0` plus analytic `mean` / `scale` / `df` / bounds.
-- `combine_measures` builds `MeasureKind.MIXTURE` when an atomic law is combined with a continuous law, preserving both components.
+- `combine_measures` builds `MeasureKind.MIXTURE` when an atomic law is combined with a continuous law, preserving both components. Combining an existing mixture with another continuous law pools both continuous components with their outer mixing masses.
 - Out-of-bounds observed scalars stay Dirac observations and are flagged in `params["bounds_violation"]` instead of being replaced by a uniform prior.
 
 ### Value kinds as measures
@@ -60,7 +60,7 @@ scores = panel.transport(flow)
 jc.compare_atoms(jc.Atom(src, (5.4, 140.0)), jc.Atom(dst, (0.2,)))
 ```
 
-Invertible `IdentityMorphism`, square `AffineMorphism`, and `OrthogonalMorphism` expose `inverse()` and `log_det_jacobian`. Analytic Gaussian / Uniform / Student-t parameters and mixed components are pushed through those maps; atoms transform as `T_# δ_x = δ_{T(x)}` with no Jacobian distortion. `OrthogonalMorphism` rejects matrices that fail `Q^T Q ≈ I`.
+Invertible `IdentityMorphism`, square `AffineMorphism`, and `OrthogonalMorphism` expose `inverse()` and `log_det_jacobian`. Analytic Gaussian / Uniform / Student-t parameters and mixed components are pushed through those maps; atoms transform as `T_# δ_x = δ_{T(x)}` with no Jacobian distortion. Signed-permutation bounds, including identity maps, are transformed axis-wise rather than by enumerating `2^d` box corners. `OrthogonalMorphism` rejects matrices that fail `Q^T Q ≈ I`.
 
 `TailFlowMorphism` is a many-to-one density / tail **scoring** morphism. It is not invertible. It calls native `tailflow_score_table` when `libjcube_arrow_ipc` is loaded, otherwise a finite NumPy Student-t surrogate. `JEPAPredictMorphism` likewise prefers native `predict_sequence`. When `JCUBE_REQUIRE_NATIVE=1`, a missing or failing native kernel raises instead of selecting the NumPy fallback (`INV-008`). `OrthogonalMorphism.from_pairs` reuses the Python/NumPy `fit_orthogonal_procrustes` helper. Geometry monitors reuse `mutual_knn` and `unbiased_linear_cka`.
 
@@ -102,7 +102,7 @@ Holland's schema theorem treats a schema as a building block shared by many stri
 
 ### Generalized Shannon information
 
-Exact values, missing priors, bounds, futures, and computable pushforwards must be commensurable. `generalized_entropy_bits` assigns Dirac observations **0 bits**, uses exact discrete Shannon entropy for atomic / categorical laws, and uses closed-form differential entropy for Uniform, Gaussian, and Student-t laws. Empirical continuous particles fall back to a bin-dependent histogram estimator. `kl_divergence_bits` returns `inf` on support mismatch, including Dirac-vs-Dirac, Dirac-vs-continuous, and positive mass where the reference has zero mass. Missingness is an explicit high-entropy prior, so "unknown" is comparable to "bounded" and "observed" instead of being dropped as SQL `NULL`.
+Exact values, missing priors, bounds, futures, and computable pushforwards must be commensurable. `generalized_entropy_bits` assigns Dirac observations **0 bits**, uses exact discrete Shannon entropy for atomic / categorical laws, and uses closed-form differential entropy for Uniform, Gaussian, and Student-t laws. Bounded Gaussian, predictive, computable, and Student-t laws that fall back to a histogram add the differential bin-width correction so a law supported on an interval of width 1 cannot report positive discrete entropy. Empirical continuous particles fall back to a bin-dependent histogram estimator. `kl_divergence_bits` returns `inf` on support mismatch, including Dirac-vs-Dirac, Dirac-vs-continuous, and positive mass where the reference has zero mass. Missingness is an explicit high-entropy prior, so "unknown" is comparable to "bounded" and "observed" instead of being dropped as SQL `NULL`.
 
 ### John von Neumann — data / operator duality
 

@@ -627,3 +627,51 @@ def test_uniform_kl_checks_every_axis_after_degenerate_match() -> None:
     left = Measure.uniform(space, (0.0, 0.0), (0.0, 1.0))
     right = Measure.uniform(space, (0.0, 2.0), (0.0, 3.0))
     assert math.isinf(kl_divergence_bits(left, right))
+
+
+def test_identity_affine_maps_high_dimensional_bounds_without_corner_enumeration() -> None:
+    dim = 32
+    space = Space("box", "1", dim, geometry="interval")
+    low = tuple(0.0 for _ in range(dim))
+    high = tuple(1.0 for _ in range(dim))
+    weight = tuple(tuple(1.0 if i == j else 0.0 for j in range(dim)) for i in range(dim))
+    pushed = AffineMorphism("id", space, space, weight, tuple(0.0 for _ in range(dim))).apply(
+        Measure.uniform(space, low, high)
+    )
+    assert pushed.low == pytest.approx(low)
+    assert pushed.high == pytest.approx(high)
+
+
+def test_combining_mixture_with_continuous_pools_both_continuous_laws() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    mixed = Measure.mixture(
+        space,
+        Measure.dirac(space, (0.0,)),
+        Measure.gaussian(space, (0.0,), (1.0,), n_particles=8),
+        atom_weight=0.5,
+    )
+    combined = combine_measures(mixed, Measure.gaussian(space, (100.0,), (1.0,), n_particles=8))
+    assert combined.atom_weight == pytest.approx(0.25)
+    assert combined.mean_vector()[0] == pytest.approx(50.0)
+    assert combined.params["continuous_components"]
+    assert combined.sample(1024, seed=1).mean() == pytest.approx(50.0, abs=8.0)
+
+
+def test_bounded_gaussian_entropy_respects_support_width() -> None:
+    space = Space("gauss", "1", 1, geometry="interval")
+    base = Measure.gaussian(space, (0.0,), (1.0,), n_particles=32)
+    bounded = Measure(
+        space=space,
+        kind=base.kind,
+        value_kind=base.value_kind,
+        particles=base.particles,
+        weights=base.weights,
+        mean=base.mean,
+        scale=base.scale,
+        low=(1.0,),
+        high=(2.0,),
+        atom_weight=0.0,
+        continuous_kind=base.kind,
+    )
+    assert generalized_entropy_bits(bounded) <= 0.0
+    assert generalized_entropy_bits(base) > 2.0

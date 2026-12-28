@@ -412,6 +412,25 @@ class Measure:
     def continuous_component(self) -> Measure | None:
         if self.atom_weight is None or self.atom_weight >= 1.0:
             return None
+        components = self.params.get("continuous_components") if self.params else None
+        if components:
+            return Measure(
+                space=self.space,
+                kind=MeasureKind.MIXTURE,
+                value_kind=self.value_kind,
+                particles=self.particles,
+                weights=self.weights,
+                mean=self.mean,
+                scale=self.scale,
+                low=self.low,
+                high=self.high,
+                df=self.df,
+                provenance=self.provenance,
+                operator_id=self.operator_id,
+                params=self.params,
+                atom_weight=0.0,
+                continuous_kind=self.continuous_kind or MeasureKind.GAUSSIAN,
+            )
         kind = self.continuous_kind or self.kind
         if kind is MeasureKind.MIXTURE:
             kind = MeasureKind.GAUSSIAN
@@ -743,6 +762,7 @@ class Measure:
             provenance=provenance,
             atom_weight=float(atom_weight),
             continuous_kind=cont_kind,
+            params=dict(continuous.params) if continuous.params else {},
         )
 
     @classmethod
@@ -899,13 +919,21 @@ def _transform_bounds(
         return (float(mapped.min()),), (float(mapped.max()),)
     signed = np.abs(weight)
     if (
-        np.allclose(signed.sum(axis=0), 1.0)
+        weight.shape[0] == weight.shape[1]
+        and np.allclose(signed.sum(axis=0), 1.0)
         and np.allclose(signed.sum(axis=1), 1.0)
         and np.all((signed == 0.0) | np.isclose(signed, 1.0))
     ):
-        corners = np.array(np.meshgrid(*zip(lo, hi, strict=True), indexing="ij")).reshape(weight.shape[0], -1).T
-        mapped = corners @ weight + bias
-        return tuple(float(x) for x in mapped.min(axis=0)), tuple(float(x) for x in mapped.max(axis=0))
+        mapped_low = np.empty(weight.shape[1], dtype=np.float64)
+        mapped_high = np.empty(weight.shape[1], dtype=np.float64)
+        for axis in range(weight.shape[1]):
+            source_axis = int(np.argmax(signed[:, axis]))
+            scale = float(weight[source_axis, axis])
+            first = scale * float(lo[source_axis]) + float(bias[axis])
+            second = scale * float(hi[source_axis]) + float(bias[axis])
+            mapped_low[axis] = min(first, second)
+            mapped_high[axis] = max(first, second)
+        return tuple(float(x) for x in mapped_low), tuple(float(x) for x in mapped_high)
     if _is_diagonal(weight):
         mapped_low = lo * np.diag(weight) + bias
         mapped_high = hi * np.diag(weight) + bias
@@ -1682,68 +1710,131 @@ def _condition_vocabulary(
     )
 
 
+def _measure_atom_weight(measure: Measure) -> float:
+    return 1.0 if measure.atom_weight is None else float(measure.atom_weight)
+
+
+def _pooled_atomic_support(measure: Measure, share: float) -> tuple[list[tuple[float, ...]], list[float]]:
+    atom = _measure_atom_weight(measure)
+    if atom <= 0.0 or share <= 0.0:
+        return [], []
+    atomic = measure.atomic_component() or measure
+    return list(atomic.particles), [share * atom * float(weight) for weight in atomic.weights]
+
+
+def _pooled_continuous_records(measure: Measure, share: float) -> list[dict[str, Any]]:
+    atom = _measure_atom_weight(measure)
+    cont_mass = share * (1.0 - atom)
+    if cont_mass <= 0.0:
+        return []
+    components = measure.params.get("continuous_components") if measure.params else None
+    if components:
+        records: list[dict[str, Any]] = []
+        for component in components:
+            record = dict(component)
+            record["weight"] = cont_mass * float(component["weight"])
+            records.append(record)
+        return records
+    continuous = measure if atom <= 0.0 else (measure.continuous_component() or measure)
+    return [_continuous_component_record(continuous, cont_mass)]
+
+
+def _continuous_measure_from_records(
+    space: Space,
+    records: Sequence[Mapping[str, Any]],
+    *,
+    value_kind: ValueKind,
+    provenance: str,
+) -> Measure:
+    if not records:
+        raise ValueError("continuous combination requires at least one component")
+    total = sum(float(record["weight"]) for record in records)
+    normalized: list[dict[str, Any]] = []
+    for record in records:
+        item = dict(record)
+        item["weight"] = float(record["weight"]) / max(total, 1e-15)
+        normalized.append(item)
+    if len(normalized) == 1:
+        reconstructed = _component_measure(space, normalized[0])
+        return Measure(
+            space=reconstructed.space,
+            kind=reconstructed.kind,
+            value_kind=value_kind,
+            particles=reconstructed.particles,
+            weights=reconstructed.weights,
+            mean=reconstructed.mean,
+            scale=reconstructed.scale,
+            low=reconstructed.low,
+            high=reconstructed.high,
+            df=reconstructed.df,
+            provenance=provenance,
+            atom_weight=0.0,
+            continuous_kind=reconstructed.continuous_kind or reconstructed.kind,
+            params=reconstructed.params,
+        )
+    mean = tuple(
+        float(x)
+        for x in sum(
+            (float(record["weight"]) * np.asarray(record["mean"], dtype=np.float64) for record in normalized),
+            np.zeros(space.dimension),
+        )
+    )
+    particles: list[tuple[float, ...]] = []
+    weights: list[float] = []
+    for record in normalized:
+        component = _component_measure(space, record)
+        particles.extend(component.particles)
+        weights.extend(float(record["weight"]) * float(weight) for weight in component.weights)
+    first = normalized[0]
+    return Measure(
+        space=space,
+        kind=MeasureKind.MIXTURE,
+        value_kind=value_kind,
+        particles=tuple(particles),
+        weights=tuple(weights),
+        mean=mean,
+        scale=tuple(float(x) for x in first["scale"]) if first.get("scale") is not None else None,
+        low=tuple(float(x) for x in first["low"]) if first.get("low") is not None else None,
+        high=tuple(float(x) for x in first["high"]) if first.get("high") is not None else None,
+        df=first.get("df"),
+        provenance=provenance,
+        atom_weight=0.0,
+        continuous_kind=MeasureKind(str(first["kind"])),
+        params={"continuous_components": tuple(normalized)},
+    )
+
+
 def combine_measures(left: Measure, right: Measure, *, morphism: Morphism | None = None) -> Measure:
     transported = right if morphism is None else right.transport(morphism)
     left.space.require_compatible(transported.space, context="combine_measures")
-    left_atom = 1.0 if left.atom_weight is None else float(left.atom_weight)
-    right_atom = 1.0 if transported.atom_weight is None else float(transported.atom_weight)
+    left_atom = _measure_atom_weight(left)
+    right_atom = _measure_atom_weight(transported)
     left_atomic = left_atom >= 1.0 and left.kind is not MeasureKind.MIXTURE
     right_atomic = right_atom >= 1.0 and transported.kind is not MeasureKind.MIXTURE
     if left_atomic and right_atomic:
         particles = left.particles + transported.particles
         weights = tuple(0.5 * w for w in left.weights) + tuple(0.5 * w for w in transported.weights)
         return Measure.empirical(left.space, particles, weights, value_kind=left.value_kind, provenance="mixture")
-    both_continuous = (not left_atomic) and (not right_atomic)
-    neither_mixture = left.kind is not MeasureKind.MIXTURE and transported.kind is not MeasureKind.MIXTURE
-    if both_continuous and neither_mixture:
-        # Continuous-continuous combination stays a mixture with zero atomic mass metadata.
-        particles = left.particles + transported.particles
-        weights = tuple(0.5 * w for w in left.weights) + tuple(0.5 * w for w in transported.weights)
-        components = (
-            _continuous_component_record(left, 0.5),
-            _continuous_component_record(transported, 0.5),
-        )
-        mean = tuple(float(x) for x in 0.5 * (left.mean_vector() + transported.mean_vector()))
-        return Measure(
-            space=left.space,
-            kind=MeasureKind.MIXTURE,
-            value_kind=left.value_kind,
-            particles=particles,
-            weights=weights,
-            mean=mean,
-            scale=left.scale,
-            low=left.low,
-            high=left.high,
-            df=left.df,
-            provenance="mixture",
-            atom_weight=0.0,
-            continuous_kind=left.continuous_kind or left.kind,
-            params={"continuous_components": components},
-        )
+    atomic_particles, atomic_weights = _pooled_atomic_support(left, 0.5)
+    right_particles, right_weights = _pooled_atomic_support(transported, 0.5)
+    atomic_particles.extend(right_particles)
+    atomic_weights.extend(right_weights)
     atom_weight = 0.5 * left_atom + 0.5 * right_atom
-    atomic_particles: list[tuple[float, ...]] = []
-    atomic_weights: list[float] = []
-    if left_atom > 0.0:
-        left_atomic_measure = left.atomic_component() or left
-        share = 0.5 * left_atom / max(atom_weight, 1e-15)
-        atomic_particles.extend(left_atomic_measure.particles)
-        atomic_weights.extend(share * w for w in left_atomic_measure.weights)
-    if right_atom > 0.0:
-        right_atomic_measure = transported.atomic_component() or transported
-        share = 0.5 * right_atom / max(atom_weight, 1e-15)
-        atomic_particles.extend(right_atomic_measure.particles)
-        atomic_weights.extend(share * w for w in right_atomic_measure.weights)
-    continuous = None
-    if left_atom < 1.0:
-        continuous = left.continuous_component() or left
-    elif right_atom < 1.0:
-        continuous = transported.continuous_component() or transported
+    records = _pooled_continuous_records(left, 0.5) + _pooled_continuous_records(transported, 0.5)
     if atom_weight >= 1.0 - 1e-15:
         return Measure.empirical(
             left.space, atomic_particles, atomic_weights, value_kind=left.value_kind, provenance="mixture"
         )
-    if atom_weight <= 1e-15 or continuous is None or not atomic_particles:
-        raise ValueError("mixture combination requires both atomic and continuous mass")
+    if not records:
+        raise ValueError("mixture combination requires a continuous component")
+    continuous = _continuous_measure_from_records(
+        left.space,
+        records,
+        value_kind=left.value_kind,
+        provenance="mixture",
+    )
+    if atom_weight <= 1e-15 or not atomic_particles:
+        return continuous
     atomic = Measure.empirical(left.space, atomic_particles, atomic_weights, value_kind=left.value_kind)
     return Measure.mixture(
         left.space,

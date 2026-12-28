@@ -1161,6 +1161,28 @@ def test_constrained_identity_lineage_keeps_ratio_one() -> None:
     assert np.allclose(ratio, 1.0)
 
 
+def test_unresolved_derived_fields_keep_declared_bounds() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"x": [1.0, 2.0]}),
+        table_name="t",
+        specs=(
+            FieldSpec("x", scalar_space("t.x")),
+            FieldSpec(
+                "z",
+                scalar_space("t.z"),
+                value_kind=ValueKind.COMPUTABLE,
+                bounds=(10.0, 20.0),
+                derivation="sum",
+                source_fields=("missing_src",),
+            ),
+        ),
+    )
+    missing = compiled.measure("z", 0)
+    assert missing.low == (10.0,)
+    assert missing.high == (20.0,)
+    assert missing.mean_vector()[0] == pytest.approx(15.0)
+
+
 def test_cross_geometry_overlap_mi_is_symmetric() -> None:
     graph = compile_ontology_graph(
         {"t": pa.table({"cat": ["A", "B"], "num": [0.1, 0.2]})},

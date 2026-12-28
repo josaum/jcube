@@ -188,6 +188,14 @@ def _categorical_missing(space: Space, vocabulary: tuple[str, ...], *, provenanc
 def _missing_for_spec(spec: FieldSpec, *, provenance: str) -> Measure:
     if spec.space.geometry == "discrete" and spec.vocabulary:
         return _categorical_missing(spec.space, spec.vocabulary, provenance=provenance)
+    if spec.bounds is not None:
+        lo, hi = spec.bounds
+        return Measure.missing(
+            spec.space,
+            low=(lo,) * spec.space.dimension,
+            high=(hi,) * spec.space.dimension,
+            provenance=provenance,
+        )
     return Measure.missing(spec.space, provenance=provenance)
 
 
@@ -409,7 +417,13 @@ def _attach_computable_and_future(
                 table.columns[spec.name] = GeneralizedColumn(
                     spec=spec,
                     measures=tuple(
-                        _missing_for_spec(spec, provenance=f"{spec.name}:unresolved-dependency")
+                        _project_categorical_support(
+                            _project_field_bounds(
+                                _missing_for_spec(spec, provenance=f"{spec.name}:unresolved-dependency"),
+                                spec,
+                            ),
+                            spec,
+                        )
                         for _ in range(table.n_rows)
                     ),
                 )

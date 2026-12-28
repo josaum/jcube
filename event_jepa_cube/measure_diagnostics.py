@@ -193,7 +193,13 @@ def generalized_entropy_bits(measure: Measure, *, bins: int = 16, n: int = 128, 
     probs = _histogram_probs(samples, bins=bins, low=low, high=high)
     entropy = float(shannon_entropy_bits(probs))
     kind = measure.continuous_kind or measure.kind
-    if kind is MeasureKind.STUDENT_T and measure.low is not None and measure.high is not None:
+    bounded_density = {
+        MeasureKind.GAUSSIAN,
+        MeasureKind.PREDICTIVE,
+        MeasureKind.COMPUTABLE,
+        MeasureKind.STUDENT_T,
+    }
+    if kind in bounded_density and measure.low is not None and measure.high is not None:
         for lo, hi in zip(measure.low, measure.high, strict=True):
             width = max(float(hi) - float(lo), 1e-12) / float(bins)
             entropy += math.log2(width)
