@@ -235,31 +235,43 @@ def lift_scalar(
         if spec.bounds is None:
             return gaussian
         lo, hi = spec.bounds
-        clipped_particles = tuple(tuple(min(max(x, lo), hi) for x in row) for row in gaussian.particles)
-        return Measure(
+        bounded = Measure(
             space=gaussian.space,
             kind=gaussian.kind,
             value_kind=ValueKind.DISTRIBUTION,
-            particles=clipped_particles,
+            particles=gaussian.particles,
             weights=gaussian.weights,
             mean=gaussian.mean,
             scale=gaussian.scale,
             low=(lo,),
             high=(hi,),
             provenance=gaussian.provenance,
+            atom_weight=0.0,
+            continuous_kind=gaussian.kind,
+        )
+        draws = bounded.sample(max(len(gaussian.particles), 16), seed=42)
+        return Measure(
+            space=gaussian.space,
+            kind=gaussian.kind,
+            value_kind=ValueKind.DISTRIBUTION,
+            particles=tuple(tuple(float(x) for x in row) for row in draws),
+            weights=tuple(1.0 / float(len(draws)) for _ in draws),
+            mean=gaussian.mean,
+            scale=gaussian.scale,
+            low=(lo,),
+            high=(hi,),
+            provenance=gaussian.provenance,
+            atom_weight=0.0,
+            continuous_kind=gaussian.kind,
         )
     if spec.bounds is not None:
         lo, hi = spec.bounds
-        if numeric < lo or numeric > hi:
-            clipped = min(max(numeric, lo), hi)
-            return Measure.uniform(
-                space,
-                (lo,),
-                (hi,),
-                value_kind=ValueKind.BOUNDED,
-                provenance=f"{spec.name}:out-of-bounds:{clipped}",
-            )
-        atom = Measure.dirac(space, (numeric,), provenance=f"{spec.name}:observed")
+        violated = numeric < lo or numeric > hi
+        atom = Measure.dirac(
+            space,
+            (numeric,),
+            provenance=f"{spec.name}:out-of-bounds" if violated else f"{spec.name}:observed",
+        )
         return Measure(
             space=atom.space,
             kind=atom.kind,
@@ -270,6 +282,8 @@ def lift_scalar(
             low=(lo,),
             high=(hi,),
             provenance=atom.provenance,
+            params={"bounds_violation": violated, "observed": numeric},
+            atom_weight=1.0,
         )
     return Measure.dirac(space, (numeric,), provenance=f"{spec.name}:observed")
 

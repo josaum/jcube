@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pyarrow as pa
 import pytest
@@ -198,16 +200,22 @@ def test_absent_bounded_column_uses_declared_prior() -> None:
 
 def test_vocabulary_constraint_uses_column_codes() -> None:
     table = pa.table({"grade": ["A", "B", "C"]})
-    compiled = compile_arrow_table(
-        table,
+    with pytest.raises(ValueError, match="zero remaining mass"):
+        compile_arrow_table(
+            table,
+            table_name="items",
+            specs=(FieldSpec("grade", scalar_space("items.grade", geometry="discrete"), vocabulary=("A", "B", "C")),),
+            constraints=(ConstraintSpec("grade-vocab", "vocabulary", ("grade",), {"allowed": ("B", "C")}),),
+        )
+    kept = compile_arrow_table(
+        pa.table({"grade": ["B", "C"]}),
         table_name="items",
         specs=(FieldSpec("grade", scalar_space("items.grade", geometry="discrete"), vocabulary=("A", "B", "C")),),
         constraints=(ConstraintSpec("grade-vocab", "vocabulary", ("grade",), {"allowed": ("B", "C")}),),
     )
-    codes = [compiled.measure("grade", i).mean_vector()[0] for i in range(3)]
-    assert codes[0] == pytest.approx(1.0)  # A projected onto allowed B
-    assert codes[1] == pytest.approx(1.0)
-    assert codes[2] == pytest.approx(2.0)
+    codes = [kept.measure("grade", i).mean_vector()[0] for i in range(2)]
+    assert codes[0] == pytest.approx(1.0)
+    assert codes[1] == pytest.approx(2.0)
 
 
 def test_computable_identity_preserves_distribution_uncertainty() -> None:
@@ -251,10 +259,10 @@ def test_bounded_distribution_samples_stay_inside_support() -> None:
     assert float(draws.min()) >= 0.0
     assert float(draws.max()) <= 100.0
     assert float(measure.as_matrix().min()) >= 0.0
-    # clip(N(0, 5^2), 0, 100) has expectation ≈ 1.995, not the sampling location 0.
-    assert measure.mean_vector()[0] == pytest.approx(1.994711, abs=1e-5)
+    # N(0, 5^2) conditioned on [0, 100] has expectation ≈ 3.989, not the sampling location 0.
+    assert measure.mean_vector()[0] == pytest.approx(3.989423, abs=1e-5)
     exported = compiled.to_arrow()
-    assert float(exported.column("score__mean")[0].as_py()) == pytest.approx(1.994711, abs=1e-5)
+    assert float(exported.column("score__mean")[0].as_py()) == pytest.approx(3.989423, abs=1e-5)
 
 
 def test_unknown_vocabulary_label_is_rejected() -> None:
@@ -310,7 +318,7 @@ def test_discrete_kl_uses_exact_categories() -> None:
     space = scalar_space("items.grade", geometry="discrete")
     left = Measure.empirical(space, [(0.0,), (1.0,), (63.0,)])
     right = Measure.empirical(space, [(0.0,), (2.0,), (63.0,)])
-    assert kl_divergence_bits(left, right) > 0.2
+    assert math.isinf(kl_divergence_bits(left, right))
 
 
 def test_information_gain_uses_shared_support() -> None:
@@ -681,7 +689,7 @@ def test_unscoped_constraint_edges_cover_every_matching_field() -> None:
 
 
 def test_constraints_apply_before_computable_fields() -> None:
-    table = pa.table({"weight_kg": [100.0], "height_m": [2.0]})
+    table = pa.table({"weight_kg": [80.0], "height_m": [2.0]})
     compiled = compile_arrow_table(
         table,
         table_name="patients",
@@ -700,11 +708,51 @@ def test_constraints_apply_before_computable_fields() -> None:
     )
     assert compiled.measure("weight_kg", 0).mean_vector()[0] == pytest.approx(80.0)
     assert compiled.measure("bmi", 0).mean_vector()[0] == pytest.approx(20.0)
+    with pytest.raises(ValueError, match="empty"):
+        compile_arrow_table(
+            pa.table({"weight_kg": [100.0], "height_m": [2.0]}),
+            table_name="patients",
+            specs=(
+                FieldSpec("weight_kg", scalar_space("patients.weight_kg")),
+                FieldSpec("height_m", scalar_space("patients.height_m")),
+                FieldSpec(
+                    "bmi",
+                    scalar_space("patients.bmi"),
+                    value_kind=ValueKind.COMPUTABLE,
+                    derivation="bmi",
+                    source_fields=("weight_kg", "height_m"),
+                ),
+            ),
+            constraints=(ConstraintSpec("weight-cap", "bounds", ("weight_kg",), {"low": 0.0, "high": 80.0}),),
+        )
 
 
 def test_derived_constraints_apply_before_dependents() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        compile_arrow_table(
+            pa.table({"x": [10.0]}),
+            table_name="calc",
+            specs=(
+                FieldSpec("x", scalar_space("calc.x")),
+                FieldSpec(
+                    "y",
+                    scalar_space("calc.y"),
+                    value_kind=ValueKind.COMPUTABLE,
+                    derivation="identity",
+                    source_fields=("x",),
+                ),
+                FieldSpec(
+                    "z",
+                    scalar_space("calc.z"),
+                    value_kind=ValueKind.COMPUTABLE,
+                    derivation="identity",
+                    source_fields=("y",),
+                ),
+            ),
+            constraints=(ConstraintSpec("y-bounds", "bounds", ("y",), {"low": 0.0, "high": 1.0}),),
+        )
     compiled = compile_arrow_table(
-        pa.table({"x": [10.0]}),
+        pa.table({"x": [0.5]}),
         table_name="calc",
         specs=(
             FieldSpec("x", scalar_space("calc.x")),
@@ -725,8 +773,8 @@ def test_derived_constraints_apply_before_dependents() -> None:
         ),
         constraints=(ConstraintSpec("y-bounds", "bounds", ("y",), {"low": 0.0, "high": 1.0}),),
     )
-    assert compiled.measure("y", 0).mean_vector()[0] == pytest.approx(1.0)
-    assert compiled.measure("z", 0).mean_vector()[0] == pytest.approx(1.0)
+    assert compiled.measure("y", 0).mean_vector()[0] == pytest.approx(0.5)
+    assert compiled.measure("z", 0).mean_vector()[0] == pytest.approx(0.5)
 
 
 def test_missing_computable_categorical_keeps_vocabulary_prior() -> None:
@@ -874,8 +922,24 @@ def test_anagram_source_fields_keep_independent_draws() -> None:
 
 
 def test_computable_fieldspec_bounds_are_enforced() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        compile_arrow_table(
+            pa.table({"x": [10.0]}),
+            table_name="calc",
+            specs=(
+                FieldSpec("x", scalar_space("calc.x")),
+                FieldSpec(
+                    "y",
+                    scalar_space("calc.y"),
+                    value_kind=ValueKind.COMPUTABLE,
+                    derivation="identity",
+                    source_fields=("x",),
+                    bounds=(0.0, 1.0),
+                ),
+            ),
+        )
     compiled = compile_arrow_table(
-        pa.table({"x": [10.0]}),
+        pa.table({"x": [0.25]}),
         table_name="calc",
         specs=(
             FieldSpec("x", scalar_space("calc.x")),
@@ -891,7 +955,7 @@ def test_computable_fieldspec_bounds_are_enforced() -> None:
     )
     y = compiled.measure("y", 0)
     assert y.value_kind is ValueKind.COMPUTABLE
-    assert y.mean_vector()[0] == pytest.approx(1.0)
+    assert y.mean_vector()[0] == pytest.approx(0.25)
     assert float(y.as_matrix().max()) <= 1.0
     assert y.low == (0.0,)
     assert y.high == (1.0,)
@@ -976,7 +1040,7 @@ def test_future_fieldspec_bounds_are_enforced(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr("event_jepa_cube.native_learning.predict_sequence", _boom)
     compiled = compile_arrow_table(
-        pa.table({"x": [0.0, 1.0]}),
+        pa.table({"x": [0.2, 0.4]}),
         table_name="calc",
         specs=(
             FieldSpec("x", scalar_space("calc.x")),
@@ -992,7 +1056,6 @@ def test_future_fieldspec_bounds_are_enforced(monkeypatch: pytest.MonkeyPatch) -
     )
     future = compiled.measure("forecast", 0)
     assert future.value_kind is ValueKind.FUTURE
-    assert future.mean_vector()[0] == pytest.approx(1.0)
     assert float(future.as_matrix().min()) >= 0.0
     assert float(future.as_matrix().max()) <= 1.0
     assert future.low == (0.0,)
@@ -1015,9 +1078,13 @@ def test_constraint_table_scope_is_exact() -> None:
             ),
         ),
     )
-    graph = compile_ontology_graph(tables, schema=schema)
-    assert graph.tables["patients"].measure("age", 0).mean_vector()[0] == pytest.approx(150.0)
-    assert graph.tables["archived_patients"].measure("age", 0).mean_vector()[0] == pytest.approx(120.0)
+    with pytest.raises(ValueError, match="empty"):
+        compile_ontology_graph(tables, schema=schema)
+    patients_only = compile_ontology_graph(
+        {"patients": tables["patients"]},
+        schema=GeneralizedSchema(tables={"patients": schema.tables["patients"]}),
+    )
+    assert patients_only.tables["patients"].measure("age", 0).mean_vector()[0] == pytest.approx(150.0)
 
 
 def test_example_script_runs(capsys: pytest.CaptureFixture[str]) -> None:
@@ -1033,3 +1100,35 @@ def test_example_script_runs(capsys: pytest.CaptureFixture[str]) -> None:
     captured = capsys.readouterr()
     assert "missing_glucose_kind" in captured.out
     assert "tailflow_receipt" in captured.out
+
+
+def test_out_of_bounds_observation_is_preserved_and_flagged() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"age": [150.0]}),
+        table_name="patients",
+        specs=(FieldSpec("age", scalar_space("patients.age"), value_kind=ValueKind.BOUNDED, bounds=(0.0, 120.0)),),
+    )
+    measure = compiled.measure("age", 0)
+    assert measure.kind.value == "dirac"
+    assert measure.mean_vector()[0] == pytest.approx(150.0)
+    assert measure.params["bounds_violation"] is True
+
+
+def test_cross_space_siblings_compute_row_aligned_overlap_mi() -> None:
+    graph = compile_ontology_graph(
+        {"bits": pa.table({"a": ["0", "1", "0", "1"], "b": ["0", "1", "0", "1"]})},
+        schema=GeneralizedSchema(
+            tables={
+                "bits": (
+                    FieldSpec("a", scalar_space("bits.a", geometry="discrete"), vocabulary=("0", "1")),
+                    FieldSpec("b", scalar_space("bits.b", geometry="discrete"), vocabulary=("0", "1")),
+                )
+            }
+        ),
+    )
+    prior = graph.measures["field:bits::a"]
+    gain = graph.parallel_information_gain("field:bits::a", prior)
+    assert gain["overlap_mi_bits"] == pytest.approx(1.0)
+    observed = Measure.dirac(prior.space, (0.0,))
+    observed_gain = graph.parallel_information_gain("field:bits::a", observed)
+    assert observed_gain["overlap_gain_bits"] == pytest.approx(0.0)

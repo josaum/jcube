@@ -110,14 +110,11 @@ class OntologyGraph:
                     return 0.0
                 left_space = left_cells[0].space
                 right_space = right_cells[0].space
-                if not left_space.compatible_with(right_space):
+                if left_space.dimension != right_space.dimension:
                     return 0.0
                 left_rows = [tuple(float(x) for x in measure.mean_vector()) for measure in left_cells]
                 right_rows = [tuple(float(x) for x in measure.mean_vector()) for measure in right_cells]
-                return mutual_information_bits(
-                    Measure.empirical(left_space, left_rows),
-                    Measure.empirical(right_space, right_rows),
-                )
+                return _row_mutual_information(left_rows, right_rows, left_space, right_space)
         # Cross-table summaries have no joint lineage, so they are not paired observations.
         return 0.0
 
@@ -133,15 +130,18 @@ class OntologyGraph:
         if len(sibling_cells) < 2:
             return 0.0
         sibling_space = sibling_cells[0].space
-        if not observed.space.compatible_with(sibling_space):
+        if observed.space.dimension != sibling_space.dimension:
             return 0.0
-        observed_row = tuple(float(x) for x in observed.mean_vector())
-        observed_rows = [observed_row for _ in sibling_cells]
+        field_cells = table.columns[left_ref[1]].measures if left_ref[1] in table.columns else ()
+        if len(field_cells) != len(sibling_cells):
+            return 0.0
+        if len(observed.particles) == len(sibling_cells):
+            observed_rows = [tuple(float(x) for x in particle) for particle in observed.particles]
+        else:
+            # Field-level observations do not overwrite row cells; keep the prior coupling.
+            observed_rows = [tuple(float(x) for x in measure.mean_vector()) for measure in field_cells]
         sibling_rows = [tuple(float(x) for x in measure.mean_vector()) for measure in sibling_cells]
-        return mutual_information_bits(
-            Measure.empirical(observed.space, observed_rows),
-            Measure.empirical(sibling_space, sibling_rows),
-        )
+        return _row_mutual_information(observed_rows, sibling_rows, observed.space, sibling_space)
 
     def parallel_information_gain(self, field_id: str, observed: Measure) -> dict[str, float]:
         """Entropy reduction on a field and overlapping schema blocks after an observation."""
@@ -167,10 +167,10 @@ class OntologyGraph:
         for sibling in sibling_ids:
             sibling_measure = self.measures[sibling]
             n_overlap += 1
-            if prior.space.compatible_with(sibling_measure.space):
+            if prior.space.dimension == sibling_measure.space.dimension:
                 prior_mi = self._overlap_mutual_information(field_id, sibling)
                 overlapping += prior_mi
-                if observed.space.compatible_with(sibling_measure.space):
+                if observed.space.dimension == sibling_measure.space.dimension:
                     if _same_measure(observed, prior):
                         post_mi = prior_mi
                     else:
@@ -232,6 +232,30 @@ class OntologyGraph:
             ),
             "morphisms": morphisms_to_arrow(tuple(self.morphisms.values())),
         }
+
+
+def _row_mutual_information(
+    left_rows: list[tuple[float, ...]],
+    right_rows: list[tuple[float, ...]],
+    left_space: Any,
+    right_space: Any,
+) -> float:
+    left = Measure.empirical(left_space, left_rows)
+    right = Measure.empirical(right_space, right_rows)
+    # Cross-space siblings still share row lineage; compare the paired coordinates directly.
+    if left.space.compatible_with(right.space):
+        return mutual_information_bits(left, right)
+    aligned_right = Measure.empirical(left_space, right_rows)
+    if left_space.geometry == "discrete" or right_space.geometry == "discrete":
+        left = Measure(
+            space=left_space,
+            kind=left.kind,
+            value_kind=left.value_kind,
+            particles=left.particles,
+            weights=left.weights,
+            atom_weight=1.0,
+        )
+    return mutual_information_bits(left, aligned_right)
 
 
 def _parse_field_node(field_id: str) -> tuple[str, str] | None:

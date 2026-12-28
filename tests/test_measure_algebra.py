@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
@@ -86,8 +88,8 @@ def test_constraint_and_derivation_morphisms() -> None:
     atom = Atom(space, (81.0, 1.8))
     bmi = DerivationMorphism("bmi", space, target, "bmi").apply_atom(atom)
     assert bmi.coordinates[0] == pytest.approx(81.0 / (1.8 * 1.8))
-    clipped = ConstraintMorphism("clip", target, low=(0.0,), high=(20.0,)).apply(bmi.as_measure())
-    assert clipped.mean_vector()[0] <= 20.0
+    with pytest.raises(ValueError, match="empty"):
+        ConstraintMorphism("clip", target, low=(0.0,), high=(20.0,)).apply(bmi.as_measure())
 
 
 def test_tailflow_morphism_pushforward() -> None:
@@ -138,7 +140,7 @@ def test_kl_divergence_respects_disjoint_dirac_support() -> None:
     space = Space("score", "1", 1, geometry="interval")
     left = Measure.dirac(space, (0.0,))
     right = Measure.dirac(space, (100.0,))
-    assert kl_divergence_bits(left, right) > 1.0
+    assert math.isinf(kl_divergence_bits(left, right))
     assert kl_divergence_bits(left, left) == pytest.approx(0.0, abs=1e-9)
 
 
@@ -260,7 +262,7 @@ def test_collapsed_missing_constraint_has_zero_entropy() -> None:
     missing = Measure.missing(space)
     collapsed = ConstraintMorphism("point", space, low=(0.0,), high=(0.0,)).apply(missing)
     assert collapsed.value_kind is ValueKind.MISSING
-    assert generalized_entropy_bits(missing) > 1.0
+    assert generalized_entropy_bits(missing) == pytest.approx(1.0)
     assert generalized_entropy_bits(collapsed) == pytest.approx(0.0)
 
 
@@ -268,8 +270,8 @@ def test_entropy_degeneracy_is_translation_invariant() -> None:
     space = Space("offset", "1", 1, geometry="interval")
     local = Measure.uniform(space, (0.0,), (1.0,), value_kind=ValueKind.BOUNDED)
     shifted = Measure.uniform(space, (1_000_000.0,), (1_000_001.0,), value_kind=ValueKind.BOUNDED)
-    assert generalized_entropy_bits(local) > 1.0
-    assert generalized_entropy_bits(shifted) > 1.0
+    assert generalized_entropy_bits(local) == pytest.approx(0.0)
+    assert generalized_entropy_bits(shifted) == pytest.approx(0.0)
 
 
 def test_identity_transport_preserves_paired_cka() -> None:
@@ -328,3 +330,77 @@ def test_tailflow_required_native_reraises_missing_kernel(monkeypatch: pytest.Mo
     measure = Measure.empirical(source, [(5.4, 140.0), (11.8, 141.0)])
     with pytest.raises(RuntimeError, match="JCUBE_REQUIRE_NATIVE=1"):
         morphism.apply(measure)
+
+
+def test_combine_dirac_and_gaussian_builds_mixture() -> None:
+    from event_jepa_cube.measure_algebra import MeasureKind
+
+    space = Space("mix", "1", 1, geometry="interval")
+    mixed = combine_measures(Measure.dirac(space, (0.0,)), Measure.gaussian(space, (1.0,), (0.5,), n_particles=8))
+    assert mixed.kind is MeasureKind.MIXTURE
+    assert mixed.atom_weight == pytest.approx(0.5)
+    assert mixed.continuous_kind is MeasureKind.GAUSSIAN
+    assert mixed.particles == ((0.0,),)
+    assert mixed.mean == (1.0,)
+
+
+def test_invertible_affine_preserves_gaussian_parameters() -> None:
+    space = Space("aff", "1", 1, geometry="interval")
+    gaussian = Measure.gaussian(space, (1.0,), (2.0,), n_particles=8)
+    morphism = AffineMorphism("scale", space, space, ((3.0,),), (4.0,))
+    pushed = morphism.apply(gaussian)
+    assert pushed.kind.value == "gaussian"
+    assert pushed.mean == pytest.approx((7.0,))
+    assert pushed.scale == pytest.approx((6.0,))
+    assert morphism.log_det_jacobian()[0] == pytest.approx(math.log(3.0))
+    restored = morphism.inverse().apply(pushed)
+    assert restored.mean == pytest.approx((1.0,))
+    atom = morphism.apply(Measure.dirac(space, (1.0,)))
+    assert atom.kind.value == "dirac"
+    assert atom.particles == ((7.0,),)
+
+
+def test_orthogonal_rejects_non_orthogonal_matrix() -> None:
+    space = Space("rot", "1", 1, geometry="interval")
+    with pytest.raises(ValueError, match="Q\\^T Q"):
+        OrthogonalMorphism("bad", space, space, ((5.0,),), (0.0,), (0.0,))
+
+
+def test_uniform_constraint_conditions_support() -> None:
+    space = Space("box", "1", 1, geometry="interval")
+    prior = Measure.uniform(space, (0.0,), (10.0,))
+    conditioned = ConstraintMorphism("cut", space, low=(0.0,), high=(2.0,)).apply(prior)
+    assert conditioned.kind.value == "uniform"
+    assert conditioned.low == (0.0,)
+    assert conditioned.high == (2.0,)
+    draws = conditioned.sample(64, seed=1)
+    assert float(draws.min()) >= 0.0
+    assert float(draws.max()) <= 2.0
+    assert float(np.mean(np.isclose(draws, 2.0))) < 0.2
+
+
+def test_vocabulary_constraint_renormalizes_allowed_mass() -> None:
+    space = Space("grade", "1", 1, geometry="discrete", metric="hamming")
+    prior = Measure.empirical(space, [(0.0,), (1.0,), (2.0,)], weights=(0.2, 0.3, 0.5))
+    conditioned = ConstraintMorphism("vocab", space, allowed=(1.0, 2.0)).apply(prior)
+    masses = {particle[0]: weight for particle, weight in zip(conditioned.particles, conditioned.weights, strict=True)}
+    assert 0.0 not in masses
+    assert masses[1.0] == pytest.approx(0.375)
+    assert masses[2.0] == pytest.approx(0.625)
+    with pytest.raises(ValueError, match="zero remaining mass"):
+        ConstraintMorphism("vocab", space, allowed=(1.0,)).apply(Measure.dirac(space, (0.0,)))
+
+
+def test_analytic_entropy_and_support_mismatch_kl() -> None:
+    from event_jepa_cube.measure_algebra import MeasureKind
+
+    space = Space("info", "1", 1, geometry="interval")
+    uniform = Measure.uniform(space, (0.0,), (4.0,))
+    gaussian = Measure.gaussian(space, (0.0,), (1.0,), n_particles=8)
+    assert generalized_entropy_bits(uniform) == pytest.approx(2.0)
+    assert generalized_entropy_bits(gaussian) == pytest.approx(0.5 * math.log2(2.0 * math.pi * math.e))
+    assert math.isinf(kl_divergence_bits(Measure.dirac(space, (0.0,)), Measure.dirac(space, (5.0,))))
+    assert math.isinf(kl_divergence_bits(Measure.dirac(space, (0.0,)), gaussian))
+    mixed = combine_measures(Measure.dirac(space, (0.0,)), gaussian)
+    assert mixed.kind is MeasureKind.MIXTURE
+    assert math.isinf(kl_divergence_bits(mixed, gaussian))

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -111,16 +112,76 @@ def shannon_entropy_bits(probs: Sequence[float] | FloatArray) -> float:
     return total
 
 
+def _digamma(x: float) -> float:
+    value = float(x)
+    result = 0.0
+    while value < 6.0:
+        result -= 1.0 / value
+        value += 1.0
+    inv = 1.0 / value
+    inv2 = inv * inv
+    return result + math.log(value) - 0.5 * inv - inv2 * (1.0 / 12.0 - inv2 * (1.0 / 120.0 - inv2 / 252.0))
+
+
+def _analytic_continuous_entropy_bits(measure: Measure) -> float | None:
+    kind = measure.continuous_kind or measure.kind
+    uniform_kinds = {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}
+    if kind in uniform_kinds and measure.low is not None and measure.high is not None:
+        total = 0.0
+        for lo, hi in zip(measure.low, measure.high, strict=True):
+            width = float(hi) - float(lo)
+            if width <= 0.0:
+                return 0.0
+            total += math.log2(width)
+        return total
+    if kind in {MeasureKind.GAUSSIAN, MeasureKind.PREDICTIVE, MeasureKind.COMPUTABLE} and measure.scale is not None:
+        if measure.low is not None and measure.high is not None:
+            return None
+        total = 0.0
+        for sig in measure.scale:
+            total += 0.5 * math.log2(2.0 * math.pi * math.e * max(float(sig), 1e-12) ** 2)
+        return total
+    if kind is MeasureKind.STUDENT_T and measure.scale is not None:
+        nu = float(measure.df if measure.df is not None else 4.0)
+        total = 0.0
+        for sig in measure.scale:
+            beta = math.exp(math.lgamma(0.5) + math.lgamma(0.5 * nu) - math.lgamma(0.5 * (nu + 1.0)))
+            nats = math.log(math.sqrt(nu) * max(float(sig), 1e-12) * beta) + 0.5 * (nu + 1.0) * (
+                _digamma(0.5 * (nu + 1.0)) - _digamma(0.5 * nu)
+            )
+            total += nats / math.log(2.0)
+        return total
+    return None
+
+
 def generalized_entropy_bits(measure: Measure, *, bins: int = 16, n: int = 128, seed: int = 42) -> float:
-    """Generalized Shannon entropy in bits over mixed point-mass and density measures."""
+    """Generalized Shannon entropy in bits over mixed point-mass and density measures.
+
+    Dirac laws return 0. Atomic / categorical laws use exact discrete Shannon
+    entropy. Analytic Uniform, Gaussian, and Student-t laws use closed-form
+    differential entropy. Empirical continuous particles fall back to a
+    bin-dependent histogram estimator. Mixed measures report the convex
+    combination of the atomic Shannon term and the continuous differential term.
+    """
     if measure.kind is MeasureKind.DIRAC:
         return 0.0
-    if measure.space.geometry == "discrete":
-        masses: dict[tuple[int, ...], float] = {}
-        for particle, weight in zip(measure.particles, measure.weights, strict=True):
-            key = tuple(int(round(x)) for x in particle)
-            masses[key] = masses.get(key, 0.0) + float(weight)
-        return shannon_entropy_bits(list(masses.values()))
+    atom_weight = 1.0 if measure.atom_weight is None else float(measure.atom_weight)
+    if measure.space.geometry == "discrete" or (atom_weight >= 1.0 and measure.kind is MeasureKind.EMPIRICAL):
+        if measure.space.geometry == "discrete":
+            masses: dict[tuple[int, ...], float] = {}
+            for particle, weight in zip(measure.particles, measure.weights, strict=True):
+                key = tuple(int(round(x)) for x in particle)
+                masses[key] = masses.get(key, 0.0) + float(weight)
+            return shannon_entropy_bits(list(masses.values()))
+    if measure.kind is MeasureKind.MIXTURE and 0.0 < atom_weight < 1.0:
+        atomic = measure.atomic_component()
+        continuous = measure.continuous_component()
+        atomic_h = 0.0 if atomic is None else generalized_entropy_bits(atomic, bins=bins, n=n, seed=seed)
+        cont_h = 0.0 if continuous is None else generalized_entropy_bits(continuous, bins=bins, n=n, seed=seed)
+        return float(atom_weight * atomic_h + (1.0 - atom_weight) * cont_h)
+    analytic = _analytic_continuous_entropy_bits(measure)
+    if analytic is not None:
+        return float(analytic)
     samples = _samples(measure, n=n, seed=seed)
     if measure.low is not None and measure.high is not None and np.array_equal(measure.low, measure.high):
         return 0.0
@@ -152,6 +213,9 @@ def entropy_on_support(
         return 0.0
     if measure.space.geometry == "discrete":
         return shannon_entropy_bits(list(_discrete_masses(measure).values()))
+    analytic = _analytic_continuous_entropy_bits(measure)
+    if analytic is not None:
+        return float(analytic)
     samples = _samples(measure, n=n, seed=seed)
     probs = _histogram_probs(samples, bins=bins, low=low, high=high)
     return shannon_entropy_bits(probs)
@@ -168,26 +232,125 @@ def kl_divergence_bits(
 ) -> float:
     transported = right if morphism is None else right.transport(morphism)
     left.space.require_compatible(transported.space, context="kl_divergence_bits")
-    if left.space.geometry == "discrete":
-        pa = _discrete_masses(left)
-        pb = _discrete_masses(transported)
-        keys = sorted(set(pa) | set(pb))
-        p = np.asarray([pa.get(key, 0.0) + 1e-12 for key in keys], dtype=np.float64)
-        q = np.asarray([pb.get(key, 0.0) + 1e-12 for key in keys], dtype=np.float64)
-        p = p / p.sum()
-        q = q / q.sum()
-        return float(np.sum(p * np.log2(p / q)))
-    a, b = _aligned_samples(left, right, morphism=morphism, n=n, seed=seed)
+    return _mixed_kl_bits(left, transported, bins=bins, n=n, seed=seed)
+
+
+def _atomic_mass(measure: Measure) -> float:
+    return 1.0 if measure.atom_weight is None else float(measure.atom_weight)
+
+
+def _kl_from_masses(pa: dict[Any, float], pb: dict[Any, float]) -> float:
+    total = 0.0
+    for key, mass in pa.items():
+        if mass <= 0.0:
+            continue
+        ref = pb.get(key, 0.0)
+        if ref <= 0.0:
+            return math.inf
+        total += mass * math.log2(mass / ref)
+    return float(total)
+
+
+def _discrete_kl_bits(left: Measure, right: Measure) -> float:
+    if left.space.geometry == "discrete" or right.space.geometry == "discrete":
+        return _kl_from_masses(_discrete_masses(left), _discrete_masses(right))
+    return _kl_from_masses(_particle_masses(left), _particle_masses(right))
+
+
+def _particle_masses(measure: Measure) -> dict[tuple[float, ...], float]:
+    masses: dict[tuple[float, ...], float] = {}
+    for particle, weight in zip(measure.particles, measure.weights, strict=True):
+        key = tuple(float(x) for x in particle)
+        masses[key] = masses.get(key, 0.0) + float(weight)
+    total = sum(masses.values())
+    if total <= 0.0:
+        return masses
+    return {key: value / total for key, value in masses.items()}
+
+
+def _uniform_kl_bits(left: Measure, right: Measure) -> float | None:
+    if left.low is None or left.high is None or right.low is None or right.high is None:
+        return None
+    total = 0.0
+    for l0, l1, r0, r1 in zip(left.low, left.high, right.low, right.high, strict=True):
+        if l0 < r0 or l1 > r1:
+            return math.inf
+        left_w = float(l1) - float(l0)
+        right_w = float(r1) - float(r0)
+        if left_w <= 0.0 or right_w <= 0.0:
+            return 0.0 if left_w == right_w else math.inf
+        total += math.log2(right_w / left_w)
+    return total
+
+
+def _gaussian_kl_bits(left: Measure, right: Measure) -> float | None:
+    if left.mean is None or right.mean is None or left.scale is None or right.scale is None:
+        return None
+    total = 0.0
+    for mu_p, sig_p, mu_q, sig_q in zip(left.mean, left.scale, right.mean, right.scale, strict=True):
+        sp = max(float(sig_p), 1e-12)
+        sq = max(float(sig_q), 1e-12)
+        total += math.log2(sq / sp) + ((sp * sp + (float(mu_p) - float(mu_q)) ** 2) / (2.0 * sq * sq) - 0.5) / math.log(
+            2.0
+        )
+    return float(total)
+
+
+def _mixed_kl_bits(left: Measure, right: Measure, *, bins: int, n: int, seed: int) -> float:
+    left_atom = _atomic_mass(left)
+    right_atom = _atomic_mass(right)
+    left_cont = 1.0 - left_atom
+    right_cont = 1.0 - right_atom
+    if left.kind is MeasureKind.MIXTURE or right.kind is MeasureKind.MIXTURE:
+        atomic_kl = 0.0
+        cont_kl = 0.0
+        if left_atom > 0.0:
+            if right_atom <= 0.0:
+                return math.inf
+            left_atomic = left.atomic_component() or left
+            right_atomic = right.atomic_component() or right
+            atomic_kl = _discrete_kl_bits(left_atomic, right_atomic)
+        if left_cont > 0.0:
+            if right_cont <= 0.0:
+                return math.inf
+            left_c = left.continuous_component() or left
+            right_c = right.continuous_component() or right
+            cont_kl = _mixed_kl_bits(left_c, right_c, bins=bins, n=n, seed=seed)
+        return float(left_atom * atomic_kl + left_cont * cont_kl)
+    if left_atom > 0.0 and right_atom <= 0.0 and left.space.geometry != "discrete":
+        return math.inf
+    if left.space.geometry == "discrete" or (left_atom >= 1.0 and right_atom >= 1.0):
+        return _discrete_kl_bits(left, right)
+    if left.kind is MeasureKind.DIRAC and right.kind is MeasureKind.DIRAC:
+        return 0.0 if left.particles == right.particles else math.inf
+    if left_cont > 0.0 and right_cont <= 0.0:
+        return math.inf
+    left_kind = left.continuous_kind or left.kind
+    right_kind = right.continuous_kind or right.kind
+    if left_kind in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE} and right_kind in {
+        MeasureKind.UNIFORM,
+        MeasureKind.UNINFORMATIVE,
+    }:
+        analytic = _uniform_kl_bits(left, right)
+        if analytic is not None:
+            return float(analytic)
+    if left_kind is MeasureKind.GAUSSIAN and right_kind is MeasureKind.GAUSSIAN:
+        analytic = _gaussian_kl_bits(left, right)
+        if analytic is not None:
+            return float(analytic)
+    a, b = _aligned_samples(left, right, morphism=None, n=n, seed=seed)
     lo = np.minimum(a.min(axis=0), b.min(axis=0))
     hi = np.maximum(a.max(axis=0), b.max(axis=0))
     pa = _histogram_masses(a, bins=bins, low=lo, high=hi)
     pb = _histogram_masses(b, bins=bins, low=lo, high=hi)
-    keys = sorted(set(pa) | set(pb))
-    p = np.asarray([pa.get(key, 0.0) + 1e-12 for key in keys], dtype=np.float64)
-    q = np.asarray([pb.get(key, 0.0) + 1e-12 for key in keys], dtype=np.float64)
-    p = p / p.sum()
-    q = q / q.sum()
-    return float(np.sum(p * np.log2(p / q)))
+    total = 0.0
+    for key, mass in pa.items():
+        ref = pb.get(key, 0.0)
+        if mass > 0.0 and ref <= 0.0:
+            return math.inf
+        if mass > 0.0:
+            total += mass * math.log2(mass / ref)
+    return float(total)
 
 
 def mutual_information_bits(

@@ -14,7 +14,7 @@ Runnable walkthrough: [`examples/ontology_measure_algebra.py`](../examples/ontol
 | :--- | :--- |
 | `Space` | Named embedding / value space: `space_id`, `version`, `dimension`, `geometry`, `metric`, `provenance`. |
 | `Atom` | Immutable Dirac point mass `δ_e` in one `Space`. |
-| `Measure` | Mixed atomic + continuous representation: Dirac, empirical, Gaussian, Student-t, uniform, uninformative, predictive, computable. |
+| `Measure` | Canonical mixed law `μ = (1-α) μ_cont + α Σ_i w_i δ_{x_i}` with `atom_weight` `α ∈ [0, 1]`. |
 | `Morphism` | Explicit typed map (`identity`, `affine`, `orthogonal`, `tailflow`, `jepa`, `constraint`, `derivation`, `compose`). |
 | `ValueKind` | Semantic role of a cell: `observed`, `distribution`, `bounded`, `missing`, `future`, `computable`. |
 | `GeneralizedTable` | Arrow table compiled so **every cell is a `Measure`**. |
@@ -22,15 +22,22 @@ Runnable walkthrough: [`examples/ontology_measure_algebra.py`](../examples/ontol
 
 Comparing or combining objects from incompatible spaces **without** an explicit morphism raises `SpaceMismatchError`.
 
+### Mixed-measure representation
+
+- Dirac and empirical / categorical laws use `atom_weight = 1` and normalized atomic weights.
+- Gaussian, Student-t, Uniform, and uninformative continuous laws use `atom_weight = 0` plus analytic `mean` / `scale` / `df` / bounds.
+- `combine_measures` builds `MeasureKind.MIXTURE` when an atomic law is combined with a continuous law, preserving both components.
+- Out-of-bounds observed scalars stay Dirac observations and are flagged in `params["bounds_violation"]` instead of being replaced by a uniform prior.
+
 ### Value kinds as measures
 
 | Kind | Measure |
 | :--- | :--- |
 | Observed exact value | Dirac `δ_x` |
-| Continuous / heavy-tailed | Gaussian or Student-t (TailFlow-compatible) |
-| Bounded interval | Uniform (or clipped Dirac) on `[low, high]` |
+| Continuous / heavy-tailed | Gaussian or Student-t |
+| Bounded interval | Uniform, or a Gaussian conditioned on `[low, high]` |
 | Missing | Explicit uninformative / conditioned prior — never an opaque null |
-| Future | Predictive measure from `JEPAPredictMorphism` (`predict_sequence` when native kernels are present) |
+| Future | Predictive measure from `JEPAPredictMorphism` |
 | Computable | Pushforward through a `DerivationMorphism` (`bmi`, `ratio`, `sum`, …) |
 
 Arrow interchange (`spaces_to_arrow`, `atoms_to_arrow`, `measures_to_arrow`, `OntologyGraph.to_arrow`) stamps `jcube.measure = jcube-measure-v1`.
@@ -53,7 +60,15 @@ scores = panel.transport(flow)
 jc.compare_atoms(jc.Atom(src, (5.4, 140.0)), jc.Atom(dst, (0.2,)))
 ```
 
-`TailFlowMorphism` calls native `tailflow_score_table` when `libjcube_arrow_ipc` is loaded, otherwise a finite NumPy Student-t surrogate so the algebra remains runnable. `JEPAPredictMorphism` likewise prefers native `predict_sequence`. When `JCUBE_REQUIRE_NATIVE=1`, a missing or failing native kernel raises instead of selecting the NumPy fallback (`INV-008`). `OrthogonalMorphism.from_pairs` reuses `fit_orthogonal_procrustes`. Geometry monitors reuse `mutual_knn` and `unbiased_linear_cka`.
+Invertible `IdentityMorphism`, square `AffineMorphism`, and `OrthogonalMorphism` expose `inverse()` and `log_det_jacobian`. Analytic Gaussian / Uniform / Student-t parameters and mixed components are pushed through those maps; atoms transform as `T_# δ_x = δ_{T(x)}` with no Jacobian distortion. `OrthogonalMorphism` rejects matrices that fail `Q^T Q ≈ I`.
+
+`TailFlowMorphism` is a many-to-one density / tail **scoring** morphism. It is not invertible. It calls native `tailflow_score_table` when `libjcube_arrow_ipc` is loaded, otherwise a finite NumPy Student-t surrogate. `JEPAPredictMorphism` likewise prefers native `predict_sequence`. When `JCUBE_REQUIRE_NATIVE=1`, a missing or failing native kernel raises instead of selecting the NumPy fallback (`INV-008`). `OrthogonalMorphism.from_pairs` reuses the Python/NumPy `fit_orthogonal_procrustes` helper. Geometry monitors reuse `mutual_knn` and `unbiased_linear_cka`.
+
+`ConstraintMorphism` conditions laws rather than clipping them onto a boundary:
+
+- Uniform `[0, 10]` constrained to `[0, 2]` becomes Uniform `[0, 2]`.
+- Gaussian / particle laws are truncated and renormalized; empty support fails closed.
+- Vocabulary constraints filter and renormalize allowed category mass; zero remaining mass fails closed.
 
 Compile a relational schema:
 
@@ -71,7 +86,7 @@ print(graph.parallel_information_gain("field:labs.glucose", observed))
 `compile_ontology_graph` binds:
 
 1. Existing `load_tbox` / `TBoxContract` classes, properties, domains, and ranges.
-2. Arrow tables lifted by `compile_arrow_table` (null → missing prior; declared bounds/vocabularies hashed into discrete space identity; computable and future fields that keep declared space versions, categorical support, and independent source draws).
+2. Arrow tables lifted by `compile_arrow_table` (null → missing prior; declared bounds/vocabularies hashed into discrete space identity; out-of-bounds observations preserved and flagged; computable and future fields that keep declared space versions, categorical support, and independent source draws).
 3. `RelationSpec` foreign keys, audited with `evaluate_foreign_keys` (missing keys stay missing).
 4. First-class morphism nodes that `OntologyGraph.execute` can apply with an audit receipt.
 
@@ -83,20 +98,22 @@ This composes with, rather than duplicating, `OntologyModel.verify_invariants` a
 
 ### John Holland — implicit parallelism
 
-Holland's schema theorem treats a schema as a building block shared by many strings. Here a **schema block** is a field plus its overlapping ontological facets (table, space, value kind, TBox property, constraints). `OntologyGraph.schema_blocks` enumerates those blocks; `parallel_information_gain` measures local entropy reduction on the observed field **and** the drop in mutual information with sibling fields that share a block. Sibling overlap MI is estimated from row-aligned cell means, so independent missing priors do not look dependent from one synthetic draw per cell. An observation that only re-encodes the prior law keeps the prior sibling coupling. Static prior–sibling MI remains available as `overlap_mi_bits`. Updating or querying one atom therefore reports information that is already carried by overlapping facets, which is the operational content of implicit parallelism on this graph.
+Holland's schema theorem treats a schema as a building block shared by many strings. Here a **schema block** is a field plus its overlapping ontological facets (table, space, value kind, TBox property, constraints). `OntologyGraph.schema_blocks` enumerates those blocks; `parallel_information_gain` measures local entropy reduction on the observed field **and** the drop in mutual information with sibling fields that share a block. Sibling overlap MI is estimated from row-aligned cell means, including siblings that live in distinct per-column spaces of the same table. Independent missing priors do not look dependent from one synthetic draw per cell. An observation that only re-encodes the prior law keeps the prior sibling coupling. A field-level observation that does not supply row-aligned particles leaves the table coupling unchanged rather than broadcasting a constant mean. Each sibling is counted once even when it appears in multiple schema blocks. Static prior–sibling MI remains available as `overlap_mi_bits`.
 
 ### Generalized Shannon information
 
-Exact values, missing priors, bounds, futures, and computable pushforwards must be commensurable. `generalized_entropy_bits` assigns Dirac observations **0 bits**, then discretizes samples of continuous / missing / bounded / predictive measures on a shared grid so entropy, `kl_divergence_bits`, and `mutual_information_bits` are reported in bits. Missingness is an explicit high-entropy prior, so "unknown" is comparable to "bounded" and "observed" instead of being dropped as SQL `NULL`.
+Exact values, missing priors, bounds, futures, and computable pushforwards must be commensurable. `generalized_entropy_bits` assigns Dirac observations **0 bits**, uses exact discrete Shannon entropy for atomic / categorical laws, and uses closed-form differential entropy for Uniform, Gaussian, and Student-t laws. Empirical continuous particles fall back to a bin-dependent histogram estimator. `kl_divergence_bits` returns `inf` on support mismatch, including Dirac-vs-Dirac, Dirac-vs-continuous, and positive mass where the reference has zero mass. Missingness is an explicit high-entropy prior, so "unknown" is comparable to "bounded" and "observed" instead of being dropped as SQL `NULL`.
 
 ### John von Neumann — data / operator duality
 
-Computable values, constraints, TailFlow pushforwards, and JEPA predictors are `Morphism` nodes in the same Arrow/graph substrate as the measures they transform. `OntologyGraph.execute` runs an operator node against a measure and returns both the output measure and an audit receipt (`kind`, spaces, value kinds, output entropy). Composition (`Morphism.then`) is itself a morphism, so pipelines are inspectable graph structure rather than hidden host-language side effects.
+Computable values, constraints, TailFlow scores, and JEPA predictors are `Morphism` nodes in the same Arrow/graph substrate as the measures they transform. `OntologyGraph.execute` runs an operator node against a measure and returns both the output measure and an audit receipt (`kind`, spaces, value kinds, output entropy). Composition (`Morphism.then`) is itself a morphism, so pipelines are inspectable graph structure rather than hidden host-language side effects.
 
 ---
 
-## 5. Non-goals
+## 5. Implementation boundaries
 
+- Runtime is Python / NumPy / PyArrow. Native Rust kernels are used only for TailFlow scoring and `predict_sequence` when the library is present.
+- Lean 4 formal proofs for this measure algebra are a follow-up; existing TailFlow Lean proofs are unchanged.
 - No PyTorch runtime dependency and no replacement of Lean TailFlow proofs.
 - No silent cross-space arithmetic; callers must supply a morphism.
 - Native TailFlow / `predict_sequence` remain the preferred kernels; NumPy fallbacks exist only so the typed algebra stays executable when the Rust library is absent and `JCUBE_REQUIRE_NATIVE` is unset.
