@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -240,22 +241,36 @@ def _row_mutual_information(
     left_space: Any,
     right_space: Any,
 ) -> float:
-    left = Measure.empirical(left_space, left_rows)
-    right = Measure.empirical(right_space, right_rows)
-    # Cross-space siblings still share row lineage; compare the paired coordinates directly.
-    if left.space.compatible_with(right.space):
-        return mutual_information_bits(left, right)
-    aligned_right = Measure.empirical(left_space, right_rows)
-    if left_space.geometry == "discrete" or right_space.geometry == "discrete":
-        left = Measure(
-            space=left_space,
-            kind=left.kind,
-            value_kind=left.value_kind,
-            particles=left.particles,
-            weights=left.weights,
-            atom_weight=1.0,
-        )
-    return mutual_information_bits(left, aligned_right)
+    if len(left_rows) != len(right_rows) or len(left_rows) < 2:
+        return 0.0
+    bins = 12
+
+    def _keys(rows: list[tuple[float, ...]], geometry: str) -> list[tuple[int, ...]]:
+        matrix = np.asarray(rows, dtype=np.float64)
+        if geometry == "discrete":
+            return [tuple(int(round(v)) for v in row) for row in matrix]
+        lo = matrix.min(axis=0)
+        hi = matrix.max(axis=0)
+        clipped_high = np.where(hi > lo, hi, lo + 1.0)
+        scaled = np.clip((matrix - lo) / (clipped_high - lo), 0.0, 0.999999)
+        codes = np.floor(scaled * bins).astype(np.int64)
+        return [tuple(int(v) for v in row) for row in codes]
+
+    keys_a = _keys(left_rows, left_space.geometry)
+    keys_b = _keys(right_rows, right_space.geometry)
+    joint: dict[tuple[tuple[int, ...], tuple[int, ...]], float] = {}
+    px: dict[tuple[int, ...], float] = {}
+    py: dict[tuple[int, ...], float] = {}
+    mass = 1.0 / float(len(left_rows))
+    for key_a, key_b in zip(keys_a, keys_b, strict=True):
+        joint[(key_a, key_b)] = joint.get((key_a, key_b), 0.0) + mass
+        px[key_a] = px.get(key_a, 0.0) + mass
+        py[key_b] = py.get(key_b, 0.0) + mass
+    mi = 0.0
+    for (key_a, key_b), pxy in joint.items():
+        if pxy > 0.0 and px[key_a] > 0.0 and py[key_b] > 0.0:
+            mi += pxy * math.log2(pxy / (px[key_a] * py[key_b]))
+    return float(max(mi, 0.0))
 
 
 def _parse_field_node(field_id: str) -> tuple[str, str] | None:

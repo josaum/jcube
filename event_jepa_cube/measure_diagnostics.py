@@ -142,6 +142,8 @@ def _analytic_continuous_entropy_bits(measure: Measure) -> float | None:
             total += 0.5 * math.log2(2.0 * math.pi * math.e * max(float(sig), 1e-12) ** 2)
         return total
     if kind is MeasureKind.STUDENT_T and measure.scale is not None:
+        if measure.low is not None and measure.high is not None:
+            return None
         nu = float(measure.df if measure.df is not None else 4.0)
         total = 0.0
         for sig in measure.scale:
@@ -189,7 +191,13 @@ def generalized_entropy_bits(measure: Measure, *, bins: int = 16, n: int = 128, 
         return 0.0
     low, high = _support_box(measure, samples)
     probs = _histogram_probs(samples, bins=bins, low=low, high=high)
-    return float(shannon_entropy_bits(probs))
+    entropy = float(shannon_entropy_bits(probs))
+    kind = measure.continuous_kind or measure.kind
+    if kind is MeasureKind.STUDENT_T and measure.low is not None and measure.high is not None:
+        for lo, hi in zip(measure.low, measure.high, strict=True):
+            width = max(float(hi) - float(lo), 1e-12) / float(bins)
+            entropy += math.log2(width)
+    return entropy
 
 
 def _discrete_masses(measure: Measure) -> dict[tuple[int, ...], float]:
@@ -278,7 +286,9 @@ def _uniform_kl_bits(left: Measure, right: Measure) -> float | None:
         left_w = float(l1) - float(l0)
         right_w = float(r1) - float(r0)
         if left_w <= 0.0 or right_w <= 0.0:
-            return 0.0 if left_w == right_w else math.inf
+            if left_w <= 0.0 and right_w <= 0.0 and left_w == right_w and l0 == r0:
+                continue
+            return math.inf
         total += math.log2(right_w / left_w)
     return total
 

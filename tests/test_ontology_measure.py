@@ -1159,3 +1159,21 @@ def test_constrained_identity_lineage_keeps_ratio_one() -> None:
     )
     ratio = compiled.measure("z", 0).as_matrix()[:, 0]
     assert np.allclose(ratio, 1.0)
+
+
+def test_cross_geometry_overlap_mi_is_symmetric() -> None:
+    graph = compile_ontology_graph(
+        {"t": pa.table({"cat": ["A", "B"], "num": [0.1, 0.2]})},
+        schema=GeneralizedSchema(
+            tables={
+                "t": (
+                    FieldSpec("cat", scalar_space("t.cat", geometry="discrete"), vocabulary=("A", "B")),
+                    FieldSpec("num", scalar_space("t.num")),
+                )
+            }
+        ),
+    )
+    cat_mi = graph.parallel_information_gain("field:t::cat", graph.measures["field:t::cat"])["overlap_mi_bits"]
+    num_mi = graph.parallel_information_gain("field:t::num", graph.measures["field:t::num"])["overlap_mi_bits"]
+    assert cat_mi == pytest.approx(num_mi)
+    assert cat_mi == pytest.approx(1.0)

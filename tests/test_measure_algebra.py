@@ -537,3 +537,93 @@ def test_geometry_report_entropy_delta_uses_requested_seed() -> None:
     right = Measure.gaussian(space, (0.0,), (1.0,), n_particles=16, seed=3)
     report = geometry_report(left, right, seed=7)
     assert report["entropy_delta_bits"] == pytest.approx(report["entropy_right_bits"] - report["entropy_left_bits"])
+
+
+def test_bounded_continuous_mixture_samples_stay_conditioned() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    left = Measure.gaussian(space, (1.5,), (0.2,), n_particles=8)
+    right = Measure.gaussian(space, (1.6,), (0.2,), n_particles=8)
+    left = Measure(
+        space=space,
+        kind=left.kind,
+        value_kind=left.value_kind,
+        particles=left.particles,
+        weights=left.weights,
+        mean=left.mean,
+        scale=left.scale,
+        low=(1.0,),
+        high=(2.0,),
+        atom_weight=0.0,
+        continuous_kind=left.kind,
+    )
+    right = Measure(
+        space=space,
+        kind=right.kind,
+        value_kind=right.value_kind,
+        particles=right.particles,
+        weights=right.weights,
+        mean=right.mean,
+        scale=right.scale,
+        low=(1.0,),
+        high=(2.0,),
+        atom_weight=0.0,
+        continuous_kind=right.kind,
+    )
+    draws = combine_measures(left, right).sample(64, seed=1)
+    assert float(draws.min()) >= 1.0
+    assert float(draws.max()) <= 2.0
+
+
+def test_identity_affine_preserves_continuous_mixture_components() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    mixed = combine_measures(
+        Measure.gaussian(space, (0.0,), (1.0,), n_particles=8),
+        Measure.gaussian(space, (100.0,), (1.0,), n_particles=8),
+    )
+    pushed = AffineMorphism("id", space, space, ((1.0,),), (0.0,)).apply(mixed)
+    assert pushed.kind.value == "mixture"
+    assert pushed.params["continuous_components"]
+    assert pushed.sample(256, seed=1).std() > 10.0
+
+
+def test_combining_mixture_with_atom_pools_atomic_support() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    mixed = Measure.mixture(
+        space,
+        Measure.dirac(space, (0.0,)),
+        Measure.gaussian(space, (100.0,), (1.0,), n_particles=8),
+        atom_weight=0.5,
+    )
+    combined = combine_measures(mixed, Measure.dirac(space, (10.0,)))
+    masses = {particle[0]: weight for particle, weight in zip(combined.particles, combined.weights, strict=True)}
+    assert combined.atom_weight == pytest.approx(0.75)
+    assert masses[0.0] == pytest.approx(1.0 / 3.0)
+    assert masses[10.0] == pytest.approx(2.0 / 3.0)
+
+
+def test_bounded_student_t_entropy_respects_support_width() -> None:
+    space = Space("tail", "1", 1, geometry="interval")
+    base = Measure.student_t(space, (0.0,), (1.0,), df=4.0, n_particles=32)
+    bounded = Measure(
+        space=space,
+        kind=base.kind,
+        value_kind=base.value_kind,
+        particles=base.particles,
+        weights=base.weights,
+        mean=base.mean,
+        scale=base.scale,
+        df=base.df,
+        low=(1.0,),
+        high=(2.0,),
+        atom_weight=0.0,
+        continuous_kind=base.kind,
+    )
+    assert generalized_entropy_bits(bounded) <= 0.0
+    assert generalized_entropy_bits(base) > 2.0
+
+
+def test_uniform_kl_checks_every_axis_after_degenerate_match() -> None:
+    space = Space("box", "1", 2, geometry="interval")
+    left = Measure.uniform(space, (0.0, 0.0), (0.0, 1.0))
+    right = Measure.uniform(space, (0.0, 2.0), (0.0, 3.0))
+    assert math.isinf(kl_divergence_bits(left, right))
