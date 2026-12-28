@@ -68,6 +68,8 @@ Invertible `IdentityMorphism`, square `AffineMorphism`, and `OrthogonalMorphism`
 
 - Uniform `[0, 10]` constrained to `[0, 2]` becomes Uniform `[0, 2]`.
 - Gaussian / particle laws are truncated and renormalized; empty support fails closed.
+- Continuous mixtures condition each component and renormalize surviving weights, so a nonbinding bound cannot fill gaps between disjoint supports.
+- Repeated conditioning of an already truncated law is idempotent.
 - Vocabulary constraints filter and renormalize allowed category mass; zero remaining mass fails closed.
 
 Compile a relational schema:

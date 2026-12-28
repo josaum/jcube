@@ -564,14 +564,21 @@ class Measure:
             low = np.asarray(self.low, dtype=np.float64)
             high = np.asarray(self.high, dtype=np.float64)
             kept: list[FloatArray] = []
-            attempts = 0
-            while len(kept) < n and attempts < 64:
-                batch = np.asarray(mean + scale * rng.standard_t(df, size=(n, self.space.dimension)), dtype=np.float64)
+            proposals = 0
+            batch_size = max(n, 256)
+            max_proposals = max(100_000, n * 10_000)
+            while len(kept) < n and proposals < max_proposals:
+                batch = np.asarray(
+                    mean + scale * rng.standard_t(df, size=(batch_size, self.space.dimension)), dtype=np.float64
+                )
                 inside = np.all((batch >= low) & (batch <= high), axis=1)
                 kept.extend(batch[inside])
-                attempts += 1
-            if len(kept) < n:
+                proposals += batch_size
+            if not kept:
                 raise ValueError("Student-t truncation has empty probability mass on the requested support")
+            if len(kept) < n:
+                extra = rng.choice(len(kept), size=n - len(kept), replace=True)
+                kept.extend(kept[int(i)] for i in extra)
             return np.asarray(kept[:n], dtype=np.float64)
         if law in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE} and self.low is not None and self.high is not None:
             low = np.asarray(self.low, dtype=np.float64)
@@ -886,6 +893,13 @@ def _weight_matrix(weight: tuple[tuple[float, ...], ...]) -> FloatArray:
     return np.asarray(weight, dtype=np.float64)
 
 
+def _affine_log_abs_det(weight: FloatArray) -> float:
+    sign, logdet = np.linalg.slogdet(weight)
+    if sign == 0.0 or not np.isfinite(logdet):
+        raise ValueError("affine morphism is singular")
+    return float(logdet)
+
+
 def _is_diagonal(matrix: FloatArray) -> bool:
     return matrix.shape[0] == matrix.shape[1] and np.allclose(matrix, np.diag(np.diag(matrix)))
 
@@ -1108,19 +1122,15 @@ class AffineMorphism(Morphism):
         weight = _weight_matrix(self.weight)
         if weight.shape[0] != weight.shape[1]:
             raise NotImplementedError("non-square affine morphisms are not invertible")
-        det = float(np.linalg.det(weight))
-        if abs(det) <= 1e-15:
-            raise ValueError("affine morphism is singular")
+        logdet = _affine_log_abs_det(weight)
         n = 1 if points is None else int(np.asarray(points).shape[0])
-        return np.full(n, math.log(abs(det)), dtype=np.float64)
+        return np.full(n, logdet, dtype=np.float64)
 
     def inverse(self) -> AffineMorphism:
         weight = _weight_matrix(self.weight)
         if weight.shape[0] != weight.shape[1]:
             raise NotImplementedError("non-square affine morphisms are not invertible")
-        det = float(np.linalg.det(weight))
-        if abs(det) <= 1e-15:
-            raise ValueError("affine morphism is singular")
+        _affine_log_abs_det(weight)
         inv = np.linalg.inv(weight)
         bias = -np.asarray(self.bias, dtype=np.float64) @ inv
         return AffineMorphism(
@@ -1433,6 +1443,19 @@ class DerivationMorphism(Morphism):
         raise ValueError(f"unsupported derivation operator {self.operator!r}")
 
     def apply(self, measure: Measure) -> Measure:
+        self.source.require_compatible(measure.space, context="derivation.apply")
+        atom_weight = 1.0 if measure.atom_weight is None else float(measure.atom_weight)
+        if measure.kind is MeasureKind.MIXTURE or atom_weight < 1.0:
+            draws = measure.sample(max(len(measure.particles), 64), seed=42)
+            mapped = np.asarray(self._map_points(draws), dtype=np.float64)
+            return Measure.empirical(
+                self.target,
+                mapped,
+                value_kind=ValueKind.COMPUTABLE,
+                provenance=self.morphism_id,
+                kind=MeasureKind.COMPUTABLE,
+                operator_id=self.morphism_id,
+            )
         pushed = super().apply(measure)
         return Measure.empirical(
             self.target,
@@ -1465,6 +1488,9 @@ class ComposeMorphism(Morphism):
 
     def _map_points(self, points: FloatArray) -> FloatArray:
         return self.second._map_points(self.first._map_points(points))
+
+    def apply_atom(self, atom: Atom) -> Atom:
+        return self.second.apply_atom(self.first.apply_atom(atom))
 
     def apply(self, measure: Measure) -> Measure:
         return self.second.apply(self.first.apply(measure))
@@ -1534,6 +1560,27 @@ def _condition_bounds(
     continuous = measure.continuous_component() if measure.kind is MeasureKind.MIXTURE else measure
     if continuous is None:
         raise ValueError("constraint support intersection is empty")
+    records = continuous.params.get("continuous_components") if continuous.params else None
+    if records:
+        conditioned = _condition_continuous_components(
+            continuous,
+            records,
+            low,
+            high,
+            value_kind=value_kind,
+            provenance=provenance,
+        )
+        if measure.kind is MeasureKind.MIXTURE and 0.0 < atom_weight < 1.0:
+            return _renormalize_conditioned_mixture(
+                measure,
+                conditioned,
+                low,
+                high,
+                atom_weight=atom_weight,
+                value_kind=value_kind,
+                provenance=provenance,
+            )
+        return conditioned
     cont_low = tuple(max(lo, measure_lo) for lo, measure_lo in zip(low, continuous.low or low, strict=True))
     cont_high = tuple(min(hi, measure_hi) for hi, measure_hi in zip(high, continuous.high or high, strict=True))
     mixture_continuous_empty = any(hi < lo for lo, hi in zip(cont_low, cont_high, strict=True))
@@ -1619,37 +1666,94 @@ def _condition_bounds(
             atom_weight=1.0,
         )
     if measure.kind is MeasureKind.MIXTURE and 0.0 < atom_weight < 1.0:
-        kept_particles = []
-        kept_weights = []
-        for particle, weight in zip(measure.particles, measure.weights, strict=True):
-            if _inside_box(particle, low, high):
-                kept_particles.append(particle)
-                kept_weights.append(float(weight))
-        atomic_surv = float(sum(kept_weights))
-        cont_surv = _continuous_survival(measure.continuous_component() or measure, low, high)
-        total = atom_weight * atomic_surv + (1.0 - atom_weight) * cont_surv
-        if total <= 0.0:
-            raise ValueError("constraint support intersection is empty")
-        new_atom = (atom_weight * atomic_surv) / total
-        if new_atom >= 1.0 - 1e-15:
-            return Measure.empirical(
-                measure.space, kept_particles, kept_weights, value_kind=value_kind, provenance=provenance
-            )
-        if new_atom <= 1e-15:
-            return conditioned
-        atomic = Measure.empirical(measure.space, kept_particles, kept_weights, value_kind=value_kind)
-        return Measure.mixture(
-            measure.space,
-            atomic,
+        return _renormalize_conditioned_mixture(
+            measure,
             conditioned,
-            atom_weight=new_atom,
+            low,
+            high,
+            atom_weight=atom_weight,
             value_kind=value_kind,
             provenance=provenance,
         )
     return conditioned
 
 
+def _condition_continuous_components(
+    measure: Measure,
+    records: Sequence[Mapping[str, Any]],
+    low: tuple[float, ...],
+    high: tuple[float, ...],
+    *,
+    value_kind: ValueKind,
+    provenance: str,
+) -> Measure:
+    kept: list[dict[str, Any]] = []
+    for record in records:
+        component = _component_measure(measure.space, record)
+        survival = _continuous_survival(component, low, high)
+        if survival <= 0.0:
+            continue
+        conditioned = _condition_bounds(component, low, high, value_kind=value_kind, provenance=provenance)
+        kept.append(_continuous_component_record(conditioned, float(record["weight"]) * survival))
+    if not kept:
+        raise ValueError("constraint support intersection is empty")
+    return _continuous_measure_from_records(
+        measure.space,
+        kept,
+        value_kind=value_kind,
+        provenance=provenance,
+    )
+
+
+def _renormalize_conditioned_mixture(
+    measure: Measure,
+    conditioned: Measure,
+    low: tuple[float, ...],
+    high: tuple[float, ...],
+    *,
+    atom_weight: float,
+    value_kind: ValueKind,
+    provenance: str,
+) -> Measure:
+    kept_particles: list[tuple[float, ...]] = []
+    kept_weights: list[float] = []
+    for particle, weight in zip(measure.particles, measure.weights, strict=True):
+        if _inside_box(particle, low, high):
+            kept_particles.append(particle)
+            kept_weights.append(float(weight))
+    atomic_surv = float(sum(kept_weights))
+    cont_surv = _continuous_survival(measure.continuous_component() or measure, low, high)
+    total = atom_weight * atomic_surv + (1.0 - atom_weight) * cont_surv
+    if total <= 0.0:
+        raise ValueError("constraint support intersection is empty")
+    new_atom = (atom_weight * atomic_surv) / total
+    if new_atom >= 1.0 - 1e-15:
+        return Measure.empirical(
+            measure.space, kept_particles, kept_weights, value_kind=value_kind, provenance=provenance
+        )
+    if new_atom <= 1e-15:
+        return conditioned
+    atomic = Measure.empirical(measure.space, kept_particles, kept_weights, value_kind=value_kind)
+    return Measure.mixture(
+        measure.space,
+        atomic,
+        conditioned,
+        atom_weight=new_atom,
+        value_kind=value_kind,
+        provenance=provenance,
+    )
+
+
 def _continuous_survival(measure: Measure, low: tuple[float, ...], high: tuple[float, ...]) -> float:
+    records = measure.params.get("continuous_components") if measure.params else None
+    if records:
+        total = 0.0
+        mass = 0.0
+        for record in records:
+            weight = float(record["weight"])
+            total += weight * _continuous_survival(_component_measure(measure.space, record), low, high)
+            mass += weight
+        return total / max(mass, 1e-15)
     kind = measure.continuous_kind or measure.kind
     uniform_kinds = {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}
     if kind in uniform_kinds and measure.low is not None and measure.high is not None:
@@ -1663,13 +1767,24 @@ def _continuous_survival(measure: Measure, low: tuple[float, ...], high: tuple[f
         return surv
     if measure.mean is not None and measure.scale is not None:
         surv = 1.0
-        for mu, sig, lo, hi in zip(measure.mean, measure.scale, low, high, strict=True):
+        for axis, (mu, sig, lo, hi) in enumerate(zip(measure.mean, measure.scale, low, high, strict=True)):
             scale = max(float(sig), 1e-12)
-            surv *= max(
-                _standard_normal_cdf((float(hi) - float(mu)) / scale)
-                - _standard_normal_cdf((float(lo) - float(mu)) / scale),
-                0.0,
-            )
+            current_lo = float(measure.low[axis]) if measure.low is not None else float("-inf")
+            current_hi = float(measure.high[axis]) if measure.high is not None else float("inf")
+            next_lo = max(float(lo), current_lo)
+            next_hi = min(float(hi), current_hi)
+            if next_hi < next_lo:
+                return 0.0
+
+            def _mass(left: float, right: float, *, mu: float = float(mu), scale: float = scale) -> float:
+                left_cdf = 0.0 if left == float("-inf") else _standard_normal_cdf((left - mu) / scale)
+                right_cdf = 1.0 if right == float("inf") else _standard_normal_cdf((right - mu) / scale)
+                return max(right_cdf - left_cdf, 0.0)
+
+            current = _mass(current_lo, current_hi)
+            if current <= 0.0:
+                return 0.0
+            surv *= _mass(next_lo, next_hi) / current
         return surv
     particles = measure.as_matrix()
     inside = np.all((particles >= np.asarray(low)) & (particles <= np.asarray(high)), axis=1)

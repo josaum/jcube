@@ -696,3 +696,85 @@ def test_disjoint_uniform_mixture_entropy_uses_component_laws() -> None:
     assert mixed.high == (11.0,)
     assert generalized_entropy_bits(mixed) == pytest.approx(1.0)
     assert kl_divergence_bits(mixed, mixed) == pytest.approx(0.0)
+
+
+def test_nonbinding_constraint_preserves_continuous_mixture_components() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    mixed = combine_measures(
+        Measure.uniform(space, (0.0,), (1.0,)),
+        Measure.uniform(space, (10.0,), (11.0,)),
+    )
+    conditioned = ConstraintMorphism("wide", space, low=(-1.0,), high=(12.0,)).apply(mixed)
+    draws = conditioned.sample(512, seed=1)
+    assert conditioned.params["continuous_components"]
+    assert float(np.mean((draws > 1.0) & (draws < 10.0))) == 0.0
+
+
+def test_repeated_mixture_conditioning_is_idempotent() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    base = Measure.gaussian(space, (0.0,), (1.0,), n_particles=16)
+    bounded = Measure(
+        space=space,
+        kind=base.kind,
+        value_kind=base.value_kind,
+        particles=base.particles,
+        weights=base.weights,
+        mean=base.mean,
+        scale=base.scale,
+        low=(-1.0,),
+        high=(1.0,),
+        atom_weight=0.0,
+        continuous_kind=base.kind,
+    )
+    mixed = Measure.mixture(space, Measure.dirac(space, (0.0,)), bounded, atom_weight=0.5)
+    constraint = ConstraintMorphism("same", space, low=(-1.0,), high=(1.0,))
+    once = constraint.apply(mixed)
+    twice = constraint.apply(once)
+    assert once.atom_weight == pytest.approx(0.5)
+    assert twice.atom_weight == pytest.approx(0.5)
+
+
+def test_composed_constraint_apply_atom_rejects_infeasible_atoms() -> None:
+    space = Space("s", "1", 1, geometry="interval")
+    composed = IdentityMorphism(space).then(ConstraintMorphism("c", space, low=(0.0,), high=(1.0,)))
+    with pytest.raises(ValueError, match="empty"):
+        composed.apply_atom(Atom(space, (10.0,)))
+    assert composed.apply_atom(Atom(space, (0.5,))).coordinates == (0.5,)
+
+
+def test_identity_derivation_keeps_mixture_mass() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    mixed = Measure.mixture(
+        space,
+        Measure.dirac(space, (0.0,)),
+        Measure.gaussian(space, (100.0,), (1.0,), n_particles=8),
+        atom_weight=0.5,
+    )
+    derived = DerivationMorphism("id", space, space, "identity").apply(mixed)
+    assert derived.mean_vector()[0] == pytest.approx(50.0, abs=15.0)
+    assert derived.sample(256, seed=1).mean() == pytest.approx(50.0, abs=15.0)
+
+
+def test_narrow_student_t_constraint_keeps_positive_support() -> None:
+    space = Space("tail", "1", 1, geometry="interval")
+    prior = Measure.student_t(space, (0.0,), (1.0,), df=4.0, n_particles=32)
+    conditioned = ConstraintMorphism("narrow", space, low=(1.0,), high=(1.01,)).apply(prior)
+    draws = conditioned.sample(16, seed=1)
+    assert conditioned.low == (1.0,)
+    assert conditioned.high == (1.01,)
+    assert float(draws.min()) >= 1.0
+    assert float(draws.max()) <= 1.01
+
+
+def test_scaled_affine_inverse_uses_slogdet() -> None:
+    dim = 16
+    space = Space("aff", "1", dim)
+    weight = tuple(tuple(0.1 if i == j else 0.0 for j in range(dim)) for i in range(dim))
+    affine = AffineMorphism("scale", space, space, weight, tuple(0.0 for _ in range(dim)))
+    inverse = affine.inverse()
+    pushed = affine.apply(Measure.gaussian(space, tuple(0.0 for _ in range(dim)), tuple(1.0 for _ in range(dim))))
+    assert inverse.weight[0][0] == pytest.approx(10.0)
+    assert float(affine.log_det_jacobian()[0]) == pytest.approx(dim * math.log(0.1))
+    assert pushed.kind.value == "gaussian"
+    assert pushed.scale is not None
+    assert pushed.scale[0] == pytest.approx(0.1)
