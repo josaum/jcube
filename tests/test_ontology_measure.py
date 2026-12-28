@@ -1132,3 +1132,30 @@ def test_cross_space_siblings_compute_row_aligned_overlap_mi() -> None:
     observed = Measure.dirac(prior.space, (0.0,))
     observed_gain = graph.parallel_information_gain("field:bits::a", observed)
     assert observed_gain["overlap_gain_bits"] == pytest.approx(0.0)
+
+
+def test_constrained_identity_lineage_keeps_ratio_one() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"x": [2.0]}),
+        table_name="calc",
+        specs=(
+            FieldSpec("x", scalar_space("calc.x"), value_kind=ValueKind.DISTRIBUTION),
+            FieldSpec(
+                "y",
+                scalar_space("calc.y"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="identity",
+                source_fields=("x",),
+            ),
+            FieldSpec(
+                "z",
+                scalar_space("calc.z"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="ratio",
+                source_fields=("x", "y"),
+            ),
+        ),
+        constraints=(ConstraintSpec("x-bounds", "bounds", ("x",), {"low": 0.0, "high": 10.0}),),
+    )
+    ratio = compiled.measure("z", 0).as_matrix()[:, 0]
+    assert np.allclose(ratio, 1.0)

@@ -435,8 +435,15 @@ def _sync_draw_cache(table: GeneralizedTable, draw_cache: dict[tuple[int, str], 
                 continue
             if measure.kind in parametric and measure.value_kind not in {ValueKind.COMPUTABLE, ValueKind.FUTURE}:
                 continue
-            current = np.asarray(measure.as_matrix()[:, 0], dtype=np.float64)
             cached = draw_cache[key]
+            if measure.low is not None and measure.high is not None:
+                lo = float(measure.low[0])
+                hi = float(measure.high[0])
+                if np.all((cached >= lo) & (cached <= hi)):
+                    continue
+            elif measure.kind in parametric and measure.value_kind not in {ValueKind.COMPUTABLE, ValueKind.FUTURE}:
+                continue
+            current = np.asarray(measure.as_matrix()[:, 0], dtype=np.float64)
             if current.shape[0] == cached.shape[0]:
                 draw_cache[key] = current
             else:

@@ -316,7 +316,16 @@ def _mixed_kl_bits(left: Measure, right: Measure, *, bins: int, n: int, seed: in
             left_c = left.continuous_component() or left
             right_c = right.continuous_component() or right
             cont_kl = _mixed_kl_bits(left_c, right_c, bins=bins, n=n, seed=seed)
-        return float(left_atom * atomic_kl + left_cont * cont_kl)
+        mix_kl = 0.0
+        if left_atom > 0.0:
+            if right_atom <= 0.0:
+                return math.inf
+            mix_kl += left_atom * math.log2(left_atom / right_atom)
+        if left_cont > 0.0:
+            if right_cont <= 0.0:
+                return math.inf
+            mix_kl += left_cont * math.log2(left_cont / right_cont)
+        return float(mix_kl + left_atom * atomic_kl + left_cont * cont_kl)
     if left_atom > 0.0 and right_atom <= 0.0 and left.space.geometry != "discrete":
         return math.inf
     if left.space.geometry == "discrete" or (left_atom >= 1.0 and right_atom >= 1.0):
@@ -335,9 +344,20 @@ def _mixed_kl_bits(left: Measure, right: Measure, *, bins: int, n: int, seed: in
         if analytic is not None:
             return float(analytic)
     if left_kind is MeasureKind.GAUSSIAN and right_kind is MeasureKind.GAUSSIAN:
-        analytic = _gaussian_kl_bits(left, right)
-        if analytic is not None:
-            return float(analytic)
+        if left.low is None and left.high is None and right.low is None and right.high is None:
+            analytic = _gaussian_kl_bits(left, right)
+            if analytic is not None:
+                return float(analytic)
+        if (
+            left.low is not None
+            and left.high is not None
+            and right.low is not None
+            and right.high is not None
+            and any(
+                l0 > r1 or l1 < r0 for l0, l1, r0, r1 in zip(left.low, left.high, right.low, right.high, strict=True)
+            )
+        ):
+            return math.inf
     a, b = _aligned_samples(left, right, morphism=None, n=n, seed=seed)
     lo = np.minimum(a.min(axis=0), b.min(axis=0))
     hi = np.maximum(a.max(axis=0), b.max(axis=0))
@@ -494,8 +514,10 @@ def embedding_drift(
     return {
         "sliced_wasserstein": sliced_wasserstein(left, right, morphism=morphism, seed=seed),
         "mmd": rbf_mmd(left, right, morphism=morphism, seed=seed),
-        "entropy_delta_bits": generalized_entropy_bits(right if morphism is None else right.transport(morphism))
-        - generalized_entropy_bits(left),
+        "entropy_delta_bits": generalized_entropy_bits(
+            right if morphism is None else right.transport(morphism), seed=seed
+        )
+        - generalized_entropy_bits(left, seed=seed),
     }
 
 

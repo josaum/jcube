@@ -404,3 +404,136 @@ def test_analytic_entropy_and_support_mismatch_kl() -> None:
     mixed = combine_measures(Measure.dirac(space, (0.0,)), gaussian)
     assert mixed.kind is MeasureKind.MIXTURE
     assert math.isinf(kl_divergence_bits(mixed, gaussian))
+
+
+def test_continuous_combination_keeps_both_gaussian_components() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    left = Measure.gaussian(space, (0.0,), (1.0,), n_particles=8)
+    right = Measure.gaussian(space, (100.0,), (1.0,), n_particles=8)
+    combined = combine_measures(left, right)
+    assert combined.mean_vector()[0] == pytest.approx(50.0)
+    assert combined.sample(512, seed=1).mean() == pytest.approx(50.0, abs=8.0)
+
+
+def test_mixed_kl_includes_atom_weight_divergence() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    atom = Measure.dirac(space, (0.0,))
+    gaussian = Measure.gaussian(space, (0.0,), (1.0,), n_particles=8)
+    left = Measure.mixture(space, atom, gaussian, atom_weight=0.1)
+    right = Measure.mixture(space, atom, gaussian, atom_weight=0.9)
+    expected = 0.1 * math.log2(0.1 / 0.9) + 0.9 * math.log2(0.9 / 0.1)
+    assert kl_divergence_bits(left, right) == pytest.approx(expected)
+
+
+def test_mixture_conditioning_renormalizes_atom_weight() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    mixed = Measure.mixture(
+        space,
+        Measure.dirac(space, (0.0,)),
+        Measure.uniform(space, (0.0,), (10.0,)),
+        atom_weight=0.5,
+    )
+    conditioned = ConstraintMorphism("cut", space, low=(0.0,), high=(1.0,)).apply(mixed)
+    assert conditioned.atom_weight == pytest.approx(10.0 / 11.0)
+    shifted = ConstraintMorphism("shift", space, low=(1.0,), high=(2.0,)).apply(mixed)
+    assert shifted.kind.value == "uniform"
+    assert shifted.low == (1.0,)
+    assert shifted.high == (2.0,)
+
+
+def test_orthogonal_swap_transforms_anisotropic_scale_and_bounds() -> None:
+    space = Space("rot", "1", 2)
+    swap = OrthogonalMorphism("swap", space, space, ((0.0, 1.0), (1.0, 0.0)), (0.0, 0.0), (0.0, 0.0))
+    gaussian = swap.apply(Measure.gaussian(space, (0.0, 0.0), (1.0, 10.0), n_particles=8))
+    uniform = swap.apply(Measure.uniform(space, (0.0, 10.0), (1.0, 20.0)))
+    assert gaussian.scale == pytest.approx((10.0, 1.0))
+    assert uniform.low == pytest.approx((10.0, 0.0))
+    assert uniform.high == pytest.approx((20.0, 1.0))
+
+
+def test_truncated_gaussian_kl_respects_support() -> None:
+    space = Space("trunc", "1", 1, geometry="interval")
+    base = Measure.gaussian(space, (0.0,), (1.0,), n_particles=8)
+    left = Measure(
+        space=space,
+        kind=base.kind,
+        value_kind=base.value_kind,
+        particles=base.particles,
+        weights=base.weights,
+        mean=base.mean,
+        scale=base.scale,
+        low=(-2.0,),
+        high=(-1.0,),
+        atom_weight=0.0,
+        continuous_kind=base.kind,
+    )
+    right = Measure(
+        space=space,
+        kind=base.kind,
+        value_kind=base.value_kind,
+        particles=base.particles,
+        weights=base.weights,
+        mean=base.mean,
+        scale=base.scale,
+        low=(1.0,),
+        high=(2.0,),
+        atom_weight=0.0,
+        continuous_kind=base.kind,
+    )
+    assert math.isinf(kl_divergence_bits(left, right))
+
+
+def test_bounded_student_t_mean_stays_inside_support() -> None:
+    space = Space("tail", "1", 1, geometry="interval")
+    base = Measure.student_t(space, (0.0,), (1.0,), df=4.0, n_particles=32)
+    bounded = Measure(
+        space=space,
+        kind=base.kind,
+        value_kind=base.value_kind,
+        particles=base.particles,
+        weights=base.weights,
+        mean=base.mean,
+        scale=base.scale,
+        df=base.df,
+        low=(1.0,),
+        high=(2.0,),
+        atom_weight=0.0,
+        continuous_kind=base.kind,
+    )
+    mean = float(bounded.mean_vector()[0])
+    assert 1.0 <= mean <= 2.0
+
+
+def test_constraint_apply_atom_rejects_infeasible_atoms() -> None:
+    space = Space("box", "1", 1, geometry="interval")
+    with pytest.raises(ValueError, match="empty"):
+        ConstraintMorphism("bounds", space, low=(0.0,), high=(1.0,)).apply_atom(Atom(space, (10.0,)))
+
+
+def test_arrow_roundtrip_preserves_measure_params() -> None:
+    space = Space("age", "1", 1, geometry="interval")
+    measure = Measure(
+        space=space,
+        kind=Measure.dirac(space, (150.0,)).kind,
+        value_kind=ValueKind.BOUNDED,
+        particles=((150.0,),),
+        weights=(1.0,),
+        mean=(150.0,),
+        low=(0.0,),
+        high=(120.0,),
+        params={"bounds_violation": True, "observed": 150.0},
+        atom_weight=1.0,
+    )
+    restored = measures_from_arrow(measures_to_arrow([measure]), {(space.space_id, space.version): space})[0]
+    assert restored.params["bounds_violation"] is True
+    assert restored.params["observed"] == 150.0
+
+
+def test_geometry_report_entropy_delta_uses_requested_seed() -> None:
+    from event_jepa_cube.measure_diagnostics import geometry_report
+
+    space = Space("score", "1", 1, geometry="interval")
+    left = Measure.empirical(space, [(0.0,), (1.0,), (2.0,), (3.0,)])
+    right = Measure.gaussian(space, (0.0,), (1.0,), n_particles=16, seed=3)
+    report = geometry_report(left, right, seed=7)
+    assert report["entropy_delta_bits"] == pytest.approx(report["entropy_right_bits"] - report["entropy_left_bits"])
