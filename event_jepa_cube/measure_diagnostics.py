@@ -177,7 +177,10 @@ def _component_log_density(record: Mapping[str, Any], point: FloatArray) -> floa
             return -float(np.log(widths).sum())
 
     mean = np.asarray(record["mean"], dtype=np.float64)
-    scale = np.maximum(np.asarray(record.get("scale") or np.ones_like(point), dtype=np.float64), 1e-12)
+    scale = np.asarray(record.get("scale") or np.ones_like(point), dtype=np.float64)
+    scale = np.abs(scale) if kind is MeasureKind.STUDENT_T else np.maximum(scale, 1e-12)
+    if np.any(scale == 0.0):
+        return None
     z = (point - mean) / scale
     if kind is MeasureKind.STUDENT_T:
         nu = float(record.get("df") or 4.0)
@@ -243,7 +246,8 @@ def _density_kl_bits(left: Measure, right: Measure, *, n: int, seed: int) -> flo
             if r["low"] is None or r["high"] is None or np.any(r["low"] < low) or np.any(r["high"] > high):
                 return math.inf
     # Gaussian cross-entropy requires a finite second moment of the source.
-    if right.kind is MeasureKind.GAUSSIAN and any(
+    gaussian_kinds = {MeasureKind.GAUSSIAN, MeasureKind.PREDICTIVE, MeasureKind.COMPUTABLE}
+    if all(r["kind"] in gaussian_kinds or r["low"] is not None for r in q) and any(
         r["kind"] == MeasureKind.STUDENT_T and r["weight"] > 0.0 and r["low"] is None and (r["df"] or 4.0) <= 2.0
         for r in p
     ):
@@ -255,10 +259,9 @@ def _density_kl_bits(left: Measure, right: Measure, *, n: int, seed: int) -> flo
         log_q = _log_density(q, row)
         if log_p is None or log_q is None:
             return None
-        if not math.isfinite(log_q):
+        if not math.isfinite(log_p) or not math.isfinite(log_q):
             return math.inf
-        if math.isfinite(log_p):
-            total += log_p - log_q
+        total += log_p - log_q
     return max(0.0, total / (len(samples) * math.log(2.0)))
 
 

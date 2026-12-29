@@ -565,6 +565,16 @@ def test_rotation_of_isotropic_gaussian_preserves_scale(scale: float) -> None:
     assert pushed.scale == pytest.approx((scale, scale))
 
 
+def test_gaussian_covariance_uses_the_same_minimum_scale_as_sampling() -> None:
+    space = _space()
+    gaussian = Measure.gaussian(space, (0.0, 0.0), (1e-14, 1e-15))
+    q = math.sqrt(0.5)
+    rotation = OrthogonalMorphism("rotate", space, space, ((q, -q), (q, q)), (0.0, 0.0), (0.0, 0.0))
+    pushed = rotation.apply(gaussian)
+    assert pushed.kind is gaussian.kind
+    assert pushed.scale == pytest.approx((1e-12, 1e-12), abs=1e-24)
+
+
 def test_rotation_of_independent_student_t_coordinates_uses_particles() -> None:
     space = _space()
     t = Measure.student_t(space, (0.0, 0.0), (1.0, 1.0), df=6.0)
@@ -1010,6 +1020,30 @@ def test_student_t_kl_estimates_log_density_ratio_for_distinct_laws() -> None:
     gaussian = Measure.gaussian(space, (0.0,), (1.0,))
     assert math.isinf(kl_divergence_bits(left, gaussian))
     assert math.isfinite(kl_divergence_bits(gaussian, left))
+
+
+def test_student_t_kl_is_invariant_to_common_rescaling() -> None:
+    space = _space(dim=1)
+
+    def divergence(scale: float) -> float:
+        left = Measure.student_t(space, (0.0,), (scale,), df=1.0)
+        right = Measure.student_t(space, (0.0,), (10.0 * scale,), df=1.0)
+        return kl_divergence_bits(left, right, seed=9)
+
+    assert divergence(1.0) > 0.0
+    assert divergence(1e-14) == pytest.approx(divergence(1.0))
+
+
+def test_divergence_to_gaussian_predictors_keeps_singular_and_infinite_variance_cases() -> None:
+    from event_jepa_cube.measure_algebra import MeasureKind
+
+    space = _space(dim=1)
+    cauchy = Measure.student_t(space, (0.0,), (1.0,), df=1.0)
+    point = Measure.uniform(space, (1.0,), (1.0,))
+    for kind in (MeasureKind.PREDICTIVE, MeasureKind.COMPUTABLE):
+        gaussian = Measure.gaussian(space, (0.0,), (1.0,), kind=kind)
+        assert math.isinf(kl_divergence_bits(cauchy, gaussian))
+        assert math.isinf(kl_divergence_bits(point, gaussian))
 
 
 def test_student_t_kl_respects_actual_truncation_even_with_one_draw() -> None:

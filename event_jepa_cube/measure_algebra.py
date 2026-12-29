@@ -204,7 +204,7 @@ def _truncated_mean(mu: float, sigma: float, low: float, high: float, df: float 
         raise ValueError("truncated support high must be >= low")
     if high == low:
         return float(low)
-    scale = max(float(sigma), 1e-12)
+    scale = abs(sigma) if df is not None and sigma != 0.0 else max(sigma, 1e-12)
     a, b = (low - mu) / scale, (high - mu) / scale
     if df is None or df >= 1e8:
         return mu + scale * _normal_interval_stats(a, b)[1]
@@ -1001,8 +1001,10 @@ def _is_scaled_permutation(matrix: FloatArray) -> bool:
     return bool(np.all(np.count_nonzero(matrix, axis=0) == 1) and np.all(np.count_nonzero(matrix, axis=1) == 1))
 
 
-def _transform_scale(scale: tuple[float, ...], weight: FloatArray) -> tuple[float, ...]:
+def _transform_scale(scale: tuple[float, ...], weight: FloatArray, kind: MeasureKind) -> tuple[float, ...]:
     sig = np.asarray(scale, dtype=np.float64)
+    # Match the scale used to generate particles in Measure.sample.
+    sig = np.abs(sig) if kind is MeasureKind.STUDENT_T else np.maximum(sig, 1e-12)
     if _is_scaled_permutation(weight):
         return tuple(float(x) for x in sig @ np.abs(weight))
     # The Gram matrix of normalized columns gives correlations at any output scale.
@@ -1039,7 +1041,7 @@ def _push_component_record(
     mean = tuple(float(x) for x in (np.asarray(component["mean"], dtype=np.float64) @ weight + bias))
     scale = None
     if component.get("scale") is not None:
-        scale = list(_transform_scale(tuple(float(x) for x in component["scale"]), weight))
+        scale = list(_transform_scale(tuple(component["scale"]), weight, MeasureKind(component["kind"])))
     low = high = None
     if component.get("low") is not None and component.get("high") is not None:
         mapped_low, mapped_high = _transform_bounds(
@@ -1123,12 +1125,12 @@ def _push_analytic(measure: Measure, morphism: Morphism) -> Measure | None:
     if weight is None or continuous.mean is None:
         return None
     mean = tuple(float(x) for x in (np.asarray(continuous.mean) @ weight + bias))
+    cont_kind = continuous.continuous_kind or continuous.kind
     try:
-        scale = _transform_scale(continuous.scale, weight) if continuous.scale is not None else None
+        scale = _transform_scale(continuous.scale, weight, cont_kind) if continuous.scale is not None else None
         low, high = _transform_bounds(continuous.low, continuous.high, weight, bias)
     except ValueError:
         return None
-    cont_kind = continuous.continuous_kind or continuous.kind
     pushed_cont = Measure(
         space=morphism.target,
         kind=cont_kind,
@@ -1747,7 +1749,7 @@ def _log_survival(measure: Measure, low: tuple[float, ...], high: tuple[float, .
     if measure.mean is not None and measure.scale is not None:
         total = 0.0
         for axis, (mu, sig, lo, hi) in enumerate(zip(measure.mean, measure.scale, low, high, strict=True)):
-            scale = max(float(sig), 1e-12)
+            scale = abs(sig) if kind is MeasureKind.STUDENT_T and sig != 0.0 else max(sig, 1e-12)
             left = (measure.low[axis] - mu) / scale if measure.low is not None else -math.inf
             right = (measure.high[axis] - mu) / scale if measure.high is not None else math.inf
             a = max((lo - mu) / scale, left)
