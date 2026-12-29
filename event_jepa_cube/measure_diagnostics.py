@@ -14,7 +14,14 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from .measure_algebra import Measure, MeasureKind, Morphism, SpaceMismatchError
+from .measure_algebra import (
+    Measure,
+    MeasureKind,
+    Morphism,
+    SpaceMismatchError,
+    _continuous_component_record,
+    _interval_log_mass,
+)
 from .platonic import mutual_knn, unbiased_linear_cka
 
 FloatArray = NDArray[np.float64]
@@ -141,15 +148,7 @@ def _law_record(measure: Measure) -> dict[str, Any] | None:
         MeasureKind.STUDENT_T,
     }:
         return None
-    return {
-        "kind": kind.value,
-        "mean": list(measure.mean or measure.mean_vector()),
-        "scale": list(measure.scale) if measure.scale is not None else None,
-        "low": list(measure.low) if measure.low is not None else None,
-        "high": list(measure.high) if measure.high is not None else None,
-        "df": measure.df,
-        "weight": 1.0,
-    }
+    return _continuous_component_record(measure, 1.0)
 
 
 def _density_records(measure: Measure) -> list[dict[str, Any]] | None:
@@ -160,80 +159,59 @@ def _density_records(measure: Measure) -> list[dict[str, Any]] | None:
     return None if record is None else [record]
 
 
-def _std_normal_cdf(value: float) -> float:
-    return 0.5 * (1.0 + math.erf(value / math.sqrt(2.0)))
-
-
-def _component_density(record: Mapping[str, Any], point: FloatArray) -> float:
+def _component_log_density(record: Mapping[str, Any], point: FloatArray) -> float | None:
+    if "particles" in record:
+        # Empirical laws have no analytic density. Use the histogram estimator.
+        return None
     kind = MeasureKind(str(record["kind"]))
-    coords = np.asarray(point, dtype=np.float64)
-    low = record.get("low")
-    high = record.get("high")
+    low, high = record.get("low"), record.get("high")
     if low is not None and high is not None:
         lo = np.asarray(low, dtype=np.float64)
         hi = np.asarray(high, dtype=np.float64)
-        if np.any(coords < lo) or np.any(coords > hi):
-            return 0.0
-    if kind in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}:
-        if low is None or high is None:
-            return 0.0
-        density = 1.0
-        for lo_i, hi_i in zip(low, high, strict=True):
-            width = float(hi_i) - float(lo_i)
-            if width <= 0.0:
-                return 0.0
-            density /= width
-        return float(density)
+        if np.any(point < lo) or np.any(point > hi):
+            return -math.inf
+        if kind in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}:
+            widths = hi - lo
+            if np.any(widths <= 0.0):
+                return -math.inf
+            return -float(np.log(widths).sum())
+
     mean = np.asarray(record["mean"], dtype=np.float64)
-    scale = np.asarray(record.get("scale") or np.ones(coords.shape[0]), dtype=np.float64)
-    density = 1.0
-    if kind in {MeasureKind.GAUSSIAN, MeasureKind.PREDICTIVE, MeasureKind.COMPUTABLE}:
-        for x, mu, sig, lo_i, hi_i in zip(
-            coords,
-            mean,
-            scale,
-            low if low is not None else [None] * coords.shape[0],
-            high if high is not None else [None] * coords.shape[0],
-            strict=True,
-        ):
-            sigma = max(float(sig), 1e-12)
-            z = (float(x) - float(mu)) / sigma
-            axis = math.exp(-0.5 * z * z) / (sigma * math.sqrt(2.0 * math.pi))
-            if lo_i is not None and hi_i is not None:
-                mass = _std_normal_cdf((float(hi_i) - float(mu)) / sigma) - _std_normal_cdf(
-                    (float(lo_i) - float(mu)) / sigma
-                )
-                if mass <= 0.0:
-                    return 0.0
-                axis /= mass
-            density *= axis
-        return float(density)
+    scale = np.maximum(np.asarray(record.get("scale") or np.ones_like(point), dtype=np.float64), 1e-12)
+    z = (point - mean) / scale
     if kind is MeasureKind.STUDENT_T:
-        if low is not None and high is not None:
-            return math.nan
         nu = float(record.get("df") or 4.0)
         log_norm = math.lgamma(0.5 * (nu + 1.0)) - math.lgamma(0.5 * nu) - 0.5 * math.log(nu * math.pi)
-        for x, mu, sig in zip(coords, mean, scale, strict=True):
-            sigma = max(float(sig), 1e-12)
-            z = (float(x) - float(mu)) / sigma
-            density *= math.exp(log_norm - math.log(sigma) - 0.5 * (nu + 1.0) * math.log(1.0 + (z * z) / nu))
-        return float(density)
-    return math.nan
+        axes = log_norm - np.log(scale) - 0.5 * (nu + 1.0) * np.log1p(z * z / nu)
+    elif kind in {MeasureKind.GAUSSIAN, MeasureKind.PREDICTIVE, MeasureKind.COMPUTABLE}:
+        axes = -0.5 * math.log(2.0 * math.pi) - np.log(scale) - 0.5 * z * z
+    else:
+        return None
+
+    log_density = float(axes.sum())
+    if low is not None and high is not None:
+        for alpha, beta in zip((lo - mean) / scale, (hi - mean) / scale, strict=True):
+            log_mass = _interval_log_mass(kind, float(alpha), float(beta), record.get("df"))
+            if log_mass == -math.inf:
+                return -math.inf
+            log_density -= log_mass
+    return log_density
 
 
 def _log_density(measure: Measure, point: FloatArray) -> float | None:
     records = _density_records(measure)
     if records is None:
         return None
-    total = 0.0
+    total = -math.inf
     for record in records:
-        density = _component_density(record, point)
-        if math.isnan(density):
+        weight = float(record["weight"])
+        if weight <= 0.0:
+            continue
+        log_density = _component_log_density(record, point)
+        if log_density is None:
             return None
-        total += float(record["weight"]) * density
-    if total <= 0.0:
-        return -math.inf
-    return math.log(total)
+        total = float(np.logaddexp(total, math.log(weight) + log_density))
+    return total
 
 
 def _mixture_entropy_bits(measure: Measure, *, n: int, seed: int) -> float | None:

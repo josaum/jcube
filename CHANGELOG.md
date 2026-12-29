@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 ## [Unreleased]
 
 ### Fixed
+- **Measure combinations and conditioning** preserve weighted computed and predicted particles, conditional means, and Gaussian tail probabilities. Student-t weights respect degrees of freedom, and rotations that mix independent Student-t coordinates use the transformed particles. High-dimensional mixture entropy and KL use log densities.
 - **Bounded distribution expectations and native-required JEPA/TailFlow fallbacks (`event_jepa_cube/{measure_algebra,generalized_table}.py`):** `Measure.mean_vector()` now reports the clipped-law expectation for bounded Gaussians, and `JEPAPredictMorphism` / `TailFlowMorphism` re-raise native failures when `JCUBE_REQUIRE_NATIVE=1` (`INV-008`).
 - **Derived-field constraint order and inferred vocabulary hashing (`event_jepa_cube/generalized_table.py`):** Constraints on a computable field now apply before dependent derivations run, and inferred vocabularies are hashed from a JSON array so labels containing commas cannot collide.
 - **Computable field bounds and independent source-field sampling (`event_jepa_cube/generalized_table.py`):** Declared `FieldSpec.bounds` now clip computable results, and distinct source fields draw from hashed independent streams even when their names are anagrams.

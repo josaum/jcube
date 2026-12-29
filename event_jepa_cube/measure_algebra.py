@@ -11,8 +11,9 @@ import json
 import math
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from statistics import NormalDist
 from typing import Any
 
 import numpy as np
@@ -77,8 +78,103 @@ def _native_required() -> bool:
     return os.environ.get("JCUBE_REQUIRE_NATIVE") == "1"
 
 
+def _beta_lower(a: float, b: float, x: float) -> float:
+    """Regularized incomplete beta on the fast branch x <= (a + 1) / (a + b + 2)."""
+    if x == 0.0:
+        return 0.0
+    log_beta = math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)
+    prefactor = math.exp(a * math.log(x) + b * math.log1p(-x) - log_beta) / a
+    # Evaluate the continued fraction (DLMF 8.17.22) by modified Lentz iteration.
+    c = 1.0
+    d = 1.0 / (1.0 - (a + b) * x / (a + 1.0))
+    fraction = d
+    for m in range(1, 201):
+        k = a + 2 * m
+        even = m * (b - m) * x / ((k - 1.0) * k)
+        odd = -(a + m) * (a + b + m) * x / (k * (k + 1.0))
+        for coefficient in (even, odd):
+            d = 1.0 / ((1.0 + coefficient * d) or 1e-300)
+            c = (1.0 + coefficient / c) or 1e-300
+            delta = c * d
+            fraction *= delta
+        if abs(delta - 1.0) < 1e-14:
+            return prefactor * fraction
+    raise ArithmeticError("incomplete beta continued fraction did not converge")
+
+
+def _student_t_interval_mass(low: float, high: float, df: float) -> float:
+    """Probability of a standardized Student-t interval, using symmetry in either tail."""
+    if high <= low:
+        return 0.0
+    # At very large df the normal limit is more accurate than subtracting nearly equal lgammas.
+    if df >= 1e8:
+        return math.exp(_normal_interval_stats(low, high)[0])
+
+    def half_masses(x: float) -> tuple[float, float]:
+        # Compute P(0 < T < |x|) and P(T > |x|), choosing the faster beta expansion.
+        square = x * x
+        if square < 3.0 * df / (df + 2.0):
+            center = 0.5 * _beta_lower(0.5, df / 2.0, square / (df + square))
+            return center, 0.5 - center
+        tail = 0.5 * _beta_lower(df / 2.0, 0.5, df / (df + square))
+        return 0.5 - tail, tail
+
+    left_center, left_tail = half_masses(low)
+    right_center, right_tail = half_masses(high)
+    if low < 0.0 < high:
+        return left_center + right_center
+    if max(left_center, right_center) < 0.25:
+        return abs(right_center - left_center)
+    return abs(right_tail - left_tail)
+
+
 def _standard_normal_cdf(x: float) -> float:
-    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+    return 0.5 * math.erfc(-x / math.sqrt(2.0))
+
+
+def _normal_interval_stats(low: float, high: float) -> tuple[float, float]:
+    """Log mass and conditional mean of a standard normal on a nonempty interval."""
+    if high <= low:
+        raise ValueError("Gaussian truncation has empty probability mass on the requested support")
+    if high <= 0.0:
+        log_mass, mean = _normal_interval_stats(-high, -low)
+        return log_mass, -mean
+
+    width = high - low
+    if width * max(1.0, high) < 1e-3:
+        # Midpoint expansions avoid subtracting nearly equal CDFs and PDFs.
+        mid = low + width / 2.0
+        correction = (mid * mid - 1.0) * width * width / 24.0
+        log_mass = math.log(width) - 0.5 * (math.log(2.0 * math.pi) + mid * mid) + math.log1p(correction)
+        return log_mass, mid - mid * width * width / 12.0
+
+    if low >= 30.0:
+        # Factor out the density at low before it underflows. Laplace's continued
+        # fraction evaluates the Mills ratio Q(x)/phi(x) in the far tail.
+        def mills(x: float) -> float:
+            fraction = 0.0
+            for i in range(8, 0, -1):
+                fraction = i / (x + fraction)
+            return 1.0 / (x + fraction)
+
+        delta = -0.5 * width * (high + low)
+        area = mills(low) - math.exp(delta) * mills(high)
+        return math.log(area) - 0.5 * (math.log(2.0 * math.pi) + low * low), -math.expm1(delta) / area
+
+    if low >= 0.0:
+        mass = _standard_normal_cdf(-low) - _standard_normal_cdf(-high)
+    else:
+        mass = 0.5 * (math.erf(high / math.sqrt(2.0)) - math.erf(low / math.sqrt(2.0)))
+    return math.log(mass), (_standard_normal_pdf(low) - _standard_normal_pdf(high)) / mass
+
+
+def _interval_log_mass(kind: MeasureKind, low: float, high: float, df: float | None) -> float:
+    if high <= low:
+        return -math.inf
+    if kind is MeasureKind.STUDENT_T:
+        mass = _student_t_interval_mass(low, high, df or 4.0)
+        return math.log(mass) if mass > 0.0 else -math.inf
+    return _normal_interval_stats(low, high)[0]
 
 
 def _standard_normal_pdf(x: float) -> float:
@@ -102,31 +198,30 @@ def _clipped_normal_mean(mu: float, sigma: float, low: float, high: float) -> fl
     )
 
 
-def _truncated_normal_mean(mu: float, sigma: float, low: float, high: float) -> float:
-    """Expectation of ``N(mu, sigma^2)`` conditioned on ``[low, high]``."""
+def _truncated_mean(mu: float, sigma: float, low: float, high: float, df: float | None) -> float:
+    """Conditional mean of a Gaussian or Student-t coordinate on [low, high]."""
     if high < low:
         raise ValueError("truncated support high must be >= low")
     if high == low:
         return float(low)
     scale = max(float(sigma), 1e-12)
-    alpha = (low - mu) / scale
-    beta = (high - mu) / scale
-    mass = _standard_normal_cdf(beta) - _standard_normal_cdf(alpha)
-    if mass <= 1e-15:
-        raise ValueError("Gaussian truncation has empty probability mass on the requested support")
-    return mu + scale * (_standard_normal_pdf(alpha) - _standard_normal_pdf(beta)) / mass
+    a, b = (low - mu) / scale, (high - mu) / scale
+    if df is None or df >= 1e8:
+        return mu + scale * _normal_interval_stats(a, b)[1]
 
-
-def _norm_ppf(p: float) -> float:
-    lo, hi = -12.0, 12.0
-    target = min(max(float(p), 1e-15), 1.0 - 1e-15)
-    for _ in range(80):
-        mid = 0.5 * (lo + hi)
-        if _standard_normal_cdf(mid) < target:
-            lo = mid
-        else:
-            hi = mid
-    return 0.5 * (lo + hi)
+    # Integrate x times the standard t density. At df=1 the primitive is logarithmic.
+    mass = _student_t_interval_mass(a, b, df)
+    if mass <= 0.0:
+        raise ValueError("Student-t truncation has empty probability mass on the requested support")
+    left, right = math.log1p(a * a / df), math.log1p(b * b / df)
+    exponent = 0.5 * (1.0 - df)
+    integral = right - left
+    if exponent != 0.0:
+        largest = max(exponent * left, exponent * right)
+        difference = -math.expm1(-abs(exponent * (right - left)))
+        integral = math.copysign(math.exp(largest) * difference / abs(exponent), right - left)
+    log_norm = math.lgamma(0.5 * (df + 1.0)) - math.lgamma(0.5 * df) - 0.5 * math.log(df * math.pi)
+    return mu + scale * 0.5 * df * math.exp(log_norm) * integral / mass
 
 
 def _truncated_normal_draws(
@@ -138,22 +233,53 @@ def _truncated_normal_draws(
     n: int,
 ) -> FloatArray:
     draws = np.empty((n, mean.shape[0]), dtype=np.float64)
+    normal = NormalDist()
     for axis in range(mean.shape[0]):
         sig = max(float(scale[axis]), 1e-12)
         alpha = (float(low[axis]) - float(mean[axis])) / sig
         beta = (float(high[axis]) - float(mean[axis])) / sig
-        cdf_low = _standard_normal_cdf(alpha)
-        cdf_high = _standard_normal_cdf(beta)
-        mass = cdf_high - cdf_low
-        if mass <= 1e-15:
+        if beta <= alpha:
             raise ValueError("Gaussian truncation has empty probability mass on the requested support")
-        uniforms = rng.uniform(cdf_low, cdf_high, size=n)
-        draws[:, axis] = float(mean[axis]) + sig * np.asarray([_norm_ppf(float(u)) for u in uniforms], dtype=np.float64)
+        sign = -1.0 if beta <= 0.0 else 1.0
+        if sign < 0.0:
+            alpha, beta = -beta, -alpha
+        width = beta - alpha
+        if alpha >= 1.0 or width <= 1.0:
+            # At the nearest point to zero the log-density tangent gives a
+            # truncated exponential envelope (uniform when the slope is zero).
+            rate = max(alpha, 0.0)
+            z = np.empty(n, dtype=np.float64)
+            count = 0
+            while count < n:
+                u = rng.random(n - count)
+                if rate > 0.0:
+                    offsets = -np.log1p(u * math.expm1(-rate * width)) / rate
+                else:
+                    offsets = alpha + width * u
+                accepted = offsets[rng.random(len(u)) < np.exp(-0.5 * offsets**2)]
+                z[count : count + len(accepted)] = rate + accepted
+                count += len(accepted)
+        else:
+            probabilities = rng.uniform(_standard_normal_cdf(alpha), _standard_normal_cdf(beta), size=n)
+            probabilities = np.clip(probabilities, math.nextafter(0.0, 1.0), math.nextafter(1.0, 0.0))
+            z = np.fromiter(map(normal.inv_cdf, probabilities), dtype=np.float64, count=n)
+        draws[:, axis] = np.clip(mean[axis] + sign * sig * z, low[axis], high[axis])
     return draws
 
 
 def _component_measure(space: Space, component: Mapping[str, Any]) -> Measure:
     kind = MeasureKind(str(component["kind"]))
+    if "particles" in component:
+        return Measure(
+            space=space,
+            kind=kind,
+            value_kind=ValueKind.FUTURE if kind is MeasureKind.PREDICTIVE else ValueKind.COMPUTABLE,
+            particles=component["particles"],
+            weights=component["weights"],
+            low=component.get("low"),
+            high=component.get("high"),
+            atom_weight=0.0,
+        )
     mean = tuple(float(x) for x in component["mean"])
     scale = tuple(float(x) for x in component.get("scale") or (1.0,) * space.dimension)
     if kind is MeasureKind.STUDENT_T:
@@ -166,39 +292,11 @@ def _component_measure(space: Space, component: Mapping[str, Any]) -> Measure:
     high = component.get("high")
     if low is None or high is None or kind in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}:
         return base
-    bounded = Measure(
-        space=space,
-        kind=base.kind,
-        value_kind=base.value_kind,
-        particles=base.particles,
-        weights=base.weights,
-        mean=base.mean,
-        scale=base.scale,
-        low=tuple(float(x) for x in low),
-        high=tuple(float(x) for x in high),
-        df=base.df,
-        atom_weight=0.0,
-        continuous_kind=base.kind,
-    )
-    draws = bounded.sample(max(len(base.particles), 16), seed=42)
-    return Measure(
-        space=space,
-        kind=base.kind,
-        value_kind=base.value_kind,
-        particles=tuple(tuple(float(x) for x in row) for row in draws),
-        weights=tuple(1.0 / float(len(draws)) for _ in draws),
-        mean=base.mean,
-        scale=base.scale,
-        low=bounded.low,
-        high=bounded.high,
-        df=base.df,
-        atom_weight=0.0,
-        continuous_kind=base.kind,
-    )
+    return _condition_bounds(base, tuple(low), tuple(high), value_kind=base.value_kind, provenance=base.provenance)
 
 
 def _continuous_component_record(measure: Measure, weight: float) -> dict[str, Any]:
-    return {
+    record: dict[str, Any] = {
         "kind": (measure.continuous_kind or measure.kind).value,
         "mean": list(measure.mean or measure.mean_vector()),
         "scale": list(measure.scale) if measure.scale is not None else None,
@@ -207,6 +305,10 @@ def _continuous_component_record(measure: Measure, weight: float) -> dict[str, A
         "df": measure.df,
         "weight": float(weight),
     }
+    # A derived or predicted cloud has no analytic location. Its mean is only a summary.
+    if measure.mean is None:
+        record.update(particles=measure.particles, weights=measure.weights)
+    return record
 
 
 def _atomic_kinds() -> set[MeasureKind]:
@@ -457,42 +559,32 @@ class Measure:
         continuous = self.continuous_component() if atom_weight > 0.0 else None
         atomic_mean = np.asarray(self.weight_array() @ self.as_matrix(), dtype=np.float64)
         if continuous is None:
-            if (
-                self.mean is not None
-                and self.low is not None
-                and self.high is not None
-                and self.kind in {MeasureKind.GAUSSIAN, MeasureKind.PREDICTIVE, MeasureKind.COMPUTABLE}
-            ):
-                scale = self.scale if self.scale is not None else tuple(1.0 for _ in self.mean)
-                return np.asarray(
-                    [
-                        _truncated_normal_mean(mu, sig, lo, hi)
-                        for mu, sig, lo, hi in zip(self.mean, scale, self.low, self.high, strict=True)
-                    ],
-                    dtype=np.float64,
-                )
-            if (
-                self.mean is not None
-                and self.low is not None
-                and self.high is not None
-                and (self.continuous_kind or self.kind) is MeasureKind.STUDENT_T
-            ):
-                particles = self.as_matrix()
-                low = np.asarray(self.low, dtype=np.float64)
-                high = np.asarray(self.high, dtype=np.float64)
-                inside = np.all((particles >= low) & (particles <= high), axis=1)
-                if np.any(inside):
-                    return np.asarray(particles[inside].mean(axis=0), dtype=np.float64)
-                return np.asarray(self.sample(256, seed=42).mean(axis=0), dtype=np.float64)
-            components = self.params.get("continuous_components") if self.params else None
+            components = self.params.get("continuous_components")
             if components:
                 total = np.zeros(self.space.dimension, dtype=np.float64)
                 mass = 0.0
                 for component in components:
                     weight = float(component["weight"])
-                    total += weight * np.asarray(component["mean"], dtype=np.float64)
+                    total += weight * _component_measure(self.space, component).mean_vector()
                     mass += weight
-                return total / max(mass, 1e-15)
+                return total / mass
+            kind = self.continuous_kind or self.kind
+            if (
+                self.mean is not None
+                and self.low is not None
+                and self.high is not None
+                and kind
+                in {MeasureKind.GAUSSIAN, MeasureKind.PREDICTIVE, MeasureKind.COMPUTABLE, MeasureKind.STUDENT_T}
+            ):
+                scale = self.scale if self.scale is not None else tuple(1.0 for _ in self.mean)
+                df = (self.df or 4.0) if kind is MeasureKind.STUDENT_T else None
+                return np.asarray(
+                    [
+                        _truncated_mean(mu, sig, lo, hi, df)
+                        for mu, sig, lo, hi in zip(self.mean, scale, self.low, self.high, strict=True)
+                    ],
+                    dtype=np.float64,
+                )
             if self.mean is not None:
                 return np.asarray(self.mean, dtype=np.float64)
             return atomic_mean
@@ -755,6 +847,10 @@ class Measure:
         if not (0.0 < atom_weight < 1.0):
             raise ValueError("mixture atom_weight must lie in (0, 1)")
         cont_kind = continuous.continuous_kind or continuous.kind
+        params = dict(continuous.params)
+        # The outer particles belong to the atoms, even for a single continuous cloud.
+        if continuous.mean is None and not params.get("continuous_components"):
+            params["continuous_components"] = (_continuous_component_record(continuous, 1.0),)
         return cls(
             space=space,
             kind=MeasureKind.MIXTURE,
@@ -769,7 +865,7 @@ class Measure:
             provenance=provenance,
             atom_weight=float(atom_weight),
             continuous_kind=cont_kind,
-            params=dict(continuous.params) if continuous.params else {},
+            params=params,
         )
 
     @classmethod
@@ -911,8 +1007,9 @@ def _affine_log_abs_det(weight: FloatArray) -> float:
     return float(logdet)
 
 
-def _is_diagonal(matrix: FloatArray) -> bool:
-    return matrix.shape[0] == matrix.shape[1] and np.allclose(matrix, np.diag(np.diag(matrix)))
+def _is_scaled_permutation(matrix: FloatArray) -> bool:
+    """Each output uses exactly one input, and every input is used once."""
+    return bool(np.all(np.count_nonzero(matrix, axis=0) == 1) and np.all(np.count_nonzero(matrix, axis=1) == 1))
 
 
 def _transform_scale(scale: tuple[float, ...], weight: FloatArray) -> tuple[float, ...]:
@@ -920,8 +1017,8 @@ def _transform_scale(scale: tuple[float, ...], weight: FloatArray) -> tuple[floa
     if weight.shape[0] != weight.shape[1]:
         transformed = np.sqrt(np.maximum((sig[:, None] * weight) ** 2, 0.0).sum(axis=0))
         return tuple(float(x) for x in transformed)
-    if _is_diagonal(weight):
-        return tuple(float(abs(weight[i, i]) * sig[i]) for i in range(sig.shape[0]))
+    if _is_scaled_permutation(weight):
+        return tuple(float(x) for x in sig @ np.abs(weight))
     cov = weight.T @ np.diag(sig * sig) @ weight
     off = cov - np.diag(np.diag(cov))
     if np.max(np.abs(off)) > 1e-8:
@@ -937,43 +1034,17 @@ def _transform_bounds(
 ) -> tuple[tuple[float, ...] | None, tuple[float, ...] | None]:
     if low is None or high is None:
         return low, high
-    lo = np.asarray(low, dtype=np.float64)
-    hi = np.asarray(high, dtype=np.float64)
-    if weight.shape[0] == 1 and weight.shape[1] == 1:
-        mapped = np.asarray([lo[0] * weight[0, 0] + bias[0], hi[0] * weight[0, 0] + bias[0]], dtype=np.float64)
-        return (float(mapped.min()),), (float(mapped.max()),)
-    signed = np.abs(weight)
-    if (
-        weight.shape[0] == weight.shape[1]
-        and np.allclose(signed.sum(axis=0), 1.0)
-        and np.allclose(signed.sum(axis=1), 1.0)
-        and np.all((signed == 0.0) | np.isclose(signed, 1.0))
-    ):
-        mapped_low = np.empty(weight.shape[1], dtype=np.float64)
-        mapped_high = np.empty(weight.shape[1], dtype=np.float64)
-        for axis in range(weight.shape[1]):
-            source_axis = int(np.argmax(signed[:, axis]))
-            scale = float(weight[source_axis, axis])
-            first = scale * float(lo[source_axis]) + float(bias[axis])
-            second = scale * float(hi[source_axis]) + float(bias[axis])
-            mapped_low[axis] = min(first, second)
-            mapped_high[axis] = max(first, second)
-        return tuple(float(x) for x in mapped_low), tuple(float(x) for x in mapped_high)
-    if _is_diagonal(weight):
-        mapped_low = lo * np.diag(weight) + bias
-        mapped_high = hi * np.diag(weight) + bias
-        return (
-            tuple(float(min(a, b)) for a, b in zip(mapped_low, mapped_high, strict=True)),
-            tuple(float(max(a, b)) for a, b in zip(mapped_low, mapped_high, strict=True)),
-        )
-    raise ValueError("transformed bounds are not an axis-aligned product law")
+    if not _is_scaled_permutation(weight):
+        raise ValueError("transformed bounds are not an axis-aligned product law")
+    first = np.asarray(low) @ weight + bias
+    second = np.asarray(high) @ weight + bias
+    return tuple(float(x) for x in np.minimum(first, second)), tuple(float(x) for x in np.maximum(first, second))
 
 
 def _push_component_record(
     component: Mapping[str, Any],
     weight: FloatArray,
     bias: FloatArray,
-    dimension: int,
 ) -> dict[str, Any]:
     mean = tuple(float(x) for x in (np.asarray(component["mean"], dtype=np.float64) @ weight + bias))
     scale = None
@@ -989,15 +1060,10 @@ def _push_component_record(
         )
         low = None if mapped_low is None else list(mapped_low)
         high = None if mapped_high is None else list(mapped_high)
-    return {
-        "kind": component["kind"],
-        "mean": list(mean),
-        "scale": scale,
-        "low": low,
-        "high": high,
-        "df": component.get("df"),
-        "weight": float(component["weight"]),
-    }
+    pushed = dict(component, mean=list(mean), scale=scale, low=low, high=high)
+    if "particles" in component:
+        pushed["particles"] = (np.asarray(component["particles"]) @ weight + bias).tolist()
+    return pushed
 
 
 def _push_analytic(measure: Measure, morphism: Morphism) -> Measure | None:
@@ -1039,29 +1105,30 @@ def _push_analytic(measure: Measure, morphism: Morphism) -> Measure | None:
     elif isinstance(morphism, IdentityMorphism):
         weight = np.eye(morphism.source.dimension)
     components = measure.params.get("continuous_components") if measure.params else None
-    if components and atom_weight <= 0.0 and weight is not None:
-        pushed_components = []
-        for component in components:
-            pushed_components.append(_push_component_record(component, weight, bias, morphism.target.dimension))
-        mean = tuple(
-            float(x)
-            for x in sum(
-                (float(component["weight"]) * np.asarray(component["mean"]) for component in pushed_components),
-                np.zeros(morphism.target.dimension),
-            )
-        )
+    # Independent univariate Student-t draws are not invariant under rotations.
+    has_student_t = (continuous.continuous_kind or continuous.kind) is MeasureKind.STUDENT_T or any(
+        record["kind"] == MeasureKind.STUDENT_T for record in components or ()
+    )
+    if has_student_t and weight is not None and not _is_scaled_permutation(weight):
+        return None
+    if components and weight is not None:
+        try:
+            pushed_components = tuple(_push_component_record(component, weight, bias) for component in components)
+        except ValueError:
+            return None
+        mean = tuple(float(x) for x in continuous.mean_vector() @ weight + bias)
         return Measure(
             space=morphism.target,
             kind=MeasureKind.MIXTURE,
             value_kind=measure.value_kind,
-            particles=tuple(tuple(float(x) for x in row) for row in morphism._map_points(measure.as_matrix())),
+            particles=atom_rows,
             weights=measure.weights,
             mean=mean,
             provenance=morphism.morphism_id,
             operator_id=morphism.morphism_id,
-            atom_weight=0.0,
+            atom_weight=atom_weight,
             continuous_kind=measure.continuous_kind or MeasureKind.GAUSSIAN,
-            params={"continuous_components": tuple(pushed_components)},
+            params={"continuous_components": pushed_components},
         )
     if weight is None or continuous.mean is None:
         return None
@@ -1555,40 +1622,15 @@ def _condition_bounds(
             provenance=provenance,
             operator_id=provenance,
         )
-    continuous = measure.continuous_component() if measure.kind is MeasureKind.MIXTURE else measure
-    if continuous is None:
+    if measure.kind is MeasureKind.MIXTURE:
+        return _condition_mixture(measure, low, high, value_kind=value_kind, provenance=provenance)
+
+    cont_low = tuple(max(lo, measure_lo) for lo, measure_lo in zip(low, measure.low or low, strict=True))
+    cont_high = tuple(min(hi, measure_hi) for hi, measure_hi in zip(high, measure.high or high, strict=True))
+    if any(hi < lo for lo, hi in zip(cont_low, cont_high, strict=True)):
         raise ValueError("constraint support intersection is empty")
-    records = continuous.params.get("continuous_components") if continuous.params else None
-    if records:
-        conditioned = _condition_continuous_components(
-            continuous,
-            records,
-            low,
-            high,
-            value_kind=value_kind,
-            provenance=provenance,
-        )
-        if measure.kind is MeasureKind.MIXTURE and 0.0 < atom_weight < 1.0:
-            return _renormalize_conditioned_mixture(
-                measure,
-                conditioned,
-                low,
-                high,
-                atom_weight=atom_weight,
-                value_kind=value_kind,
-                provenance=provenance,
-            )
-        return conditioned
-    cont_low = tuple(max(lo, measure_lo) for lo, measure_lo in zip(low, continuous.low or low, strict=True))
-    cont_high = tuple(min(hi, measure_hi) for hi, measure_hi in zip(high, continuous.high or high, strict=True))
-    mixture_continuous_empty = any(hi < lo for lo, hi in zip(cont_low, cont_high, strict=True))
-    if mixture_continuous_empty and measure.kind is not MeasureKind.MIXTURE:
-        raise ValueError("constraint support intersection is empty")
-    kind = continuous.continuous_kind or continuous.kind
-    if mixture_continuous_empty:
-        conditioned = measure
-        # Continuous support vanished; mixture renormalization below may keep the atomic component.
-    elif kind in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}:
+    kind = measure.continuous_kind or measure.kind
+    if kind in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}:
         conditioned = Measure.uniform(
             measure.space,
             cont_low,
@@ -1599,61 +1641,38 @@ def _condition_bounds(
         )
     elif (
         kind in {MeasureKind.GAUSSIAN, MeasureKind.PREDICTIVE, MeasureKind.COMPUTABLE, MeasureKind.STUDENT_T}
-        and continuous.mean is not None
+        and measure.mean is not None
     ):
-        scale = continuous.scale if continuous.scale is not None else tuple(1.0 for _ in continuous.mean)
-        if kind is not MeasureKind.STUDENT_T:
-            for mu, sig, lo, hi in zip(continuous.mean, scale, cont_low, cont_high, strict=True):
-                mass = _standard_normal_cdf((hi - mu) / max(sig, 1e-12)) - _standard_normal_cdf(
-                    (lo - mu) / max(sig, 1e-12)
-                )
-                if mass <= 1e-15:
-                    raise ValueError("constraint support intersection is empty")
-        draws = Measure(
-            space=measure.space,
-            kind=kind,
+        scale = measure.scale if measure.scale is not None else tuple(1.0 for _ in measure.mean)
+        if any(lo >= hi for lo, hi in zip(cont_low, cont_high, strict=True)):
+            raise ValueError("constraint support intersection is empty")
+        bounded = replace(
+            measure,
             value_kind=value_kind,
-            particles=continuous.particles,
-            weights=continuous.weights,
-            mean=continuous.mean,
             scale=scale,
             low=cont_low,
             high=cont_high,
-            df=continuous.df,
             provenance=provenance,
             operator_id=provenance,
-            atom_weight=0.0,
-            continuous_kind=kind,
-        ).sample(max(len(continuous.particles), 16), seed=42)
-        conditioned = Measure(
-            space=measure.space,
-            kind=kind,
-            value_kind=value_kind,
+        )
+        draws = bounded.sample(max(len(measure.particles), 16), seed=42)
+        conditioned = replace(
+            bounded,
             particles=tuple(tuple(float(x) for x in row) for row in draws),
             weights=_normalize_weights(None, len(draws)),
-            mean=continuous.mean,
-            scale=scale,
-            low=cont_low,
-            high=cont_high,
-            df=continuous.df,
-            provenance=provenance,
-            operator_id=provenance,
-            atom_weight=0.0,
-            continuous_kind=kind,
         )
     else:
         kept_particles = []
         kept_weights = []
-        source = continuous
-        for particle, weight in zip(source.particles, source.weights, strict=True):
+        for particle, weight in zip(measure.particles, measure.weights, strict=True):
             if _inside_box(particle, cont_low, cont_high):
                 kept_particles.append(particle)
                 kept_weights.append(float(weight))
-        if not kept_particles:
+        if not kept_particles or sum(kept_weights) <= 0.0:
             raise ValueError("constraint support intersection is empty")
         conditioned = Measure(
             space=measure.space,
-            kind=MeasureKind.EMPIRICAL,
+            kind=kind,
             value_kind=value_kind,
             particles=tuple(kept_particles),
             weights=_normalize_weights(kept_weights, len(kept_particles)),
@@ -1661,132 +1680,99 @@ def _condition_bounds(
             high=cont_high,
             provenance=provenance,
             operator_id=provenance,
-            atom_weight=1.0,
-        )
-    if measure.kind is MeasureKind.MIXTURE and 0.0 < atom_weight < 1.0:
-        return _renormalize_conditioned_mixture(
-            measure,
-            conditioned,
-            low,
-            high,
-            atom_weight=atom_weight,
-            value_kind=value_kind,
-            provenance=provenance,
+            atom_weight=0.0,
         )
     return conditioned
 
 
-def _condition_continuous_components(
+def _condition_mixture(
     measure: Measure,
-    records: Sequence[Mapping[str, Any]],
     low: tuple[float, ...],
     high: tuple[float, ...],
     *,
     value_kind: ValueKind,
     provenance: str,
 ) -> Measure:
+    # Condition each law exactly once. Keep relative probabilities in log space
+    # until after rescaling, even when every component is deep in the tail.
     kept: list[dict[str, Any]] = []
-    for record in records:
+    log_weights: list[float] = []
+    for record in _pooled_continuous_records(measure, 1.0):
+        if record["weight"] <= 0.0:
+            continue
         component = _component_measure(measure.space, record)
-        survival = _continuous_survival(component, low, high)
-        if survival <= 0.0:
+        survival = _log_survival(component, low, high)
+        if survival == -math.inf:
             continue
         conditioned = _condition_bounds(component, low, high, value_kind=value_kind, provenance=provenance)
-        kept.append(_continuous_component_record(conditioned, float(record["weight"]) * survival))
-    if not kept:
-        raise ValueError("constraint support intersection is empty")
-    return _continuous_measure_from_records(
-        measure.space,
-        kept,
-        value_kind=value_kind,
-        provenance=provenance,
-    )
+        kept.append(_continuous_component_record(conditioned, 1.0))
+        log_weights.append(math.log(record["weight"]) + survival)
 
-
-def _renormalize_conditioned_mixture(
-    measure: Measure,
-    conditioned: Measure,
-    low: tuple[float, ...],
-    high: tuple[float, ...],
-    *,
-    atom_weight: float,
-    value_kind: ValueKind,
-    provenance: str,
-) -> Measure:
-    kept_particles: list[tuple[float, ...]] = []
-    kept_weights: list[float] = []
-    for particle, weight in zip(measure.particles, measure.weights, strict=True):
-        if _inside_box(particle, low, high):
-            kept_particles.append(particle)
-            kept_weights.append(float(weight))
-    atomic_surv = float(sum(kept_weights))
-    cont_surv = _continuous_survival(measure.continuous_component() or measure, low, high)
-    total = atom_weight * atomic_surv + (1.0 - atom_weight) * cont_surv
-    if total <= 0.0:
-        raise ValueError("constraint support intersection is empty")
-    new_atom = (atom_weight * atomic_surv) / total
-    if new_atom >= 1.0 - 1e-15:
-        return Measure.empirical(
-            measure.space, kept_particles, kept_weights, value_kind=value_kind, provenance=provenance
+    particles, weights = _pooled_atomic_support(measure, 1.0)
+    atoms = [(p, w) for p, w in zip(particles, weights, strict=True) if w > 0.0 and _inside_box(p, low, high)]
+    atomic = None
+    if atoms:
+        atomic = Measure.empirical(
+            measure.space, [p for p, _ in atoms], [w for _, w in atoms], value_kind=value_kind, provenance=provenance
         )
-    if new_atom <= 1e-15:
-        return conditioned
-    atomic = Measure.empirical(measure.space, kept_particles, kept_weights, value_kind=value_kind)
+    if not kept:
+        if atomic is None:
+            raise ValueError("constraint support intersection is empty")
+        return atomic
+
+    maximum = max(log_weights)
+    for record, log_weight in zip(kept, log_weights, strict=True):
+        record["weight"] = math.exp(log_weight - maximum)
+    continuous = _continuous_measure_from_records(measure.space, kept, value_kind=value_kind, provenance=provenance)
+    if atomic is None:
+        return continuous
+    log_atomic = math.log(sum(w for _, w in atoms))
+    log_continuous = maximum + math.log(sum(record["weight"] for record in kept))
+    new_atom = math.exp(log_atomic - float(np.logaddexp(log_atomic, log_continuous)))
+    if new_atom >= 1.0:
+        return atomic
+    if new_atom <= 0.0:
+        return continuous
     return Measure.mixture(
-        measure.space,
-        atomic,
-        conditioned,
-        atom_weight=new_atom,
-        value_kind=value_kind,
-        provenance=provenance,
+        measure.space, atomic, continuous, atom_weight=new_atom, value_kind=value_kind, provenance=provenance
     )
 
 
-def _continuous_survival(measure: Measure, low: tuple[float, ...], high: tuple[float, ...]) -> float:
-    records = measure.params.get("continuous_components") if measure.params else None
-    if records:
-        total = 0.0
-        mass = 0.0
-        for record in records:
-            weight = float(record["weight"])
-            total += weight * _continuous_survival(_component_measure(measure.space, record), low, high)
-            mass += weight
-        return total / max(mass, 1e-15)
+def _log_survival(measure: Measure, low: tuple[float, ...], high: tuple[float, ...]) -> float:
+    """Log probability of a box under one component, relative to any previous truncation."""
     kind = measure.continuous_kind or measure.kind
-    uniform_kinds = {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}
-    if kind in uniform_kinds and measure.low is not None and measure.high is not None:
-        surv = 1.0
+    if (
+        kind in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}
+        and measure.low is not None
+        and measure.high is not None
+    ):
+        total = 0.0
         for lo, hi, src_lo, src_hi in zip(low, high, measure.low, measure.high, strict=True):
-            width = float(src_hi) - float(src_lo)
-            overlap = min(float(hi), float(src_hi)) - max(float(lo), float(src_lo))
+            width = src_hi - src_lo
+            overlap = min(hi, src_hi) - max(lo, src_lo)
             if width <= 0.0 or overlap <= 0.0:
-                return 0.0
-            surv *= overlap / width
-        return surv
+                return -math.inf
+            total += math.log(overlap) - math.log(width)
+        return total
     if measure.mean is not None and measure.scale is not None:
-        surv = 1.0
+        total = 0.0
         for axis, (mu, sig, lo, hi) in enumerate(zip(measure.mean, measure.scale, low, high, strict=True)):
             scale = max(float(sig), 1e-12)
-            current_lo = float(measure.low[axis]) if measure.low is not None else float("-inf")
-            current_hi = float(measure.high[axis]) if measure.high is not None else float("inf")
-            next_lo = max(float(lo), current_lo)
-            next_hi = min(float(hi), current_hi)
-            if next_hi < next_lo:
-                return 0.0
-
-            def _mass(left: float, right: float, *, mu: float = float(mu), scale: float = scale) -> float:
-                left_cdf = 0.0 if left == float("-inf") else _standard_normal_cdf((left - mu) / scale)
-                right_cdf = 1.0 if right == float("inf") else _standard_normal_cdf((right - mu) / scale)
-                return max(right_cdf - left_cdf, 0.0)
-
-            current = _mass(current_lo, current_hi)
-            if current <= 0.0:
-                return 0.0
-            surv *= _mass(next_lo, next_hi) / current
-        return surv
+            left = (measure.low[axis] - mu) / scale if measure.low is not None else -math.inf
+            right = (measure.high[axis] - mu) / scale if measure.high is not None else math.inf
+            a = max((lo - mu) / scale, left)
+            b = min((hi - mu) / scale, right)
+            if b <= a:
+                return -math.inf
+            current = _interval_log_mass(kind, left, right, measure.df)
+            if current == -math.inf:
+                return -math.inf
+            total += _interval_log_mass(kind, a, b, measure.df) - current
+        return total
     particles = measure.as_matrix()
     inside = np.all((particles >= np.asarray(low)) & (particles <= np.asarray(high)), axis=1)
-    return float(np.mean(inside))
+    mass = float(measure.weight_array()[inside].sum())
+    return math.log(mass) if mass > 0.0 else -math.inf
 
 
 def _condition_vocabulary(
@@ -1862,40 +1848,22 @@ def _continuous_measure_from_records(
     if not records:
         raise ValueError("continuous combination requires at least one component")
     total = sum(float(record["weight"]) for record in records)
+    if total <= 0.0:
+        raise ValueError("continuous combination requires positive mass")
     normalized: list[dict[str, Any]] = []
     for record in records:
         item = dict(record)
-        item["weight"] = float(record["weight"]) / max(total, 1e-15)
+        item["weight"] = float(record["weight"]) / total
         normalized.append(item)
     if len(normalized) == 1:
         reconstructed = _component_measure(space, normalized[0])
-        return Measure(
-            space=reconstructed.space,
-            kind=reconstructed.kind,
-            value_kind=value_kind,
-            particles=reconstructed.particles,
-            weights=reconstructed.weights,
-            mean=reconstructed.mean,
-            scale=reconstructed.scale,
-            low=reconstructed.low,
-            high=reconstructed.high,
-            df=reconstructed.df,
-            provenance=provenance,
-            atom_weight=0.0,
-            continuous_kind=reconstructed.continuous_kind or reconstructed.kind,
-            params=reconstructed.params,
-        )
-    mean = tuple(
-        float(x)
-        for x in sum(
-            (float(record["weight"]) * np.asarray(record["mean"], dtype=np.float64) for record in normalized),
-            np.zeros(space.dimension),
-        )
-    )
+        return replace(reconstructed, value_kind=value_kind, provenance=provenance)
+    expectation = np.zeros(space.dimension, dtype=np.float64)
     particles: list[tuple[float, ...]] = []
     weights: list[float] = []
     for record in normalized:
         component = _component_measure(space, record)
+        expectation += float(record["weight"]) * component.mean_vector()
         particles.extend(component.particles)
         weights.extend(float(record["weight"]) * float(weight) for weight in component.weights)
     first = normalized[0]
@@ -1910,7 +1878,7 @@ def _continuous_measure_from_records(
         value_kind=value_kind,
         particles=tuple(particles),
         weights=tuple(weights),
-        mean=mean,
+        mean=tuple(float(x) for x in expectation),
         scale=tuple(float(x) for x in first["scale"]) if first.get("scale") is not None else None,
         low=low,
         high=high,
@@ -1939,7 +1907,7 @@ def combine_measures(left: Measure, right: Measure, *, morphism: Morphism | None
     atomic_weights.extend(right_weights)
     atom_weight = 0.5 * left_atom + 0.5 * right_atom
     records = _pooled_continuous_records(left, 0.5) + _pooled_continuous_records(transported, 0.5)
-    if atom_weight >= 1.0 - 1e-15:
+    if atom_weight >= 1.0:
         return Measure.empirical(
             left.space, atomic_particles, atomic_weights, value_kind=left.value_kind, provenance="mixture"
         )
@@ -1951,7 +1919,7 @@ def combine_measures(left: Measure, right: Measure, *, morphism: Morphism | None
         value_kind=left.value_kind,
         provenance="mixture",
     )
-    if atom_weight <= 1e-15 or not atomic_particles:
+    if atom_weight <= 0.0 or not atomic_particles:
         return continuous
     atomic = Measure.empirical(left.space, atomic_particles, atomic_weights, value_kind=left.value_kind)
     return Measure.mixture(

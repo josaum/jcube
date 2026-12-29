@@ -415,6 +415,48 @@ def test_continuous_combination_keeps_both_gaussian_components() -> None:
     assert combined.sample(512, seed=1).mean() == pytest.approx(50.0, abs=8.0)
 
 
+def test_combining_identity_derivations_preserves_point_support() -> None:
+    space = _space(dim=1)
+    derived = DerivationMorphism("id", space, space, "identity").apply(Measure.dirac(space, (0.0,)))
+    combined = combine_measures(derived, derived)
+    np.testing.assert_array_equal(combined.sample(128, seed=3), np.zeros((128, 1)))
+    assert generalized_entropy_bits(combined) == 0.0
+
+
+@pytest.mark.parametrize("kind", ["computable", "predictive"])
+def test_combining_weighted_particles_preserves_support_and_mass(kind: str) -> None:
+    from event_jepa_cube.measure_algebra import MeasureKind
+
+    space = _space(dim=1)
+    law = Measure.empirical(space, [(1.0,), (3.0,)], [0.75, 0.25], kind=MeasureKind(kind))
+    mixed = combine_measures(Measure.dirac(space, (2.0,)), law)
+    assert mixed.mean_vector()[0] == pytest.approx(1.75)
+    pooled = combine_measures(mixed, law)
+    restored = measures_from_arrow(measures_to_arrow([pooled]), {(space.space_id, space.version): space})[0]
+    draws = restored.sample(4096, seed=7)
+    assert set(draws[:, 0]) == {1.0, 2.0, 3.0}
+    assert np.mean(draws == 3.0) == pytest.approx(0.75 * 0.25, abs=0.02)
+    conditioned = ConstraintMorphism("cut", space, low=(2.0,), high=(3.0,)).apply(restored)
+    assert conditioned.atom_weight == pytest.approx(4.0 / 7.0)
+    assert set(conditioned.sample(128, seed=7)[:, 0]) == {2.0, 3.0}
+    only_atom = ConstraintMorphism("atom", space, low=(1.5,), high=(2.5,)).apply(restored)
+    assert only_atom.atom_weight == 1.0
+    assert only_atom.particles == ((2.0,),)
+    shifted = AffineMorphism("shift", space, space, ((1.0,),), (4.0,)).apply(restored)
+    assert set(shifted.sample(128, seed=7)[:, 0]) == {5.0, 6.0, 7.0}
+
+
+def test_mixture_means_respect_conditioned_components() -> None:
+    space = _space(dim=1)
+    gaussian = Measure.gaussian(space, (0.0,), (1.0,))
+    bounded = ConstraintMorphism("cut", space, low=(1.0,), high=(2.0,)).apply(gaussian)
+    combined = combine_measures(bounded, bounded)
+    assert combined.mean_vector()[0] == pytest.approx(1.3831690466)
+    assert combined.mean == pytest.approx(bounded.mean_vector())
+    mixed = combine_measures(Measure.dirac(space, (0.0,)), combined)
+    assert mixed.mean_vector()[0] == pytest.approx(0.5 * bounded.mean_vector()[0])
+
+
 def test_mixed_kl_includes_atom_weight_divergence() -> None:
     space = Space("mix", "1", 1, geometry="interval")
     atom = Measure.dirac(space, (0.0,))
@@ -441,6 +483,52 @@ def test_mixture_conditioning_renormalizes_atom_weight() -> None:
     assert shifted.high == (2.0,)
 
 
+def test_student_t_mixture_conditioning_uses_student_t_mass() -> None:
+    space = _space(dim=1)
+    student = Measure.student_t(space, (0.0,), (1.0,), df=4.0)
+    cut = ConstraintMorphism("cut", space, low=(-1.0,), high=(1.0,))
+    # Integrating the standard t4 density on [-1, 1] gives 7 / (5 sqrt(5)).
+    mass = 7.0 / (5.0 * math.sqrt(5.0))
+    mixed = combine_measures(Measure.dirac(space, (0.0,)), student)
+    assert cut.apply(mixed).atom_weight == pytest.approx(1.0 / (1.0 + mass))
+
+    cauchy = Measure.student_t(space, (0.0,), (1.0,), df=1.0)
+    bounded = cut.apply(combine_measures(student, cauchy))
+    weights = [record["weight"] for record in bounded.params["continuous_components"]]
+    assert weights == pytest.approx([mass / (mass + 0.5), 0.5 / (mass + 0.5)])
+
+
+def test_student_t_conditioning_at_normal_limit() -> None:
+    space = _space(dim=1)
+    student = Measure.student_t(space, (0.0,), (1.0,), df=1e20)
+    mixed = combine_measures(Measure.dirac(space, (0.0,)), student)
+    cut = ConstraintMorphism("cut", space, low=(-2.0,), high=(2.0,))
+    assert cut.apply(mixed).atom_weight == pytest.approx(1.0 / (1.0 + math.erf(math.sqrt(2.0))))
+
+
+def test_student_t_conditioning_accounts_for_previous_bounds() -> None:
+    space = _space(dim=1)
+    cauchy = Measure.student_t(space, (1.0,), (2.0,), df=1.0)
+    prior = ConstraintMorphism("wide", space, low=(1.0,), high=(5.0,)).apply(cauchy)
+    mixed = combine_measures(Measure.dirac(space, (4.0,)), prior)
+    bounded = ConstraintMorphism("narrow", space, low=(3.0,), high=(5.0,)).apply(mixed)
+    survival = (math.atan(2.0) - math.atan(1.0)) / math.atan(2.0)
+    assert bounded.atom_weight == pytest.approx(1.0 / (1.0 + survival))
+
+
+@pytest.mark.parametrize("df", [1.0, 4.0])
+def test_mixed_student_t_uses_conditional_mean_independent_of_atom_particles(df: float) -> None:
+    space = _space(dim=1)
+    student = Measure.student_t(space, (0.0,), (1.0,), df=df)
+    bounded = ConstraintMorphism("cut", space, low=(1.0,), high=(2.0,)).apply(student)
+    # Independent quadrature of the unnormalized density over [1, 2].
+    x = np.linspace(1.0, 2.0, 10000, endpoint=False) + 0.00005
+    expected = np.average(x, weights=(1.0 + x * x / df) ** (-(df + 1.0) / 2.0))
+    assert combine_measures(bounded, bounded).mean_vector()[0] == pytest.approx(expected)
+    mixed = combine_measures(Measure.dirac(space, (1.0,)), bounded)
+    assert mixed.mean_vector()[0] == pytest.approx(0.5 * (1.0 + expected))
+
+
 def test_orthogonal_swap_transforms_anisotropic_scale_and_bounds() -> None:
     space = Space("rot", "1", 2)
     swap = OrthogonalMorphism("swap", space, space, ((0.0, 1.0), (1.0, 0.0)), (0.0, 0.0), (0.0, 0.0))
@@ -449,6 +537,34 @@ def test_orthogonal_swap_transforms_anisotropic_scale_and_bounds() -> None:
     assert gaussian.scale == pytest.approx((10.0, 1.0))
     assert uniform.low == pytest.approx((10.0, 0.0))
     assert uniform.high == pytest.approx((20.0, 1.0))
+
+
+def test_rotation_of_independent_student_t_coordinates_uses_particles() -> None:
+    space = _space()
+    t = Measure.student_t(space, (0.0, 0.0), (1.0, 1.0), df=6.0)
+    q = math.sqrt(0.5)
+    rotation = OrthogonalMorphism("rotate", space, space, ((q, -q), (q, q)), (0.0, 0.0), (0.0, 0.0))
+    pushed = rotation.apply(t)
+    assert pushed.kind.value == "empirical"
+    np.testing.assert_allclose(pushed.as_matrix(), t.as_matrix() @ rotation.rotation)
+
+    gaussian = Measure.gaussian(space, (0.0, 0.0), (1.0, 1.0))
+    assert rotation.apply(gaussian).kind is gaussian.kind
+    assert rotation.apply(combine_measures(gaussian, t)).kind.value == "empirical"
+
+
+def test_scaled_permutation_preserves_independent_student_t_coordinates() -> None:
+    space = _space()
+    t = Measure.student_t(space, (1.0, 2.0), (2.0, 3.0), df=6.0)
+    bounded = ConstraintMorphism("cut", space, low=(-1.0, -2.0), high=(3.0, 6.0)).apply(t)
+    swap = AffineMorphism("swap", space, space, ((0.0, 2.0), (-3.0, 0.0)), (1.0, 2.0))
+    pushed = swap.apply(bounded)
+    assert pushed.kind is t.kind
+    assert pushed.df == t.df
+    assert pushed.mean == pytest.approx((-5.0, 4.0))
+    assert pushed.scale == pytest.approx((9.0, 4.0))
+    assert pushed.low == pytest.approx((-17.0, 0.0))
+    assert pushed.high == pytest.approx((7.0, 8.0))
 
 
 def test_truncated_gaussian_kl_respects_support() -> None:
@@ -657,6 +773,45 @@ def test_combining_mixture_with_continuous_pools_both_continuous_laws() -> None:
     assert combined.sample(1024, seed=1).mean() == pytest.approx(50.0, abs=8.0)
 
 
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_gaussian_tail_conditioning(sign: int) -> None:
+    space = _space(dim=1)
+    gaussian = Measure.gaussian(space, (0.0,), (1.0,))
+    lo, hi = sorted([sign * 9.0, sign * 10.0])
+    cut = ConstraintMorphism("tail", space, low=(lo,), high=(hi,))
+    bounded = cut.apply(gaussian)
+    draws = bounded.sample(4096, seed=12)
+    assert lo <= draws.min() < draws.max() <= hi
+    assert bounded.mean_vector()[0] == pytest.approx(sign * 9.108456288)
+    assert draws.mean() == pytest.approx(bounded.mean_vector()[0], abs=0.01)
+    assert cut.apply(bounded).mean_vector() == pytest.approx(bounded.mean_vector())
+
+
+def test_gaussian_tail_mixture_normalizes_small_surviving_masses() -> None:
+    space = _space(dim=1)
+    mixture = combine_measures(Measure.gaussian(space, (0.0,), (1.0,)), Measure.gaussian(space, (0.1,), (1.0,)))
+    cut = ConstraintMorphism("tail", space, low=(9.0,), high=(10.0,))
+    conditioned = cut.apply(mixture)
+    weights = [record["weight"] for record in conditioned.params["continuous_components"]]
+    assert sum(weights) == pytest.approx(1.0)
+    assert weights[0] == pytest.approx(0.28783888728849)
+    assert 9.0 < conditioned.mean_vector()[0] < 10.0
+    assert cut.apply(conditioned).mean_vector() == pytest.approx(conditioned.mean_vector())
+
+
+def test_extreme_and_narrow_gaussian_intervals_remain_sampleable() -> None:
+    space = _space(dim=1)
+    gaussian = Measure.gaussian(space, (0.0,), (1.0,))
+    mixture = combine_measures(gaussian, gaussian)
+    for lo, hi in [(40.0, 41.0), (25.0, 25.0000004), (-1e-16, 1e-16)]:
+        bounded = ConstraintMorphism("cut", space, low=(lo,), high=(hi,)).apply(mixture)
+        draws = bounded.sample(256, seed=1)
+        assert lo <= draws.min() < bounded.mean_vector()[0] < draws.max() <= hi
+    far_tail = ConstraintMorphism("tail", space, low=(40.0,), high=(41.0,)).apply(mixture)
+    assert far_tail.mean_vector()[0] == pytest.approx(40.024968847)
+    assert kl_divergence_bits(far_tail, gaussian) == pytest.approx(1160.80460915)
+
+
 def test_bounded_gaussian_entropy_respects_support_width() -> None:
     space = Space("gauss", "1", 1, geometry="interval")
     base = Measure.gaussian(space, (0.0,), (1.0,), n_particles=32)
@@ -792,3 +947,34 @@ def test_nonsquare_affine_keeps_mixture_continuous_mass() -> None:
     projected = AffineMorphism("proj", source, target, ((1.0,), (0.0,)), (0.0,)).apply(mixed)
     assert projected.mean_vector()[0] == pytest.approx(50.0, abs=15.0)
     assert projected.sample(256, seed=1).mean() == pytest.approx(50.0, abs=15.0)
+
+
+@pytest.mark.parametrize("family", ["gaussian", "student_t", "uniform"])
+def test_high_dimensional_mixture_entropy_and_kl(family: str) -> None:
+    dim = 1024
+    space = _space(dim=dim)
+    zeros, ones = (0.0,) * dim, (1.0,) * dim
+    if family == "gaussian":
+        base = Measure.gaussian(space, zeros, ones)
+    elif family == "student_t":
+        base = Measure.student_t(space, zeros, ones, df=4.0)
+    else:
+        base = Measure.uniform(space, zeros, (0.25,) * dim)
+    mixed = combine_measures(base, base)
+    equivalent = combine_measures(base, base)
+
+    assert generalized_entropy_bits(mixed, seed=42) == pytest.approx(generalized_entropy_bits(base), rel=0.01)
+    assert kl_divergence_bits(mixed, equivalent, seed=42) == pytest.approx(0.0)
+
+
+def test_mixture_kl_uses_conditional_density_normalization() -> None:
+    space = _space(dim=1)
+    gaussian = Measure.gaussian(space, (0.0,), (1.0,))
+    student = Measure.student_t(space, (0.0,), (1.0,), df=4.0)
+    tail_mass = 0.5 * (math.erfc(9.0 / math.sqrt(2.0)) - math.erfc(10.0 / math.sqrt(2.0)))
+    for law, low, high, mass in [(gaussian, 9.0, 10.0, tail_mass), (student, -1.0, 1.0, 7.0 / (5.0 * math.sqrt(5.0)))]:
+        bounded = ConstraintMorphism("bound", space, low=(low,), high=(high,)).apply(law)
+        mixed = combine_measures(bounded, bounded)
+        # On its support the conditioned density is the original density divided by its surviving mass.
+        assert kl_divergence_bits(mixed, law) == pytest.approx(-math.log2(mass))
+        assert math.isinf(kl_divergence_bits(law, mixed))
