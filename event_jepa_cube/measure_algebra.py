@@ -516,22 +516,11 @@ class Measure:
             return None
         components = self.params.get("continuous_components") if self.params else None
         if components:
-            return Measure(
-                space=self.space,
-                kind=MeasureKind.MIXTURE,
-                value_kind=self.value_kind,
-                particles=self.particles,
-                weights=self.weights,
-                mean=self.mean,
-                scale=self.scale,
-                low=self.low,
-                high=self.high,
-                df=self.df,
-                provenance=self.provenance,
-                operator_id=self.operator_id,
-                params=self.params,
-                atom_weight=0.0,
-                continuous_kind=self.continuous_kind or MeasureKind.GAUSSIAN,
+            if self.atom_weight == 0.0:
+                return self
+            # The enclosing mixture stores only its atoms in particles and weights.
+            return _continuous_measure_from_records(
+                self.space, components, value_kind=self.value_kind, provenance=self.provenance
             )
         kind = self.continuous_kind or self.kind
         if kind is MeasureKind.MIXTURE:

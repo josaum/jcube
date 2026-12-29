@@ -431,6 +431,10 @@ def test_combining_weighted_particles_preserves_support_and_mass(kind: str) -> N
     law = Measure.empirical(space, [(1.0,), (3.0,)], [0.75, 0.25], kind=MeasureKind(kind))
     mixed = combine_measures(Measure.dirac(space, (2.0,)), law)
     assert mixed.mean_vector()[0] == pytest.approx(1.75)
+    continuous = mixed.continuous_component()
+    assert continuous is not None and continuous.kind is law.kind
+    assert continuous.particles == law.particles
+    assert continuous.weights == law.weights
     pooled = combine_measures(mixed, law)
     restored = measures_from_arrow(measures_to_arrow([pooled]), {(space.space_id, space.version): space})[0]
     draws = restored.sample(4096, seed=7)
