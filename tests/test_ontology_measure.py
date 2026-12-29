@@ -369,6 +369,23 @@ def test_pooled_categorical_prior_keeps_vocabulary_mass() -> None:
     assert gain["local_gain_bits"] == pytest.approx(5.0)
 
 
+def test_combining_missing_and_observed_categories_preserves_atomic_mass() -> None:
+    from event_jepa_cube.measure_algebra import combine_measures
+    from event_jepa_cube.measure_diagnostics import kl_divergence_bits, shannon_entropy_bits
+
+    compiled = compile_arrow_table(
+        pa.table({"grade": [None, "A", "B"]}),
+        table_name="items",
+        specs=(FieldSpec("grade", scalar_space("items.grade", geometry="discrete"), vocabulary=("A", "B")),),
+    )
+    missing, observed_a, observed_b = compiled.columns["grade"].measures
+    pooled = combine_measures(missing, observed_a)
+    assert missing.atom_weight == 1.0
+    assert pooled.atom_weight == 1.0
+    assert generalized_entropy_bits(pooled) == pytest.approx(shannon_entropy_bits([0.75, 0.25]))
+    assert kl_divergence_bits(observed_b, pooled) == pytest.approx(2.0)
+
+
 def test_independent_field_summaries_do_not_share_pooling_seeds() -> None:
     from event_jepa_cube.measure_diagnostics import mutual_information_bits
 

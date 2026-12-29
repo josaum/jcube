@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 ## [Unreleased]
 
 ### Fixed
+- Gaussian transforms now preserve correlations even at small scales. Student-t KL estimates use log densities, so empty sample bins no longer imply infinite divergence.
 - **Measure combinations and conditioning** preserve weighted computed and predicted particles, conditional means, and Gaussian tail probabilities. Student-t weights respect degrees of freedom, and rotations that mix independent Student-t coordinates use the transformed particles. High-dimensional mixture entropy and KL use log densities.
 - **Derived field bounds** retain the same particle indices across dependent fields, so filtering an identity copy keeps its ratio to the source equal to one.
 - **Bounded distribution expectations and native-required JEPA/TailFlow fallbacks (`event_jepa_cube/{measure_algebra,generalized_table}.py`):** `Measure.mean_vector()` now reports the clipped-law expectation for bounded Gaussians, and `JEPAPredictMorphism` / `TailFlowMorphism` re-raise native failures when `JCUBE_REQUIRE_NATIVE=1` (`INV-008`).

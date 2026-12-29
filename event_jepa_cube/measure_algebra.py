@@ -1003,16 +1003,17 @@ def _is_scaled_permutation(matrix: FloatArray) -> bool:
 
 def _transform_scale(scale: tuple[float, ...], weight: FloatArray) -> tuple[float, ...]:
     sig = np.asarray(scale, dtype=np.float64)
-    if weight.shape[0] != weight.shape[1]:
-        transformed = np.sqrt(np.maximum((sig[:, None] * weight) ** 2, 0.0).sum(axis=0))
-        return tuple(float(x) for x in transformed)
     if _is_scaled_permutation(weight):
         return tuple(float(x) for x in sig @ np.abs(weight))
-    cov = weight.T @ np.diag(sig * sig) @ weight
-    off = cov - np.diag(np.diag(cov))
-    if np.max(np.abs(off)) > 1e-8:
+    # The Gram matrix of normalized columns gives correlations at any output scale.
+    columns = sig[:, None] * weight
+    transformed = np.hypot.reduce(columns, axis=0)
+    if np.any(transformed == 0.0) or not np.all(np.isfinite(transformed)):
+        raise ValueError("transformed Gaussian scale must be positive and finite")
+    unit = columns / transformed
+    if not np.allclose(unit.T @ unit, np.eye(weight.shape[1]), rtol=0.0, atol=1e-8):
         raise ValueError("transformed Gaussian covariance is not diagonal")
-    return tuple(float(math.sqrt(max(cov[i, i], 0.0))) for i in range(cov.shape[0]))
+    return tuple(float(x) for x in transformed)
 
 
 def _transform_bounds(

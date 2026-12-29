@@ -543,6 +543,28 @@ def test_orthogonal_swap_transforms_anisotropic_scale_and_bounds() -> None:
     assert uniform.high == pytest.approx((20.0, 1.0))
 
 
+def test_affine_shear_of_small_gaussian_preserves_correlation() -> None:
+    space = _space()
+    gaussian = Measure.gaussian(space, (0.0, 0.0), (1e-5, 1e-5))
+    shear = AffineMorphism("shear", space, space, ((1.0, 1.0), (0.0, 1.0)), (0.0, 0.0))
+    # The covariance is only 1e-10, but the correlation is 1 / sqrt(2).
+    pushed = shear.apply(gaussian)
+    assert pushed.kind.value == "empirical"
+    np.testing.assert_allclose(pushed.as_matrix(), gaussian.as_matrix() @ shear.weight)
+    assert shear.apply(combine_measures(gaussian, gaussian)).kind.value == "empirical"
+
+
+@pytest.mark.parametrize("scale", [1e-5, 1.0, 1e8, 1e160])
+def test_rotation_of_isotropic_gaussian_preserves_scale(scale: float) -> None:
+    space = _space()
+    gaussian = Measure.gaussian(space, (0.0, 0.0), (scale, scale))
+    q = math.sqrt(0.5)
+    rotation = OrthogonalMorphism("rotate", space, space, ((q, -q), (q, q)), (0.0, 0.0), (0.0, 0.0))
+    pushed = rotation.apply(gaussian)
+    assert pushed.kind is gaussian.kind
+    assert pushed.scale == pytest.approx((scale, scale))
+
+
 def test_rotation_of_independent_student_t_coordinates_uses_particles() -> None:
     space = _space()
     t = Measure.student_t(space, (0.0, 0.0), (1.0, 1.0), df=6.0)
@@ -969,6 +991,37 @@ def test_high_dimensional_mixture_entropy_and_kl(family: str) -> None:
 
     assert generalized_entropy_bits(mixed, seed=42) == pytest.approx(generalized_entropy_bits(base), rel=0.01)
     assert kl_divergence_bits(mixed, equivalent, seed=42) == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("n", [1, 128])
+def test_student_t_kl_ignores_particle_seeds_and_empty_histogram_bins(n: int) -> None:
+    space = _space(dim=1)
+    left = Measure.student_t(space, (0.0,), (1.0,), df=4.0, seed=1)
+    right = Measure.student_t(space, (0.0,), (1.0,), df=4.0, seed=2)
+    assert kl_divergence_bits(left, right, n=n) == pytest.approx(0.0)
+
+
+def test_student_t_kl_estimates_log_density_ratio_for_distinct_laws() -> None:
+    space = _space(dim=1)
+    left = Measure.student_t(space, (0.0,), (1.0,), df=1.0)
+    right = Measure.student_t(space, (2.0,), (1.0,), df=1.0)
+    # Equal-scale Cauchy distributions two scales apart have KL of log2(1 + 2²/4).
+    assert kl_divergence_bits(left, right, n=4096, seed=12) == pytest.approx(1.0, abs=0.08)
+    gaussian = Measure.gaussian(space, (0.0,), (1.0,))
+    assert math.isinf(kl_divergence_bits(left, gaussian))
+    assert math.isfinite(kl_divergence_bits(gaussian, left))
+
+
+def test_student_t_kl_respects_actual_truncation_even_with_one_draw() -> None:
+    space = _space(dim=1)
+    law = Measure.student_t(space, (0.0,), (1.0,), df=4.0)
+    wide = ConstraintMorphism("wide", space, low=(-10.0,), high=(10.0,)).apply(law)
+    assert math.isinf(kl_divergence_bits(law, wide, n=1))
+    bounded = ConstraintMorphism("cut", space, low=(-1.0,), high=(1.0,)).apply(law)
+    assert kl_divergence_bits(bounded, law, n=1) == pytest.approx(-math.log2(7.0 / (5.0 * math.sqrt(5.0))))
+    mixture = combine_measures(bounded, bounded)
+    mapped = AffineMorphism("identity", space, space, ((1.0,),), (0.0,)).apply(mixture)
+    assert kl_divergence_bits(mapped, mixture, n=1) == pytest.approx(0.0)
 
 
 def test_mixture_kl_uses_conditional_density_normalization() -> None:

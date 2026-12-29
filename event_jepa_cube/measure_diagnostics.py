@@ -198,10 +198,7 @@ def _component_log_density(record: Mapping[str, Any], point: FloatArray) -> floa
     return log_density
 
 
-def _log_density(measure: Measure, point: FloatArray) -> float | None:
-    records = _density_records(measure)
-    if records is None:
-        return None
+def _log_density(records: Sequence[Mapping[str, Any]], point: FloatArray) -> float | None:
     total = -math.inf
     for record in records:
         weight = float(record["weight"])
@@ -215,12 +212,13 @@ def _log_density(measure: Measure, point: FloatArray) -> float | None:
 
 
 def _mixture_entropy_bits(measure: Measure, *, n: int, seed: int) -> float | None:
-    if _continuous_component_records(measure) is None:
+    records = _continuous_component_records(measure)
+    if records is None:
         return None
     samples = _samples(measure, n=n, seed=seed)
     total = 0.0
     for row in samples:
-        log_p = _log_density(measure, row)
+        log_p = _log_density(records, row)
         if log_p is None:
             return None
         if not math.isfinite(log_p):
@@ -229,23 +227,39 @@ def _mixture_entropy_bits(measure: Measure, *, n: int, seed: int) -> float | Non
     return float((total / float(len(samples))) / math.log(2.0))
 
 
-def _mixture_kl_bits(left: Measure, right: Measure, *, n: int, seed: int) -> float | None:
-    if _continuous_component_records(left) is None and _continuous_component_records(right) is None:
+def _density_kl_bits(left: Measure, right: Measure, *, n: int, seed: int) -> float | None:
+    """Estimate E_left[log2(p/q)] using both densities at the same draws."""
+    p, q = _density_records(left), _density_records(right)
+    if p is None or q is None or any("particles" in record for record in (*p, *q)):
         return None
-    if _density_records(left) is None or _density_records(right) is None:
-        return None
+    # Transformed mixtures can carry bounds only on their component records.
+    # Check known support mismatches even when a small sample misses the tails.
+    if all(r["low"] is not None and r["high"] is not None for r in q):
+        low = np.min([r["low"] for r in q], axis=0)
+        high = np.max([r["high"] for r in q], axis=0)
+        for r in p:
+            if r["weight"] <= 0.0:
+                continue
+            if r["low"] is None or r["high"] is None or np.any(r["low"] < low) or np.any(r["high"] > high):
+                return math.inf
+    # Gaussian cross-entropy requires a finite second moment of the source.
+    if right.kind is MeasureKind.GAUSSIAN and any(
+        r["kind"] == MeasureKind.STUDENT_T and r["weight"] > 0.0 and r["low"] is None and (r["df"] or 4.0) <= 2.0
+        for r in p
+    ):
+        return math.inf
     samples = _samples(left, n=n, seed=seed)
     total = 0.0
     for row in samples:
-        log_p = _log_density(left, row)
-        log_q = _log_density(right, row)
+        log_p = _log_density(p, row)
+        log_q = _log_density(q, row)
         if log_p is None or log_q is None:
             return None
         if not math.isfinite(log_q):
             return math.inf
         if math.isfinite(log_p):
             total += log_p - log_q
-    return float((total / float(len(samples))) / math.log(2.0))
+    return max(0.0, total / (len(samples) * math.log(2.0)))
 
 
 def _analytic_continuous_entropy_bits(measure: Measure) -> float | None:
@@ -488,33 +502,20 @@ def _mixed_kl_bits(left: Measure, right: Measure, *, bins: int, n: int, seed: in
         return 0.0 if left.particles == right.particles else math.inf
     if left_cont > 0.0 and right_cont <= 0.0:
         return math.inf
-    mixture_kl = _mixture_kl_bits(left, right, n=n, seed=seed)
-    if mixture_kl is not None:
-        return float(mixture_kl)
-    left_kind = left.continuous_kind or left.kind
-    right_kind = right.continuous_kind or right.kind
-    if left_kind in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE} and right_kind in {
-        MeasureKind.UNIFORM,
-        MeasureKind.UNINFORMATIVE,
-    }:
+    # Closed forms apply to standalone laws, never a mixture's first component.
+    uniform_kinds = {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}
+    if left.kind in uniform_kinds and right.kind in uniform_kinds:
         analytic = _uniform_kl_bits(left, right)
         if analytic is not None:
             return float(analytic)
-    if left_kind is MeasureKind.GAUSSIAN and right_kind is MeasureKind.GAUSSIAN:
+    if left.kind is MeasureKind.GAUSSIAN and right.kind is MeasureKind.GAUSSIAN:
         if left.low is None and left.high is None and right.low is None and right.high is None:
             analytic = _gaussian_kl_bits(left, right)
             if analytic is not None:
                 return float(analytic)
-        if (
-            left.low is not None
-            and left.high is not None
-            and right.low is not None
-            and right.high is not None
-            and any(
-                l0 > r1 or l1 < r0 for l0, l1, r0, r1 in zip(left.low, left.high, right.low, right.high, strict=True)
-            )
-        ):
-            return math.inf
+    density_kl = _density_kl_bits(left, right, n=n, seed=seed)
+    if density_kl is not None:
+        return density_kl
     a, b = _aligned_samples(left, right, morphism=None, n=n, seed=seed)
     lo = np.minimum(a.min(axis=0), b.min(axis=0))
     hi = np.maximum(a.max(axis=0), b.max(axis=0))
