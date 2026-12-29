@@ -496,6 +496,21 @@ def test_mixture_conditioning_renormalizes_atom_weight() -> None:
     assert shifted.high == (2.0,)
 
 
+def test_mixture_conditioning_checks_fixed_uniform_coordinates_as_points() -> None:
+    space = _space()
+    line = Measure.uniform(space, (0.0, 0.0), (0.0, 1.0))
+    mixed = combine_measures(Measure.dirac(space, (0.0, 0.0)), line)
+    full = ConstraintMorphism("full", space, low=(-1.0, -1.0), high=(1.0, 2.0))
+    assert full.apply(mixed).atom_weight == pytest.approx(0.5)
+    assert full.apply(combine_measures(line, line)).mean_vector() == pytest.approx((0.0, 0.5))
+
+    half = ConstraintMorphism("half", space, low=(0.0, 0.0), high=(0.0, 0.5))
+    assert half.apply(mixed).atom_weight == pytest.approx(2.0 / 3.0)
+    excluded = ConstraintMorphism("outside", space, low=(1.0, 0.0), high=(2.0, 1.0))
+    with pytest.raises(ValueError, match="empty"):
+        excluded.apply(mixed)
+
+
 def test_student_t_mixture_conditioning_uses_student_t_mass() -> None:
     space = _space(dim=1)
     student = Measure.student_t(space, (0.0,), (1.0,), df=4.0)

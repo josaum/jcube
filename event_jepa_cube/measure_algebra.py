@@ -1740,6 +1740,9 @@ def _log_survival(measure: Measure, low: tuple[float, ...], high: tuple[float, .
     ):
         total = 0.0
         for lo, hi, src_lo, src_hi in zip(low, high, measure.low, measure.high, strict=True):
+            # A fixed coordinate has unit mass at its value, including on a boundary.
+            if src_lo == src_hi and lo <= src_lo <= hi:
+                continue
             width = src_hi - src_lo
             overlap = min(hi, src_hi) - max(lo, src_lo)
             if width <= 0.0 or overlap <= 0.0:
