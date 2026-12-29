@@ -873,6 +873,64 @@ def test_chained_identity_preserves_shared_uncertainty() -> None:
     assert np.allclose(compiled.measure("z", 0).as_matrix(), 1.0)
 
 
+@pytest.mark.parametrize("explicit", [False, True], ids=["field-bounds", "constraint"])
+def test_filtered_identity_keeps_shared_draws(explicit: bool) -> None:
+    bounds = (2.0, 3.0)
+    constraint = ConstraintSpec("y-bounds", "bounds", ("y",), {"low": bounds[0], "high": bounds[1]})
+    space = scalar_space("calc.x")
+    compiled = compile_arrow_table(
+        pa.table({"x": [2.0, 2.0]}),
+        table_name="calc",
+        specs=(
+            FieldSpec("x", space, ValueKind.DISTRIBUTION),
+            FieldSpec("copy", space, ValueKind.COMPUTABLE, derivation="identity", source_fields=("x",)),
+            FieldSpec(
+                "y",
+                space,
+                ValueKind.COMPUTABLE,
+                bounds=None if explicit else bounds,
+                derivation="identity",
+                source_fields=("x",),
+            ),
+            FieldSpec("z", space, ValueKind.COMPUTABLE, derivation="ratio", source_fields=("x", "y")),
+            FieldSpec("sibling", space, ValueKind.COMPUTABLE, derivation="ratio", source_fields=("copy", "y")),
+        ),
+        constraints=(constraint,) if explicit else (),
+    )
+    for row in range(compiled.n_rows):
+        original = compiled.measure("copy", row).as_matrix()
+        survivors = original[(original[:, 0] >= bounds[0]) & (original[:, 0] <= bounds[1])]
+        assert 1 < len(survivors) < len(original)
+        np.testing.assert_array_equal(compiled.measure("y", row).as_matrix(), survivors)
+        for name in ("z", "sibling"):
+            np.testing.assert_array_equal(compiled.measure(name, row).as_matrix(), np.ones_like(survivors))
+
+
+def test_filtered_draws_join_independent_sources_without_losing_pairing() -> None:
+    space = scalar_space("calc.x")
+    compiled = compile_arrow_table(
+        pa.table({"x": [2.0], "a": [5.0]}),
+        table_name="calc",
+        specs=(
+            FieldSpec("x", space, ValueKind.DISTRIBUTION),
+            FieldSpec("a", space, ValueKind.DISTRIBUTION),
+            FieldSpec("before", space, ValueKind.COMPUTABLE, derivation="identity", source_fields=("a",)),
+            FieldSpec("y", space, ValueKind.COMPUTABLE, bounds=(2.0, 3.0), derivation="identity", source_fields=("x",)),
+            FieldSpec("after", space, ValueKind.COMPUTABLE, derivation="identity", source_fields=("a",)),
+            FieldSpec("total", space, ValueKind.COMPUTABLE, derivation="sum", source_fields=("x", "a")),
+            FieldSpec("bounded", space, ValueKind.COMPUTABLE, derivation="sum", source_fields=("y", "a")),
+            FieldSpec("ratio", space, ValueKind.COMPUTABLE, derivation="ratio", source_fields=("total", "bounded")),
+        ),
+        constraints=(ConstraintSpec("total-bounds", "bounds", ("bounded",), {"low": 7.0, "high": 8.0}),),
+    )
+    np.testing.assert_array_equal(compiled.measure("before", 0).as_matrix(), compiled.measure("after", 0).as_matrix())
+    total = compiled.measure("total", 0).as_matrix()
+    survivors = total[(total[:, 0] >= 7.0) & (total[:, 0] <= 8.0)]
+    assert 1 < len(survivors) < len(total)
+    np.testing.assert_array_equal(compiled.measure("bounded", 0).as_matrix(), survivors)
+    np.testing.assert_array_equal(compiled.measure("ratio", 0).as_matrix(), np.ones_like(survivors))
+
+
 def test_computable_fields_can_combine_forecast_and_source() -> None:
     compiled = compile_arrow_table(
         pa.table({"x": [1.0, 2.0, 3.0]}),

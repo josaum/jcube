@@ -394,7 +394,9 @@ def _attach_computable_and_future(
         if (spec.value_kind is ValueKind.COMPUTABLE and spec.derivation and spec.source_fields)
         or (spec.value_kind is ValueKind.FUTURE and spec.predictor)
     ]
-    draw_cache: dict[tuple[int, str], np.ndarray] = {}
+    if not pending:
+        return
+    draw_cache = [_RowDraws() for _ in range(table.n_rows)]
     while pending:
         progressed = False
         deferred: list[FieldSpec] = []
@@ -409,8 +411,7 @@ def _attach_computable_and_future(
                 deferred.append(spec)
                 continue
             _attach_one_derived_field(table, spec, raw_numeric, draw_cache)
-            _apply_constraints(table)
-            _sync_draw_cache(table, draw_cache)
+            _apply_constraints(table, draw_cache)
             progressed = True
         if not progressed:
             for spec in deferred:
@@ -437,49 +438,44 @@ def _derived_dependencies(spec: FieldSpec) -> tuple[str, ...]:
     return spec.source_fields
 
 
-def _sync_draw_cache(table: GeneralizedTable, draw_cache: dict[tuple[int, str], np.ndarray]) -> None:
-    parametric = {MeasureKind.GAUSSIAN, MeasureKind.STUDENT_T, MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE}
-    for name, column in table.columns.items():
-        for row, measure in enumerate(column.measures):
-            key = (row, name)
-            if key not in draw_cache:
-                continue
-            if measure.value_kind is ValueKind.MISSING:
-                draw_cache.pop(key, None)
-                continue
-            if measure.kind in parametric and measure.value_kind not in {ValueKind.COMPUTABLE, ValueKind.FUTURE}:
-                continue
-            cached = draw_cache[key]
-            if measure.low is not None and measure.high is not None:
-                lo = float(measure.low[0])
-                hi = float(measure.high[0])
-                if np.all((cached >= lo) & (cached <= hi)):
-                    continue
-            elif measure.kind in parametric and measure.value_kind not in {ValueKind.COMPUTABLE, ValueKind.FUTURE}:
-                continue
-            current = np.asarray(measure.as_matrix()[:, 0], dtype=np.float64)
-            if current.shape[0] == cached.shape[0]:
-                draw_cache[key] = current
-            else:
-                draw_cache[key] = np.asarray(current[np.arange(cached.shape[0]) % current.shape[0]], dtype=np.float64)
+@dataclass
+class _RowDraws:
+    """Keep paired samples for fields that participate in the same derivation."""
 
+    values: dict[str, np.ndarray] = field(default_factory=dict)
+    lineages: dict[str, set[str]] = field(default_factory=dict)
 
-def _resize_draws(draws: np.ndarray, n: int) -> np.ndarray:
-    column = np.asarray(draws, dtype=np.float64).reshape(-1)
-    if column.shape[0] == n:
-        return column
-    return np.asarray(column[np.arange(n) % column.shape[0]], dtype=np.float64)
+    def inputs(self, spec: FieldSpec) -> np.ndarray:
+        # Independent sources can have different numbers of survivors. Align
+        # their entire groups once, before joining them in a new derivation.
+        names: set[str] = set()
+        for src in spec.source_fields:
+            names.update(self.lineages.get(src, {src}))
+        n = max(len(self.values[src]) for src in spec.source_fields)
+        for name in names:
+            if len(self.values[name]) != n:
+                self.values[name] = np.resize(self.values[name], n)
+        names.add(spec.name)
+        for name in names:
+            self.lineages[name] = names
+        return np.column_stack([self.values[src] for src in spec.source_fields])
 
-
-def _aligned_source_draws(measure: Measure, *, n: int, seed: int) -> np.ndarray:
-    derived_kinds = {ValueKind.COMPUTABLE, ValueKind.FUTURE}
-    if measure.value_kind in derived_kinds:
-        column = np.asarray(measure.as_matrix()[:, 0], dtype=np.float64)
-        if column.shape[0] == n:
-            return column
-        return np.asarray(column[np.arange(n) % column.shape[0]], dtype=np.float64)
-    drawn = measure.sample(n, seed=seed)
-    return np.asarray(drawn[:, 0], dtype=np.float64)
+    def condition(self, name: str, constraint: ConstraintMorphism) -> None:
+        if name not in self.lineages:
+            return
+        draws = self.values[name]
+        if constraint.allowed is not None:
+            self.values[name] = np.rint(draws)
+            keep = np.isin(self.values[name], constraint.allowed)
+        elif constraint.low is not None and constraint.high is not None:
+            keep = (draws >= constraint.low[0]) & (draws <= constraint.high[0])
+        else:
+            return
+        if not np.any(keep):
+            raise ValueError("constraint support intersection is empty for paired draws")
+        if not np.all(keep):
+            for related in self.lineages[name]:
+                self.values[related] = self.values[related][keep]
 
 
 def _source_field_seed(field_name: str, row: int) -> int:
@@ -516,18 +512,21 @@ def _project_categorical_support(measure: Measure, spec: FieldSpec) -> Measure:
     )
 
 
-def _project_field_bounds(measure: Measure, spec: FieldSpec) -> Measure:
+def _project_field_bounds(measure: Measure, spec: FieldSpec, draws: _RowDraws | None = None) -> Measure:
     if spec.bounds is None:
         return measure
     lo, hi = spec.bounds
     if measure.value_kind is ValueKind.MISSING:
         return Measure.missing(spec.space, low=(lo,), high=(hi,), provenance=measure.provenance)
-    projected = ConstraintMorphism(
+    constraint = ConstraintMorphism(
         morphism_id=f"{spec.name}:field-bounds",
         space=spec.space,
         low=(lo,),
         high=(hi,),
-    ).apply(measure)
+    )
+    projected = constraint.apply(measure)
+    if draws is not None:
+        draws.condition(spec.name, constraint)
     if projected.value_kind is measure.value_kind:
         return projected
     return Measure(
@@ -551,7 +550,7 @@ def _attach_one_derived_field(
     table: GeneralizedTable,
     spec: FieldSpec,
     raw_numeric: Mapping[str, list[float | None]],
-    draw_cache: dict[tuple[int, str], np.ndarray],
+    draw_cache: list[_RowDraws],
 ) -> None:
     if spec.value_kind is ValueKind.COMPUTABLE and spec.derivation and spec.source_fields:
         source_dim = len(spec.source_fields)
@@ -571,51 +570,37 @@ def _attach_one_derived_field(
         )
         measures: list[Measure] = []
         n_particles = 16
-        for row in range(table.n_rows):
-            missing = False
-            columns_samples: list[np.ndarray] = []
-            cached_draws: dict[str, np.ndarray] = {}
+        for row, draws in enumerate(draw_cache):
             for src in spec.source_fields:
-                if src in cached_draws:
-                    columns_samples.append(cached_draws[src])
+                if src in draws.values:
                     continue
                 if src in table.columns:
-                    source_measure = table.columns[src].measures[row]
+                    column = table.columns[src]
+                    source_measure = column.measures[row]
                     if source_measure.value_kind is ValueKind.MISSING:
-                        missing = True
                         break
-                    cache_key = (row, src)
-                    if cache_key in draw_cache:
-                        cached_draws[src] = _resize_draws(draw_cache[cache_key], n_particles)
+                    if column.spec.value_kind is ValueKind.FUTURE:
+                        draws.values[src] = np.resize(source_measure.as_matrix()[:, 0], n_particles)
                     else:
-                        field_seed = _source_field_seed(src, row)
-                        cached_draws[src] = _aligned_source_draws(source_measure, n=n_particles, seed=field_seed)
-                        draw_cache[cache_key] = cached_draws[src]
-                    columns_samples.append(cached_draws[src])
+                        draws.values[src] = source_measure.sample(n_particles, seed=_source_field_seed(src, row))[:, 0]
                 elif src in raw_numeric:
                     value = raw_numeric[src][row]
                     if value is None:
-                        missing = True
                         break
-                    cached_draws[src] = np.full(n_particles, float(value), dtype=np.float64)
-                    columns_samples.append(cached_draws[src])
+                    draws.values[src] = np.full(n_particles, float(value), dtype=np.float64)
                 else:
-                    missing = True
                     break
-            if missing:
-                measures.append(_missing_for_spec(spec, provenance=f"{spec.name}:computable-missing-input"))
+            else:
+                source_measure = Measure.empirical(source_space, draws.inputs(spec), value_kind=ValueKind.DISTRIBUTION)
+                derived = morphism.apply(source_measure)
+                draws.values[spec.name] = derived.as_matrix()[:, 0]
+                projected = _project_categorical_support(_project_field_bounds(derived, spec, draws), spec)
+                draws.values[spec.name] = projected.as_matrix()[:, 0]
+                measures.append(projected)
                 continue
-            stacked = np.column_stack(columns_samples)
-            source_measure = Measure.empirical(source_space, stacked, value_kind=ValueKind.DISTRIBUTION)
-            measures.append(morphism.apply(source_measure))
-        projected = tuple(
-            _project_categorical_support(_project_field_bounds(measure, spec), spec) for measure in measures
-        )
-        table.columns[spec.name] = GeneralizedColumn(spec=spec, measures=projected)
-        for row, measure in enumerate(projected):
-            if measure.value_kind is ValueKind.MISSING:
-                continue
-            draw_cache[(row, spec.name)] = np.asarray(measure.as_matrix()[:, 0], dtype=np.float64)
+            missing = _missing_for_spec(spec, provenance=f"{spec.name}:computable-missing-input")
+            measures.append(_project_field_bounds(missing, spec))
+        table.columns[spec.name] = GeneralizedColumn(spec=spec, measures=tuple(measures))
         return
     if spec.value_kind is ValueKind.FUTURE and spec.predictor:
         source_name = spec.source_fields[0] if spec.source_fields else spec.predictor
@@ -663,12 +648,9 @@ def _attach_one_derived_field(
             spec=spec,
             measures=tuple(future for _ in range(table.n_rows)),
         )
-        future_draws = np.asarray(future.as_matrix()[:, 0], dtype=np.float64)
-        for row in range(table.n_rows):
-            draw_cache[(row, spec.name)] = future_draws
 
 
-def _apply_constraints(table: GeneralizedTable) -> None:
+def _apply_constraints(table: GeneralizedTable, draw_cache: Sequence[_RowDraws] = ()) -> None:
     for constraint in table.constraints:
         if constraint.kind == "bounds":
             lo = float(constraint.params["low"])
@@ -687,6 +669,8 @@ def _apply_constraints(table: GeneralizedTable) -> None:
                     spec=column.spec,
                     measures=tuple(morphism.apply(m) for m in column.measures),
                 )
+                for draws in draw_cache:
+                    draws.condition(field_name, morphism)
         elif constraint.kind == "vocabulary":
             allowed_labels = tuple(str(v) for v in constraint.params.get("allowed", ()))
             for field_name in constraint.fields:
@@ -708,6 +692,8 @@ def _apply_constraints(table: GeneralizedTable) -> None:
                     spec=column.spec,
                     measures=tuple(morphism.apply(m) for m in column.measures),
                 )
+                for draws in draw_cache:
+                    draws.condition(field_name, morphism)
 
 
 def evaluate_foreign_keys(
