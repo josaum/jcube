@@ -23,7 +23,7 @@ from .generalized_table import (
     compile_arrow_table,
     evaluate_foreign_keys,
 )
-from .measure_algebra import Measure, MeasureKind, Morphism, morphisms_to_arrow
+from .measure_algebra import Measure, Morphism, morphisms_to_arrow
 from .measure_diagnostics import entropy_on_support, generalized_entropy_bits, mutual_information_bits
 from .ontology import TBoxContract, load_tbox
 
@@ -171,11 +171,9 @@ class OntologyGraph:
             if prior.space.dimension == sibling_measure.space.dimension:
                 prior_mi = self._overlap_mutual_information(field_id, sibling)
                 overlapping += prior_mi
-                if observed.space.dimension == sibling_measure.space.dimension:
-                    if _same_measure(observed, prior):
-                        post_mi = prior_mi
-                    else:
-                        post_mi = self._posterior_overlap_mutual_information(field_id, sibling, observed)
+                # Equal marginal masses can still encode a different row pairing.
+                if observed is not prior:
+                    post_mi = self._posterior_overlap_mutual_information(field_id, sibling, observed)
                     overlap_gain += max(prior_mi - post_mi, 0.0)
         return {
             "local_gain_bits": float(local_gain),
@@ -280,36 +278,6 @@ def _parse_field_node(field_id: str) -> tuple[str, str] | None:
     if not table_name or not field_name:
         return None
     return table_name, field_name
-
-
-def _particle_masses(measure: Measure) -> dict[tuple[float, ...], float]:
-    masses: dict[tuple[float, ...], float] = {}
-    for particle, weight in zip(measure.particles, measure.weight_array(), strict=True):
-        key = tuple(float(x) for x in particle)
-        masses[key] = masses.get(key, 0.0) + float(weight)
-    return masses
-
-
-def _same_measure(left: Measure, right: Measure) -> bool:
-    if not left.space.compatible_with(right.space):
-        return False
-    parametric = {
-        MeasureKind.GAUSSIAN,
-        MeasureKind.STUDENT_T,
-        MeasureKind.UNIFORM,
-        MeasureKind.UNINFORMATIVE,
-        MeasureKind.PREDICTIVE,
-    }
-    if left.kind in parametric or right.kind in parametric:
-        return (
-            left.kind == right.kind
-            and left.mean == right.mean
-            and left.scale == right.scale
-            and left.df == right.df
-            and left.low == right.low
-            and left.high == right.high
-        )
-    return _particle_masses(left) == _particle_masses(right)
 
 
 def _paired_mutual_information(left: Measure, right: Measure) -> float:

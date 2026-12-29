@@ -289,14 +289,10 @@ def _analytic_continuous_entropy_bits(measure: Measure) -> float | None:
         if measure.low is not None and measure.high is not None:
             return None
         nu = float(measure.df if measure.df is not None else 4.0)
-        total = 0.0
-        for sig in measure.scale:
-            beta = math.exp(math.lgamma(0.5) + math.lgamma(0.5 * nu) - math.lgamma(0.5 * (nu + 1.0)))
-            nats = math.log(math.sqrt(nu) * max(float(sig), 1e-12) * beta) + 0.5 * (nu + 1.0) * (
-                _digamma(0.5 * (nu + 1.0)) - _digamma(0.5 * nu)
-            )
-            total += nats / math.log(2.0)
-        return total
+        log_beta = math.lgamma(0.5) + math.lgamma(0.5 * nu) - math.lgamma(0.5 * (nu + 1.0))
+        unit_nats = 0.5 * math.log(nu) + log_beta + 0.5 * (nu + 1.0) * (_digamma(0.5 * (nu + 1.0)) - _digamma(0.5 * nu))
+        # Reflection preserves entropy. Only a zero scale needs the degenerate fallback.
+        return sum(unit_nats + math.log(abs(sig) or 1e-12) for sig in measure.scale) / math.log(2.0)
     return None
 
 

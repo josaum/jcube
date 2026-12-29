@@ -406,6 +406,15 @@ def test_analytic_entropy_and_support_mismatch_kl() -> None:
     assert math.isinf(kl_divergence_bits(mixed, gaussian))
 
 
+@pytest.mark.parametrize("scale", [-1.0, -1e-14, 1e-14])
+def test_student_t_entropy_uses_absolute_scale(scale: float) -> None:
+    space = _space(dim=1)
+    unit = Measure.student_t(space, (0.0,), (1.0,), df=4.0)
+    scaled = Measure.student_t(space, (0.0,), (scale,), df=4.0)
+    expected = generalized_entropy_bits(unit) + math.log2(abs(scale))
+    assert generalized_entropy_bits(scaled) == pytest.approx(expected)
+
+
 def test_continuous_combination_keeps_both_gaussian_components() -> None:
     space = Space("mix", "1", 1, geometry="interval")
     left = Measure.gaussian(space, (0.0,), (1.0,), n_particles=8)

@@ -494,6 +494,20 @@ def test_reencoded_prior_has_zero_parallel_gain() -> None:
     assert gain["parallel_gain_bits"] == pytest.approx(0.0)
 
 
+def test_reordered_observations_change_overlap_with_unchanged_marginal() -> None:
+    rows = ["0", "1", "0", "1"]
+    graph = compile_ontology_graph({"bits": pa.table({"x": rows, "y": rows})})
+    prior = graph.measures["field:bits::x"]
+    observed = Measure.empirical(prior.space, [(0.0,), (0.0,), (1.0,), (1.0,)])
+
+    gain = graph.parallel_information_gain("field:bits::x", observed)
+
+    assert gain["local_gain_bits"] == pytest.approx(0.0)
+    assert gain["overlap_mi_bits"] == pytest.approx(1.0)
+    assert gain["overlap_gain_bits"] == pytest.approx(1.0)
+    assert gain["parallel_gain_bits"] == pytest.approx(1.0)
+
+
 def test_independent_missing_continuous_fields_have_zero_overlap_mi() -> None:
     space = scalar_space("labs.shared")
     graph = compile_ontology_graph(

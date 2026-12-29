@@ -1009,7 +1009,7 @@ def _transform_scale(scale: tuple[float, ...], weight: FloatArray, kind: Measure
         return tuple(float(x) for x in sig @ np.abs(weight))
     # The Gram matrix of normalized columns gives correlations at any output scale.
     columns = sig[:, None] * weight
-    transformed = np.hypot.reduce(columns, axis=0)
+    transformed = np.atleast_1d(np.hypot.reduce(columns, axis=0))
     if np.any(transformed == 0.0) or not np.all(np.isfinite(transformed)):
         raise ValueError("transformed Gaussian scale must be positive and finite")
     unit = columns / transformed
