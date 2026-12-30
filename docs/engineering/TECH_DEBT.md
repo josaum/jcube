@@ -1,6 +1,6 @@
 # Technical Debt Register — JCube (`event-jepa-cube`)
 
-**Point-in-Time Snapshot:** `As of 2026-12-18` · `v0.8.0` (**`TD-001`–`TD-012` Repaid · `1` Open: `TD-013`**)
+**Point-in-Time Snapshot:** `As of 2026-12-30` · `v0.9.0` (**`TD-001`–`TD-012` Repaid · `1` Open: `TD-013`**)
 **Status:** Living Register — Reviewed at Every Milestone Boundary
 
 ---
@@ -40,7 +40,7 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 | [`TD-010`](#td-010) | **Repaid (`v0.8.0` prep)** | Deliberate & Prudent | Wired zero-copy Arrow IPC `SharedGraphStore` publish/read-only attach (`_nodes.arrow`, multi-node global rank, exception-safe teardown) into `V6Trainer._load_graph` DDP & `train_local.py`, finalizing `SharedGraphStore` vs `jcube-fit` scale boundary (`Y-011`) | `v0.8.0` (Done) |
 | [`TD-011`](#td-011) | **Repaid (`v0.7.1`)** | Deliberate & Prudent | Linux wheels now compile via `cargo-zigbuild` (`.2.17`), verified by pure-Python ELF `GLIBC<=2.17` audit & CentOS 7 container `dlopen` smoke tests | `v0.7.1` (Done) |
 | [`TD-012`](#td-012) | **Repaid (`v0.8.0` prep)** | Deliberate & Prudent | `TailFlow.fit_evt` and `TailFlow.score_sequence_anomalies` defaults flipped to `exclude_anomalies=False` (matching `StreamingEVTDetector` / `rolling_evt_calibrate_*`) with explicit `HYP-012` migration notes & regression tests | `v0.8.0` (Done) |
-| [`TD-013`](#td-013) | **Open** | Deliberate & Prudent | Arrow Rust crate pin split (`jcube-arrow-ipc` `arrow-* = "=60.1.0"` vs sibling `olaya-core` `arrow = "=58.3.0"`) prevents direct in-process Rust Cargo linking; interop currently crosses Python/process boundary via Arrow IPC wire (`olaya-align-v1`) | `v0.9.0` |
+| [`TD-013`](#td-013) | **Open** | Deliberate & Prudent | Arrow Rust crate pin split (`jcube-arrow-ipc` `arrow-* = "=60.1.0"` vs sibling `olaya-core` `arrow = "=58.3.0"`) prevents direct in-process Rust Cargo linking; interop currently crosses Python/process boundary via Arrow IPC wire (`olaya-align-v1`) | `v0.10.0` |
 
 ---
 
@@ -210,5 +210,5 @@ Every chosen or discovered debt item is classified honestly on Fowler's 2×2 mat
 - **Context & Rationale:** `rust/Cargo.toml` (`jcube-arrow-ipc`) pins `arrow-array` / `arrow-ipc` / `arrow-schema` at `=60.1.0`, while sibling repository `josaum/olaya` (`crates/olaya-core/Cargo.toml`) pins `arrow = "=58.3.0"`. Cross-process and Python-level interoperability works cleanly and zero-copy via the binary-compatible Apache Arrow IPC wire schema (`olaya-align-v1`), avoiding a disruptive Cargo upgrade in `olaya-core` during the initial alignment API rollout. Direct single-binary Rust Cargo linking between `jcube-arrow-ipc` and `olaya-core` cannot share `arrow_array::RecordBatch` types in memory until both crates align on the same major Arrow version.
 - **Affected Files / Modules:** [`rust/Cargo.toml`](../../rust/Cargo.toml), [`event_jepa_cube/alignment.py`](../../event_jepa_cube/alignment.py), [`docs/benchmarks/joint-ontology-alignment.md`](../benchmarks/joint-ontology-alignment.md), and sibling `olaya/crates/olaya-core/Cargo.toml`.
 - **Ongoing Cost ("Interest"):** Low — Python and multi-service callers serialize small ontology-level priors/correspondences over Arrow IPC (`< 1 ms` per schema alignment); only future single-binary Rust-to-Rust in-process composition (`jcube-fit` + `olaya-core` without Python) is deferred.
-- **Repayment Trigger:** When `olaya-core` bumps `arrow` from `58.3.0` to `60.x` (or both repos adopt Arrow `60+` / Arrow C Data Interface FFI between `cdylib`s), or before shipping a single-binary pure-Rust `jcube-align` CLI.
-- **Owner & Target Milestone:** `@josaum` · `v0.9.0`
+- **Repayment Trigger:** When `olaya-core` bumps `arrow` from `58.3.0` to `60.x` (or both repos adopt Arrow `60+` / Arrow C Data Interface FFI between `cdylib`s), or before shipping a single-binary pure-Rust `jcube-align` CLI. Reviewed at `v0.9.0` release boundary (`2026-12-30`) and re-affirmed for `v0.10.0` as Arrow IPC (`olaya-align-v1`) continues to satisfy cross-process interop without friction.
+- **Owner & Target Milestone:** `@josaum` · `v0.10.0`

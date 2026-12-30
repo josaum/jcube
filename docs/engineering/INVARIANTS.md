@@ -1,7 +1,7 @@
 # Living Invariant Registry — JCube (`event-jepa-cube`)
 
 **Status:** Active (Enforced Across Code, Proofs, Tests, CI & Agents)
-**Snapshot Anchor:** `2026-12-18` · Release `v0.8.0`
+**Snapshot Anchor:** `2026-12-30` · Release `v0.9.0`
 **Change Policy:** Relaxing, narrowing, or removing ANY `INV-NNN` below **MUST** be proposed and accepted via a numbered MADR 4.0.0 Architecture Decision Record under [`docs/adr/`](../adr/README.md) before merging the code change. Temporary violations are forbidden; if an enforcement mechanism has a known gap, record it explicitly as a [`TD-NNN`](TECH_DEBT.md) item.
 
 ---
@@ -14,7 +14,7 @@ JCube pushes every invariant as far **up** the mechanical enforcement ladder as 
 | :--- | :--- | :--- | :--- |
 | **Tier 1** | **Machine-Checked Proofs / Type System / Compiler** | Impossible to compile or build if violated | Lean 4 `lake build` (`0 sorry`), Rust borrow/FFI types & `Cargo.lock`, `mypy` strict typing |
 | **Tier 2** | **Design-by-Contract Runtime Guards & Assertions** | Fails fast at system boundary before corrupting state | EVT negative-$\xi$ & small-sample guards, strict `node_id` alignment, Rust batch memory cap (`32_000_000`) |
-| **Tier 3** | **Unit, Property-Based & Differential Tests** | Catches behavioral regressions and Python↔Rust parity drift | `pytest` (`1,210+` tests), `cargo test --locked` (`50` tests), causal leakage & FFI ownership tests |
+| **Tier 3** | **Unit, Property-Based & Differential Tests** | Catches behavioral regressions and Python↔Rust parity drift | `pytest` (`1,465+` tests), `cargo test --locked` (`52` tests), causal leakage & FFI ownership tests |
 | **Tier 4** | **Architectural Fitness Functions, CI & Validators** | Catches structural, packaging, transport, and governance drift | `.github/workflows/ci.yml`, `JCUBE_REQUIRE_NATIVE=1`, `ruff`/`clippy`, `.agents/scripts/validate_customizations.py` |
 | **Tier 5** | **Code Review & Adversarial Self-Critic Gate** | Catches semantic, statistical, or experimental-design flaws | `.agents/rules/self-critic-and-tech-debt.md`, `.agents/agents/self-critic.md`, pre-mortems |
 
