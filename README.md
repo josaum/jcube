@@ -3,7 +3,7 @@
 **Single-pass heavy-tailed normalizing flows, zero-shot Perceiver hypernetworks, and Arrow-first Joint-Embedding Predictive Architectures (JEPA) for multidimensional tabular density estimation, classification, probabilistic forecasting, and Extreme Value Theory (EVT) anomaly detection — machine-verified from first principles in Lean 4 (`0 sorry`).**
 
 [![CI](https://github.com/josaum/jcube/actions/workflows/ci.yml/badge.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.8.0-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.8.0)
+[![Release](https://img.shields.io/badge/release-v0.9.0-0ea5e9.svg)](https://github.com/josaum/jcube/releases/tag/v0.9.0)
 [![Rust ABI](https://img.shields.io/badge/Rust%20Arrow%20IPC-zero--torch%20runtime-f97316.svg)](docs/ontology-and-rust-kernels.md)
 [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24993685.svg)](https://doi.org/10.5281/zenodo.24993685)
 [![Companion DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24989226.svg)](https://doi.org/10.5281/zenodo.24989226)
@@ -11,12 +11,12 @@
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0000--4863--9143-A6CE39.svg?logo=orcid&logoColor=white)](https://orcid.org/0009-0000-4863-9143)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Tests](https://img.shields.io/badge/tests-1210+%20passed-brightgreen.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-1465+%20passed-brightgreen.svg)](https://github.com/josaum/jcube/actions/workflows/ci.yml)
 
 - **Preprints & Docs:**
   - **Flagship Paper:** [*TailFlow: A Single-Pass Heavy-Tailed Normalizing Flow for Unified Multidimensional Density Estimation, Classification, Forecasting, and Anomaly Detection*](https://doi.org/10.5281/zenodo.24993685) ([PDF/A-2b](paper/Agourakis_2026_TailFlow_Unified_Single_Pass_SOTA_PDFA.pdf) · [arXiv Source](paper/Agourakis_2026_TailFlow_arXiv_source.tar.gz) · [Lean 4 Proofs](docs/formal-verification.md))
   - **Companion Paper:** [*HyperPlatonic POT-JEPA: Arrow-First Multidimensional Fat-Tail Diagnostics, Empirical-Bayes Conditional GPD Heads, and Causal Rolling Extreme Value Theory on Multi-Hospital Event Streams*](https://doi.org/10.5281/zenodo.24989226)
-  - **Developer Docs & AI Index:** [Docs Hub](docs/README.md) · [Ontology & Rust Kernels](docs/ontology-and-rust-kernels.md) · [Joint Ontology Alignment Benchmark](docs/benchmarks/joint-ontology-alignment.md) · [Relational Encoders & Decision Audit](docs/relation-encoders.md) · [Multi-Target Wheels](docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md) · [Database Connectors](docs/database-connectors.md) · [Databricks Integration](docs/databricks.md) · [TailFlow Guide](docs/tailflow-guide.md) · [Formal Verification](docs/formal-verification.md) · [`llms.txt`](llms.txt) · [`llms-full.txt`](llms-full.txt) · [`.well-known/agent-card.json`](.well-known/agent-card.json)
+  - **Developer Docs & AI Index:** [Docs Hub](docs/README.md) · [Ontology & Rust Kernels](docs/ontology-and-rust-kernels.md) · [Typed Measure Algebra](docs/ontology-measure-algebra.md) · [Joint Ontology Alignment Benchmark](docs/benchmarks/joint-ontology-alignment.md) · [Relational Encoders & Decision Audit](docs/relation-encoders.md) · [Multi-Target Wheels](docs/MULTI_TARGET_WHEELS_AND_ATLAS_INTEGRATION.md) · [Database Connectors](docs/database-connectors.md) · [Databricks Integration](docs/databricks.md) · [TailFlow Guide](docs/tailflow-guide.md) · [Formal Verification](docs/formal-verification.md) · [`llms.txt`](llms.txt) · [`llms-full.txt`](llms-full.txt) · [`.well-known/agent-card.json`](.well-known/agent-card.json)
   - **Author:** Dionisio Chiuratto Agourakis ([ORCID: 0009-0000-4863-9143](https://orcid.org/0009-0000-4863-9143)) · Sovereign namespace: `https://github.com/josaum/jcube`
 
 <p align="center">

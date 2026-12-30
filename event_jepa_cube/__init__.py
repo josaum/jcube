@@ -1,6 +1,6 @@
 """Core classes for Event-JEPA-Cube framework."""
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 from .embedding_cube import EmbeddingCube
 from .event_jepa import EventJEPA
