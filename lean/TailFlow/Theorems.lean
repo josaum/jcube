@@ -5,6 +5,8 @@ import TailFlow.RegularVariation
 import TailFlow.TemporalMemory
 import TailFlow.LatentDistillation
 import TailFlow.Platonic
+import TailFlow.MeasureAlgebra
+import TailFlow.JsonLd
 
 /-!
 # Formal First-Principles Lean 4 Verification of TailFlow & HyperTailFlow
@@ -44,4 +46,21 @@ Umbrella module re-exporting all machine-checked, first-principles proofs (zero 
   `σ = √(c⁻² - 1)` and expected-noise Tikhonov equivalence, Pythagorean world-signal vs. nuisance
   split & irreducible cross-modal alignment-error lower bound `2k (1 - ρ)`, and exact orthogonal
   invariance of pair-free Gromov-Wasserstein alignment.
+- `TailFlow.MeasureAlgebra` (**Typed Measure Algebra & Ontology Graph**): zero-axiom typed space
+  equivalence and morphism category/inverse laws (`measure_category_laws_zero_axiom`), affine/
+  orthogonal transport & chain-rule log-det Jacobian (`compose_log_abs_det_add`,
+  `orthogonal_log_abs_det_zero`), Bayes mixture conditioning normalization & log-shift invariance,
+  weighted AM-GM Student-`t` power-law rejection envelope (`student_t_log_convex_envelope`), Gibbs'
+  inequality, discrete/binary/mixed-measure Shannon entropy & KL additivity, closed-form Gaussian
+  & Uniform KL non-negativity, discrete mutual-information non-negativity, zero-axiom causal
+  prefix forecasting (`causal_prefix_forecast_zero_lookahead`), and pairwise squared-distance
+  Gram identity (`rbf_mmd_sq_dist_identity`).
+- `TailFlow.JsonLd` (**W3C JSON-LD 1.1 API & Recommended Context**): pure constructive **zero-axiom**
+  proofs of `@protected` term fail-closed semantics (`protected_term_conflict_fails_closed`,
+  `context_reset_rejects_when_protected`), `@context` array fold composition (`context_fold_append`),
+  IRI expansion fixed-point/roundtrip/idempotence (`expandIri_prefix_compact_roundtrip`,
+  `expandIri_vocab_compact_roundtrip`), W3C Recommended Context (`w3c/json-ld-rc`) absolute-IRI
+  and pairwise-distinct-key validity (`w3c_rc_all_absolute_iris`, `w3c_rc_keys_pairwise_distinct`),
+  `@reverse` quad involution (`reverse_quad_involution`), value expansion idempotence, and
+  flattening quad additivity (`flatten_quads_append`, bundled in `jsonld_api_laws_zero_axiom`).
 -/

@@ -14,6 +14,42 @@ from .identity import (
     parse_node_id,
     stable_node_key,
 )
+from .jsonld import (
+    JCUBE_MEASURE_CONTEXT,
+    JCUBE_MEASURE_CONTEXT_URL,
+    W3C_RECOMMENDED_CONTEXT,
+    W3C_RECOMMENDED_CONTEXT_URLS,
+    ActiveContext,
+    JsonLdError,
+    TermDefinition,
+)
+from .jsonld import (
+    compact as jsonld_compact,
+)
+from .jsonld import (
+    compact_iri as jsonld_compact_iri,
+)
+from .jsonld import (
+    expand as jsonld_expand,
+)
+from .jsonld import (
+    expand_iri as jsonld_expand_iri,
+)
+from .jsonld import (
+    flatten as jsonld_flatten,
+)
+from .jsonld import (
+    from_rdf as jsonld_from_rdf,
+)
+from .jsonld import (
+    process_context as jsonld_process_context,
+)
+from .jsonld import (
+    recommended_context as jsonld_recommended_context,
+)
+from .jsonld import (
+    to_rdf as jsonld_to_rdf,
+)
 from .native_learning import (
     CalibratedTailFlow,
     GraphFit,
@@ -53,6 +89,22 @@ __all__ = [
     "matches_entity_type",
     "parse_node_id",
     "stable_node_key",
+    "JCUBE_MEASURE_CONTEXT",
+    "JCUBE_MEASURE_CONTEXT_URL",
+    "W3C_RECOMMENDED_CONTEXT",
+    "W3C_RECOMMENDED_CONTEXT_URLS",
+    "ActiveContext",
+    "JsonLdError",
+    "TermDefinition",
+    "jsonld_compact",
+    "jsonld_compact_iri",
+    "jsonld_expand",
+    "jsonld_expand_iri",
+    "jsonld_flatten",
+    "jsonld_from_rdf",
+    "jsonld_process_context",
+    "jsonld_recommended_context",
+    "jsonld_to_rdf",
 ]
 
 # Optional PyTorch exports are resolved lazily via PEP 562 __getattr__ below

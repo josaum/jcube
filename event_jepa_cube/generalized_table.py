@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -151,7 +152,19 @@ class GeneralizedTable:
                 record[f"{name}__mean"] = float(measure.mean_vector()[0]) if measure.space.dimension == 1 else None
                 record[f"{name}__space"] = measure.space.space_id
             rows.append(record)
-        table = pa.Table.from_pylist(rows) if rows else pa.table({"table": pa.array([], type=pa.string())})
+        if rows:
+            table = pa.Table.from_pylist(rows)
+        else:
+            empty_cols: dict[str, pa.Array] = {
+                "table": pa.array([], type=pa.string()),
+                "row": pa.array([], type=pa.int64()),
+            }
+            for name in self.columns:
+                empty_cols[f"{name}__kind"] = pa.array([], type=pa.string())
+                empty_cols[f"{name}__value_kind"] = pa.array([], type=pa.string())
+                empty_cols[f"{name}__mean"] = pa.array([], type=pa.float64())
+                empty_cols[f"{name}__space"] = pa.array([], type=pa.string())
+            table = pa.table(empty_cols)
         return table.replace_schema_metadata(
             {b"jcube.measure": b"jcube-measure-v1", b"jcube.kind": b"generalized_table"}
         )
@@ -170,7 +183,10 @@ def _numeric_values(column: pa.ChunkedArray | pa.Array) -> list[float | None]:
         if raw is None:
             values.append(None)
         else:
-            values.append(float(raw))
+            val = float(raw)
+            if not math.isfinite(val):
+                raise ValueError("numeric column values must be finite (no NaN or Inf)")
+            values.append(val)
     return values
 
 
@@ -379,7 +395,6 @@ def compile_arrow_table(
     compiled = GeneralizedTable(name=table_name, columns=columns, constraints=tuple(constraints), n_rows=n_rows)
     _apply_constraints(compiled)
     _attach_computable_and_future(compiled, by_name, raw_numeric)
-    _apply_constraints(compiled)
     return compiled
 
 
@@ -411,7 +426,7 @@ def _attach_computable_and_future(
                 deferred.append(spec)
                 continue
             _attach_one_derived_field(table, spec, raw_numeric, draw_cache)
-            _apply_constraints(table, draw_cache)
+            _apply_constraints(table, draw_cache, only_fields={spec.name})
             progressed = True
         if not progressed:
             for spec in deferred:
@@ -517,6 +532,8 @@ def _project_field_bounds(measure: Measure, spec: FieldSpec, draws: _RowDraws | 
         return measure
     lo, hi = spec.bounds
     if measure.value_kind is ValueKind.MISSING:
+        if spec.space.geometry == "discrete":
+            return measure
         return Measure.missing(spec.space, low=(lo,), high=(hi,), provenance=measure.provenance)
     constraint = ConstraintMorphism(
         morphism_id=f"{spec.name}:field-bounds",
@@ -529,21 +546,7 @@ def _project_field_bounds(measure: Measure, spec: FieldSpec, draws: _RowDraws | 
         draws.condition(spec.name, constraint)
     if projected.value_kind is measure.value_kind:
         return projected
-    return Measure(
-        space=projected.space,
-        kind=projected.kind,
-        value_kind=measure.value_kind,
-        particles=projected.particles,
-        weights=projected.weights,
-        mean=projected.mean,
-        scale=projected.scale,
-        low=projected.low,
-        high=projected.high,
-        df=projected.df,
-        provenance=projected.provenance,
-        operator_id=projected.operator_id,
-        params=projected.params,
-    )
+    return replace(projected, value_kind=measure.value_kind)
 
 
 def _attach_one_derived_field(
@@ -628,35 +631,51 @@ def _attach_one_derived_field(
                 f"future field {spec.name} cannot forecast {source_name} from "
                 f"{source_space.space_id} into {spec.space.space_id} without an explicit Morphism"
             )
-        history = []
-        for measure in table.columns[source_name].measures:
-            history.append(measure.mean_vector())
-        points = np.vstack(history) if history else np.zeros((1, spec.space.dimension))
+        history = [measure.mean_vector() for measure in table.columns[source_name].measures]
+        points = np.vstack(history) if history else np.zeros((0, spec.space.dimension), dtype=np.float64)
         predictor = JEPAPredictMorphism(
             morphism_id=f"{table.name}.{spec.name}:jepa",
             source=spec.space,
             target=spec.space,
         )
-        empirical = Measure.empirical(
-            spec.space,
-            np.asarray(points, dtype=np.float64),
-            value_kind=ValueKind.OBSERVED,
-        )
-        future = _project_categorical_support(_project_field_bounds(predictor.apply(empirical), spec), spec)
-        # Broadcast the predictive measure onto each row as a future value kind.
+        # Causal prefix forecasting (INV-007): row i depends strictly on rows 0..i (zero lookahead).
+        future_measures: list[Measure] = []
+        for row_idx in range(table.n_rows):
+            prefix = points[: row_idx + 1]
+            empirical = Measure.empirical(
+                spec.space,
+                np.asarray(prefix, dtype=np.float64),
+                value_kind=ValueKind.OBSERVED,
+            )
+            future = _project_categorical_support(_project_field_bounds(predictor.apply(empirical), spec), spec)
+            future_measures.append(future)
         table.columns[spec.name] = GeneralizedColumn(
             spec=spec,
-            measures=tuple(future for _ in range(table.n_rows)),
+            measures=tuple(future_measures),
         )
 
 
-def _apply_constraints(table: GeneralizedTable, draw_cache: Sequence[_RowDraws] = ()) -> None:
+def _apply_constraints(
+    table: GeneralizedTable,
+    draw_cache: Sequence[_RowDraws] = (),
+    *,
+    only_fields: set[str] | None = None,
+) -> None:
+    def _apply_one(morphism: ConstraintMorphism, measure: Measure) -> Measure:
+        conditioned = morphism.apply(measure)
+        if (
+            measure.value_kind in {ValueKind.COMPUTABLE, ValueKind.FUTURE}
+            and conditioned.value_kind is not measure.value_kind
+        ):
+            return replace(conditioned, value_kind=measure.value_kind)
+        return conditioned
+
     for constraint in table.constraints:
         if constraint.kind == "bounds":
             lo = float(constraint.params["low"])
             hi = float(constraint.params["high"])
             for field_name in constraint.fields:
-                if field_name not in table.columns:
+                if field_name not in table.columns or (only_fields is not None and field_name not in only_fields):
                     continue
                 column = table.columns[field_name]
                 morphism = ConstraintMorphism(
@@ -667,14 +686,14 @@ def _apply_constraints(table: GeneralizedTable, draw_cache: Sequence[_RowDraws] 
                 )
                 table.columns[field_name] = GeneralizedColumn(
                     spec=column.spec,
-                    measures=tuple(morphism.apply(m) for m in column.measures),
+                    measures=tuple(_apply_one(morphism, m) for m in column.measures),
                 )
                 for draws in draw_cache:
                     draws.condition(field_name, morphism)
         elif constraint.kind == "vocabulary":
             allowed_labels = tuple(str(v) for v in constraint.params.get("allowed", ()))
             for field_name in constraint.fields:
-                if field_name not in table.columns:
+                if field_name not in table.columns or (only_fields is not None and field_name not in only_fields):
                     continue
                 column = table.columns[field_name]
                 vocab = column.spec.vocabulary
@@ -690,7 +709,7 @@ def _apply_constraints(table: GeneralizedTable, draw_cache: Sequence[_RowDraws] 
                 )
                 table.columns[field_name] = GeneralizedColumn(
                     spec=column.spec,
-                    measures=tuple(morphism.apply(m) for m in column.measures),
+                    measures=tuple(_apply_one(morphism, m) for m in column.measures),
                 )
                 for draws in draw_cache:
                     draws.condition(field_name, morphism)

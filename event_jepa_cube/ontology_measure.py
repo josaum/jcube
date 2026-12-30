@@ -20,11 +20,12 @@ import pyarrow as pa
 from .generalized_table import (
     GeneralizedSchema,
     GeneralizedTable,
+    _missing_for_spec,
     compile_arrow_table,
     evaluate_foreign_keys,
 )
-from .measure_algebra import Measure, Morphism, morphisms_to_arrow
-from .measure_diagnostics import entropy_on_support, generalized_entropy_bits, mutual_information_bits
+from .measure_algebra import Measure, MeasureKind, Morphism, morphisms_to_arrow
+from .measure_diagnostics import entropy_on_support, generalized_entropy_bits
 from .ontology import TBoxContract, load_tbox
 
 
@@ -88,13 +89,16 @@ class OntologyGraph:
         return tuple(hits)
 
     def schema_blocks(self) -> tuple[SchemaBlock, ...]:
-        """Overlapping facets: a field plus its table, type, constraints, and space."""
+        """Overlapping facets: a field plus its table, property, constraints, and space."""
         blocks: list[SchemaBlock] = []
         for node in self.nodes.values():
             if node.kind != "field":
                 continue
             facets = {node.node_id}
             for neighbor in self.neighbors(node.node_id):
+                # Exclude generic value_kind tags so unrelated tables do not falsely overlap.
+                if neighbor.kind == "value_kind":
+                    continue
                 facets.add(neighbor.node_id)
             blocks.append(SchemaBlock(block_id=f"block:{node.node_id}", facets=tuple(sorted(facets))))
         return tuple(blocks)
@@ -111,8 +115,6 @@ class OntologyGraph:
                     return 0.0
                 left_space = left_cells[0].space
                 right_space = right_cells[0].space
-                if left_space.dimension != right_space.dimension:
-                    return 0.0
                 left_rows = [tuple(float(x) for x in measure.mean_vector()) for measure in left_cells]
                 right_rows = [tuple(float(x) for x in measure.mean_vector()) for measure in right_cells]
                 return _row_mutual_information(left_rows, right_rows, left_space, right_space)
@@ -131,8 +133,6 @@ class OntologyGraph:
         if len(sibling_cells) < 2:
             return 0.0
         sibling_space = sibling_cells[0].space
-        if observed.space.dimension != sibling_space.dimension:
-            return 0.0
         field_cells = table.columns[left_ref[1]].measures if left_ref[1] in table.columns else ()
         if len(field_cells) != len(sibling_cells):
             return 0.0
@@ -151,30 +151,33 @@ class OntologyGraph:
         prior = self.measures[field_id]
         prior.space.require_compatible(observed.space, context="parallel_information_gain")
         low, high = _support_box_for(prior)
+        if observed.kind is not MeasureKind.DIRAC:
+            obs_low, obs_high = _support_box_for(observed)
+            low = np.minimum(low, obs_low)
+            high = np.maximum(high, obs_high)
         prior_h = entropy_on_support(prior, low, high)
         post_h = entropy_on_support(observed, low, high)
         local_gain = max(prior_h - post_h, 0.0)
         overlapping = 0.0
         overlap_gain = 0.0
         n_overlap = 0
-        field_blocks = [block for block in self.schema_blocks() if field_id in block.facets]
+        blocks = self.schema_blocks()
+        field_blocks = [block for block in blocks if field_id in block.facets]
         own_facets = {facet for block in field_blocks for facet in block.facets}
         sibling_ids: set[str] = set()
-        for block in self.schema_blocks():
+        for block in blocks:
             if field_id in block.facets:
                 continue
             if own_facets.intersection(block.facets):
                 sibling_ids.update(fid for fid in block.facets if fid in self.measures and fid != field_id)
         for sibling in sibling_ids:
-            sibling_measure = self.measures[sibling]
             n_overlap += 1
-            if prior.space.dimension == sibling_measure.space.dimension:
-                prior_mi = self._overlap_mutual_information(field_id, sibling)
-                overlapping += prior_mi
-                # Equal marginal masses can still encode a different row pairing.
-                if observed is not prior:
-                    post_mi = self._posterior_overlap_mutual_information(field_id, sibling, observed)
-                    overlap_gain += max(prior_mi - post_mi, 0.0)
+            prior_mi = self._overlap_mutual_information(field_id, sibling)
+            overlapping += prior_mi
+            # Equal marginal masses can still encode a different row pairing.
+            if observed is not prior:
+                post_mi = self._posterior_overlap_mutual_information(field_id, sibling, observed)
+                overlap_gain += max(prior_mi - post_mi, 0.0)
         return {
             "local_gain_bits": float(local_gain),
             "overlap_mi_bits": float(overlapping),
@@ -220,8 +223,30 @@ class OntologyGraph:
             }
             for edge in self.edges
         ]
-        nodes = pa.Table.from_pylist(node_rows) if node_rows else pa.table({"node_id": pa.array([], type=pa.string())})
-        edges = pa.Table.from_pylist(edge_rows) if edge_rows else pa.table({"source": pa.array([], type=pa.string())})
+        nodes = (
+            pa.Table.from_pylist(node_rows)
+            if node_rows
+            else pa.table(
+                {
+                    "node_id": pa.array([], type=pa.string()),
+                    "kind": pa.array([], type=pa.string()),
+                    "label": pa.array([], type=pa.string()),
+                    "payload_json": pa.array([], type=pa.string()),
+                }
+            )
+        )
+        edges = (
+            pa.Table.from_pylist(edge_rows)
+            if edge_rows
+            else pa.table(
+                {
+                    "source": pa.array([], type=pa.string()),
+                    "predicate": pa.array([], type=pa.string()),
+                    "target": pa.array([], type=pa.string()),
+                    "payload_json": pa.array([], type=pa.string()),
+                }
+            )
+        )
         return {
             "nodes": nodes.replace_schema_metadata(
                 {b"jcube.measure": b"jcube-measure-v1", b"jcube.kind": b"ontology_nodes"}
@@ -231,6 +256,93 @@ class OntologyGraph:
             ),
             "morphisms": morphisms_to_arrow(tuple(self.morphisms.values())),
         }
+
+    def to_jsonld(self, *, compact_output: bool = True) -> dict[str, Any]:
+        """Export this ontology graph as W3C JSON-LD 1.1 using ``JCUBE_MEASURE_CONTEXT``."""
+        from .jsonld import (
+            JCUBE_MEASURE_CONTEXT,
+            JCUBE_MEASURE_NS,
+            W3C_RECOMMENDED_CONTEXT,
+            compact,
+        )
+
+        expanded_nodes: list[dict[str, Any]] = []
+        for node in self.nodes.values():
+            iri = f"urn:jcube:ontology:{node.node_id}"
+            record: dict[str, Any] = {
+                "@id": iri,
+                "@type": [f"{JCUBE_MEASURE_NS}OntologyNode"],
+                f"{JCUBE_MEASURE_NS}kind": [{"@value": node.kind}],
+                f"{JCUBE_MEASURE_NS}label": [{"@value": node.label}],
+                f"{JCUBE_MEASURE_NS}payload_json": [
+                    {"@value": json.dumps(dict(node.payload), sort_keys=True, default=str)}
+                ],
+            }
+            expanded_nodes.append(record)
+        for idx, edge in enumerate(self.edges):
+            edge_iri = f"urn:jcube:ontology:edge:{idx}"
+            expanded_nodes.append(
+                {
+                    "@id": edge_iri,
+                    "@type": [f"{JCUBE_MEASURE_NS}OntologyEdge"],
+                    f"{JCUBE_MEASURE_NS}source": [{"@id": f"urn:jcube:ontology:{edge.source}"}],
+                    f"{JCUBE_MEASURE_NS}label": [{"@value": edge.predicate}],
+                    f"{JCUBE_MEASURE_NS}target": [{"@id": f"urn:jcube:ontology:{edge.target}"}],
+                    f"{JCUBE_MEASURE_NS}payload_json": [
+                        {"@value": json.dumps(dict(edge.payload), sort_keys=True, default=str)}
+                    ],
+                }
+            )
+        if not compact_output:
+            return {"@graph": expanded_nodes}
+        ctx = [dict(W3C_RECOMMENDED_CONTEXT), JCUBE_MEASURE_CONTEXT]
+        return compact(expanded_nodes, ctx)
+
+    @classmethod
+    def from_jsonld(cls, document: Mapping[str, Any] | str) -> OntologyGraph:
+        """Reconstruct an ``OntologyGraph`` from a W3C JSON-LD 1.1 document."""
+        from .jsonld import JCUBE_MEASURE_NS, expand
+
+        prefix = "urn:jcube:ontology:"
+        expanded = expand(document)
+        graph = cls()
+        pending_edges: list[tuple[str, str, str, dict[str, Any]]] = []
+
+        def _first_val(item: Mapping[str, Any], key: str) -> str:
+            vals = item.get(key, [])
+            if isinstance(vals, list) and vals:
+                first = vals[0]
+                if isinstance(first, Mapping):
+                    return str(first.get("@value", first.get("@id", "")))
+                return str(first)
+            return ""
+
+        for entry in expanded:
+            types = set(entry.get("@type", []))
+            raw_id = str(entry.get("@id", ""))
+            payload_str = _first_val(entry, f"{JCUBE_MEASURE_NS}payload_json")
+            payload = json.loads(payload_str) if payload_str else {}
+            if f"{JCUBE_MEASURE_NS}OntologyNode" in types:
+                nid = raw_id[len(prefix) :] if raw_id.startswith(prefix) else raw_id
+                graph.add_node(
+                    OntologyNode(
+                        node_id=nid,
+                        kind=_first_val(entry, f"{JCUBE_MEASURE_NS}kind"),
+                        label=_first_val(entry, f"{JCUBE_MEASURE_NS}label"),
+                        payload=payload,
+                    )
+                )
+            elif f"{JCUBE_MEASURE_NS}OntologyEdge" in types:
+                src_iri = _first_val(entry, f"{JCUBE_MEASURE_NS}source")
+                tgt_iri = _first_val(entry, f"{JCUBE_MEASURE_NS}target")
+                src = src_iri[len(prefix) :] if src_iri.startswith(prefix) else src_iri
+                tgt = tgt_iri[len(prefix) :] if tgt_iri.startswith(prefix) else tgt_iri
+                pred = _first_val(entry, f"{JCUBE_MEASURE_NS}label")
+                pending_edges.append((src, pred, tgt, payload))
+
+        for src, pred, tgt, payload in pending_edges:
+            graph.add_edge(OntologyEdge(source=src, predicate=pred, target=tgt, payload=payload))
+        return graph
 
 
 def _row_mutual_information(
@@ -280,17 +392,7 @@ def _parse_field_node(field_id: str) -> tuple[str, str] | None:
     return table_name, field_name
 
 
-def _paired_mutual_information(left: Measure, right: Measure) -> float:
-    same_count = left.as_matrix().shape[0] == right.as_matrix().shape[0]
-    same_mass = same_count and np.array_equal(left.weight_array(), right.weight_array())
-    if same_mass:
-        return mutual_information_bits(left, right)
-    return 0.0
-
-
 def _support_box_for(measure: Measure) -> tuple[Any, Any]:
-    import numpy as np
-
     if measure.low is not None and measure.high is not None:
         return np.asarray(measure.low, dtype=np.float64), np.asarray(measure.high, dtype=np.float64)
     samples = measure.as_matrix()
@@ -405,6 +507,8 @@ def compile_ontology_graph(
                         weights=pooled_weights,
                         provenance=fid,
                     )
+                else:
+                    graph.measures[fid] = _missing_for_spec(column.spec, provenance=fid)
             else:
                 pooled: list[tuple[float, ...]] = []
                 field_salt = int.from_bytes(hashlib.sha256(fid.encode("utf-8")).digest()[:4], "little")
@@ -414,6 +518,8 @@ def compile_ontology_graph(
                 if pooled:
                     summary = Measure.empirical(column.spec.space, pooled, provenance=fid)
                     graph.measures[fid] = summary
+                else:
+                    graph.measures[fid] = _missing_for_spec(column.spec, provenance=fid)
 
     for constraint in constraints:
         cid = f"constraint:{constraint.constraint_id}"
@@ -463,9 +569,10 @@ def compile_ontology_graph(
 
 
 def overlapping_facets(graph: OntologyGraph, field_id: str) -> tuple[str, ...]:
-    own = {facet for block in graph.schema_blocks() if field_id in block.facets for facet in block.facets}
+    blocks = graph.schema_blocks()
+    own = {facet for block in blocks if field_id in block.facets for facet in block.facets}
     facets = set(own)
-    for block in graph.schema_blocks():
+    for block in blocks:
         if own.intersection(block.facets):
             facets.update(block.facets)
     return tuple(sorted(facets))

@@ -40,7 +40,7 @@ Comparing or combining objects from incompatible spaces **without** an explicit 
 | Future | Predictive measure from `JEPAPredictMorphism` |
 | Computable | Pushforward through a `DerivationMorphism` (`bmi`, `ratio`, `sum`, …) |
 
-Arrow interchange (`spaces_to_arrow`, `atoms_to_arrow`, `measures_to_arrow`, `OntologyGraph.to_arrow`) stamps `jcube.measure = jcube-measure-v1`.
+Arrow interchange (`spaces_to_arrow`, `atoms_to_arrow`, `measures_to_arrow`, `OntologyGraph.to_arrow`) stamps `jcube.measure = jcube-measure-v1`. W3C JSON-LD 1.1 interchange (`OntologyGraph.to_jsonld`, `OntologyGraph.from_jsonld`, `jsonld_expand`, `jsonld_compact`, `jsonld_flatten`, `jsonld_to_rdf`, `jsonld_from_rdf`) layers `JCUBE_MEASURE_CONTEXT` on the offline W3C Recommended Context (`w3c/json-ld-rc`).
 
 ---
 
@@ -60,7 +60,7 @@ scores = panel.transport(flow)
 jc.compare_atoms(jc.Atom(src, (5.4, 140.0)), jc.Atom(dst, (0.2,)))
 ```
 
-Invertible `IdentityMorphism`, square `AffineMorphism`, and `OrthogonalMorphism` expose `inverse()` and `log_det_jacobian`. Gaussian transport keeps a diagonal Gaussian law when the transformed coordinates are uncorrelated. The check uses correlations so it is independent of coordinate scale. Maps that introduce correlation use transformed particles. Independent Student-t coordinates stay analytic under permutations and coordinate-wise scaling. Atoms transform as `T_# δ_x = δ_{T(x)}` with no Jacobian distortion. Signed-permutation bounds, including identity maps, are transformed axis-wise rather than by enumerating `2^d` box corners. `OrthogonalMorphism` rejects matrices that fail `Q^T Q ≈ I`.
+Invertible `IdentityMorphism`, square `AffineMorphism`, `OrthogonalMorphism`, and compositions of invertible morphisms (`ComposeMorphism`) expose `inverse()` and chain-rule `log_det_jacobian`. Gaussian transport keeps a diagonal Gaussian law when the transformed coordinates are uncorrelated. The check uses correlations so it is independent of coordinate scale. Maps that introduce correlation use transformed continuous particles (`atom_weight = 0.0`). Independent Student-t coordinates stay analytic under permutations and coordinate-wise scaling. Atoms transform as `T_# δ_x = δ_{T(x)}` with no Jacobian distortion. Signed-permutation bounds, including identity maps, are transformed axis-wise rather than by enumerating `2^d` box corners. `OrthogonalMorphism` rejects matrices that fail `Q^T Q ≈ I`.
 
 `TailFlowMorphism` is a many-to-one density / tail **scoring** morphism. It is not invertible. It calls native `tailflow_score_table` when `libjcube_arrow_ipc` is loaded, otherwise a finite NumPy Student-t surrogate. `JEPAPredictMorphism` likewise prefers native `predict_sequence`. When `JCUBE_REQUIRE_NATIVE=1`, a missing or failing native kernel raises instead of selecting the NumPy fallback (`INV-008`). `OrthogonalMorphism.from_pairs` reuses the Python/NumPy `fit_orthogonal_procrustes` helper. Geometry monitors reuse `mutual_knn` and `unbiased_linear_cka`.
 
@@ -78,7 +78,7 @@ Compile a relational schema:
 graph = jc.compile_ontology_graph(tables, schema=schema, tbox=ttl, morphisms=(flow,))
 result, receipt = graph.execute("labs.tailflow", panel)
 print(jc.geometry_report(observed, missing))
-print(graph.parallel_information_gain("field:labs.glucose", observed))
+print(graph.parallel_information_gain("field:labs::glucose", observed))
 ```
 
 ---
@@ -117,7 +117,7 @@ Computable values, constraints, TailFlow scores, and JEPA predictors are `Morphi
 ## 5. Implementation boundaries
 
 - Runtime is Python / NumPy / PyArrow. Native Rust kernels are used only for TailFlow scoring and `predict_sequence` when the library is present.
-- Lean 4 formal proofs for this measure algebra are a follow-up; existing TailFlow Lean proofs are unchanged.
-- No PyTorch runtime dependency and no replacement of Lean TailFlow proofs.
+- Core algebraic, conditioning, entropy/KL/MI, Student-t envelope, zero-lookahead causal forecasting, and W3C JSON-LD 1.1 API / Recommended Context theorems are machine-verified in Lean 4 `v4.36.0` (`lean/TailFlow/MeasureAlgebra.lean` and `lean/TailFlow/JsonLd.lean`, `0 sorry`, `0 admit`, standard axioms only, with 8 new zero-axiom theorems).
+- No PyTorch runtime dependency and no replacement of existing TailFlow Lean proofs.
 - No silent cross-space arithmetic; callers must supply a morphism.
 - Native TailFlow / `predict_sequence` remain the preferred kernels; NumPy fallbacks exist only so the typed algebra stays executable when the Rust library is absent and `JCUBE_REQUIRE_NATIVE` is unset.
