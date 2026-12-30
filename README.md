@@ -228,7 +228,7 @@ Most tabular and time-series ML stacks stitch together separate models for **den
 
 ## First-Principles Formal Verification in Lean 4 (`0 sorry`)
 
-All core mathematical guarantees of **TailFlow** and **HyperTailFlow** are machine-checked from first principles in **Lean `v4.36.0` + Mathlib `v4.36.0`** (`lake build` exits `0`, **zero `sorry`**, **zero `admit`**, standard Lean axioms `[propext, Classical.choice, Quot.sound]` only — and `causal_fold_zero_lookahead` uses **no axioms at all**):
+All core mathematical and structural guarantees of **JCube** (**TailFlow**, **HyperTailFlow**, **Latent Distillation**, **Platonic PRH**, **Typed Measure Algebra**, **W3C JSON-LD 1.1**, **Ontology Alignment**, **Burst-SPOT Rolling EVT**, and **Causal Graph Discovery**) are machine-checked from first principles in **Lean `v4.36.0` + Mathlib `v4.36.0`** (`lake build` exits `0`, **zero `sorry`**, **zero `admit`**, standard Lean axioms `[propext, Classical.choice, Quot.sound]` only — with **39 constructive theorems** depending on **no axioms at all**):
 
 | Module | Theorem / Guarantee | Key Machine-Verified Results |
 | :--- | :--- | :--- |
@@ -238,11 +238,17 @@ All core mathematical guarantees of **TailFlow** and **HyperTailFlow** are machi
 | [`lean/TailFlow/RegularVariation.lean`](lean/TailFlow/RegularVariation.lean) | **Theorem 2** — Tail Preservation vs. Gaussian Collapse | Exact power-law ray exponents (`-(1 + (ν_min + D - 1)/(ν_0 ξ))`, `-(D + 1/ξ)`), bi-Lipschitz Gaussian collapse, $D_{\mathrm{KL}} = +\infty$ ($\xi \ge 1/2$), super-exponential $\chi^2$ explosion ($\forall \xi > 0$) |
 | [`lean/TailFlow/TemporalMemory.lean`](lean/TailFlow/TemporalMemory.lean) | **Theorem 3** — Continuous-Time Stability & Causality | Decay semigroup, exact closed-form `FastWeightTemporalMemory` kernel, BIBO stability, zero-axiom `causal_fold_zero_lookahead` |
 | [`lean/TailFlow/LatentDistillation.lean`](lean/TailFlow/LatentDistillation.lean) | **Sedenion Distillation** — Eq. (8)–(9), Prop. 1–2, Thm. 5–6 | Exact NLL perturbation identity & logit-range bound, zero-axiom `greedy_prefix_preserved`, frame invariance, vocabulary-metric Pythagorean equivalence, margin trust-region bound |
-| [`lean/TailFlow/Platonic.lean`](lean/TailFlow/Platonic.lean) | **Platonic PRH** (`arXiv:2610.39302v1`) — Thm. 1 & 3, Prop. 1–2, §5.1–§5.2 | Injective-rendering world-state factorization, orthogonal JEPA invariance & single rotation `Q = Q_B Q_Aᵀ`, spectral trace decomposition, exact `σ = √(c⁻² - 1)` & Tikhonov equivalence, Theorem 3 lower bound `2k(1 - ρ)`, pair-free GW orthogonal invariance |
-| [`lean/TailFlow.lean`](lean/TailFlow.lean) | Umbrella Audit Target | Imports all modules and [`lean/TailFlow/Theorems.lean`](lean/TailFlow/Theorems.lean) with 29 live `#print axioms` checks (`scripts/audit_lean_proofs.py`) |
+| [`lean/TailFlow/Platonic.lean`](lean/TailFlow/Platonic.lean) | **Platonic PRH** (`arXiv:2610.39302v1` & `HYP-015`) | Orthogonal JEPA invariance & single rotation `Q = Q_B Q_Aᵀ`, spectral trace & streaming cross-Gram identities, `σ = √(c⁻² - 1)` Tikhonov equivalence, Theorem 3 lower bound `2k(1 - ρ)`, pair-free GW invariance, Affine Illusion, SIGReg–GW Paradox, Anchor Breaking & Capacity Inversion iff (`21` theorems) |
+| [`lean/TailFlow/MeasureAlgebra.lean`](lean/TailFlow/MeasureAlgebra.lean) | **Typed Measure Algebra & Causal Table** | Zero-axiom `Space`/`Morphism` category laws, affine inverse & chain-rule log-det, Student-$t$ log-convexity, Gibbs/KL/MI non-negativity, zero-axiom `causal_prefix_forecast_zero_lookahead` (`27` theorems) |
+| [`lean/TailFlow/JsonLd.lean`](lean/TailFlow/JsonLd.lean) | **W3C JSON-LD 1.1 API & Recommended Context** | `@protected` conflict fail-closedness, zero-axiom `@reverse` involution & value expansion idempotence, W3C Recommended Context IRI validity (`12` theorems, `6` zero-axiom) |
+| [`lean/TailFlow/Alignment.lean`](lean/TailFlow/Alignment.lean) | **Ontology Alignment, `DecisionAudit` & `RelationEncoder`** | Exact factorization iff zero collisions, zero-axiom partial-support fail-closedness & `owl:disjointWith` blocking, disjoint-fold query isolation & centered unit-norm `RelationEncoder` basis (`15` theorems, `9` zero-axiom) |
+| [`lean/TailFlow/RollingEVT.lean`](lean/TailFlow/RollingEVT.lean) | **Burst-SPOT & Causal Rolling EVT** (`INV-004`, `INV-007`) | Two-sided GPD/exponential bijections, Smith (1985) pole guard, Grimshaw `σ_hat > 0`, conditional Winsorization & zero-axiom adaptation bypass, Burst-SPOT spike admission & zero-lookahead prefix invariance (`15` theorems, `6` zero-axiom) |
+| [`lean/TailFlow/GraphDiscovery.lean`](lean/TailFlow/GraphDiscovery.lean) | **Edge Discovery, Causal Truncation & `node_id` Gather** | Unit-interval ratios, symmetric level-split, zero-axiom F6 duplicate-parent fan-out guard, self-loop cycle guard, subject/object/scope 2-hop truncation & permutation-invariant `node_id` gather (`14` theorems, `12` zero-axiom) |
+| [`lean/TailFlow/EndToEnd.lean`](lean/TailFlow/EndToEnd.lean) | **End-to-End Pipeline Composition** | Zero-axiom 4-stage sequential causal stream invariance (`GraphDiscovery → TemporalMemory → RollingEVT → MeasureAlgebra`), unified 7-layer zero-axiom constructive contract & unified 7-layer probabilistic contract (`3` theorems, `2` zero-axiom) |
+| [`lean/TailFlow.lean`](lean/TailFlow.lean) | Umbrella Audit Target | Imports all 13 modules via [`lean/TailFlow/Theorems.lean`](lean/TailFlow/Theorems.lean) with **125 live `#print axioms` checks** (`39` zero-axiom, `scripts/audit_lean_proofs.py`) |
 
 ```bash
-cd lean && lake build
+cd lean && lake build && cd .. && python3 scripts/audit_lean_proofs.py
 ```
 
 ---

@@ -93,3 +93,68 @@ def test_audit_axioms_reports_missing_lake_cleanly(tmp_path: Path, monkeypatch: 
     errs = audit_lean_proofs.audit_axioms(tmp_path)
     assert len(errs) == 1
     assert "lake" in errs[0]
+
+
+def test_registered_theorems_are_unique_and_disjoint() -> None:
+    standard = audit_lean_proofs.STANDARD_THEOREMS
+    zero = audit_lean_proofs.ZERO_AXIOM_THEOREMS
+    assert len(standard) == len(set(standard)), "Duplicate entries in STANDARD_THEOREMS"
+    assert len(zero) == len(set(zero)), "Duplicate entries in ZERO_AXIOM_THEOREMS"
+    overlap = set(standard) & set(zero)
+    assert not overlap, f"Overlap between STANDARD_THEOREMS and ZERO_AXIOM_THEOREMS: {sorted(overlap)}"
+
+
+def test_every_registered_theorem_exists_in_lean_sources() -> None:
+    import re
+
+    lean_dir = Path(__file__).resolve().parents[1] / "lean" / "TailFlow"
+    ns_open_re = re.compile(r"^\s*namespace\s+([A-Za-z0-9_.']+)")
+    ns_end_re = re.compile(r"^\s*end\s+([A-Za-z0-9_.']+)")
+    decl_re = re.compile(r"^\s*(?:theorem|lemma)\s+([A-Za-z0-9_.']+)")
+    declared: set[str] = set()
+    for path in sorted(lean_dir.glob("*.lean")):
+        stripped = audit_lean_proofs._strip_lean_comments_and_strings(path.read_text(encoding="utf-8"))
+        ns_stack: list[str] = []
+        for line in stripped.splitlines():
+            m_open = ns_open_re.match(line)
+            if m_open:
+                ns_stack.extend(m_open.group(1).split("."))
+                continue
+            m_end = ns_end_re.match(line)
+            if m_end:
+                closing = m_end.group(1).split(".")
+                if ns_stack[-len(closing) :] == closing:
+                    del ns_stack[-len(closing) :]
+                continue
+            m_decl = decl_re.match(line)
+            if m_decl:
+                name = m_decl.group(1)
+                fq = ".".join([*ns_stack, name]) if ns_stack else name
+                declared.add(fq)
+
+    all_registered = audit_lean_proofs.STANDARD_THEOREMS + audit_lean_proofs.ZERO_AXIOM_THEOREMS
+    missing = [thm for thm in all_registered if thm not in declared]
+    assert not missing, f"Registered theorems not found in lean/TailFlow/*.lean: {missing}"
+
+
+def test_theorems_entrypoint_imports_every_tailflow_module() -> None:
+    lean_dir = Path(__file__).resolve().parents[1] / "lean" / "TailFlow"
+    theorems_src = (lean_dir / "Theorems.lean").read_text(encoding="utf-8")
+    imported = {
+        line.strip().removeprefix("import ").strip()
+        for line in theorems_src.splitlines()
+        if line.strip().startswith("import ")
+    }
+    expected = {f"TailFlow.{p.stem}" for p in sorted(lean_dir.glob("*.lean")) if p.name != "Theorems.lean"}
+    missing = sorted(expected - imported)
+    assert not missing, f"lean/TailFlow/Theorems.lean is missing imports: {missing}"
+
+
+def test_parse_axiom_output_reports_missing_theorems() -> None:
+    partial = "'TailFlow.hasDeriv1_rpow' depends on axioms: [propext, Classical.choice, Quot.sound]\n"
+    errs = audit_lean_proofs.parse_axiom_output(
+        partial,
+        expected_theorems=("TailFlow.hasDeriv1_rpow", "TailFlow.causal_fold_zero_lookahead"),
+    )
+    assert len(errs) == 1
+    assert "Missing #print axioms output for TailFlow.causal_fold_zero_lookahead" in errs[0]

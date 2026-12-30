@@ -22,7 +22,7 @@
 - [Database Connectors Guide](https://github.com/josaum/jcube/blob/main/docs/database-connectors.md): Arrow-native-first `jc.connect(uri)` (ADBC, DuckDB-Arrow, Flight SQL, ConnectorX, arrow-odbc) with automatic `pyodbc`/DB-API fallback, lazy `TableRef`, and zero-leakage `TabularArrowAdapter`.
 - [Ultracompatible Databricks Integration](https://github.com/josaum/jcube/blob/main/docs/databricks.md): 7-tier Arrow-first Databricks connector (Spark, Cloud Fetch SQL, SDK/REST Arrow IPC, Simba ODBC fallback), Unity Catalog Volumes, Delta write-back, Spark `mapInArrow` scoring, MLflow UC `pyfunc`, and Lakebase.
 - [TailFlow & HyperTailFlow Guide](https://github.com/josaum/jcube/blob/main/docs/tailflow-guide.md): Single-pass density estimation, calibrated classification, probabilistic forecasting, EVT/SPOT anomaly detection, and scikit-learn verbs (`.fit`, `.predict`, `.predict_proba`, `.transform`, `.inverse_transform`, `.score`, `.predict_arrow`).
-- [Lean 4 Formal Verification Guide](https://github.com/josaum/jcube/blob/main/docs/formal-verification.md): First-principles Lean `v4.36.0` + Mathlib proofs (`0 sorry`, `0 admit`) for Proposition 1 and Theorems 1–3.
+- [Lean 4 Formal Verification Guide](https://github.com/josaum/jcube/blob/main/docs/formal-verification.md): First-principles Lean `v4.36.0` + Mathlib proofs (`0 sorry`, `0 admit`, 125 live audited theorems across 13 `TailFlow` modules including 39 zero-axiom constructive theorems).
 
 ## Core Python Modules
 
@@ -44,16 +44,20 @@
 
 ## Formal Proofs (Lean 4 v4.36.0, 0 sorry)
 
-- [`lean/TailFlow.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow.lean): Umbrella build target importing all verified modules.
+- [`lean/TailFlow.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow.lean): Umbrella build target importing all 13 verified modules (`125` live audited theorems, `39` zero-axiom).
 - [`lean/TailFlow/Calculus.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/Calculus.lean): First-principles `HasDeriv1` derivative engine & Carathéodory chain rule.
 - [`lean/TailFlow/MarginalPIT.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/MarginalPIT.lean): Proposition 1 — `GPDMarginalPIT` normalization, continuity, `StrictMono`, global bijection.
 - [`lean/TailFlow/Bijections.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/Bijections.lean): Theorem 1 — Durkan RQS $C^1$/inverse, ActNorm, LU, Householder $\log|\det|=0$, Bayes temperature calibration invariance.
 - [`lean/TailFlow/RegularVariation.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/RegularVariation.lean): Theorem 2 — Exact power-law ray exponents, Gaussian tail collapse, infinite KL ($\xi \ge 1/2$), super-exponential $\chi^2$ explosion ($\forall \xi > 0$).
 - [`lean/TailFlow/TemporalMemory.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/TemporalMemory.lean): Theorem 3 — Continuous-time decay semigroup, closed-form `FastWeightTemporalMemory`, BIBO stability, zero-axiom `causal_fold_zero_lookahead`.
-- [`lean/TailFlow/Platonic.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/Platonic.lean): Platonic PRH (`arXiv:2610.39302v1`) — Orthogonal JEPA invariance, single-rotation alignment `Q = Q_B Q_Aᵀ`, spectral trace decomposition, Section 5.1 noise-matched scale `σ = √(c⁻² - 1)` & Tikhonov equivalence, Theorem 3 lower bound `2k(1 - ρ)`, and pair-free GW orthogonal invariance.
+- [`lean/TailFlow/Platonic.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/Platonic.lean): Platonic PRH (`arXiv:2610.39302v1` + `HYP-015`) — 21 audited theorems covering orthogonal JEPA invariance, single-rotation alignment `Q = Q_B Q_Aᵀ`, spectral trace & streaming cross-Gram identities, Section 5.1 noise-matched scale `σ = √(c⁻² - 1)` & Tikhonov equivalence, Theorem 3 lower bound `2k(1 - ρ)`, pair-free GW invariance, Affine Illusion, SIGReg–GW Paradox, Anchor Breaking, and Capacity Inversion iff.
 - [`lean/TailFlow/LatentDistillation.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/LatentDistillation.lean): Eq. (8)–(9), Prop. 1–2, Thm. 5–6 — Logit perturbation bounds, zero-axiom `greedy_prefix_preserved`, frame invariance, orthogonal-basis second-moment scaling, vocabulary-metric Pythagorean equivalence, and margin trust-region scaling.
 - [`lean/TailFlow/MeasureAlgebra.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/MeasureAlgebra.lean): 27 audited theorems (2 zero-axiom) covering category laws, mixed-measure Radon–Nikodym KL/MI non-negativity, Student-$t$ log-convexity, and zero-lookahead causal prefix forecasting.
 - [`lean/TailFlow/JsonLd.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/JsonLd.lean): 12 audited theorems (6 zero-axiom) covering W3C JSON-LD 1.1 `@protected` fail-closed conflicts, W3C Recommended Context IRI validity, and `@reverse` involution.
+- [`lean/TailFlow/Alignment.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/Alignment.lean): 15 audited theorems (9 zero-axiom) covering `DecisionAudit` exact factorization iff & partial-support fail-closedness, `owl:disjointWith` conflict blocking, and `RelationEncoder` disjoint-fold isolation & swap identities.
+- [`lean/TailFlow/RollingEVT.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/RollingEVT.lean): 15 audited theorems (6 zero-axiom) covering GPD/exponential bijections, Smith (1985) pole guard, Grimshaw `σ_hat > 0`, conditional Winsorization & adaptation bypass, Burst-SPOT state machine, and zero-lookahead causality.
+- [`lean/TailFlow/GraphDiscovery.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/GraphDiscovery.lean): 14 audited theorems (12 zero-axiom) covering edge ratios, level-split symmetry, F6 duplicate-parent fan-out guard, self-loop cycle guard, subject/object/scope 2-hop truncation, chronological splits, and permutation-invariant `node_id` gather.
+- [`lean/TailFlow/EndToEnd.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/EndToEnd.lean): 3 audited theorems (2 zero-axiom) composing the 4-stage sequential zero-lookahead causal pipeline (`GraphDiscovery → TemporalMemory → RollingEVT → MeasureAlgebra`), unified 7-layer constructive contract, and unified 7-layer probabilistic contract.
 
 ## Papers & Citation Metadata
 

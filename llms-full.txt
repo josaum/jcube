@@ -133,7 +133,7 @@ Zero-leakage `TabularArrowAdapter` automatically selects numeric columns, aligns
 
 ## 5. First-Principles Formal Verification in Lean 4 (`v4.36.0`, `0 sorry`)
 
-Run `cd lean && lake build && cd .. && python3 scripts/audit_lean_proofs.py` to audit all 9 Lean files (`0 sorry`, `0 admit`, 29 live `#print axioms` theorems using standard axioms `[propext, Classical.choice, Quot.sound]` only; `causal_fold_zero_lookahead` and `greedy_prefix_preserved` use zero axioms):
+Run `cd lean && lake build && cd .. && python3 scripts/audit_lean_proofs.py` to audit all 15 Lean files across 13 verified `TailFlow` modules (`0 sorry`, `0 admit`, 125 live `#print axioms` theorems using standard axioms `[propext, Classical.choice, Quot.sound]` only, with 39 constructive theorems using zero axioms):
 
 - `lean/TailFlow/Calculus.lean`: `HasDeriv1`, Carathéodory chain rule, `exp`/`log`/`rpow` derivatives.
 - `lean/TailFlow/MarginalPIT.lean`: **Proposition 1** — GPD PDF/CDF & limit `1`, exponential fallback, 3-piece continuity, global `StrictMono`, global bijection.
@@ -141,7 +141,13 @@ Run `cd lean && lake build && cd .. && python3 scripts/audit_lean_proofs.py` to 
 - `lean/TailFlow/RegularVariation.lean`: **Theorem 2** — Exact single-coordinate ray (`-(1 + (ν_min + D - 1)/(ν_0 ξ))`) and diagonal ray (`-(D + 1/ξ)`) tail exponents, bi-Lipschitz Gaussian collapse, $D_{\mathrm{KL}} = +\infty$ ($\xi \ge 1/2$), super-exponential $\chi^2$ explosion ($\forall \xi > 0$).
 - `lean/TailFlow/TemporalMemory.lean`: **Theorem 3** — Decay semigroup, exact closed-form `FastWeightTemporalMemory` kernel, BIBO stability, zero-axiom `causal_fold_zero_lookahead`.
 - `lean/TailFlow/LatentDistillation.lean`: **Eq. (8)–(9), Prop. 1–2, Thm. 5–6** — Exact NLL perturbation identity & logit-range bound, zero-axiom `greedy_prefix_preserved`, frame invariance & general RMS cancellation, orthogonal-basis second-moment scaling, vocabulary-metric Pythagorean equivalence, and margin-safe trust-region guarantee.
-- `lean/TailFlow/Platonic.lean`: **Platonic PRH (`arXiv:2610.39302v1`)** — Injective-rendering world-state factorization, orthogonal JEPA invariance & single rotation `Q = Q_B Q_Aᵀ`, spectral trace decomposition & isotropic covariance preservation, Section 5.1 exact `σ = √(c⁻² - 1)` & Tikhonov equivalence, Theorem 3 lower bound `2k(1 - ρ)`, and pair-free GW orthogonal invariance.
+- `lean/TailFlow/Platonic.lean`: **Platonic PRH (`arXiv:2610.39302v1` + `HYP-015`)** — 21 audited theorems covering world-state factorization, orthogonal JEPA invariance & single rotation `Q = Q_B Q_Aᵀ`, spectral trace & streaming cross-Gram identities, Section 5.1 exact `σ = √(c⁻² - 1)` & Tikhonov equivalence, Theorem 3 lower bound `2k(1 - ρ)`, pair-free GW invariance, Affine Illusion, SIGReg–GW Paradox, Anchor Breaking, and Capacity Inversion iff.
+- `lean/TailFlow/MeasureAlgebra.lean`: 27 audited theorems (2 zero-axiom) covering `Space`/`Morphism` category laws, affine inverse & log-det chain rule, Student-$t$ log-convexity, Gibbs/KL/MI non-negativity, and zero-axiom `causal_prefix_forecast_zero_lookahead`.
+- `lean/TailFlow/JsonLd.lean`: 12 audited theorems (6 zero-axiom) covering W3C JSON-LD 1.1 `@protected` fail-closed conflicts, W3C Recommended Context IRI validity, `@reverse` involution, and flattening additivity.
+- `lean/TailFlow/Alignment.lean`: 15 audited theorems (9 zero-axiom) covering `DecisionAudit` exact factorization iff & partial-support fail-closedness, `owl:disjointWith` blocking, and `RelationEncoder` disjoint-fold isolation & swap identities.
+- `lean/TailFlow/RollingEVT.lean`: 15 audited theorems (6 zero-axiom) covering GPD/exponential bijections, Smith (1985) pole guard, Grimshaw `σ_hat > 0`, conditional Winsorization & adaptation bypass, Burst-SPOT state machine, and zero-lookahead causality.
+- `lean/TailFlow/GraphDiscovery.lean`: 14 audited theorems (12 zero-axiom) covering edge ratios, level-split symmetry, F6 duplicate-parent fan-out guard, self-loop cycle guard, subject/object/scope 2-hop truncation, chronological splits, and permutation-invariant `node_id` gather.
+- `lean/TailFlow/EndToEnd.lean`: 3 audited theorems (2 zero-axiom) composing the 4-stage sequential zero-lookahead causal pipeline (`GraphDiscovery → TemporalMemory → RollingEVT → MeasureAlgebra`), unified 7-layer constructive contract, and unified 7-layer probabilistic contract.
 
 ---
 

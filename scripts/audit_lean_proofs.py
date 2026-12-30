@@ -3,11 +3,11 @@
 
 Checks:
 1. No `sorry`, `sorryAx`, `admit`, or `axiom` token outside Lean comments/strings across `lean/**/*.lean`.
-2. Live `#print axioms` verification via `lake env lean --stdin` across all 9 `TailFlow` modules,
-   asserting only standard axioms (`propext`, `Classical.choice`, `Quot.sound`) appear and
-   `TailFlow.causal_fold_zero_lookahead`, `TailFlow.greedy_prefix_preserved`,
-   `TailFlow.measure_category_laws_zero_axiom`, `TailFlow.causal_prefix_forecast_zero_lookahead`,
-   and the `TailFlow.JsonLd` theorems depend on zero axioms at all.
+2. Live `#print axioms` verification via `lake env lean --stdin` across all 13 `TailFlow` modules
+   (125 headline theorems total: 86 standard-axiom + 39 zero-axiom), asserting only standard
+   axioms (`propext`, `Classical.choice`, `Quot.sound`) appear and all 39 constructive theorems
+   (including `end_to_end_causal_stream_zero_lookahead` and
+   `jcube_end_to_end_constructive_contract_zero_axiom`) depend on zero axioms at all.
 """
 
 from __future__ import annotations
@@ -89,6 +89,24 @@ STANDARD_THEOREMS: tuple[str, ...] = (
     "TailFlow.expandIri_vocab_compact_roundtrip",
     "TailFlow.w3c_rc_all_absolute_iris",
     "TailFlow.w3c_rc_keys_pairwise_distinct",
+    "TailFlow.decision_factorizes_iff_no_collision",
+    "TailFlow.relation_basis_centered_unit",
+    "TailFlow.relation_dual_inner_product",
+    "TailFlow.relation_swap_difference_identity",
+    "TailFlow.relation_swap_antisymmetric",
+    "TailFlow.relation_swap_self_nonneg",
+    "TailFlow.evt_tail_prob_inv_left_pos",
+    "TailFlow.evt_tail_prob_inv_right_pos",
+    "TailFlow.evt_tail_prob_inv_left_exp",
+    "TailFlow.evt_tail_prob_inv_right_exp",
+    "TailFlow.evt_tail_prob_antitone_pos",
+    "TailFlow.evt_quantile_interp_bounds",
+    "TailFlow.smith_boundary_pole_guard",
+    "TailFlow.grimshaw_sigma_hat_pos",
+    "TailFlow.rolling_evt_winsorize_le_cap",
+    "TailFlow.edge_ratio_mem_unit_interval",
+    "TailFlow.level_split_symmetric_swap",
+    "TailFlow.jcube_end_to_end_probabilistic_contract",
 )
 
 ZERO_AXIOM_THEOREMS: tuple[str, ...] = (
@@ -102,6 +120,35 @@ ZERO_AXIOM_THEOREMS: tuple[str, ...] = (
     "TailFlow.expand_value_idempotent",
     "TailFlow.flatten_quads_append",
     "TailFlow.jsonld_api_laws_zero_axiom",
+    "TailFlow.decision_witness_refutes_factorization",
+    "TailFlow.decision_audit_partial_support_never_preserves",
+    "TailFlow.decision_audit_collision_survives_partial_support",
+    "TailFlow.decision_audit_witness_monotone_support",
+    "TailFlow.decision_audit_composition_preserves_factorization",
+    "TailFlow.owl_disjoint_sym_symmetric",
+    "TailFlow.owl_disjoint_conflict_fails_closed",
+    "TailFlow.relation_query_zero_training_leakage",
+    "TailFlow.alignment_laws_zero_axiom",
+    "TailFlow.rolling_evt_default_never_excludes",
+    "TailFlow.burst_spot_single_spike_admitted",
+    "TailFlow.burst_spot_cap_triggers_adaptation",
+    "TailFlow.rolling_evt_winsorize_bypassed_in_adaptation",
+    "TailFlow.rolling_evt_prefix_zero_lookahead",
+    "TailFlow.rolling_evt_laws_zero_axiom",
+    "TailFlow.level_split_exclusive_and_iff",
+    "TailFlow.parent_index_duplicate_fails_closed",
+    "TailFlow.parent_index_insert_lookup",
+    "TailFlow.inherited_walk_self_loop_flagged",
+    "TailFlow.truncate_graph_blocks_excluded_predicates",
+    "TailFlow.truncate_graph_respects_all_cutoffs",
+    "TailFlow.truncate_graph_idempotent",
+    "TailFlow.truncate_graph_future_edge_invariance",
+    "TailFlow.chronological_split_strictly_ordered",
+    "TailFlow.node_id_gather_missing_fails_closed",
+    "TailFlow.node_id_gather_permutation_invariant",
+    "TailFlow.graph_discovery_laws_zero_axiom",
+    "TailFlow.end_to_end_causal_stream_zero_lookahead",
+    "TailFlow.jcube_end_to_end_constructive_contract_zero_axiom",
 )
 
 _FORBIDDEN_RE = re.compile(r"\b(?:sorry|sorryAx|admit|axiom)\b")
@@ -225,7 +272,7 @@ def parse_axiom_output(output: str, expected_theorems: tuple[str, ...] | None = 
 
 
 def audit_axioms(lean_dir: Path) -> list[str]:
-    """Run live `lake env lean --stdin` `#print axioms` check on headline theorems across all 7 modules."""
+    """Run live `lake env lean --stdin` `#print axioms` check on headline theorems across all 13 TailFlow modules."""
     all_theorems = STANDARD_THEOREMS + ZERO_AXIOM_THEOREMS
     probe_src = "\n".join(["import TailFlow", "", *(f"#print axioms {thm}" for thm in all_theorems)]) + "\n"
 
