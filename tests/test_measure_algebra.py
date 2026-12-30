@@ -1093,3 +1093,137 @@ def test_mixture_kl_uses_conditional_density_normalization() -> None:
         # On its support the conditioned density is the original density divided by its surviving mass.
         assert kl_divergence_bits(mixed, law) == pytest.approx(-math.log2(mass))
         assert math.isinf(kl_divergence_bits(law, mixed))
+
+
+def test_high_dimensional_bounded_gaussian_entropy_matches_mixture() -> None:
+    space = _space(dim=32)
+    gaussian = Measure.gaussian(space, (0.0,) * 32, (1.0,) * 32)
+    bounded = ConstraintMorphism("box32", space, low=(-1.0,) * 32, high=(1.0,) * 32).apply(gaussian)
+    h_single = generalized_entropy_bits(bounded, seed=42)
+    h_mixture = generalized_entropy_bits(combine_measures(bounded, bounded), seed=42)
+    assert h_single > 20.0
+    assert h_single == pytest.approx(h_mixture, rel=0.05)
+
+
+def test_high_dimensional_bounded_student_t_sampling_and_entropy() -> None:
+    space = _space(dim=10)
+    student = Measure.student_t(space, (0.0,) * 10, (1.0,) * 10, df=4.0)
+    bounded = ConstraintMorphism("box10", space, low=(1.0,) * 10, high=(2.0,) * 10).apply(student)
+    draws = bounded.sample(256, seed=7)
+    assert draws.shape == (256, 10)
+    assert float(draws.min()) >= 1.0
+    assert float(draws.max()) <= 2.0
+    expected_mean = float(bounded.mean_vector()[0])
+    assert 1.0 < expected_mean < 2.0
+    assert float(draws.mean()) == pytest.approx(expected_mean, abs=0.05)
+    assert math.isfinite(generalized_entropy_bits(bounded, seed=7))
+
+
+def test_mixed_measure_entropy_includes_binary_mixing_entropy() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    mixed = combine_measures(Measure.dirac(space, (0.0,)), Measure.uniform(space, (0.0,), (1.0,)))
+    # H(0.5 δ_0 + 0.5 U[0,1]) = H_2(0.5) + 0.5 * 0 + 0.5 * 0 = 1.0 bit.
+    assert generalized_entropy_bits(mixed) == pytest.approx(1.0)
+
+
+def test_rotated_anisotropic_gaussian_stays_continuous_with_finite_kl() -> None:
+    space = _space(dim=2)
+    theta = math.pi / 4.0
+    rot = ((math.cos(theta), -math.sin(theta)), (math.sin(theta), math.cos(theta)))
+    orth = OrthogonalMorphism("rot45", space, space, rot, (0.0, 0.0), (0.0, 0.0))
+    aniso = Measure.gaussian(space, (0.0, 0.0), (1.0, 2.0), n_particles=64)
+    rotated = aniso.transport(orth)
+    ref = Measure.gaussian(space, (0.0, 0.0), (2.0, 2.0), n_particles=64)
+    assert rotated.atom_weight == 0.0
+    assert combine_measures(rotated, ref).atom_weight == 0.0
+    assert math.isfinite(kl_divergence_bits(rotated, ref, bins=4, n=512))
+
+
+def test_compose_morphism_inverse_and_log_det_jacobian() -> None:
+    space = _space(dim=2)
+    affine = AffineMorphism("scale", space, space, ((2.0, 0.0), (0.0, 3.0)), (1.0, -2.0))
+    orth = OrthogonalMorphism("swap", space, space, ((0.0, 1.0), (1.0, 0.0)), (0.0, 0.0), (0.0, 0.0))
+    composed = affine.then(orth)
+    inv = composed.inverse()
+    atom = Atom(space, (4.0, 5.0))
+    roundtrip = inv.apply_atom(composed.apply_atom(atom))
+    assert roundtrip.coordinates == pytest.approx(atom.coordinates)
+    assert float(composed.log_det_jacobian()[0]) == pytest.approx(math.log(6.0))
+    assert float(inv.log_det_jacobian()[0]) == pytest.approx(-math.log(6.0))
+
+
+def test_degenerate_uniform_in_mixture_has_zero_self_kl() -> None:
+    space = Space("mix", "1", 1, geometry="interval")
+    m_a = combine_measures(Measure.uniform(space, (5.0,), (5.0,)), Measure.uniform(space, (0.0,), (2.0,)))
+    m_b = combine_measures(Measure.uniform(space, (5.0,), (5.0,)), Measure.uniform(space, (0.0,), (2.0,)))
+    assert kl_divergence_bits(m_a, m_b) == pytest.approx(0.0)
+
+
+def test_rbf_mmd_and_sliced_wasserstein_guards() -> None:
+    from event_jepa_cube.measure_diagnostics import rbf_mmd, sliced_wasserstein
+
+    space = _space(dim=64)
+    m = Measure.gaussian(space, (0.0,) * 64, (1.0,) * 64)
+    with pytest.raises(ValueError, match="n >= 2"):
+        rbf_mmd(m, m, n=1)
+    with pytest.raises(ValueError, match="n_projections"):
+        sliced_wasserstein(m, m, n_projections=0)
+    assert math.isfinite(rbf_mmd(m, m, n=32))
+
+
+def test_tailflow_derivation_and_measure_validation_guards() -> None:
+    s2 = _space(dim=2)
+    s1 = _space(dim=1)
+    with pytest.raises(ValueError, match="unique"):
+        TailFlowMorphism("dup", s2, s1, ("x", "x"))
+    with pytest.raises(ValueError, match="finite"):
+        TailFlowMorphism("nan", s2, s1, ("x", "y"), nu=float("nan"))
+    with pytest.raises(ValueError, match="both be set"):
+        Measure(
+            space=s1,
+            kind=Measure.dirac(s1, (0.0,)).kind,
+            value_kind=ValueKind.OBSERVED,
+            particles=((0.0,),),
+            weights=(1.0,),
+            low=(0.0,),
+        )
+    with pytest.raises(ValueError, match=">= low"):
+        Measure(
+            space=s1,
+            kind=Measure.dirac(s1, (0.0,)).kind,
+            value_kind=ValueKind.OBSERVED,
+            particles=((0.0,),),
+            weights=(1.0,),
+            low=(2.0,),
+            high=(1.0,),
+        )
+    with pytest.raises(ValueError, match="purely atomic"):
+        Measure.mixture(s1, Measure.gaussian(s1, (0.0,), (1.0,)), Measure.gaussian(s1, (0.0,), (1.0,)), atom_weight=0.5)
+    with pytest.raises(ValueError, match="purely continuous"):
+        Measure.mixture(s1, Measure.dirac(s1, (0.0,)), Measure.dirac(s1, (1.0,)), atom_weight=0.5)
+    with pytest.raises(ValueError, match="zero denominator"):
+        DerivationMorphism("ratio", s2, s1, "ratio").apply_atom(Atom(s2, (1.0, 0.0)))
+    tiny_neg = DerivationMorphism("ratio", s2, s1, "ratio").apply_atom(Atom(s2, (1.0, -1e-15)))
+    assert tiny_neg.coordinates[0] < 0.0
+    with pytest.raises(ValueError, match="positive height"):
+        DerivationMorphism("bmi", s2, s1, "bmi").apply_atom(Atom(s2, (70.0, 0.0)))
+
+
+def test_empty_arrow_interchange_schemas_match_nonempty() -> None:
+    import pyarrow as pa
+
+    from event_jepa_cube.measure_algebra import morphisms_to_arrow
+
+    space = _space(dim=2)
+    m = Measure.gaussian(space, (0.0, 0.0), (1.0, 1.0))
+    empty_m = measures_to_arrow([])
+    nonempty_m = measures_to_arrow([m])
+    assert empty_m.column_names == nonempty_m.column_names
+    assert pa.concat_tables([empty_m, nonempty_m], promote_options="default").num_rows == 1
+    with pytest.raises(ValueError, match="ids length"):
+        measures_to_arrow([m], ids=["a", "b"])
+
+    empty_f = morphisms_to_arrow([])
+    nonempty_f = morphisms_to_arrow([IdentityMorphism(space)])
+    assert empty_f.column_names == nonempty_f.column_names
+    assert pa.concat_tables([empty_f, nonempty_f]).num_rows == 1

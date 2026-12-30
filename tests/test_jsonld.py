@@ -1,0 +1,250 @@
+"""Tests for W3C JSON-LD 1.1 API, Recommended Context, Rust/Python parity & OntologyGraph roundtrip."""
+
+from __future__ import annotations
+
+import json
+import sys
+
+import pyarrow as pa
+import pytest
+
+import event_jepa_cube as jc
+from event_jepa_cube.generalized_table import FieldSpec, GeneralizedSchema, scalar_space
+from event_jepa_cube.jsonld import (
+    JCUBE_MEASURE_CONTEXT,
+    JCUBE_MEASURE_CONTEXT_URL,
+    RDF_NIL,
+    RDF_REST,
+    RDF_TYPE,
+    W3C_RECOMMENDED_CONTEXT,
+    W3C_RECOMMENDED_CONTEXT_URLS,
+    ActiveContext,
+    JsonLdError,
+    compact,
+    compact_iri,
+    expand,
+    expand_iri,
+    flatten,
+    from_rdf,
+    process_context,
+    recommended_context,
+    to_rdf,
+)
+from event_jepa_cube.ontology_measure import OntologyGraph, compile_ontology_graph
+
+
+def test_w3c_recommended_context_prefixes_and_offline_resolution() -> None:
+    rc = recommended_context()
+    for pref in ("rdf", "rdfs", "owl", "xsd", "skos", "schema", "dcterms", "foaf", "prov", "sh", "sosa", "ssn"):
+        assert pref in rc
+        assert rc[pref].startswith(("http://", "https://"))
+    assert len(W3C_RECOMMENDED_CONTEXT) >= 35
+
+    ctx = process_context(ActiveContext(), W3C_RECOMMENDED_CONTEXT_URLS[0])
+    assert expand_iri(ctx, "foaf:Person", vocab=True) == "http://xmlns.com/foaf/0.1/Person"
+    assert expand_iri(ctx, "rdfs:subClassOf", vocab=True) == "http://www.w3.org/2000/01/rdf-schema#subClassOf"
+    assert compact_iri(ctx, "http://www.w3.org/ns/prov#Entity", vocab=True) == "prov:Entity"
+
+    with pytest.raises(JsonLdError, match="loading remote context failed"):
+        process_context(ActiveContext(), "https://unknown.example.invalid/ctx.jsonld")
+
+
+def test_protected_term_redefinition_and_nullification_fail_closed() -> None:
+    base = process_context(ActiveContext(), {"@protected": True, "ex": "https://example.org/a#"})
+    # Identical redefinition succeeds and remains protected.
+    same = process_context(base, {"ex": "https://example.org/a#"})
+    assert same.terms["ex"].protected is True
+    # Conflicting redefinition fails closed.
+    with pytest.raises(JsonLdError, match="protected term redefinition"):
+        process_context(same, {"ex": "https://example.org/b#"})
+    # Context nullification fails closed when protected terms exist.
+    with pytest.raises(JsonLdError, match="invalid context nullification"):
+        process_context(same, None)
+    # Explicit override_protected succeeds.
+    overridden = process_context(same, {"ex": "https://example.org/b#"}, override_protected=True)
+    assert overridden.terms["ex"].iri == "https://example.org/b#"
+
+
+def test_expand_compact_flatten_and_idempotence() -> None:
+    doc = {
+        "@context": [
+            W3C_RECOMMENDED_CONTEXT_URLS[0],
+            {
+                "@version": 1.1,
+                "@base": "https://example.org/data/",
+                "@vocab": "https://example.org/vocab#",
+                "parentOf": {"@reverse": "childOf", "@type": "@id"},
+                "items": {"@id": "https://example.org/vocab#items", "@container": "@list"},
+                "labels": {"@id": "rdfs:label", "@container": "@language"},
+            },
+        ],
+        "@id": "people/alice",
+        "@type": "foaf:Person",
+        "name": "Alice",
+        "parentOf": "people/bob",
+        "items": ["a", "b"],
+        "labels": {"en": "Alice", "pt": "Alicia"},
+        "@nest": {"role": "scientist"},
+        "@included": [{"@id": "people/carol", "@type": "foaf:Person"}],
+    }
+    expanded = expand(doc)
+    # W3C JSON-LD 1.1 expansion idempotence: expand(expand(doc)) == expand(doc).
+    assert expand(expanded) == expanded
+
+    node = expanded[0]
+    assert node["@id"] == "https://example.org/data/people/alice"
+    assert node["@type"] == ["http://xmlns.com/foaf/0.1/Person"]
+    assert node["https://example.org/vocab#role"] == [{"@value": "scientist"}]
+    assert node["@reverse"]["https://example.org/vocab#childOf"] == [{"@id": "https://example.org/data/people/bob"}]
+    assert node["https://example.org/vocab#items"] == [{"@list": [{"@value": "a"}, {"@value": "b"}]}]
+
+    # Compaction roundtrip preserves expanded semantics.
+    ctx = [
+        dict(W3C_RECOMMENDED_CONTEXT),
+        {"@vocab": "https://example.org/vocab#", "parentOf": {"@reverse": "childOf", "@type": "@id"}},
+    ]
+    compacted = compact(expanded, ctx)
+    assert compacted["@type"] == "foaf:Person"
+    assert expand(compacted) == expanded
+
+    # Flattening merges @included and @reverse into top-level node map.
+    flat = flatten(doc)
+    assert isinstance(flat, list)
+    ids = {n["@id"] for n in flat}
+    assert "https://example.org/data/people/alice" in ids
+    assert "https://example.org/data/people/bob" in ids
+    assert "https://example.org/data/people/carol" in ids
+    bob = next(n for n in flat if n["@id"] == "https://example.org/data/people/bob")
+    assert bob["https://example.org/vocab#childOf"] == [{"@id": "https://example.org/data/people/alice"}]
+
+
+def test_to_rdf_from_rdf_roundtrip_and_rust_python_parity() -> None:
+    doc = {
+        "@context": [
+            "https://www.w3.org/2013/json-ld-context/rdfa11",
+            {
+                "@version": 1.1,
+                "@base": "https://example.org/data/",
+                "@vocab": "https://example.org/vocab#",
+                "parentOf": {"@reverse": "childOf", "@type": "@id"},
+                "items": {"@id": "https://example.org/vocab#items", "@container": "@list"},
+            },
+        ],
+        "@id": "graphs/g1",
+        "@graph": [
+            {
+                "@id": "nodes/alice",
+                "@type": "foaf:Person",
+                "name": "Alice",
+                "parentOf": "nodes/bob",
+                "items": ["x", "y"],
+            }
+        ],
+    }
+    py_quads = to_rdf(doc, use_native=False)
+    rs_quads = to_rdf(doc, use_native=True)
+
+    def _non_bnode_quads(tbl: pa.Table) -> set[tuple[str, str, str, str]]:
+        rows = zip(
+            tbl.column("subject").to_pylist(),
+            tbl.column("predicate").to_pylist(),
+            tbl.column("object").to_pylist(),
+            tbl.column("graph").to_pylist(),
+            strict=True,
+        )
+        return {(s, p, o, g) for s, p, o, g in rows if not s.startswith("_:") and not o.startswith("_:")}
+
+    py_set = _non_bnode_quads(py_quads)
+    rs_set = _non_bnode_quads(rs_quads)
+    assert py_set == rs_set
+    assert (
+        "https://example.org/data/nodes/alice",
+        RDF_TYPE,
+        "http://xmlns.com/foaf/0.1/Person",
+        "https://example.org/data/graphs/g1",
+    ) in py_set
+    assert (
+        "https://example.org/data/nodes/bob",
+        "https://example.org/vocab#childOf",
+        "https://example.org/data/nodes/alice",
+        "https://example.org/data/graphs/g1",
+    ) in py_set
+    # Both Rust and Python emit rdf:rest -> rdf:nil list termination.
+    assert any(
+        p == RDF_REST and o == RDF_NIL
+        for p, o in zip(py_quads.column("predicate").to_pylist(), py_quads.column("object").to_pylist(), strict=True)
+    )
+    assert any(
+        p == RDF_REST and o == RDF_NIL
+        for p, o in zip(rs_quads.column("predicate").to_pylist(), rs_quads.column("object").to_pylist(), strict=True)
+    )
+
+    # from_rdf -> to_rdf preserves every non-blank-node quad and named graph.
+    rebuilt = from_rdf(py_quads)
+    re_quads = to_rdf(rebuilt, use_native=False)
+    assert _non_bnode_quads(re_quads) == py_set
+
+
+def test_ontology_graph_jsonld_roundtrip_and_jcube_context() -> None:
+    tables = {
+        "labs": pa.table({"glucose": [5.4, None, 6.1], "sodium": [140.0, 139.0, 141.0]}),
+    }
+    schema = GeneralizedSchema(
+        tables={
+            "labs": (
+                FieldSpec("glucose", scalar_space("labs.glucose")),
+                FieldSpec("sodium", scalar_space("labs.sodium")),
+            )
+        }
+    )
+    graph = compile_ontology_graph(tables, schema=schema)
+    doc = graph.to_jsonld()
+    assert "@context" in doc
+    assert "@graph" in doc
+
+    restored = OntologyGraph.from_jsonld(json.dumps(doc))
+    assert set(restored.nodes.keys()) == set(graph.nodes.keys())
+    assert len(restored.edges) == len(graph.edges)
+    for nid, node in graph.nodes.items():
+        assert restored.nodes[nid].kind == node.kind
+        assert restored.nodes[nid].label == node.label
+
+    # Native Rust parser ingests JCube's canonical measure context URL offline.
+    jcube_doc = {
+        "@context": JCUBE_MEASURE_CONTEXT_URL,
+        "@id": "urn:jcube:ontology:field:labs::glucose",
+        "@type": "OntologyNode",
+        "kind": "field",
+        "label": "glucose",
+        "in_space": "urn:jcube:ontology:space:labs.glucose@1",
+    }
+    rs_tbl = to_rdf(jcube_doc, use_native=True)
+    py_tbl = to_rdf(jcube_doc, use_native=False)
+    assert rs_tbl.num_rows == py_tbl.num_rows == 4
+    assert JCUBE_MEASURE_CONTEXT["@protected"] is True
+
+
+def test_jsonld_core_exports_are_zero_torch() -> None:
+    import subprocess
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, event_jepa_cube as jc; "
+                "assert 'torch' not in sys.modules; "
+                "assert jc.jsonld_expand({'@id': 'https://example.org/x'}) == [{'@id': 'https://example.org/x'}]"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert jc.jsonld_expand is expand
+    assert jc.jsonld_compact is compact
+    assert jc.jsonld_flatten is flatten
+    assert jc.jsonld_to_rdf is to_rdf
+    assert jc.jsonld_from_rdf is from_rdf
+    assert jc.W3C_RECOMMENDED_CONTEXT is W3C_RECOMMENDED_CONTEXT

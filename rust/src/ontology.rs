@@ -17,6 +17,15 @@ use crate::IpcBuffer;
 
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
+fn parse_hex4(chars: &mut std::str::Chars<'_>) -> Option<u16> {
+    let mut val: u16 = 0;
+    for _ in 0..4 {
+        let d = chars.next()?.to_digit(16)? as u16;
+        val = (val << 4) | d;
+    }
+    Some(val)
+}
+
 fn unescape_str(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars();
@@ -26,10 +35,37 @@ fn unescape_str(raw: &str) -> String {
                 Some('n') => out.push('\n'),
                 Some('r') => out.push('\r'),
                 Some('t') => out.push('\t'),
+                Some('b') => out.push('\u{0008}'),
+                Some('f') => out.push('\u{000C}'),
                 Some('"') => out.push('"'),
                 Some('\'') => out.push('\''),
                 Some('\\') => out.push('\\'),
                 Some('/') => out.push('/'),
+                Some('u') => {
+                    if let Some(code) = parse_hex4(&mut chars) {
+                        if (0xD800..=0xDBFF).contains(&code) {
+                            let mut look = chars.clone();
+                            if look.next() == Some('\\') && look.next() == Some('u') {
+                                if let Some(low) = parse_hex4(&mut look) {
+                                    if (0xDC00..=0xDFFF).contains(&low) {
+                                        chars = look;
+                                        let cp = 0x10000
+                                            + (((code as u32 - 0xD800) << 10)
+                                                | (low as u32 - 0xDC00));
+                                        if let Some(ch) = char::from_u32(cp) {
+                                            out.push(ch);
+                                            continue;
+                                        }
+                                    }
+                                }
+                            }
+                        } else if let Some(ch) = char::from_u32(code as u32) {
+                            out.push(ch);
+                            continue;
+                        }
+                    }
+                    out.push('\u{FFFD}');
+                }
                 Some(other) => {
                     out.push('\\');
                     out.push(other);
@@ -515,10 +551,58 @@ pub fn parse_turtle_to_ipc(text: &str) -> Result<Vec<u8>, String> {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Pure-Rust JSON-LD (.jsonld) TBox parser (minimal zero-dep JSON parser)
+// 3. Pure-Rust W3C JSON-LD 1.1 Processor & Recommended Context (zero-dep)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
+const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
+const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
+const MAX_JSON_DEPTH: usize = 128;
+
+/// Embedded W3C JSON-LD Recommended Context / RDFa Initial Context (`w3c/json-ld-rc`).
+const W3C_RC_PREFIXES: &[(&str, &str)] = &[
+    ("as", "https://www.w3.org/ns/activitystreams#"),
+    ("csvw", "http://www.w3.org/ns/csvw#"),
+    ("dc", "http://purl.org/dc/terms/"),
+    ("dcat", "http://www.w3.org/ns/dcat#"),
+    ("dcterms", "http://purl.org/dc/terms/"),
+    ("dqv", "http://www.w3.org/ns/dqv#"),
+    ("duv", "http://www.w3.org/ns/duv#"),
+    ("foaf", "http://xmlns.com/foaf/0.1/"),
+    ("grddl", "http://www.w3.org/2003/g/data-view#"),
+    ("ldp", "http://www.w3.org/ns/ldp#"),
+    ("ma", "http://www.w3.org/ns/ma-ont#"),
+    ("oa", "http://www.w3.org/ns/oa#"),
+    ("odrl", "http://www.w3.org/ns/odrl/2/"),
+    ("org", "http://www.w3.org/ns/org#"),
+    ("owl", "http://www.w3.org/2002/07/owl#"),
+    ("prov", "http://www.w3.org/ns/prov#"),
+    ("qb", "http://purl.org/linked-data/cube#"),
+    ("rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"),
+    ("rdfs", "http://www.w3.org/2000/01/rdf-schema#"),
+    ("rif", "http://www.w3.org/2007/rif#"),
+    ("rr", "http://www.w3.org/ns/r2rml#"),
+    ("schema", "http://schema.org/"),
+    ("sd", "http://www.w3.org/ns/sparql-service-description#"),
+    ("sh", "http://www.w3.org/ns/shacl#"),
+    ("skos", "http://www.w3.org/2004/02/skos/core#"),
+    ("skosxl", "http://www.w3.org/2008/05/skos-xl#"),
+    ("sosa", "http://www.w3.org/ns/sosa/"),
+    ("ssn", "http://www.w3.org/ns/ssn/"),
+    ("time", "http://www.w3.org/2006/time#"),
+    ("v", "http://rdf.data-vocabulary.org/#"),
+    ("vcard", "http://www.w3.org/2006/vcard/ns#"),
+    ("void", "http://rdfs.org/ns/void#"),
+    ("wdr", "http://www.w3.org/2007/05/powder#"),
+    ("wdrs", "http://www.w3.org/2007/05/powder-s#"),
+    ("xhv", "http://www.w3.org/1999/xhtml/vocab#"),
+    ("xml", "http://www.w3.org/XML/1998/namespace"),
+    ("xsd", "http://www.w3.org/2001/XMLSchema#"),
+];
+
+const JCUBE_MEASURE_NS: &str = "https://jcube.dev/ns/measure#";
+
+#[derive(Debug, Clone, PartialEq)]
 enum JVal {
     Null,
     Bool(bool),
@@ -548,6 +632,9 @@ impl<'a> JsonParser<'a> {
         let start = self.i;
         while self.i < self.b.len() {
             if self.b[self.i] == b'\\' {
+                if self.i + 1 >= self.b.len() {
+                    return Err("unterminated escape sequence in JSON string".into());
+                }
                 self.i += 2;
                 continue;
             }
@@ -560,7 +647,10 @@ impl<'a> JsonParser<'a> {
         }
         Err("unterminated JSON string".into())
     }
-    fn parse_val(&mut self) -> Result<JVal, String> {
+    fn parse_val(&mut self, depth: usize) -> Result<JVal, String> {
+        if depth > MAX_JSON_DEPTH {
+            return Err("JSON-LD nesting exceeds maximum depth (128)".into());
+        }
         self.ws();
         if self.i >= self.b.len() {
             return Err("unexpected EOF in JSON-LD".into());
@@ -572,7 +662,10 @@ impl<'a> JsonParser<'a> {
                 let mut pairs = Vec::new();
                 loop {
                     self.ws();
-                    if self.i < self.b.len() && self.b[self.i] == b'}' {
+                    if self.i >= self.b.len() {
+                        return Err("unterminated JSON object".into());
+                    }
+                    if self.b[self.i] == b'}' {
                         self.i += 1;
                         break;
                     }
@@ -582,11 +675,16 @@ impl<'a> JsonParser<'a> {
                         return Err("expected ':' in JSON object".into());
                     }
                     self.i += 1;
-                    let v = self.parse_val()?;
+                    let v = self.parse_val(depth + 1)?;
                     pairs.push((k, v));
                     self.ws();
                     if self.i < self.b.len() && self.b[self.i] == b',' {
                         self.i += 1;
+                    } else if self.i < self.b.len() && self.b[self.i] == b'}' {
+                        self.i += 1;
+                        break;
+                    } else {
+                        return Err("expected ',' or '}' in JSON object".into());
                     }
                 }
                 Ok(JVal::Obj(pairs))
@@ -596,29 +694,49 @@ impl<'a> JsonParser<'a> {
                 let mut items = Vec::new();
                 loop {
                     self.ws();
-                    if self.i < self.b.len() && self.b[self.i] == b']' {
+                    if self.i >= self.b.len() {
+                        return Err("unterminated JSON array".into());
+                    }
+                    if self.b[self.i] == b']' {
                         self.i += 1;
                         break;
                     }
-                    items.push(self.parse_val()?);
+                    items.push(self.parse_val(depth + 1)?);
                     self.ws();
                     if self.i < self.b.len() && self.b[self.i] == b',' {
                         self.i += 1;
+                    } else if self.i < self.b.len() && self.b[self.i] == b']' {
+                        self.i += 1;
+                        break;
+                    } else {
+                        return Err("expected ',' or ']' in JSON array".into());
                     }
                 }
                 Ok(JVal::Arr(items))
             }
             b't' => {
-                self.i += 4;
-                Ok(JVal::Bool(true))
+                if self.b[self.i..].starts_with(b"true") {
+                    self.i += 4;
+                    Ok(JVal::Bool(true))
+                } else {
+                    Err("invalid JSON literal starting with 't'".into())
+                }
             }
             b'f' => {
-                self.i += 5;
-                Ok(JVal::Bool(false))
+                if self.b[self.i..].starts_with(b"false") {
+                    self.i += 5;
+                    Ok(JVal::Bool(false))
+                } else {
+                    Err("invalid JSON literal starting with 'f'".into())
+                }
             }
             b'n' => {
-                self.i += 4;
-                Ok(JVal::Null)
+                if self.b[self.i..].starts_with(b"null") {
+                    self.i += 4;
+                    Ok(JVal::Null)
+                } else {
+                    Err("invalid JSON literal starting with 'n'".into())
+                }
             }
             _ => {
                 let start = self.i;
@@ -629,134 +747,931 @@ impl<'a> JsonParser<'a> {
                     self.i += 1;
                 }
                 let s = std::str::from_utf8(&self.b[start..self.i]).map_err(|e| e.to_string())?;
+                if s.is_empty() {
+                    return Err("unexpected token in JSON-LD".into());
+                }
                 Ok(JVal::Num(s.to_string()))
             }
         }
     }
 }
 
-fn expand_term(term: &str, ctx: &HashMap<String, String>) -> String {
-    if term.starts_with("http://") || term.starts_with("https://") || term.starts_with("urn:") {
-        return term.to_string();
+#[derive(Debug, Clone, PartialEq)]
+struct TermDef {
+    iri: Option<String>,
+    prefix: bool,
+    type_mapping: Option<String>,
+    containers: Vec<String>,
+    reverse: bool,
+    protected: bool,
+    nest: Option<String>,
+    local_context: Option<JVal>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ActiveContext {
+    base: Option<String>,
+    vocab: Option<String>,
+    terms: HashMap<String, TermDef>,
+}
+
+fn is_keyword(s: &str) -> bool {
+    matches!(
+        s,
+        "@base"
+            | "@container"
+            | "@context"
+            | "@direction"
+            | "@graph"
+            | "@id"
+            | "@import"
+            | "@included"
+            | "@index"
+            | "@json"
+            | "@language"
+            | "@list"
+            | "@nest"
+            | "@none"
+            | "@prefix"
+            | "@propagate"
+            | "@protected"
+            | "@reverse"
+            | "@set"
+            | "@type"
+            | "@value"
+            | "@version"
+            | "@vocab"
+    )
+}
+
+fn is_absolute_iri(s: &str) -> bool {
+    if let Some(colon) = s.find(':') {
+        let scheme = &s[..colon];
+        !scheme.is_empty()
+            && scheme.bytes().enumerate().all(|(idx, b)| {
+                if idx == 0 {
+                    b.is_ascii_alphabetic()
+                } else {
+                    b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')
+                }
+            })
+            && (s[colon + 1..].starts_with("//")
+                || scheme == "urn"
+                || scheme == "mailto"
+                || scheme == "did")
+    } else {
+        false
     }
-    if let Some(mapped) = ctx.get(term) {
-        return mapped.clone();
+}
+
+fn resolve_relative_iri(base: &str, rel: &str) -> String {
+    if rel.is_empty() {
+        return base.to_string();
     }
-    if let Some(colon) = term.find(':') {
-        let pref = &term[..colon];
-        let local = &term[colon + 1..];
-        if let Some(base) = ctx.get(pref) {
-            return format!("{base}{local}");
+    if is_absolute_iri(rel) || rel.starts_with("_:") {
+        return rel.to_string();
+    }
+    if rel.starts_with('#') {
+        let root = base.split('#').next().unwrap_or(base);
+        return format!("{root}{rel}");
+    }
+    if rel.starts_with('/') {
+        if let Some(scheme_end) = base.find("://") {
+            let after_scheme = &base[scheme_end + 3..];
+            let authority_end = after_scheme.find('/').unwrap_or(after_scheme.len());
+            let origin = &base[..scheme_end + 3 + authority_end];
+            return format!("{origin}{rel}");
         }
     }
-    term.to_string()
+    let root = base.split('#').next().unwrap_or(base);
+    let root = root.split('?').next().unwrap_or(root);
+    if let Some(slash) = root.rfind('/') {
+        format!("{}{rel}", &root[..=slash])
+    } else {
+        format!("{root}/{rel}")
+    }
+}
+
+fn expand_iri_ctx(
+    term: &str,
+    ctx: &ActiveContext,
+    vocab: bool,
+    doc_relative: bool,
+) -> Option<String> {
+    if term.is_empty() {
+        return if doc_relative { ctx.base.clone() } else { None };
+    }
+    if is_keyword(term) {
+        return Some(term.to_string());
+    }
+    if term.starts_with("_:") {
+        return Some(term.to_string());
+    }
+    if vocab {
+        if let Some(def) = ctx.terms.get(term) {
+            return def.iri.clone();
+        }
+    }
+    if let Some(colon) = term.find(':') {
+        let prefix = &term[..colon];
+        let suffix = &term[colon + 1..];
+        if prefix == "_" || suffix.starts_with("//") {
+            return Some(term.to_string());
+        }
+        if let Some(def) = ctx.terms.get(prefix) {
+            if def.prefix {
+                if let Some(iri) = &def.iri {
+                    return Some(format!("{iri}{suffix}"));
+                }
+            }
+        }
+        if is_absolute_iri(term) {
+            return Some(term.to_string());
+        }
+    }
+    if vocab {
+        if let Some(v) = &ctx.vocab {
+            return Some(format!("{v}{term}"));
+        }
+    }
+    if doc_relative {
+        if let Some(b) = &ctx.base {
+            return Some(resolve_relative_iri(b, term));
+        }
+    }
+    Some(term.to_string())
+}
+
+fn is_w3c_rc_url(url: &str) -> bool {
+    matches!(
+        url,
+        "https://www.w3.org/2013/json-ld-context/rdfa11"
+            | "http://www.w3.org/2013/json-ld-context/rdfa11"
+            | "https://www.w3.org/ns/json-ld-rc"
+            | "https://www.w3.org/ns/json-ld#"
+            | "https://w3c.github.io/json-ld-rc/context.jsonld"
+            | "https://www.w3.org/2011/rdfa-context/rdfa-1.1"
+    )
+}
+
+fn apply_w3c_recommended_context(ctx: &mut ActiveContext, protected: bool) -> Result<(), String> {
+    for (prefix, iri) in W3C_RC_PREFIXES {
+        let def = TermDef {
+            iri: Some((*iri).to_string()),
+            prefix: true,
+            type_mapping: None,
+            containers: Vec::new(),
+            reverse: false,
+            protected,
+            nest: None,
+            local_context: None,
+        };
+        insert_term(ctx, prefix, def, false)?;
+    }
+    Ok(())
+}
+
+fn apply_jcube_measure_context(ctx: &mut ActiveContext) -> Result<(), String> {
+    apply_w3c_recommended_context(ctx, false)?;
+    insert_term(
+        ctx,
+        "jcube",
+        TermDef {
+            iri: Some(JCUBE_MEASURE_NS.to_string()),
+            prefix: true,
+            type_mapping: None,
+            containers: Vec::new(),
+            reverse: false,
+            protected: true,
+            nest: None,
+            local_context: None,
+        },
+        false,
+    )?;
+    let id_terms = [
+        ("source", "source"),
+        ("target", "target"),
+        ("space", "space"),
+        ("has_field", "has_field"),
+        ("in_space", "in_space"),
+        ("has_value_kind", "has_value_kind"),
+        ("means", "means"),
+        ("constrains", "constrains"),
+        ("related_to", "related_to"),
+        ("from_table", "from_table"),
+        ("to_table", "to_table"),
+        ("maps_from", "maps_from"),
+        ("maps_to", "maps_to"),
+    ];
+    for (term, local) in id_terms {
+        insert_term(
+            ctx,
+            term,
+            TermDef {
+                iri: Some(format!("{JCUBE_MEASURE_NS}{local}")),
+                prefix: false,
+                type_mapping: Some("@id".to_string()),
+                containers: Vec::new(),
+                reverse: false,
+                protected: true,
+                nest: None,
+                local_context: None,
+            },
+            false,
+        )?;
+    }
+    let vocab_terms = [
+        "Space",
+        "Atom",
+        "Measure",
+        "Morphism",
+        "OntologyGraph",
+        "OntologyNode",
+        "OntologyEdge",
+        "SchemaBlock",
+        "kind",
+        "label",
+        "payload_json",
+        "space_id",
+        "version",
+        "dimension",
+        "geometry",
+        "metric",
+        "value_kind",
+        "atom_weight",
+        "provenance",
+    ];
+    for term in vocab_terms {
+        insert_term(
+            ctx,
+            term,
+            TermDef {
+                iri: Some(format!("{JCUBE_MEASURE_NS}{term}")),
+                prefix: false,
+                type_mapping: None,
+                containers: Vec::new(),
+                reverse: false,
+                protected: true,
+                nest: None,
+                local_context: None,
+            },
+            false,
+        )?;
+    }
+    Ok(())
+}
+
+fn insert_term(
+    ctx: &mut ActiveContext,
+    key: &str,
+    mut def: TermDef,
+    override_protected: bool,
+) -> Result<(), String> {
+    if let Some(prev) = ctx.terms.get(key) {
+        if prev.protected && !override_protected {
+            let mut comparable = def.clone();
+            comparable.protected = prev.protected;
+            if comparable != *prev {
+                return Err(format!("protected term redefinition: {key}"));
+            }
+            def.protected = true;
+        }
+    }
+    ctx.terms.insert(key.to_string(), def);
+    Ok(())
+}
+
+fn process_context(
+    base_ctx: &ActiveContext,
+    local: &JVal,
+    override_protected: bool,
+) -> Result<ActiveContext, String> {
+    let mut ctx = base_ctx.clone();
+    let entries: Vec<&JVal> = match local {
+        JVal::Arr(arr) => arr.iter().collect(),
+        other => vec![other],
+    };
+    for entry in entries {
+        match entry {
+            JVal::Null => {
+                if !override_protected && ctx.terms.values().any(|t| t.protected) {
+                    return Err("invalid context nullification: protected terms exist".into());
+                }
+                ctx = ActiveContext::default();
+            }
+            JVal::Str(url) => {
+                if is_w3c_rc_url(url) {
+                    apply_w3c_recommended_context(&mut ctx, false)?;
+                } else if url == "https://jcube.dev/contexts/measure-v1.jsonld" {
+                    apply_jcube_measure_context(&mut ctx)?;
+                } else {
+                    return Err(format!(
+                        "loading remote context failed (offline kernel): {url}"
+                    ));
+                }
+            }
+            JVal::Obj(pairs) => {
+                let block_protected = pairs
+                    .iter()
+                    .any(|(k, v)| k == "@protected" && matches!(v, JVal::Bool(true)));
+                // Pass 1: context-level directives (@base, @vocab, @version).
+                for (k, v) in pairs {
+                    match k.as_str() {
+                        "@base" => match v {
+                            JVal::Null => ctx.base = None,
+                            JVal::Str(s) => {
+                                ctx.base = Some(match &ctx.base {
+                                    Some(b) => resolve_relative_iri(b, s),
+                                    None => s.clone(),
+                                });
+                            }
+                            _ => return Err("invalid @base mapping".into()),
+                        },
+                        "@vocab" => match v {
+                            JVal::Null => ctx.vocab = None,
+                            JVal::Str(s) => {
+                                ctx.vocab = expand_iri_ctx(s, &ctx, true, true);
+                            }
+                            _ => return Err("invalid @vocab mapping".into()),
+                        },
+                        "@version" => match v {
+                            JVal::Num(n) if n == "1.1" => {}
+                            _ => return Err("invalid @version value".into()),
+                        },
+                        _ => {}
+                    }
+                }
+                // Pass 2: simple string prefix / term definitions first so expanded defs can reference them.
+                for (k, v) in pairs {
+                    if is_keyword(k) {
+                        continue;
+                    }
+                    match v {
+                        JVal::Null => {
+                            let def = TermDef {
+                                iri: None,
+                                prefix: false,
+                                type_mapping: None,
+                                containers: Vec::new(),
+                                reverse: false,
+                                protected: block_protected,
+                                nest: None,
+                                local_context: None,
+                            };
+                            insert_term(&mut ctx, k, def, override_protected)?;
+                        }
+                        JVal::Str(s) => {
+                            let expanded = expand_iri_ctx(s, &ctx, true, false);
+                            let prefix = !k.contains(':')
+                                && !k.contains('/')
+                                && expanded.as_deref().map(is_absolute_iri).unwrap_or(false);
+                            let def = TermDef {
+                                iri: expanded,
+                                prefix,
+                                type_mapping: None,
+                                containers: Vec::new(),
+                                reverse: false,
+                                protected: block_protected,
+                                nest: None,
+                                local_context: None,
+                            };
+                            insert_term(&mut ctx, k, def, override_protected)?;
+                        }
+                        _ => {}
+                    }
+                }
+                // Pass 3: expanded term definitions.
+                for (k, v) in pairs {
+                    if is_keyword(k) {
+                        continue;
+                    }
+                    if let JVal::Obj(tpairs) = v {
+                        let mut term_protected = block_protected;
+                        let mut reverse = false;
+                        let mut iri: Option<String> = None;
+                        let mut type_mapping: Option<String> = None;
+                        let mut containers: Vec<String> = Vec::new();
+                        let mut prefix_flag: Option<bool> = None;
+                        let mut nest: Option<String> = None;
+                        let mut scoped_ctx: Option<JVal> = None;
+
+                        for (tk, tv) in tpairs {
+                            match tk.as_str() {
+                                "@protected" => {
+                                    if let JVal::Bool(b) = tv {
+                                        term_protected = *b;
+                                    }
+                                }
+                                "@reverse" => {
+                                    if let JVal::Str(s) = tv {
+                                        reverse = true;
+                                        iri = expand_iri_ctx(s, &ctx, true, false);
+                                    } else {
+                                        return Err("invalid @reverse mapping".into());
+                                    }
+                                }
+                                "@id" => match tv {
+                                    JVal::Null => iri = None,
+                                    JVal::Str(s) => {
+                                        iri = expand_iri_ctx(s, &ctx, true, false);
+                                    }
+                                    _ => {
+                                        return Err("invalid @id mapping in term definition".into())
+                                    }
+                                },
+                                "@type" => {
+                                    if let JVal::Str(s) = tv {
+                                        type_mapping = if is_keyword(s) {
+                                            Some(s.clone())
+                                        } else {
+                                            expand_iri_ctx(s, &ctx, true, false)
+                                        };
+                                    }
+                                }
+                                "@container" => match tv {
+                                    JVal::Str(s) => containers.push(s.clone()),
+                                    JVal::Arr(arr) => {
+                                        for item in arr {
+                                            if let JVal::Str(s) = item {
+                                                containers.push(s.clone());
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                },
+                                "@prefix" => {
+                                    if let JVal::Bool(b) = tv {
+                                        prefix_flag = Some(*b);
+                                    }
+                                }
+                                "@nest" => {
+                                    if let JVal::Str(s) = tv {
+                                        nest = Some(s.clone());
+                                    }
+                                }
+                                "@context" => {
+                                    scoped_ctx = Some(tv.clone());
+                                }
+                                _ => {}
+                            }
+                        }
+                        if iri.is_none() && !tpairs.iter().any(|(tk, _)| tk == "@id") {
+                            iri = expand_iri_ctx(k, &ctx, true, false);
+                        }
+                        let prefix = prefix_flag.unwrap_or(false);
+                        let def = TermDef {
+                            iri,
+                            prefix,
+                            type_mapping,
+                            containers,
+                            reverse,
+                            protected: term_protected,
+                            nest,
+                            local_context: scoped_ctx,
+                        };
+                        insert_term(&mut ctx, k, def, override_protected)?;
+                    }
+                }
+            }
+            _ => return Err("invalid @context entry".into()),
+        }
+    }
+    Ok(ctx)
+}
+
+struct QuadSink {
+    bseq: usize,
+    subjects: Vec<String>,
+    predicates: Vec<String>,
+    objects: Vec<String>,
+    graphs: Vec<String>,
+}
+
+impl QuadSink {
+    fn new() -> Self {
+        Self {
+            bseq: 0,
+            subjects: Vec::new(),
+            predicates: Vec::new(),
+            objects: Vec::new(),
+            graphs: Vec::new(),
+        }
+    }
+    fn fresh_bnode(&mut self) -> String {
+        self.bseq += 1;
+        format!("_:b{}", self.bseq)
+    }
+    fn emit(&mut self, s: String, p: String, o: String, g: &str) {
+        self.subjects.push(s);
+        self.predicates.push(p);
+        self.objects.push(o);
+        self.graphs.push(g.to_string());
+    }
+}
+
+fn emit_rdf_list(
+    items: &[JVal],
+    ctx: &ActiveContext,
+    type_mapping: Option<&str>,
+    graph: &str,
+    sink: &mut QuadSink,
+) -> Result<String, String> {
+    if items.is_empty() {
+        return Ok(RDF_NIL.to_string());
+    }
+    let head = sink.fresh_bnode();
+    let mut cur = head.clone();
+    for (idx, item) in items.iter().enumerate() {
+        if let Some(obj) = extract_value_or_node(item, ctx, type_mapping, graph, sink)? {
+            sink.emit(cur.clone(), RDF_FIRST.to_string(), obj, graph);
+        }
+        if idx + 1 < items.len() {
+            let next = sink.fresh_bnode();
+            sink.emit(cur, RDF_REST.to_string(), next.clone(), graph);
+            cur = next;
+        } else {
+            sink.emit(cur, RDF_REST.to_string(), RDF_NIL.to_string(), graph);
+            break;
+        }
+    }
+    Ok(head)
+}
+
+fn extract_value_or_node(
+    val: &JVal,
+    ctx: &ActiveContext,
+    type_mapping: Option<&str>,
+    graph: &str,
+    sink: &mut QuadSink,
+) -> Result<Option<String>, String> {
+    match val {
+        JVal::Null => Ok(None),
+        JVal::Str(s) => match type_mapping {
+            Some("@id") => Ok(expand_iri_ctx(s, ctx, false, true)),
+            Some("@vocab") => Ok(expand_iri_ctx(s, ctx, true, true)),
+            _ => Ok(Some(s.clone())),
+        },
+        JVal::Num(n) => Ok(Some(n.clone())),
+        JVal::Bool(b) => Ok(Some(b.to_string())),
+        JVal::Obj(opairs) => {
+            if let Some((_, JVal::Arr(list_items))) = opairs.iter().find(|(k, _)| k == "@list") {
+                return Ok(Some(emit_rdf_list(
+                    list_items,
+                    ctx,
+                    type_mapping,
+                    graph,
+                    sink,
+                )?));
+            }
+            if let Some((_, v)) = opairs.iter().find(|(k, _)| k == "@value") {
+                return match v {
+                    JVal::Null => Ok(None),
+                    JVal::Str(s) => Ok(Some(s.clone())),
+                    JVal::Num(n) => Ok(Some(n.clone())),
+                    JVal::Bool(b) => Ok(Some(b.to_string())),
+                    _ => Ok(None),
+                };
+            }
+            if opairs.len() == 1 {
+                if let Some((_, JVal::Str(id))) = opairs.iter().find(|(k, _)| k == "@id") {
+                    return Ok(expand_iri_ctx(id, ctx, false, true));
+                }
+            }
+            extract_jsonld_node(val, ctx, graph, sink)
+        }
+        JVal::Arr(_) => Ok(None),
+    }
+}
+
+struct PropEmitTarget<'a> {
+    subj: &'a str,
+    pred: &'a str,
+    graph: &'a str,
+    reverse: bool,
+}
+
+fn emit_property_values(
+    target: &PropEmitTarget<'_>,
+    raw_val: &JVal,
+    term_def: Option<&TermDef>,
+    ctx: &ActiveContext,
+    sink: &mut QuadSink,
+) -> Result<(), String> {
+    let subj = target.subj;
+    let pred = target.pred;
+    let graph = target.graph;
+    let reverse = target.reverse;
+    let prop_ctx = if let Some(scoped) = term_def.and_then(|d| d.local_context.as_ref()) {
+        process_context(ctx, scoped, true)?
+    } else {
+        ctx.clone()
+    };
+    let type_mapping = term_def.and_then(|d| d.type_mapping.as_deref());
+    let containers = term_def.map(|d| d.containers.as_slice()).unwrap_or(&[]);
+
+    if containers.iter().any(|c| c == "@list") {
+        let items: Vec<JVal> = match raw_val {
+            JVal::Arr(arr) => arr.clone(),
+            JVal::Null => return Ok(()),
+            other => vec![other.clone()],
+        };
+        let list_head = emit_rdf_list(&items, &prop_ctx, type_mapping, graph, sink)?;
+        if reverse {
+            sink.emit(list_head, pred.to_string(), subj.to_string(), graph);
+        } else {
+            sink.emit(subj.to_string(), pred.to_string(), list_head, graph);
+        }
+        return Ok(());
+    }
+
+    if containers
+        .iter()
+        .any(|c| matches!(c.as_str(), "@language" | "@index"))
+    {
+        if let JVal::Obj(map_pairs) = raw_val {
+            for (_, mv) in map_pairs {
+                let vals: Vec<&JVal> = match mv {
+                    JVal::Arr(a) => a.iter().collect(),
+                    other => vec![other],
+                };
+                for item in vals {
+                    if let Some(obj) =
+                        extract_value_or_node(item, &prop_ctx, type_mapping, graph, sink)?
+                    {
+                        if reverse {
+                            sink.emit(obj, pred.to_string(), subj.to_string(), graph);
+                        } else {
+                            sink.emit(subj.to_string(), pred.to_string(), obj, graph);
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
+    }
+
+    if containers.iter().any(|c| c == "@id") {
+        if let JVal::Obj(map_pairs) = raw_val {
+            for (mk, mv) in map_pairs {
+                let map_id = if mk == "@none" {
+                    None
+                } else {
+                    expand_iri_ctx(mk, &prop_ctx, false, true)
+                };
+                let vals: Vec<&JVal> = match mv {
+                    JVal::Arr(a) => a.iter().collect(),
+                    other => vec![other],
+                };
+                for item in vals {
+                    let obj = match (item, &map_id) {
+                        (JVal::Obj(opairs), Some(mid))
+                            if !opairs.iter().any(|(k, _)| k == "@id") =>
+                        {
+                            let mut patched = opairs.clone();
+                            patched.push(("@id".to_string(), JVal::Str(mid.clone())));
+                            extract_jsonld_node(&JVal::Obj(patched), &prop_ctx, graph, sink)?
+                        }
+                        _ => extract_value_or_node(item, &prop_ctx, type_mapping, graph, sink)?,
+                    };
+                    if let Some(o) = obj {
+                        if reverse {
+                            sink.emit(o, pred.to_string(), subj.to_string(), graph);
+                        } else {
+                            sink.emit(subj.to_string(), pred.to_string(), o, graph);
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
+    }
+
+    if containers.iter().any(|c| c == "@type") {
+        if let JVal::Obj(map_pairs) = raw_val {
+            for (mk, mv) in map_pairs {
+                let map_ty = if mk == "@none" {
+                    None
+                } else {
+                    expand_iri_ctx(mk, &prop_ctx, true, true)
+                };
+                let vals: Vec<&JVal> = match mv {
+                    JVal::Arr(a) => a.iter().collect(),
+                    other => vec![other],
+                };
+                for item in vals {
+                    let obj = match (item, &map_ty) {
+                        (JVal::Obj(opairs), Some(mty)) => {
+                            let mut patched = opairs.clone();
+                            patched.push(("@type".to_string(), JVal::Str(mty.clone())));
+                            extract_jsonld_node(&JVal::Obj(patched), &prop_ctx, graph, sink)?
+                        }
+                        _ => extract_value_or_node(item, &prop_ctx, type_mapping, graph, sink)?,
+                    };
+                    if let Some(o) = obj {
+                        if reverse {
+                            sink.emit(o, pred.to_string(), subj.to_string(), graph);
+                        } else {
+                            sink.emit(subj.to_string(), pred.to_string(), o, graph);
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
+    }
+
+    let vals: Vec<&JVal> = match raw_val {
+        JVal::Arr(a) => a.iter().collect(),
+        other => vec![other],
+    };
+    for val in vals {
+        if let Some(obj) = extract_value_or_node(val, &prop_ctx, type_mapping, graph, sink)? {
+            if reverse {
+                sink.emit(obj, pred.to_string(), subj.to_string(), graph);
+            } else {
+                sink.emit(subj.to_string(), pred.to_string(), obj, graph);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn extract_jsonld_node(
     node: &JVal,
-    ctx: &HashMap<String, String>,
-    bseq: &mut usize,
-    s_out: &mut Vec<String>,
-    p_out: &mut Vec<String>,
-    o_out: &mut Vec<String>,
-    g_out: &mut Vec<String>,
-) -> Option<String> {
+    ctx: &ActiveContext,
+    graph: &str,
+    sink: &mut QuadSink,
+) -> Result<Option<String>, String> {
     match node {
         JVal::Arr(items) => {
             for item in items {
-                extract_jsonld_node(item, ctx, bseq, s_out, p_out, o_out, g_out);
+                extract_jsonld_node(item, ctx, graph, sink)?;
             }
-            None
+            Ok(None)
         }
         JVal::Obj(pairs) => {
             let mut local_ctx = ctx.clone();
             for (k, v) in pairs {
                 if k == "@context" {
-                    if let JVal::Obj(cpairs) = v {
-                        for (ck, cv) in cpairs {
-                            if let JVal::Str(cs) = cv {
-                                local_ctx.insert(ck.clone(), cs.clone());
+                    local_ctx = process_context(&local_ctx, v, false)?;
+                }
+            }
+            // Apply type-scoped contexts declared on any @type term.
+            let mut type_ctx = local_ctx.clone();
+            for (k, v) in pairs {
+                if k == "@type" {
+                    let tvals: Vec<&JVal> = match v {
+                        JVal::Arr(a) => a.iter().collect(),
+                        other => vec![other],
+                    };
+                    for tv in tvals {
+                        if let JVal::Str(ts) = tv {
+                            if let Some(scoped) = local_ctx
+                                .terms
+                                .get(ts)
+                                .and_then(|d| d.local_context.as_ref())
+                            {
+                                type_ctx = process_context(&type_ctx, scoped, false)?;
                             }
                         }
                     }
                 }
             }
-            for (k, v) in pairs {
-                if k == "@graph" {
-                    extract_jsonld_node(v, &local_ctx, bseq, s_out, p_out, o_out, g_out);
-                    return None;
-                }
-            }
-            let subj = pairs
+
+            let explicit_id = pairs
                 .iter()
                 .find(|(k, _)| k == "@id")
                 .and_then(|(_, v)| match v {
-                    JVal::Str(s) => Some(expand_term(s, &local_ctx)),
+                    JVal::Str(s) => expand_iri_ctx(s, &type_ctx, false, true),
                     _ => None,
-                })
-                .unwrap_or_else(|| {
-                    *bseq += 1;
-                    format!("_:b{}", *bseq)
                 });
 
-            for (k, v) in pairs {
-                if k == "@context" || k == "@id" {
-                    continue;
-                }
-                let pred = if k == "@type" {
-                    RDF_TYPE.to_string()
-                } else {
-                    expand_term(k, &local_ctx)
-                };
-                let vals: Vec<&JVal> = match v {
-                    JVal::Arr(a) => a.iter().collect(),
-                    other => vec![other],
-                };
-                for val in vals {
-                    let obj = match val {
-                        JVal::Str(s) => {
-                            if k == "@type" {
-                                expand_term(s, &local_ctx)
-                            } else {
-                                s.clone()
-                            }
-                        }
-                        JVal::Num(n) => n.clone(),
-                        JVal::Bool(b) => b.to_string(),
-                        JVal::Obj(opairs) => {
-                            if let Some((_, JVal::Str(id))) =
-                                opairs.iter().find(|(ok, _)| ok == "@id")
-                            {
-                                if opairs.len() == 1 {
-                                    expand_term(id, &local_ctx)
-                                } else {
-                                    extract_jsonld_node(
-                                        val, &local_ctx, bseq, s_out, p_out, o_out, g_out,
-                                    )
-                                    .unwrap_or_default()
-                                }
-                            } else if let Some((_, JVal::Str(lv))) =
-                                opairs.iter().find(|(ok, _)| ok == "@value")
-                            {
-                                lv.clone()
-                            } else {
-                                extract_jsonld_node(
-                                    val, &local_ctx, bseq, s_out, p_out, o_out, g_out,
-                                )
-                                .unwrap_or_default()
-                            }
-                        }
-                        _ => continue,
-                    };
-                    s_out.push(subj.clone());
-                    p_out.push(pred.clone());
-                    o_out.push(obj);
-                    g_out.push(String::new());
+            // Handle @graph (default graph if no @id, or named graph if @id is present).
+            if let Some((_, gval)) = pairs.iter().find(|(k, _)| k == "@graph") {
+                let target_graph = explicit_id.as_deref().unwrap_or(graph);
+                extract_jsonld_node(gval, &type_ctx, target_graph, sink)?;
+                // Also emit any outer metadata triples attached to the named graph object itself.
+                let has_other_props = pairs
+                    .iter()
+                    .any(|(k, _)| k != "@context" && k != "@id" && k != "@graph");
+                if !has_other_props {
+                    return Ok(explicit_id);
                 }
             }
-            Some(subj)
+
+            let subj = explicit_id.unwrap_or_else(|| sink.fresh_bnode());
+
+            // Collect flattened properties including @nest blocks.
+            let mut effective_pairs: Vec<(&str, &JVal)> = Vec::new();
+            for (k, v) in pairs {
+                if k == "@nest" {
+                    let nest_items: Vec<&JVal> = match v {
+                        JVal::Arr(a) => a.iter().collect(),
+                        other => vec![other],
+                    };
+                    for ni in nest_items {
+                        if let JVal::Obj(npairs) = ni {
+                            for (nk, nv) in npairs {
+                                effective_pairs.push((nk.as_str(), nv));
+                            }
+                        } else {
+                            return Err("invalid @nest value".into());
+                        }
+                    }
+                } else {
+                    effective_pairs.push((k.as_str(), v));
+                }
+            }
+
+            for (k, v) in effective_pairs {
+                if matches!(k, "@context" | "@id" | "@graph") {
+                    continue;
+                }
+                if k == "@included" {
+                    extract_jsonld_node(v, &type_ctx, graph, sink)?;
+                    continue;
+                }
+                if k == "@reverse" {
+                    if let JVal::Obj(rpairs) = v {
+                        for (rk, rv) in rpairs {
+                            let Some(rpred) = expand_iri_ctx(rk, &type_ctx, true, false) else {
+                                continue;
+                            };
+                            let rdef = type_ctx.terms.get(rk);
+                            let target = PropEmitTarget {
+                                subj: &subj,
+                                pred: &rpred,
+                                graph,
+                                reverse: true,
+                            };
+                            emit_property_values(&target, rv, rdef, &type_ctx, sink)?;
+                        }
+                    } else {
+                        return Err("invalid @reverse value".into());
+                    }
+                    continue;
+                }
+                if k == "@type" {
+                    let tvals: Vec<&JVal> = match v {
+                        JVal::Arr(a) => a.iter().collect(),
+                        other => vec![other],
+                    };
+                    for tv in tvals {
+                        if let JVal::Str(ts) = tv {
+                            if let Some(expanded_type) = expand_iri_ctx(ts, &local_ctx, true, true)
+                            {
+                                sink.emit(subj.clone(), RDF_TYPE.to_string(), expanded_type, graph);
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                let term_def = type_ctx.terms.get(k);
+                // Handle nest terms (`@id: "@nest"`).
+                if term_def.and_then(|d| d.iri.as_deref()) == Some("@nest") {
+                    let nest_items: Vec<&JVal> = match v {
+                        JVal::Arr(a) => a.iter().collect(),
+                        other => vec![other],
+                    };
+                    for ni in nest_items {
+                        if let JVal::Obj(npairs) = ni {
+                            for (nk, nv) in npairs {
+                                let ndef = type_ctx.terms.get(nk);
+                                if let Some(npred) = expand_iri_ctx(nk, &type_ctx, true, false) {
+                                    let is_rev = ndef.map(|d| d.reverse).unwrap_or(false);
+                                    let target = PropEmitTarget {
+                                        subj: &subj,
+                                        pred: &npred,
+                                        graph,
+                                        reverse: is_rev,
+                                    };
+                                    emit_property_values(&target, nv, ndef, &type_ctx, sink)?;
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                let Some(pred) = expand_iri_ctx(k, &type_ctx, true, false) else {
+                    continue;
+                };
+                if is_keyword(&pred) {
+                    continue;
+                }
+                let is_rev = term_def.map(|d| d.reverse).unwrap_or(false);
+                let target = PropEmitTarget {
+                    subj: &subj,
+                    pred: &pred,
+                    graph,
+                    reverse: is_rev,
+                };
+                emit_property_values(&target, v, term_def, &type_ctx, sink)?;
+            }
+            Ok(Some(subj))
         }
-        _ => None,
+        _ => Ok(None),
     }
 }
 
@@ -765,22 +1680,11 @@ pub fn parse_jsonld_to_ipc(text: &str) -> Result<Vec<u8>, String> {
         b: text.as_bytes(),
         i: 0,
     };
-    let root = jp.parse_val()?;
-    let mut s = Vec::new();
-    let mut p = Vec::new();
-    let mut o = Vec::new();
-    let mut g = Vec::new();
-    let mut bseq = 0usize;
-    extract_jsonld_node(
-        &root,
-        &HashMap::new(),
-        &mut bseq,
-        &mut s,
-        &mut p,
-        &mut o,
-        &mut g,
-    );
-    encode_quads(s, p, o, g)
+    let root = jp.parse_val(0)?;
+    let mut sink = QuadSink::new();
+    let initial_ctx = ActiveContext::default();
+    extract_jsonld_node(&root, &initial_ctx, "", &mut sink)?;
+    encode_quads(sink.subjects, sink.predicates, sink.objects, sink.graphs)
 }
 
 /// Format codes: `0 = nquads/ntriples`, `1 = turtle`, `2 = jsonld`.
@@ -857,5 +1761,96 @@ atlas:model a atlas:NonAdditiveDimension ;
         let ipc_nq = parse_nquads_to_ipc(nq).unwrap();
         let (_, b_nq) = read_ipc_batches(&ipc_nq).unwrap();
         assert_eq!(b_nq[0].num_rows(), 1);
+    }
+
+    #[test]
+    fn jsonld_11_recommended_context_vocab_base_reverse_list_and_named_graph() {
+        let jld = r#"{
+          "@context": [
+            "https://www.w3.org/2013/json-ld-context/rdfa11",
+            {
+              "@version": 1.1,
+              "@base": "https://example.org/data/",
+              "@vocab": "https://example.org/vocab#",
+              "parentOf": { "@reverse": "childOf", "@type": "@id" },
+              "items": { "@id": "https://example.org/vocab#items", "@container": "@list" },
+              "labelMap": { "@id": "rdfs:label", "@container": "@language" }
+            }
+          ],
+          "@id": "graphs/g1",
+          "@graph": [
+            {
+              "@id": "nodes/alice",
+              "@type": "foaf:Person",
+              "name": "Alice \u0041\uD83D\uDE00",
+              "parentOf": "nodes/bob",
+              "items": ["x", "y"],
+              "labelMap": { "en": "Alice", "pt": "Alicia" },
+              "@nest": { "role": "analyst" },
+              "@included": [{ "@id": "nodes/carol", "@type": "foaf:Person" }]
+            }
+          ]
+        }"#;
+        let ipc = parse_jsonld_to_ipc(jld).unwrap();
+        let (_, batches) = read_ipc_batches(&ipc).unwrap();
+        let b = &batches[0];
+        let s = b.column(0).as_any().downcast_ref::<StringArray>().unwrap();
+        let p = b.column(1).as_any().downcast_ref::<StringArray>().unwrap();
+        let o = b.column(2).as_any().downcast_ref::<StringArray>().unwrap();
+        let g = b.column(3).as_any().downcast_ref::<StringArray>().unwrap();
+
+        let quads: Vec<(&str, &str, &str, &str)> = (0..b.num_rows())
+            .map(|i| (s.value(i), p.value(i), o.value(i), g.value(i)))
+            .collect();
+        let graph = "https://example.org/data/graphs/g1";
+        let alice = "https://example.org/data/nodes/alice";
+        let bob = "https://example.org/data/nodes/bob";
+        let carol = "https://example.org/data/nodes/carol";
+
+        assert!(quads.contains(&(alice, RDF_TYPE, "http://xmlns.com/foaf/0.1/Person", graph)));
+        assert!(quads.contains(&(
+            alice,
+            "https://example.org/vocab#name",
+            "Alice A\u{1F600}",
+            graph
+        )));
+        assert!(quads.contains(&(bob, "https://example.org/vocab#childOf", alice, graph)));
+        assert!(quads.contains(&(alice, "https://example.org/vocab#role", "analyst", graph)));
+        assert!(quads.contains(&(carol, RDF_TYPE, "http://xmlns.com/foaf/0.1/Person", graph)));
+        assert!(quads.contains(&(
+            alice,
+            "http://www.w3.org/2000/01/rdf-schema#label",
+            "Alice",
+            graph
+        )));
+        assert!(quads
+            .iter()
+            .any(|(_, pr, ob, gr)| *pr == RDF_REST && *ob == RDF_NIL && *gr == graph));
+    }
+
+    #[test]
+    fn jsonld_11_rejects_protected_term_redefinition_and_excessive_depth() {
+        let bad_protected = r#"{
+          "@context": [
+            { "@protected": true, "ex": "https://example.org/a#" },
+            { "ex": "https://example.org/b#" }
+          ],
+          "@id": "ex:x"
+        }"#;
+        let err = parse_jsonld_to_ipc(bad_protected).unwrap_err();
+        assert!(err.contains("protected term redefinition"));
+
+        let same_protected = r#"{
+          "@context": [
+            { "@protected": true, "ex": "https://example.org/a#" },
+            { "ex": "https://example.org/a#" }
+          ],
+          "@id": "ex:x",
+          "ex:p": "v"
+        }"#;
+        assert!(parse_jsonld_to_ipc(same_protected).is_ok());
+
+        let too_deep = format!("{}{}", "[".repeat(140), "]".repeat(140));
+        assert!(parse_jsonld_to_ipc(&too_deep).is_err());
     }
 }

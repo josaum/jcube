@@ -181,23 +181,6 @@ def _standard_normal_pdf(x: float) -> float:
     return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
 
 
-def _clipped_normal_mean(mu: float, sigma: float, low: float, high: float) -> float:
-    """Expectation of ``clip(N(mu, sigma^2), low, high)``."""
-    if high < low:
-        raise ValueError("clipped support high must be >= low")
-    scale = max(float(sigma), 1e-12)
-    alpha = (low - mu) / scale
-    beta = (high - mu) / scale
-    cdf_low = _standard_normal_cdf(alpha)
-    cdf_high = _standard_normal_cdf(beta)
-    return (
-        low * cdf_low
-        + high * (1.0 - cdf_high)
-        + mu * (cdf_high - cdf_low)
-        + scale * (_standard_normal_pdf(alpha) - _standard_normal_pdf(beta))
-    )
-
-
 def _truncated_mean(mu: float, sigma: float, low: float, high: float, df: float | None) -> float:
     """Conditional mean of a Gaussian or Student-t coordinate on [low, high]."""
     if high < low:
@@ -267,13 +250,138 @@ def _truncated_normal_draws(
     return draws
 
 
+def _sample_1d_pos_student_t(
+    rng: np.random.Generator,
+    a: float,
+    b: float,
+    df: float,
+    n: int,
+) -> FloatArray:
+    """Exact 1D draws from standardized Student-t(df) conditioned on [a, b] with 0 <= a < b."""
+    if n == 0:
+        return np.empty(0, dtype=np.float64)
+    log_g_a = -0.5 * (df + 1.0) * math.log1p(a * a / df)
+    log_g_b = -0.5 * (df + 1.0) * math.log1p(b * b / df)
+    if log_g_a - log_g_b <= 2.0:
+        out = np.empty(n, dtype=np.float64)
+        count = 0
+        while count < n:
+            need = max(n - count, 16)
+            u = rng.uniform(a, b, size=need)
+            log_ratio = -0.5 * (df + 1.0) * np.log1p(u * u / df) - log_g_a
+            accepted = u[np.log(rng.random(need)) < log_ratio]
+            take = min(len(accepted), n - count)
+            if take:
+                out[count : count + take] = accepted[:take]
+                count += take
+        return out
+    if a == 0.0:
+        split = min(b, math.sqrt(df * math.expm1(4.0 / (df + 1.0))))
+        if split <= 0.0 or split >= b:
+            split = 0.5 * b
+        mass_left = _student_t_interval_mass(0.0, split, df)
+        mass_right = _student_t_interval_mass(split, b, df)
+        total = mass_left + mass_right
+        if total <= 0.0:
+            raise ValueError("Student-t truncation has empty probability mass on the requested support")
+        n_left = int(rng.binomial(n, mass_left / total))
+        left_draws = _sample_1d_pos_student_t(rng, 0.0, split, df, n_left)
+        right_draws = _sample_1d_pos_student_t(rng, split, b, df, n - n_left)
+        combined = np.concatenate([left_draws, right_draws])
+        rng.shuffle(combined)
+        return combined
+    # Log-convex power-law envelope on [a, b] (0 < a < b):
+    # (1 + t^2 / df)^(-(df+1)/2) <= (1 + a^2 / df)^(-(df+1)/2) * (t / a)^(-gamma)
+    # where gamma = (df + 1) * a^2 / (df + a^2) > 0 (proved in TailFlow.MeasureAlgebra).
+    gamma = (df + 1.0) * (a * a) / (df + a * a)
+    log_r = math.log(b / a)
+    p = 1.0 - gamma
+    out = np.empty(n, dtype=np.float64)
+    count = 0
+    while count < n:
+        need = max(n - count, 16)
+        u = rng.random(need)
+        if abs(p) < 1e-8:
+            t = a * np.exp(u * log_r)
+        elif p > 0.0:
+            t = a * np.exp(np.log1p(u * math.expm1(p * log_r)) / p)
+        else:
+            q = -p
+            t = a * np.exp(-np.log1p(u * math.expm1(-q * log_r)) / q)
+        log_ratio = (-0.5 * (df + 1.0) * np.log1p(t * t / df) - log_g_a) + gamma * np.log(t / a)
+        accepted = t[np.log(rng.random(need)) < log_ratio]
+        take = min(len(accepted), n - count)
+        if take:
+            out[count : count + take] = accepted[:take]
+            count += take
+    return out
+
+
+def _truncated_student_t_draws(
+    rng: np.random.Generator,
+    mean: FloatArray,
+    scale: FloatArray,
+    df: float,
+    low: FloatArray,
+    high: FloatArray,
+    n: int,
+) -> FloatArray:
+    """Per-axis independent draws from a product Student-t conditioned on [low, high]."""
+    if df >= 1e8:
+        return _truncated_normal_draws(rng, mean, np.abs(scale), low, high, n)
+    draws = np.empty((n, mean.shape[0]), dtype=np.float64)
+    for axis in range(mean.shape[0]):
+        lo = float(low[axis])
+        hi = float(high[axis])
+        mu = float(mean[axis])
+        if hi < lo:
+            raise ValueError("Student-t truncation has empty probability mass on the requested support")
+        sig = abs(float(scale[axis]))
+        if sig == 0.0:
+            if lo <= mu <= hi:
+                draws[:, axis] = mu
+                continue
+            raise ValueError("Student-t truncation has empty probability mass on the requested support")
+        if hi == lo:
+            draws[:, axis] = lo
+            continue
+        a = (lo - mu) / sig
+        b = (hi - mu) / sig
+        if b <= a:
+            raise ValueError("Student-t truncation has empty probability mass on the requested support")
+        if a >= 0.0:
+            z = _sample_1d_pos_student_t(rng, a, b, df, n)
+        elif b <= 0.0:
+            z = -_sample_1d_pos_student_t(rng, -b, -a, df, n)
+        else:
+            mass_neg = _student_t_interval_mass(a, 0.0, df)
+            mass_pos = _student_t_interval_mass(0.0, b, df)
+            total = mass_neg + mass_pos
+            if total <= 0.0:
+                raise ValueError("Student-t truncation has empty probability mass on the requested support")
+            n_neg = int(rng.binomial(n, mass_neg / total))
+            neg_draws = -_sample_1d_pos_student_t(rng, 0.0, -a, df, n_neg)
+            pos_draws = _sample_1d_pos_student_t(rng, 0.0, b, df, n - n_neg)
+            z = np.concatenate([neg_draws, pos_draws])
+            rng.shuffle(z)
+        draws[:, axis] = np.clip(mu + sig * z, lo, hi)
+    return draws
+
+
 def _component_measure(space: Space, component: Mapping[str, Any]) -> Measure:
     kind = MeasureKind(str(component["kind"]))
     if "particles" in component:
+        value_kind = (
+            ValueKind.FUTURE
+            if kind is MeasureKind.PREDICTIVE
+            else ValueKind.COMPUTABLE
+            if kind is MeasureKind.COMPUTABLE
+            else ValueKind.DISTRIBUTION
+        )
         return Measure(
             space=space,
             kind=kind,
-            value_kind=ValueKind.FUTURE if kind is MeasureKind.PREDICTIVE else ValueKind.COMPUTABLE,
+            value_kind=value_kind,
             particles=component["particles"],
             weights=component["weights"],
             low=component.get("low"),
@@ -309,10 +417,6 @@ def _continuous_component_record(measure: Measure, weight: float) -> dict[str, A
     if measure.mean is None:
         record.update(particles=measure.particles, weights=measure.weights)
     return record
-
-
-def _atomic_kinds() -> set[MeasureKind]:
-    return {MeasureKind.DIRAC, MeasureKind.EMPIRICAL}
 
 
 def _continuous_kinds() -> set[MeasureKind]:
@@ -464,6 +568,11 @@ class Measure:
             object.__setattr__(self, "low", _finite_tuple(self.low, dim=dim, name="measure low"))
         if self.high is not None:
             object.__setattr__(self, "high", _finite_tuple(self.high, dim=dim, name="measure high"))
+        if (self.low is None) != (self.high is None):
+            raise ValueError("measure low and high must either both be set or both be None")
+        if self.low is not None and self.high is not None:
+            if any(hi < lo for lo, hi in zip(self.low, self.high, strict=True)):
+                raise ValueError("measure high must be >= low on every axis")
         if self.df is not None and (not math.isfinite(self.df) or self.df <= 0.0):
             raise ValueError("Student-t degrees of freedom must be positive and finite")
         atom_weight = self.atom_weight
@@ -488,14 +597,6 @@ class Measure:
 
     def weight_array(self) -> FloatArray:
         return np.asarray(self.weights, dtype=np.float64)
-
-    def _clip_to_support(self, draws: FloatArray) -> FloatArray:
-        if self.low is None or self.high is None:
-            return draws
-        return np.asarray(
-            np.clip(draws, np.asarray(self.low, dtype=np.float64), np.asarray(self.high, dtype=np.float64)),
-            dtype=np.float64,
-        )
 
     def atomic_component(self) -> Measure | None:
         if self.atom_weight is None or self.atom_weight <= 0.0:
@@ -639,28 +740,17 @@ class Measure:
                 self.scale if self.scale is not None else np.ones(self.space.dimension), dtype=np.float64
             )
             df = float(self.df if self.df is not None else 4.0)
-            draws = np.asarray(mean + scale * rng.standard_t(df, size=(n, self.space.dimension)), dtype=np.float64)
             if self.low is None or self.high is None:
-                return draws
-            low = np.asarray(self.low, dtype=np.float64)
-            high = np.asarray(self.high, dtype=np.float64)
-            kept: list[FloatArray] = []
-            proposals = 0
-            batch_size = max(n, 256)
-            max_proposals = max(100_000, n * 10_000)
-            while len(kept) < n and proposals < max_proposals:
-                batch = np.asarray(
-                    mean + scale * rng.standard_t(df, size=(batch_size, self.space.dimension)), dtype=np.float64
-                )
-                inside = np.all((batch >= low) & (batch <= high), axis=1)
-                kept.extend(batch[inside])
-                proposals += batch_size
-            if not kept:
-                raise ValueError("Student-t truncation has empty probability mass on the requested support")
-            if len(kept) < n:
-                extra = rng.choice(len(kept), size=n - len(kept), replace=True)
-                kept.extend(kept[int(i)] for i in extra)
-            return np.asarray(kept[:n], dtype=np.float64)
+                return np.asarray(mean + scale * rng.standard_t(df, size=(n, self.space.dimension)), dtype=np.float64)
+            return _truncated_student_t_draws(
+                rng,
+                mean,
+                scale,
+                df,
+                np.asarray(self.low, dtype=np.float64),
+                np.asarray(self.high, dtype=np.float64),
+                n,
+            )
         if law in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE} and self.low is not None and self.high is not None:
             low = np.asarray(self.low, dtype=np.float64)
             high = np.asarray(self.high, dtype=np.float64)
@@ -835,6 +925,10 @@ class Measure:
         space.require_compatible(continuous.space, context="Measure.mixture continuous")
         if not (0.0 < atom_weight < 1.0):
             raise ValueError("mixture atom_weight must lie in (0, 1)")
+        if atomic.kind is MeasureKind.MIXTURE or _measure_atom_weight(atomic) < 1.0:
+            raise ValueError("mixture atomic component must be purely atomic")
+        if _measure_atom_weight(continuous) > 0.0:
+            raise ValueError("mixture continuous component must be purely continuous")
         cont_kind = continuous.continuous_kind or continuous.kind
         params = dict(continuous.params)
         # The outer particles belong to the atoms, even for a single continuous cloud.
@@ -900,9 +994,23 @@ class Morphism:
     def apply(self, measure: Measure) -> Measure:
         self.source.require_compatible(measure.space, context=f"{self.kind}.apply")
         value_kind = measure.value_kind
+        is_continuous = _measure_atom_weight(measure) <= 0.0 and self.target.geometry != "discrete"
         if measure.kind is MeasureKind.MIXTURE:
             draws = measure.sample(max(len(measure.particles), 64), seed=42)
             mapped = np.asarray(self._map_points(draws), dtype=np.float64)
+            rows = tuple(tuple(float(x) for x in row) for row in mapped)
+            if is_continuous:
+                return Measure(
+                    space=self.target,
+                    kind=MeasureKind.EMPIRICAL,
+                    value_kind=value_kind,
+                    particles=rows,
+                    weights=_normalize_weights(None, len(rows)),
+                    provenance=self.morphism_id,
+                    operator_id=self.morphism_id,
+                    atom_weight=0.0,
+                    continuous_kind=MeasureKind.EMPIRICAL,
+                )
             return Measure.empirical(
                 self.target,
                 mapped,
@@ -920,10 +1028,24 @@ class Morphism:
                 provenance=self.morphism_id,
                 value_kind=value_kind,
             )
+        weights = measure.weights if mapped.shape[0] == len(measure.weights) else None
+        if is_continuous:
+            rows = tuple(tuple(float(x) for x in row) for row in mapped)
+            return Measure(
+                space=self.target,
+                kind=MeasureKind.EMPIRICAL,
+                value_kind=value_kind,
+                particles=rows,
+                weights=_normalize_weights(weights, len(rows)),
+                provenance=self.morphism_id,
+                operator_id=self.morphism_id,
+                atom_weight=0.0,
+                continuous_kind=MeasureKind.EMPIRICAL,
+            )
         return Measure.empirical(
             self.target,
             mapped,
-            measure.weights if mapped.shape[0] == len(measure.weights) else None,
+            weights,
             value_kind=value_kind,
             provenance=self.morphism_id,
             kind=kind if mapped.shape[0] == 1 else MeasureKind.EMPIRICAL,
@@ -1109,6 +1231,12 @@ def _push_analytic(measure: Measure, morphism: Morphism) -> Measure | None:
         except ValueError:
             return None
         mean = tuple(float(x) for x in continuous.mean_vector() @ weight + bias)
+        first = pushed_components[0]
+        pushed_low = pushed_high = None
+        if all(record.get("low") is not None and record.get("high") is not None for record in pushed_components):
+            dim = len(first["low"])
+            pushed_low = tuple(min(float(record["low"][axis]) for record in pushed_components) for axis in range(dim))
+            pushed_high = tuple(max(float(record["high"][axis]) for record in pushed_components) for axis in range(dim))
         return Measure(
             space=morphism.target,
             kind=MeasureKind.MIXTURE,
@@ -1116,6 +1244,10 @@ def _push_analytic(measure: Measure, morphism: Morphism) -> Measure | None:
             particles=atom_rows,
             weights=measure.weights,
             mean=mean,
+            scale=tuple(float(x) for x in first["scale"]) if first.get("scale") is not None else None,
+            low=pushed_low,
+            high=pushed_high,
+            df=first.get("df"),
             provenance=morphism.morphism_id,
             operator_id=morphism.morphism_id,
             atom_weight=atom_weight,
@@ -1342,8 +1474,10 @@ class TailFlowMorphism(Morphism):
             raise ValueError("TailFlow morphism target space must be 1-dimensional")
         if len(self.feature_names) != self.source.dimension:
             raise ValueError("feature_names must match source dimension")
-        if self.nu <= 0.0:
-            raise ValueError("nu must be positive")
+        if len(set(self.feature_names)) != len(self.feature_names):
+            raise ValueError("feature_names must be unique")
+        if not math.isfinite(self.nu) or self.nu <= 0.0:
+            raise ValueError("nu must be positive and finite")
 
     def _map_points(self, points: FloatArray) -> FloatArray:
         from .native_graph import tailflow_score_table
@@ -1503,12 +1637,18 @@ class DerivationMorphism(Morphism):
         if self.operator == "ratio":
             if points.shape[1] < 2:
                 raise ValueError("ratio derivation requires at least 2 source dimensions")
-            denom = np.where(np.abs(points[:, 1]) < 1e-12, 1e-12, points[:, 1])
+            raw_denom = points[:, 1]
+            if np.any(raw_denom == 0.0):
+                raise ValueError("ratio derivation encountered zero denominator")
+            denom = np.where(np.abs(raw_denom) < 1e-12, np.copysign(1e-12, raw_denom), raw_denom)
             return np.asarray((points[:, 0] / denom).reshape(-1, 1), dtype=np.float64)
         if self.operator == "bmi":
             if points.shape[1] < 2:
                 raise ValueError("bmi derivation requires weight and height dimensions")
-            height = np.where(np.abs(points[:, 1]) < 1e-12, 1e-12, points[:, 1])
+            raw_height = points[:, 1]
+            if np.any(raw_height <= 0.0):
+                raise ValueError("bmi derivation requires positive height")
+            height = np.maximum(raw_height, 1e-12)
             return np.asarray((points[:, 0] / (height * height)).reshape(-1, 1), dtype=np.float64)
         raise ValueError(f"unsupported derivation operator {self.operator!r}")
 
@@ -1551,6 +1691,16 @@ class ComposeMorphism(Morphism):
 
     def apply(self, measure: Measure) -> Measure:
         return self.second.apply(self.first.apply(measure))
+
+    def log_det_jacobian(self, points: FloatArray | None = None) -> FloatArray:
+        if points is None:
+            return np.asarray(self.first.log_det_jacobian(None) + self.second.log_det_jacobian(None), dtype=np.float64)
+        pts = np.asarray(points, dtype=np.float64)
+        mid = self.first._map_points(pts)
+        return np.asarray(self.first.log_det_jacobian(pts) + self.second.log_det_jacobian(mid), dtype=np.float64)
+
+    def inverse(self) -> ComposeMorphism:
+        return self.second.inverse().then(self.first.inverse())
 
     def _params(self) -> dict[str, Any]:
         return {"first": self.first.to_record(), "second": self.second.to_record()}
@@ -1976,6 +2126,8 @@ def atoms_to_arrow(atoms: Sequence[Atom]) -> pa.Table:
 
 
 def measures_to_arrow(measures: Sequence[Measure], *, ids: Sequence[str] | None = None) -> pa.Table:
+    if ids is not None and len(ids) != len(measures):
+        raise ValueError("ids length must match measures length")
     rows = []
     for i, measure in enumerate(measures):
         rows.append(
@@ -1999,13 +2151,52 @@ def measures_to_arrow(measures: Sequence[Measure], *, ids: Sequence[str] | None 
                 "params_json": json.dumps(dict(measure.params), sort_keys=True, default=str),
             }
         )
-    table = pa.Table.from_pylist(rows) if rows else pa.table({"measure_id": pa.array([], type=pa.string())})
+    table = (
+        pa.Table.from_pylist(rows)
+        if rows
+        else pa.table(
+            {
+                "measure_id": pa.array([], type=pa.string()),
+                "space_id": pa.array([], type=pa.string()),
+                "version": pa.array([], type=pa.string()),
+                "kind": pa.array([], type=pa.string()),
+                "value_kind": pa.array([], type=pa.string()),
+                "particles": pa.array([], type=pa.list_(pa.list_(pa.float64()))),
+                "weights": pa.array([], type=pa.list_(pa.float64())),
+                "mean": pa.array([], type=pa.list_(pa.float64())),
+                "scale": pa.array([], type=pa.list_(pa.float64())),
+                "low": pa.array([], type=pa.list_(pa.float64())),
+                "high": pa.array([], type=pa.list_(pa.float64())),
+                "df": pa.array([], type=pa.float64()),
+                "provenance": pa.array([], type=pa.string()),
+                "operator_id": pa.array([], type=pa.string()),
+                "atom_weight": pa.array([], type=pa.float64()),
+                "continuous_kind": pa.array([], type=pa.string()),
+                "params_json": pa.array([], type=pa.string()),
+            }
+        )
+    )
     return table.replace_schema_metadata({b"jcube.measure": WIRE_VERSION, b"jcube.kind": b"measures"})
 
 
 def morphisms_to_arrow(morphisms: Sequence[Morphism]) -> pa.Table:
     rows = [morphism.to_record() for morphism in morphisms]
-    table = pa.Table.from_pylist(rows) if rows else pa.table({"morphism_id": pa.array([], type=pa.string())})
+    table = (
+        pa.Table.from_pylist(rows)
+        if rows
+        else pa.table(
+            {
+                "morphism_id": pa.array([], type=pa.string()),
+                "kind": pa.array([], type=pa.string()),
+                "source_space_id": pa.array([], type=pa.string()),
+                "source_version": pa.array([], type=pa.string()),
+                "target_space_id": pa.array([], type=pa.string()),
+                "target_version": pa.array([], type=pa.string()),
+                "provenance": pa.array([], type=pa.string()),
+                "params_json": pa.array([], type=pa.string()),
+            }
+        )
+    )
     return table.replace_schema_metadata({b"jcube.measure": WIRE_VERSION, b"jcube.kind": b"morphisms"})
 
 

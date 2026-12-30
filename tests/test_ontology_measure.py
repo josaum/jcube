@@ -1288,3 +1288,101 @@ def test_cross_geometry_overlap_mi_is_symmetric() -> None:
     num_mi = graph.parallel_information_gain("field:t::num", graph.measures["field:t::num"])["overlap_mi_bits"]
     assert cat_mi == pytest.approx(num_mi)
     assert cat_mi == pytest.approx(1.0)
+
+
+def test_future_field_is_causal_zero_lookahead() -> None:
+    specs = (
+        FieldSpec("x", scalar_space("s.x")),
+        FieldSpec("x_future", scalar_space("s.x"), value_kind=ValueKind.FUTURE, predictor="x", source_fields=("x",)),
+    )
+    t1 = compile_arrow_table(pa.table({"x": [1.0, 2.0, 3.0]}), table_name="s", specs=specs)
+    t2 = compile_arrow_table(pa.table({"x": [1.0, 2.0, 999.0]}), table_name="s", specs=specs)
+    # INV-007: modifying future row 2 must never change rows 0 or 1.
+    for row in (0, 1):
+        np.testing.assert_array_equal(t1.measure("x_future", row).as_matrix(), t2.measure("x_future", row).as_matrix())
+    assert t1.measure("x_future", 2).mean_vector()[0] != t2.measure("x_future", 2).mean_vector()[0]
+
+
+def test_bounds_constraint_preserves_computable_and_future_value_kind() -> None:
+    tbl = pa.table({"a": [1.0, 2.0, 3.0], "b": [1.0, 2.0, 3.0]})
+    specs = (
+        FieldSpec("a", scalar_space("t.a")),
+        FieldSpec("b", scalar_space("t.b")),
+        FieldSpec(
+            "s",
+            scalar_space("t.s"),
+            value_kind=ValueKind.COMPUTABLE,
+            derivation="sum",
+            source_fields=("a", "b"),
+        ),
+        FieldSpec(
+            "a_future",
+            scalar_space("t.a"),
+            value_kind=ValueKind.FUTURE,
+            predictor="a",
+            source_fields=("a",),
+        ),
+    )
+    constraints = (
+        ConstraintSpec("s-bounds", "bounds", ("s",), {"table": "t", "low": 0.0, "high": 20.0}),
+        ConstraintSpec("f-bounds", "bounds", ("a_future",), {"table": "t", "low": 0.0, "high": 20.0}),
+    )
+    compiled = compile_arrow_table(tbl, table_name="t", specs=specs, constraints=constraints)
+    assert compiled.measure("s", 0).value_kind is ValueKind.COMPUTABLE
+    assert compiled.measure("a_future", 0).value_kind is ValueKind.FUTURE
+
+
+def test_schema_blocks_do_not_falsely_overlap_across_tables_via_value_kind() -> None:
+    graph = compile_ontology_graph(_clinic_tables(), schema=_schema())
+    facets = overlapping_facets(graph, "field:labs::glucose")
+    assert "field:labs::sodium" in facets
+    assert "field:patients::age" not in facets
+    observed = graph.tables["labs"].measure("glucose", 0)
+    gain = graph.parallel_information_gain("field:labs::glucose", observed)
+    # Only labs siblings (4 other columns) overlap with labs::glucose.
+    assert gain["n_overlapping_fields"] == 4.0
+
+
+def test_entropy_on_support_mixed_and_narrow_prior_information_gain() -> None:
+    from event_jepa_cube.measure_algebra import combine_measures
+    from event_jepa_cube.measure_diagnostics import entropy_on_support
+    from event_jepa_cube.ontology_measure import OntologyGraph, OntologyNode
+
+    s1 = Space("s1", "1", 1, geometry="interval")
+    cmix = combine_measures(Measure.gaussian(s1, (0.0,), (1.0,)), Measure.gaussian(s1, (2.0,), (1.0,)))
+    mixed = combine_measures(Measure.dirac(s1, (100.0,)), cmix)
+    h = entropy_on_support(mixed, np.array([-5.0]), np.array([105.0]), bins=16)
+    assert 0.0 <= h <= math.log2(16)
+
+    graph = OntologyGraph()
+    graph.add_node(OntologyNode("field:t::x", "field", "x"))
+    graph.measures["field:t::x"] = Measure.uniform(s1, (0.0,), (0.5,))
+    gain = graph.parallel_information_gain("field:t::x", Measure.dirac(s1, (0.25,)))
+    assert gain["local_gain_bits"] > 1.0
+
+
+def test_zero_row_table_and_empty_graph_arrow_schemas() -> None:
+    from event_jepa_cube.ontology_measure import OntologyGraph
+
+    empty = pa.table({"x": pa.array([], type=pa.float64())})
+    nonempty = pa.table({"x": pa.array([1.0], type=pa.float64())})
+    gt_empty = compile_arrow_table(empty, table_name="t")
+    gt_nonempty = compile_arrow_table(nonempty, table_name="t")
+    assert gt_empty.to_arrow().column_names == gt_nonempty.to_arrow().column_names
+    assert pa.concat_tables([gt_empty.to_arrow(), gt_nonempty.to_arrow()]).num_rows == 1
+
+    graph = compile_ontology_graph({"t": empty})
+    assert "field:t::x" in graph.measures
+    gain = graph.parallel_information_gain("field:t::x", Measure.dirac(graph.measures["field:t::x"].space, (0.0,)))
+    assert gain["local_gain_bits"] > 0.0
+
+    empty_graph_arrow = OntologyGraph().to_arrow()
+    full_graph_arrow = graph.to_arrow()
+    assert empty_graph_arrow["nodes"].column_names == full_graph_arrow["nodes"].column_names
+    assert empty_graph_arrow["edges"].column_names == full_graph_arrow["edges"].column_names
+
+
+def test_non_finite_arrow_numeric_values_rejected() -> None:
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError, match="finite"):
+            compile_arrow_table(pa.table({"x": [1.0, bad]}), table_name="t")

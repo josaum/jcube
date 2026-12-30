@@ -215,8 +215,8 @@ def _log_density(records: Sequence[Mapping[str, Any]], point: FloatArray) -> flo
 
 
 def _mixture_entropy_bits(measure: Measure, *, n: int, seed: int) -> float | None:
-    records = _continuous_component_records(measure)
-    if records is None:
+    records = _density_records(measure)
+    if records is None or any("particles" in record for record in records):
         return None
     samples = _samples(measure, n=n, seed=seed)
     total = 0.0
@@ -225,9 +225,89 @@ def _mixture_entropy_bits(measure: Measure, *, n: int, seed: int) -> float | Non
         if log_p is None:
             return None
         if not math.isfinite(log_p):
-            return 0.0
+            return None
         total -= log_p
     return float((total / float(len(samples))) / math.log(2.0))
+
+
+def _is_degenerate_uniform_record(record: Mapping[str, Any]) -> bool:
+    kind = MeasureKind(str(record["kind"]))
+    low, high = record.get("low"), record.get("high")
+    if kind not in {MeasureKind.UNIFORM, MeasureKind.UNINFORMATIVE} or low is None or high is None:
+        return False
+    return all(float(lo) == float(hi) for lo, hi in zip(low, high, strict=True))
+
+
+def _split_degenerate_uniforms(measure: Measure) -> Measure:
+    """Promote point-mass Uniform(x, x) components inside a mixture to explicit atomic mass."""
+    records = _continuous_component_records(measure)
+    if not records or not any(_is_degenerate_uniform_record(r) for r in records):
+        return measure
+    atom_mass = _atomic_mass(measure)
+    cont_scale = 1.0 - atom_mass
+    atomic_particles: list[tuple[float, ...]] = []
+    atomic_weights: list[float] = []
+    if atom_mass > 0.0:
+        atomic = measure.atomic_component() or measure
+        atomic_particles.extend(atomic.particles)
+        atomic_weights.extend(atom_mass * float(w) for w in atomic.weights)
+    kept_continuous: list[dict[str, Any]] = []
+    for record in records:
+        w = cont_scale * float(record["weight"])
+        if w <= 0.0:
+            continue
+        if _is_degenerate_uniform_record(record):
+            atomic_particles.append(tuple(float(x) for x in record["low"]))
+            atomic_weights.append(w)
+        else:
+            item = dict(record)
+            item["weight"] = w
+            kept_continuous.append(item)
+    new_atom_weight = sum(atomic_weights)
+    if not kept_continuous:
+        return Measure.empirical(
+            measure.space,
+            atomic_particles,
+            atomic_weights,
+            value_kind=measure.value_kind,
+            provenance=measure.provenance,
+        )
+    cont_total = sum(float(r["weight"]) for r in kept_continuous)
+    for item in kept_continuous:
+        item["weight"] = float(item["weight"]) / cont_total
+    continuous = Measure(
+        space=measure.space,
+        kind=MeasureKind.MIXTURE,
+        value_kind=measure.value_kind,
+        particles=measure.particles,
+        weights=measure.weights,
+        mean=measure.mean,
+        scale=measure.scale,
+        low=measure.low,
+        high=measure.high,
+        df=measure.df,
+        provenance=measure.provenance,
+        atom_weight=0.0,
+        continuous_kind=MeasureKind(str(kept_continuous[0]["kind"])),
+        params={"continuous_components": tuple(kept_continuous)},
+    )
+    if new_atom_weight <= 0.0:
+        return continuous
+    atomic_m = Measure.empirical(
+        measure.space,
+        atomic_particles,
+        atomic_weights,
+        value_kind=measure.value_kind,
+        provenance=measure.provenance,
+    )
+    return Measure.mixture(
+        measure.space,
+        atomic_m,
+        continuous,
+        atom_weight=new_atom_weight,
+        value_kind=measure.value_kind,
+        provenance=measure.provenance,
+    )
 
 
 def _density_kl_bits(left: Measure, right: Measure, *, n: int, seed: int) -> float | None:
@@ -235,11 +315,14 @@ def _density_kl_bits(left: Measure, right: Measure, *, n: int, seed: int) -> flo
     p, q = _density_records(left), _density_records(right)
     if p is None or q is None or any("particles" in record for record in (*p, *q)):
         return None
+    active_q = [r for r in q if float(r["weight"]) > 0.0]
+    if not active_q:
+        return math.inf
     # Transformed mixtures can carry bounds only on their component records.
     # Check known support mismatches even when a small sample misses the tails.
-    if all(r["low"] is not None and r["high"] is not None for r in q):
-        low = np.min([r["low"] for r in q], axis=0)
-        high = np.max([r["high"] for r in q], axis=0)
+    if all(r["low"] is not None and r["high"] is not None for r in active_q):
+        low = np.min([r["low"] for r in active_q], axis=0)
+        high = np.max([r["high"] for r in active_q], axis=0)
         for r in p:
             if r["weight"] <= 0.0:
                 continue
@@ -247,7 +330,7 @@ def _density_kl_bits(left: Measure, right: Measure, *, n: int, seed: int) -> flo
                 return math.inf
     # Gaussian cross-entropy requires a finite second moment of the source.
     gaussian_kinds = {MeasureKind.GAUSSIAN, MeasureKind.PREDICTIVE, MeasureKind.COMPUTABLE}
-    if all(r["kind"] in gaussian_kinds or r["low"] is not None for r in q) and any(
+    if all(r["kind"] in gaussian_kinds or r["low"] is not None for r in active_q) and any(
         r["kind"] == MeasureKind.STUDENT_T and r["weight"] > 0.0 and r["low"] is None and (r["df"] or 4.0) <= 2.0
         for r in p
     ):
@@ -256,7 +339,7 @@ def _density_kl_bits(left: Measure, right: Measure, *, n: int, seed: int) -> flo
     total = 0.0
     for row in samples:
         log_p = _log_density(p, row)
-        log_q = _log_density(q, row)
+        log_q = _log_density(active_q, row)
         if log_p is None or log_q is None:
             return None
         if not math.isfinite(log_p) or not math.isfinite(log_q):
@@ -301,32 +384,31 @@ def generalized_entropy_bits(measure: Measure, *, bins: int = 16, n: int = 128, 
 
     Dirac laws return 0. Atomic / categorical laws use exact discrete Shannon
     entropy. Analytic Uniform, Gaussian, and Student-t laws use closed-form
-    differential entropy. Empirical continuous particles fall back to a
-    bin-dependent histogram estimator. Mixed measures report the convex
-    combination of the atomic Shannon term and the continuous differential term.
+    differential entropy; bounded analytic laws and continuous mixtures use
+    exact log-density evaluation in O(n * d). Empirical continuous particles
+    fall back to a bin-dependent histogram estimator. Mixed atomic+continuous
+    measures satisfy Radon-Nikodym additivity:
+    ``H(μ) = H_2(α) + α H(μ_atom) + (1 - α) h(μ_cont)``.
     """
     if measure.kind is MeasureKind.DIRAC:
         return 0.0
+    measure = _split_degenerate_uniforms(measure)
     atom_weight = 1.0 if measure.atom_weight is None else float(measure.atom_weight)
-    if measure.space.geometry == "discrete" or (atom_weight >= 1.0 and measure.kind is MeasureKind.EMPIRICAL):
-        if measure.space.geometry == "discrete":
-            masses: dict[tuple[int, ...], float] = {}
-            for particle, weight in zip(measure.particles, measure.weights, strict=True):
-                key = tuple(int(round(x)) for x in particle)
-                masses[key] = masses.get(key, 0.0) + float(weight)
-            return shannon_entropy_bits(list(masses.values()))
+    if measure.space.geometry == "discrete":
+        return shannon_entropy_bits(list(_discrete_masses(measure).values()))
     if measure.kind is MeasureKind.MIXTURE and 0.0 < atom_weight < 1.0:
         atomic = measure.atomic_component()
         continuous = measure.continuous_component()
         atomic_h = 0.0 if atomic is None else generalized_entropy_bits(atomic, bins=bins, n=n, seed=seed)
         cont_h = 0.0 if continuous is None else generalized_entropy_bits(continuous, bins=bins, n=n, seed=seed)
-        return float(atom_weight * atomic_h + (1.0 - atom_weight) * cont_h)
-    mixture_entropy = _mixture_entropy_bits(measure, n=n, seed=seed)
-    if mixture_entropy is not None:
-        return float(mixture_entropy)
+        mix_h = shannon_entropy_bits([atom_weight, 1.0 - atom_weight])
+        return float(mix_h + atom_weight * atomic_h + (1.0 - atom_weight) * cont_h)
     analytic = _analytic_continuous_entropy_bits(measure)
     if analytic is not None:
         return float(analytic)
+    mixture_entropy = _mixture_entropy_bits(measure, n=n, seed=seed)
+    if mixture_entropy is not None:
+        return float(mixture_entropy)
     samples = _samples(measure, n=n, seed=seed)
     if measure.low is not None and measure.high is not None and np.array_equal(measure.low, measure.high):
         return 0.0
@@ -366,17 +448,16 @@ def entropy_on_support(
     n: int = 128,
     seed: int = 42,
 ) -> float:
+    """Commensurable non-negative Shannon entropy in bits on a shared support grid."""
     if measure.kind is MeasureKind.DIRAC:
         return 0.0
     if measure.space.geometry == "discrete":
         return shannon_entropy_bits(list(_discrete_masses(measure).values()))
-    mixture_entropy = _mixture_entropy_bits(measure, n=n, seed=seed)
-    if mixture_entropy is not None:
-        return float(mixture_entropy)
-    analytic = _analytic_continuous_entropy_bits(measure)
-    if analytic is not None:
-        return float(analytic)
+    if measure.low is not None and measure.high is not None and np.array_equal(measure.low, measure.high):
+        return 0.0
     samples = _samples(measure, n=n, seed=seed)
+    if np.array_equal(samples, np.broadcast_to(samples[:1], samples.shape)):
+        return 0.0
     probs = _histogram_probs(samples, bins=bins, low=low, high=high)
     return shannon_entropy_bits(probs)
 
@@ -461,6 +542,8 @@ def _gaussian_kl_bits(left: Measure, right: Measure) -> float | None:
 
 
 def _mixed_kl_bits(left: Measure, right: Measure, *, bins: int, n: int, seed: int) -> float:
+    left = _split_degenerate_uniforms(left)
+    right = _split_degenerate_uniforms(right)
     left_atom = _atomic_mass(left)
     right_atom = _atomic_mass(right)
     left_cont = 1.0 - left_atom
@@ -507,7 +590,15 @@ def _mixed_kl_bits(left: Measure, right: Measure, *, bins: int, n: int, seed: in
         analytic = _uniform_kl_bits(left, right)
         if analytic is not None:
             return float(analytic)
-    if left.kind is MeasureKind.GAUSSIAN and right.kind is MeasureKind.GAUSSIAN:
+    gaussian_kinds = {MeasureKind.GAUSSIAN, MeasureKind.PREDICTIVE, MeasureKind.COMPUTABLE}
+    if (
+        left.kind in gaussian_kinds
+        and right.kind in gaussian_kinds
+        and left.mean is not None
+        and left.scale is not None
+        and right.mean is not None
+        and right.scale is not None
+    ):
         if left.low is None and left.high is None and right.low is None and right.high is None:
             analytic = _gaussian_kl_bits(left, right)
             if analytic is not None:
@@ -588,6 +679,8 @@ def sliced_wasserstein(
     n: int = 64,
     seed: int = 42,
 ) -> float:
+    if n_projections < 1:
+        raise ValueError("n_projections must be a positive integer")
     a, b = _aligned_samples(left, right, morphism=morphism, n=n, seed=seed)
     rng = np.random.default_rng(seed)
     dim = a.shape[1]
@@ -604,6 +697,13 @@ def sliced_wasserstein(
     return total / float(n_projections)
 
 
+def _pairwise_sq_dists(x: FloatArray, y: FloatArray) -> FloatArray:
+    """Compute O(n_x * n_y) squared Euclidean distances without (n_x, n_y, d) allocation."""
+    x_sq = np.sum(x * x, axis=1, keepdims=True)
+    y_sq = np.sum(y * y, axis=1, keepdims=True).T
+    return np.asarray(np.maximum(x_sq + y_sq - 2.0 * (x @ y.T), 0.0), dtype=np.float64)
+
+
 def rbf_mmd(
     left: Measure,
     right: Measure,
@@ -613,17 +713,17 @@ def rbf_mmd(
     seed: int = 42,
     gamma: float | None = None,
 ) -> float:
+    if n < 2:
+        raise ValueError("rbf_mmd requires n >= 2 samples for unbiased estimation")
     a, b = _aligned_samples(left, right, morphism=morphism, n=n, seed=seed)
     if gamma is None:
         k = min(16, len(a), len(b))
         subset = np.vstack([a[:k], b[:k]])
-        diffs = subset[:, None, :] - subset[None, :, :]
-        med = float(np.median(np.sum(diffs * diffs, axis=-1)))
+        med = float(np.median(_pairwise_sq_dists(subset, subset)))
         gamma = 1.0 / max(med, 1e-6)
 
     def _kernel(x: FloatArray, y: FloatArray) -> FloatArray:
-        d = x[:, None, :] - y[None, :, :]
-        return np.asarray(np.exp(-gamma * np.sum(d * d, axis=-1)), dtype=np.float64)
+        return np.asarray(np.exp(-gamma * _pairwise_sq_dists(x, y)), dtype=np.float64)
 
     kaa = _kernel(a, a)
     kbb = _kernel(b, b)

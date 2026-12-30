@@ -3,10 +3,11 @@
 
 Checks:
 1. No `sorry`, `sorryAx`, `admit`, or `axiom` token outside Lean comments/strings across `lean/**/*.lean`.
-2. Live `#print axioms` verification via `lake env lean --stdin` across all 7 `TailFlow` modules,
+2. Live `#print axioms` verification via `lake env lean --stdin` across all 9 `TailFlow` modules,
    asserting only standard axioms (`propext`, `Classical.choice`, `Quot.sound`) appear and
-   `TailFlow.causal_fold_zero_lookahead` + `TailFlow.greedy_prefix_preserved` depend on
-   zero axioms at all.
+   `TailFlow.causal_fold_zero_lookahead`, `TailFlow.greedy_prefix_preserved`,
+   `TailFlow.measure_category_laws_zero_axiom`, `TailFlow.causal_prefix_forecast_zero_lookahead`,
+   and the `TailFlow.JsonLd` theorems depend on zero axioms at all.
 """
 
 from __future__ import annotations
@@ -57,11 +58,50 @@ STANDARD_THEOREMS: tuple[str, ...] = (
     "TailFlow.sigreg_gw_paradox_sign_flip_group",
     "TailFlow.single_anchor_breaks_all_sign_flips",
     "TailFlow.capacity_inversion_iff",
+    "TailFlow.affine_inverse_left",
+    "TailFlow.affine_inverse_right",
+    "TailFlow.compose_log_abs_det_add",
+    "TailFlow.orthogonal_log_abs_det_zero",
+    "TailFlow.affine_mean_linearity",
+    "TailFlow.scaled_axis_bounds_width",
+    "TailFlow.mixture_conditioning_weights_sum_one",
+    "TailFlow.mixture_conditioning_log_shift_invariant",
+    "TailFlow.box_conditioning_idempotent",
+    "TailFlow.student_t_log_convex_envelope",
+    "TailFlow.kl_bits_discrete_nonneg",
+    "TailFlow.kl_bits_discrete_self_zero",
+    "TailFlow.shannon_entropy_bits_nonneg",
+    "TailFlow.shannon_entropy_bits_le_log2_card",
+    "TailFlow.shannon_entropy_dirac_zero",
+    "TailFlow.binary_entropy_bits_pos_and_le_one",
+    "TailFlow.mixed_measure_entropy_strictly_gt_convex_comb",
+    "TailFlow.mixed_measure_kl_nonneg",
+    "TailFlow.uniform_entropy_translation_invariant",
+    "TailFlow.uniform_kl_nonneg",
+    "TailFlow.gaussian_kl_bits_nonneg",
+    "TailFlow.gaussian_kl_bits_self_zero",
+    "TailFlow.student_t_scale_reflection_invariant",
+    "TailFlow.mutual_information_bits_nonneg",
+    "TailFlow.rbf_mmd_sq_dist_identity",
+    "TailFlow.protected_term_conflict_fails_closed",
+    "TailFlow.protected_term_identical_redef_succeeds",
+    "TailFlow.expandIri_prefix_compact_roundtrip",
+    "TailFlow.expandIri_vocab_compact_roundtrip",
+    "TailFlow.w3c_rc_all_absolute_iris",
+    "TailFlow.w3c_rc_keys_pairwise_distinct",
 )
 
 ZERO_AXIOM_THEOREMS: tuple[str, ...] = (
     "TailFlow.causal_fold_zero_lookahead",
     "TailFlow.greedy_prefix_preserved",
+    "TailFlow.measure_category_laws_zero_axiom",
+    "TailFlow.causal_prefix_forecast_zero_lookahead",
+    "TailFlow.context_reset_rejects_when_protected",
+    "TailFlow.context_fold_append",
+    "TailFlow.reverse_quad_involution",
+    "TailFlow.expand_value_idempotent",
+    "TailFlow.flatten_quads_append",
+    "TailFlow.jsonld_api_laws_zero_axiom",
 )
 
 _FORBIDDEN_RE = re.compile(r"\b(?:sorry|sorryAx|admit|axiom)\b")
@@ -232,7 +272,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     checked = len(STANDARD_THEOREMS) + len(ZERO_AXIOM_THEOREMS)
-    mode = "tokens-only" if args.tokens_only else f"tokens + {checked} live #print axioms theorems (2 zero-axiom)"
+    zero_count = len(ZERO_AXIOM_THEOREMS)
+    mode = (
+        "tokens-only"
+        if args.tokens_only
+        else f"tokens + {checked} live #print axioms theorems ({zero_count} zero-axiom)"
+    )
     print(f"[OK] Lean 4 INV-001 audit passed ({mode}; 0 sorry, 0 admit, standard axioms only).")
     return 0
 
