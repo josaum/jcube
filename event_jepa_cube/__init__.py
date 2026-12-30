@@ -167,6 +167,58 @@ _NUMPY_PLATONIC_EXPORTS = (
     "whiten_embeddings",
 )
 
+_NUMPY_MEASURE_EXPORTS = (
+    "AffineMorphism",
+    "Atom",
+    "ComposeMorphism",
+    "ConstraintMorphism",
+    "ConstraintSpec",
+    "DerivationMorphism",
+    "FieldSpec",
+    "GeneralizedColumn",
+    "GeneralizedSchema",
+    "GeneralizedTable",
+    "IdentityMorphism",
+    "JEPAPredictMorphism",
+    "Measure",
+    "MeasureKind",
+    "Morphism",
+    "OntologyEdge",
+    "OntologyGraph",
+    "OntologyNode",
+    "OrthogonalMorphism",
+    "RelationSpec",
+    "SchemaBlock",
+    "Space",
+    "SpaceMismatchError",
+    "TailFlowMorphism",
+    "ValueKind",
+    "atoms_from_arrow",
+    "atoms_to_arrow",
+    "combine_measures",
+    "compare_atoms",
+    "compile_arrow_table",
+    "compile_ontology_graph",
+    "embedding_drift",
+    "evaluate_foreign_keys",
+    "generalized_entropy_bits",
+    "geometry_report",
+    "kl_divergence_bits",
+    "knn_overlap",
+    "linear_cka",
+    "measures_from_arrow",
+    "measures_to_arrow",
+    "morphisms_to_arrow",
+    "mutual_information_bits",
+    "overlapping_facets",
+    "rbf_mmd",
+    "require_same_space",
+    "scalar_space",
+    "sliced_wasserstein",
+    "spaces_from_arrow",
+    "spaces_to_arrow",
+)
+
 _NUMPY_MEDIA_EXPORTS = (
     "MediaBlobInfo",
     "decode_media_rgb",
@@ -200,6 +252,11 @@ def __getattr__(name: str) -> object:
     if name in _NUMPY_MEDIA_EXPORTS:
         raise ImportError(
             "NumPy is required for multimodal media embeddings; install it with pip install 'event-jepa-cube[numpy]'"
+        )
+    if name in _NUMPY_MEASURE_EXPORTS:
+        raise ImportError(
+            "NumPy is required for the typed measure / ontology algebra; "
+            "install it with pip install 'event-jepa-cube[numpy]'"
         )
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
@@ -445,6 +502,17 @@ __all__ += [
 
 # Taleb SCFT analytics require the optional NumPy extra.
 if HAS_NUMPY:
+    from .generalized_table import (  # noqa: F401
+        ConstraintSpec,
+        FieldSpec,
+        GeneralizedColumn,
+        GeneralizedSchema,
+        GeneralizedTable,
+        RelationSpec,
+        compile_arrow_table,
+        evaluate_foreign_keys,
+        scalar_space,
+    )
     from .latent_distillation import (  # noqa: F401
         AdapterForwardDiagnostics,
         CalibratedLatentAdapter,
@@ -454,6 +522,44 @@ if HAS_NUMPY:
         VocabularyMetricLossResult,
         apply_margin_trust_region,
         certify_logit_margin,
+    )
+    from .measure_algebra import (  # noqa: F401
+        AffineMorphism,
+        Atom,
+        ComposeMorphism,
+        ConstraintMorphism,
+        DerivationMorphism,
+        IdentityMorphism,
+        JEPAPredictMorphism,
+        Measure,
+        MeasureKind,
+        Morphism,
+        OrthogonalMorphism,
+        Space,
+        SpaceMismatchError,
+        TailFlowMorphism,
+        ValueKind,
+        atoms_from_arrow,
+        atoms_to_arrow,
+        combine_measures,
+        compare_atoms,
+        measures_from_arrow,
+        measures_to_arrow,
+        morphisms_to_arrow,
+        require_same_space,
+        spaces_from_arrow,
+        spaces_to_arrow,
+    )
+    from .measure_diagnostics import (  # noqa: F401
+        embedding_drift,
+        generalized_entropy_bits,
+        geometry_report,
+        kl_divergence_bits,
+        knn_overlap,
+        linear_cka,
+        mutual_information_bits,
+        rbf_mmd,
+        sliced_wasserstein,
     )
     from .media_embeddings import (  # noqa: F401
         MediaBlobInfo,
@@ -469,6 +575,14 @@ if HAS_NUMPY:
         NativeTemporalLossResult,
         has_rust_distill,
         temporal_difference_loss_native,
+    )
+    from .ontology_measure import (  # noqa: F401
+        OntologyEdge,
+        OntologyGraph,
+        OntologyNode,
+        SchemaBlock,
+        compile_ontology_graph,
+        overlapping_facets,
     )
     from .platonic import (  # noqa: F401
         OrthogonalAlignment,
@@ -528,6 +642,7 @@ if HAS_NUMPY:
         + list(_NUMPY_DISTILL_EXPORTS)
         + list(_NUMPY_PLATONIC_EXPORTS)
         + list(_NUMPY_MEDIA_EXPORTS)
+        + list(_NUMPY_MEASURE_EXPORTS)
     )
 
 # Mycelia Flight bridge helper
