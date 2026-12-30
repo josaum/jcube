@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 
 ## [Unreleased]
 
+### Fixed
+- **JSON-LD keyword aliases, forward prefixes, `@set` values, language maps & RDF literal identity (`event_jepa_cube/jsonld.py`, `rust/src/ontology.rs`, `event_jepa_cube/ontology.py`):** Resolve `@id`/`@type` aliases before keyword dispatch, create context terms independently of member order (including native `jcube_parse_tbox`), keep scalar members of explicit `@set` objects, compact `@container: @language` maps, and serialize RDF objects as N-Triples literals so language tags, datatypes, and IRI-shaped lexical forms survive `to_rdf`/`from_rdf`.
+- **Constant morphism pushforwards, unresolved table constraints & large-offset MMD distances (`event_jepa_cube/measure_algebra.py`, `event_jepa_cube/generalized_table.py`, `event_jepa_cube/measure_diagnostics.py`):** Treat collapsed continuous images of constant maps as Dirac atoms, apply table `ConstraintSpec`s to unresolved derived-field priors, and compute pairwise squared distances by direct differences so large shared offsets no longer cancel.
+
 ## [0.9.0] - 2026-12-30
 
 ### Added

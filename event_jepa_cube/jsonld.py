@@ -291,6 +291,213 @@ def _insert_term(
     terms[key] = defn
 
 
+def _ensure_iri_terms(
+    value: str | None,
+    *,
+    entry: Mapping[str, Any],
+    terms: dict[str, TermDefinition],
+    defined: dict[str, bool],
+    cur_base: str | None,
+    cur_vocab: str | None,
+    cur_lang: str | None,
+    block_protected: bool,
+    override_protected: bool,
+) -> None:
+    if not isinstance(value, str) or not value or value in _KEYWORDS or value.startswith("_:"):
+        return
+    if ":" in value:
+        prefix, suffix = value.split(":", 1)
+        if prefix and prefix != "_" and not suffix.startswith("//") and prefix in entry:
+            _create_term_definition(
+                prefix,
+                entry=entry,
+                terms=terms,
+                defined=defined,
+                cur_base=cur_base,
+                cur_vocab=cur_vocab,
+                cur_lang=cur_lang,
+                block_protected=block_protected,
+                override_protected=override_protected,
+            )
+        return
+    if value in entry:
+        _create_term_definition(
+            value,
+            entry=entry,
+            terms=terms,
+            defined=defined,
+            cur_base=cur_base,
+            cur_vocab=cur_vocab,
+            cur_lang=cur_lang,
+            block_protected=block_protected,
+            override_protected=override_protected,
+        )
+
+
+def _create_term_definition(
+    term: str,
+    *,
+    entry: Mapping[str, Any],
+    terms: dict[str, TermDefinition],
+    defined: dict[str, bool],
+    cur_base: str | None,
+    cur_vocab: str | None,
+    cur_lang: str | None,
+    block_protected: bool,
+    override_protected: bool,
+) -> None:
+    if term in _KEYWORDS or term not in entry:
+        return
+    state = defined.get(term)
+    if state is True:
+        return
+    if state is False:
+        raise JsonLdError("cyclic IRI mapping", term)
+    defined[term] = False
+    val = entry[term]
+    if val is None:
+        _insert_term(
+            terms,
+            term,
+            TermDefinition(iri=None, protected=block_protected),
+            override_protected=override_protected,
+        )
+    elif isinstance(val, str):
+        _ensure_iri_terms(
+            val,
+            entry=entry,
+            terms=terms,
+            defined=defined,
+            cur_base=cur_base,
+            cur_vocab=cur_vocab,
+            cur_lang=cur_lang,
+            block_protected=block_protected,
+            override_protected=override_protected,
+        )
+        snapshot = ActiveContext(base_iri=cur_base, vocab=cur_vocab, language=cur_lang, terms=terms)
+        expanded = expand_iri(snapshot, val, vocab=True, document_relative=False)
+        is_prefix = ":" not in term and "/" not in term and expanded is not None and _is_absolute_iri(expanded)
+        _insert_term(
+            terms,
+            term,
+            TermDefinition(iri=expanded, prefix=is_prefix, protected=block_protected),
+            override_protected=override_protected,
+        )
+    elif isinstance(val, Mapping):
+        t_prot = bool(val.get("@protected", block_protected))
+        reverse = False
+        iri: str | None = None
+        if "@reverse" in val:
+            rval = val["@reverse"]
+            if not isinstance(rval, str):
+                raise JsonLdError("invalid IRI mapping", "@reverse must be a string")
+            reverse = True
+            _ensure_iri_terms(
+                rval,
+                entry=entry,
+                terms=terms,
+                defined=defined,
+                cur_base=cur_base,
+                cur_vocab=cur_vocab,
+                cur_lang=cur_lang,
+                block_protected=block_protected,
+                override_protected=override_protected,
+            )
+            snapshot = ActiveContext(base_iri=cur_base, vocab=cur_vocab, language=cur_lang, terms=terms)
+            iri = expand_iri(snapshot, rval, vocab=True, document_relative=False)
+        elif "@id" in val:
+            idval = val["@id"]
+            if idval is None:
+                iri = None
+            elif isinstance(idval, str):
+                _ensure_iri_terms(
+                    idval,
+                    entry=entry,
+                    terms=terms,
+                    defined=defined,
+                    cur_base=cur_base,
+                    cur_vocab=cur_vocab,
+                    cur_lang=cur_lang,
+                    block_protected=block_protected,
+                    override_protected=override_protected,
+                )
+                snapshot = ActiveContext(base_iri=cur_base, vocab=cur_vocab, language=cur_lang, terms=terms)
+                iri = expand_iri(snapshot, idval, vocab=True, document_relative=False)
+            else:
+                raise JsonLdError("invalid IRI mapping", repr(idval))
+        else:
+            _ensure_iri_terms(
+                term,
+                entry=entry,
+                terms=terms,
+                defined=defined,
+                cur_base=cur_base,
+                cur_vocab=cur_vocab,
+                cur_lang=cur_lang,
+                block_protected=block_protected,
+                override_protected=override_protected,
+            )
+            snapshot = ActiveContext(base_iri=cur_base, vocab=cur_vocab, language=cur_lang, terms=terms)
+            iri = expand_iri(snapshot, term, vocab=True, document_relative=False)
+
+        type_mapping: str | None = None
+        if "@type" in val:
+            tval = val["@type"]
+            if not isinstance(tval, str):
+                raise JsonLdError("invalid type mapping", repr(tval))
+            if tval not in _KEYWORDS:
+                _ensure_iri_terms(
+                    tval,
+                    entry=entry,
+                    terms=terms,
+                    defined=defined,
+                    cur_base=cur_base,
+                    cur_vocab=cur_vocab,
+                    cur_lang=cur_lang,
+                    block_protected=block_protected,
+                    override_protected=override_protected,
+                )
+            snapshot = ActiveContext(base_iri=cur_base, vocab=cur_vocab, language=cur_lang, terms=terms)
+            type_mapping = tval if tval in _KEYWORDS else expand_iri(snapshot, tval, vocab=True)
+
+        raw_cont = val.get("@container")
+        if raw_cont is None:
+            containers: tuple[str, ...] = ()
+        elif isinstance(raw_cont, str):
+            containers = (raw_cont,)
+        elif isinstance(raw_cont, list) and all(isinstance(c, str) for c in raw_cont):
+            containers = tuple(raw_cont)
+        else:
+            raise JsonLdError("invalid container mapping", repr(raw_cont))
+
+        has_lang = "@language" in val
+        lang_val = val.get("@language")
+        term_lang = lang_val.lower() if isinstance(lang_val, str) else None
+        prefix_flag = bool(val.get("@prefix", False))
+        nest_val = val.get("@nest")
+        if nest_val is not None and not isinstance(nest_val, str):
+            raise JsonLdError("invalid @nest value", repr(nest_val))
+
+        _insert_term(
+            terms,
+            term,
+            TermDefinition(
+                iri=iri,
+                prefix=prefix_flag,
+                type_mapping=type_mapping,
+                containers=containers,
+                reverse=reverse,
+                protected=t_prot,
+                language=term_lang,
+                has_language=has_lang,
+                nest=nest_val,
+                local_context=val.get("@context"),
+            ),
+            override_protected=override_protected,
+        )
+    defined[term] = True
+
+
 def process_context(
     active_context: ActiveContext,
     local_context: Any,
@@ -369,95 +576,22 @@ def process_context(
             else:
                 raise JsonLdError("invalid default language", repr(lval))
 
-        # Pass 1: simple string / null term mappings so expanded terms can reference prefixes.
-        for key, val in entry.items():
-            if key in _KEYWORDS:
-                continue
-            if val is None:
-                _insert_term(
-                    terms,
+        # Create Term Definition with dependency resolution so prefix order is irrelevant.
+        defined: dict[str, bool] = {}
+        entry_map = {str(key): val for key, val in entry.items()}
+        for key in entry_map:
+            if key not in _KEYWORDS:
+                _create_term_definition(
                     key,
-                    TermDefinition(iri=None, protected=block_protected),
+                    entry=entry_map,
+                    terms=terms,
+                    defined=defined,
+                    cur_base=cur_base,
+                    cur_vocab=cur_vocab,
+                    cur_lang=cur_lang,
+                    block_protected=block_protected,
                     override_protected=override_protected,
                 )
-            elif isinstance(val, str):
-                snapshot = ActiveContext(base_iri=cur_base, vocab=cur_vocab, language=cur_lang, terms=terms)
-                expanded = expand_iri(snapshot, val, vocab=True, document_relative=False)
-                is_prefix = ":" not in key and "/" not in key and expanded is not None and _is_absolute_iri(expanded)
-                _insert_term(
-                    terms,
-                    key,
-                    TermDefinition(iri=expanded, prefix=is_prefix, protected=block_protected),
-                    override_protected=override_protected,
-                )
-
-        # Pass 2: expanded term definitions.
-        for key, val in entry.items():
-            if key in _KEYWORDS or not isinstance(val, Mapping):
-                continue
-            snapshot = ActiveContext(base_iri=cur_base, vocab=cur_vocab, language=cur_lang, terms=terms)
-            t_prot = bool(val.get("@protected", block_protected))
-            reverse = False
-            iri: str | None = None
-            if "@reverse" in val:
-                rval = val["@reverse"]
-                if not isinstance(rval, str):
-                    raise JsonLdError("invalid IRI mapping", "@reverse must be a string")
-                reverse = True
-                iri = expand_iri(snapshot, rval, vocab=True, document_relative=False)
-            elif "@id" in val:
-                idval = val["@id"]
-                if idval is None:
-                    iri = None
-                elif isinstance(idval, str):
-                    iri = expand_iri(snapshot, idval, vocab=True, document_relative=False)
-                else:
-                    raise JsonLdError("invalid IRI mapping", repr(idval))
-            else:
-                iri = expand_iri(snapshot, key, vocab=True, document_relative=False)
-
-            type_mapping: str | None = None
-            if "@type" in val:
-                tval = val["@type"]
-                if not isinstance(tval, str):
-                    raise JsonLdError("invalid type mapping", repr(tval))
-                type_mapping = tval if tval in _KEYWORDS else expand_iri(snapshot, tval, vocab=True)
-
-            raw_cont = val.get("@container")
-            if raw_cont is None:
-                containers: tuple[str, ...] = ()
-            elif isinstance(raw_cont, str):
-                containers = (raw_cont,)
-            elif isinstance(raw_cont, list) and all(isinstance(c, str) for c in raw_cont):
-                containers = tuple(raw_cont)
-            else:
-                raise JsonLdError("invalid container mapping", repr(raw_cont))
-
-            has_lang = "@language" in val
-            lang_val = val.get("@language")
-            term_lang = lang_val.lower() if isinstance(lang_val, str) else None
-            prefix_flag = bool(val.get("@prefix", False))
-            nest_val = val.get("@nest")
-            if nest_val is not None and not isinstance(nest_val, str):
-                raise JsonLdError("invalid @nest value", repr(nest_val))
-
-            _insert_term(
-                terms,
-                key,
-                TermDefinition(
-                    iri=iri,
-                    prefix=prefix_flag,
-                    type_mapping=type_mapping,
-                    containers=containers,
-                    reverse=reverse,
-                    protected=t_prot,
-                    language=term_lang,
-                    has_language=has_lang,
-                    nest=nest_val,
-                    local_context=val.get("@context"),
-                ),
-                override_protected=override_protected,
-            )
 
     return ActiveContext(base_iri=cur_base, vocab=cur_vocab, language=cur_lang, terms=terms)
 
@@ -516,6 +650,27 @@ def _expand_element(
     ctx = active_context
     if "@context" in element:
         ctx = process_context(ctx, element["@context"], document_loader=document_loader)
+
+    # Value objects keep datatype IRIs as strings rather than node @type lists.
+    if "@value" in element:
+        value = element["@value"]
+        if value is None:
+            return None
+        value_result: dict[str, Any] = {"@value": value}
+        if "@type" in element:
+            dtype = element["@type"]
+            if not isinstance(dtype, str):
+                raise JsonLdError("invalid typed value", repr(dtype))
+            expanded_dtype = expand_iri(ctx, dtype, vocab=True, document_relative=True)
+            if expanded_dtype is not None:
+                value_result["@type"] = expanded_dtype
+        if "@language" in element:
+            lang = element["@language"]
+            if isinstance(lang, str):
+                value_result["@language"] = lang.lower()
+        if "@direction" in element and isinstance(element["@direction"], str):
+            value_result["@direction"] = element["@direction"]
+        return value_result
 
     # Apply type-scoped contexts from @type terms.
     type_ctx = ctx
@@ -592,6 +747,10 @@ def _expand_property_into(
     active_property: str | None = None,
     document_loader: DocumentLoader | None,
 ) -> None:
+    if key not in _KEYWORDS:
+        aliased = expand_iri(type_ctx, key, vocab=True, document_relative=False)
+        if aliased in _KEYWORDS:
+            key = aliased
     if key == "@id":
         if not isinstance(value, str):
             raise JsonLdError("invalid @id value", repr(value))
@@ -624,7 +783,7 @@ def _expand_property_into(
         result["@list"] = expanded_list if isinstance(expanded_list, list) else []
         return
     if key == "@set":
-        result["@set"] = _expand_element(type_ctx, None, value, document_loader=document_loader)
+        result["@set"] = _expand_element(type_ctx, active_property, value, document_loader=document_loader)
         return
     if key == "@graph":
         expanded_graph = _expand_element(type_ctx, "@graph", value, document_loader=document_loader)
@@ -773,10 +932,28 @@ def _compact_element(
     compact_arrays: bool,
 ) -> Any:
     if isinstance(element, list):
+        term_def = active_context.terms.get(active_property) if active_property is not None else None
+        if (
+            term_def is not None
+            and "@language" in term_def.containers
+            and element
+            and all(isinstance(item, Mapping) and "@value" in item for item in element)
+        ):
+            lang_map: dict[str, Any] = {}
+            for item in element:
+                lang_key = str(item["@language"]).lower() if item.get("@language") else "@none"
+                compacted_item = item["@value"]
+                existing = lang_map.get(lang_key)
+                if existing is None:
+                    lang_map[lang_key] = [compacted_item] if not compact_arrays else compacted_item
+                elif isinstance(existing, list):
+                    existing.append(compacted_item)
+                else:
+                    lang_map[lang_key] = [existing, compacted_item]
+            return lang_map
         compacted = [
             _compact_element(active_context, active_property, item, compact_arrays=compact_arrays) for item in element
         ]
-        term_def = active_context.terms.get(active_property) if active_property is not None else None
         force_set = term_def is not None and "@set" in term_def.containers
         if compact_arrays and len(compacted) == 1 and not force_set and active_property != "@graph":
             return compacted[0]
@@ -1028,6 +1205,91 @@ def _emit_list_quads(
     return head
 
 
+def _escape_rdf_literal(lexical: str) -> str:
+    return (
+        lexical.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    )
+
+
+def _unescape_rdf_literal(lexical: str) -> str:
+    out: list[str] = []
+    i = 0
+    while i < len(lexical):
+        ch = lexical[i]
+        if ch != "\\" or i + 1 >= len(lexical):
+            out.append(ch)
+            i += 1
+            continue
+        nxt = lexical[i + 1]
+        mapping = {"\\": "\\", '"': '"', "n": "\n", "r": "\r", "t": "\t"}
+        out.append(mapping.get(nxt, nxt))
+        i += 2
+    return "".join(out)
+
+
+def encode_rdf_literal(
+    value: Any,
+    *,
+    language: str | None = None,
+    datatype: str | None = None,
+) -> str:
+    """Serialize a JSON-LD value object as an N-Triples literal in the object column."""
+    if isinstance(value, bool):
+        lexical = "true" if value else "false"
+    else:
+        lexical = str(value)
+    encoded = f'"{_escape_rdf_literal(lexical)}"'
+    if language:
+        return f"{encoded}@{language}"
+    if datatype and datatype != f"{XSD_NS}string":
+        return f"{encoded}^^<{datatype}>"
+    return encoded
+
+
+def parse_rdf_object(obj: str) -> dict[str, Any]:
+    """Decode an RDF object column value into a JSON-LD node reference or value object."""
+    if obj.startswith('"'):
+        i = 1
+        raw: list[str] = []
+        while i < len(obj):
+            ch = obj[i]
+            if ch == "\\" and i + 1 < len(obj):
+                raw.append(ch)
+                raw.append(obj[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                rest = obj[i + 1 :]
+                lexical = _unescape_rdf_literal("".join(raw))
+                entry: dict[str, Any] = {"@value": lexical}
+                if rest.startswith("@") and len(rest) > 1:
+                    entry["@language"] = rest[1:].lower()
+                    return entry
+                if rest.startswith("^^"):
+                    datatype = rest[2:]
+                    if datatype.startswith("<") and datatype.endswith(">"):
+                        datatype = datatype[1:-1]
+                    if datatype:
+                        entry["@type"] = datatype
+                    return entry
+                if rest == "":
+                    return entry
+                break
+            raw.append(ch)
+            i += 1
+    if obj.startswith("_:") or _is_absolute_iri(obj):
+        return {"@id": obj}
+    return {"@value": obj}
+
+
+def rdf_literal_lexical(obj: str) -> str:
+    """Return the lexical form of an RDF object, stripping N-Triples literal syntax."""
+    parsed = parse_rdf_object(obj)
+    if "@value" in parsed:
+        return str(parsed["@value"])
+    return obj
+
+
 def _object_to_rdf(
     item: Any,
     graph_name: str,
@@ -1041,9 +1303,15 @@ def _object_to_rdf(
             val = item["@value"]
             if val is None:
                 return None
-            if isinstance(val, bool):
-                return "true" if val else "false"
-            return str(val)
+            language = item.get("@language")
+            datatype = item.get("@type")
+            if isinstance(datatype, list) and len(datatype) == 1:
+                datatype = datatype[0]
+            return encode_rdf_literal(
+                val,
+                language=str(language) if isinstance(language, str) else None,
+                datatype=str(datatype) if isinstance(datatype, str) else None,
+            )
         if "@id" in item and isinstance(item["@id"], str):
             return item["@id"]
     return None
@@ -1118,24 +1386,29 @@ def from_rdf(
         else:
             vals: list[dict[str, Any]] = node.setdefault(str(pred), [])
             obj_s = str(obj)
-            if _is_absolute_iri(obj_s) or obj_s.startswith("_:"):
-                entry: dict[str, Any] = {"@id": obj_s}
+            parsed_obj = parse_rdf_object(obj_s)
+            if "@id" in parsed_obj:
+                entry = parsed_obj
             else:
-                parsed_val: Any = obj_s
-                if use_native_types:
-                    if obj_s == "true":
+                parsed_val: Any = parsed_obj.get("@value", obj_s)
+                if use_native_types and isinstance(parsed_val, str):
+                    if parsed_val == "true":
                         parsed_val = True
-                    elif obj_s == "false":
+                    elif parsed_val == "false":
                         parsed_val = False
                     else:
                         try:
-                            parsed_val = int(obj_s)
+                            parsed_val = int(parsed_val)
                         except ValueError:
                             try:
-                                parsed_val = float(obj_s)
+                                parsed_val = float(parsed_val)
                             except ValueError:
-                                parsed_val = obj_s
+                                pass
                 entry = {"@value": parsed_val}
+                if "@language" in parsed_obj:
+                    entry["@language"] = parsed_obj["@language"]
+                if "@type" in parsed_obj:
+                    entry["@type"] = parsed_obj["@type"]
             if entry not in vals:
                 vals.append(entry)
 

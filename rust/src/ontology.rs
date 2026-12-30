@@ -824,6 +824,67 @@ fn is_absolute_iri(s: &str) -> bool {
     }
 }
 
+fn resolve_alias_keyword(key: &str, ctx: &ActiveContext) -> String {
+    if is_keyword(key) {
+        return key.to_string();
+    }
+    if let Some(iri) = ctx.terms.get(key).and_then(|def| def.iri.as_deref()) {
+        if is_keyword(iri) {
+            return iri.to_string();
+        }
+    }
+    key.to_string()
+}
+
+fn escape_rdf_literal(lexical: &str) -> String {
+    let mut out = String::with_capacity(lexical.len());
+    for ch in lexical.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn encode_rdf_literal(lexical: &str, language: Option<&str>, datatype: Option<&str>) -> String {
+    let mut encoded = format!("\"{}\"", escape_rdf_literal(lexical));
+    if let Some(lang) = language {
+        if !lang.is_empty() {
+            encoded.push('@');
+            encoded.push_str(lang);
+            return encoded;
+        }
+    }
+    if let Some(dtype) = datatype {
+        if !dtype.is_empty() && dtype != "http://www.w3.org/2001/XMLSchema#string" {
+            encoded.push_str("^^<");
+            encoded.push_str(dtype);
+            encoded.push('>');
+        }
+    }
+    encoded
+}
+
+fn iri_dependency(value: &str) -> Option<&str> {
+    if value.is_empty() || is_keyword(value) || value.starts_with("_:") {
+        return None;
+    }
+    if let Some(colon) = value.find(':') {
+        let prefix = &value[..colon];
+        let suffix = &value[colon + 1..];
+        if prefix.is_empty() || prefix == "_" || suffix.starts_with("//") {
+            return None;
+        }
+        return Some(prefix);
+    }
+    Some(value)
+}
+
 fn resolve_relative_iri(base: &str, rel: &str) -> String {
     if rel.is_empty() {
         return base.to_string();
@@ -1041,6 +1102,206 @@ fn insert_term(
     Ok(())
 }
 
+fn ensure_iri_terms(
+    ctx: &mut ActiveContext,
+    pairs: &[(String, JVal)],
+    value: &str,
+    block_protected: bool,
+    override_protected: bool,
+    defined: &mut HashMap<String, bool>,
+) -> Result<(), String> {
+    if let Some(dep) = iri_dependency(value) {
+        if pairs.iter().any(|(k, _)| k == dep) {
+            create_term_definition(
+                ctx,
+                pairs,
+                dep,
+                block_protected,
+                override_protected,
+                defined,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn create_term_definition(
+    ctx: &mut ActiveContext,
+    pairs: &[(String, JVal)],
+    term: &str,
+    block_protected: bool,
+    override_protected: bool,
+    defined: &mut HashMap<String, bool>,
+) -> Result<(), String> {
+    if is_keyword(term) {
+        return Ok(());
+    }
+    match defined.get(term) {
+        Some(true) => return Ok(()),
+        Some(false) => return Err(format!("cyclic IRI mapping: {term}")),
+        None => {}
+    }
+    let Some((_, val)) = pairs.iter().find(|(k, _)| k == term) else {
+        return Ok(());
+    };
+    defined.insert(term.to_string(), false);
+    match val {
+        JVal::Null => {
+            let def = TermDef {
+                iri: None,
+                prefix: false,
+                type_mapping: None,
+                containers: Vec::new(),
+                reverse: false,
+                protected: block_protected,
+                nest: None,
+                local_context: None,
+            };
+            insert_term(ctx, term, def, override_protected)?;
+        }
+        JVal::Str(s) => {
+            ensure_iri_terms(ctx, pairs, s, block_protected, override_protected, defined)?;
+            let expanded = expand_iri_ctx(s, ctx, true, false);
+            let prefix = !term.contains(':')
+                && !term.contains('/')
+                && expanded.as_deref().map(is_absolute_iri).unwrap_or(false);
+            let def = TermDef {
+                iri: expanded,
+                prefix,
+                type_mapping: None,
+                containers: Vec::new(),
+                reverse: false,
+                protected: block_protected,
+                nest: None,
+                local_context: None,
+            };
+            insert_term(ctx, term, def, override_protected)?;
+        }
+        JVal::Obj(tpairs) => {
+            let mut term_protected = block_protected;
+            let mut reverse = false;
+            let mut iri: Option<String> = None;
+            let mut type_mapping: Option<String> = None;
+            let mut containers: Vec<String> = Vec::new();
+            let mut prefix_flag: Option<bool> = None;
+            let mut nest: Option<String> = None;
+            let mut scoped_ctx: Option<JVal> = None;
+            let mut saw_id = false;
+
+            for (tk, tv) in tpairs {
+                match tk.as_str() {
+                    "@protected" => {
+                        if let JVal::Bool(b) = tv {
+                            term_protected = *b;
+                        }
+                    }
+                    "@reverse" => {
+                        if let JVal::Str(s) = tv {
+                            reverse = true;
+                            ensure_iri_terms(
+                                ctx,
+                                pairs,
+                                s,
+                                block_protected,
+                                override_protected,
+                                defined,
+                            )?;
+                            iri = expand_iri_ctx(s, ctx, true, false);
+                        } else {
+                            return Err("invalid @reverse mapping".into());
+                        }
+                    }
+                    "@id" => {
+                        saw_id = true;
+                        match tv {
+                            JVal::Null => iri = None,
+                            JVal::Str(s) => {
+                                ensure_iri_terms(
+                                    ctx,
+                                    pairs,
+                                    s,
+                                    block_protected,
+                                    override_protected,
+                                    defined,
+                                )?;
+                                iri = expand_iri_ctx(s, ctx, true, false);
+                            }
+                            _ => return Err("invalid @id mapping in term definition".into()),
+                        }
+                    }
+                    "@type" => {
+                        if let JVal::Str(s) = tv {
+                            type_mapping = if is_keyword(s) {
+                                Some(s.clone())
+                            } else {
+                                ensure_iri_terms(
+                                    ctx,
+                                    pairs,
+                                    s,
+                                    block_protected,
+                                    override_protected,
+                                    defined,
+                                )?;
+                                expand_iri_ctx(s, ctx, true, false)
+                            };
+                        }
+                    }
+                    "@container" => match tv {
+                        JVal::Str(s) => containers.push(s.clone()),
+                        JVal::Arr(arr) => {
+                            for item in arr {
+                                if let JVal::Str(s) = item {
+                                    containers.push(s.clone());
+                                }
+                            }
+                        }
+                        _ => {}
+                    },
+                    "@prefix" => {
+                        if let JVal::Bool(b) = tv {
+                            prefix_flag = Some(*b);
+                        }
+                    }
+                    "@nest" => {
+                        if let JVal::Str(s) = tv {
+                            nest = Some(s.clone());
+                        }
+                    }
+                    "@context" => {
+                        scoped_ctx = Some(tv.clone());
+                    }
+                    _ => {}
+                }
+            }
+            if iri.is_none() && !saw_id {
+                ensure_iri_terms(
+                    ctx,
+                    pairs,
+                    term,
+                    block_protected,
+                    override_protected,
+                    defined,
+                )?;
+                iri = expand_iri_ctx(term, ctx, true, false);
+            }
+            let def = TermDef {
+                iri,
+                prefix: prefix_flag.unwrap_or(false),
+                type_mapping,
+                containers,
+                reverse,
+                protected: term_protected,
+                nest,
+                local_context: scoped_ctx,
+            };
+            insert_term(ctx, term, def, override_protected)?;
+        }
+        _ => {}
+    }
+    defined.insert(term.to_string(), true);
+    Ok(())
+}
+
 fn process_context(
     base_ctx: &ActiveContext,
     local: &JVal,
@@ -1101,135 +1362,17 @@ fn process_context(
                         _ => {}
                     }
                 }
-                // Pass 2: simple string prefix / term definitions first so expanded defs can reference them.
-                for (k, v) in pairs {
-                    if is_keyword(k) {
-                        continue;
-                    }
-                    match v {
-                        JVal::Null => {
-                            let def = TermDef {
-                                iri: None,
-                                prefix: false,
-                                type_mapping: None,
-                                containers: Vec::new(),
-                                reverse: false,
-                                protected: block_protected,
-                                nest: None,
-                                local_context: None,
-                            };
-                            insert_term(&mut ctx, k, def, override_protected)?;
-                        }
-                        JVal::Str(s) => {
-                            let expanded = expand_iri_ctx(s, &ctx, true, false);
-                            let prefix = !k.contains(':')
-                                && !k.contains('/')
-                                && expanded.as_deref().map(is_absolute_iri).unwrap_or(false);
-                            let def = TermDef {
-                                iri: expanded,
-                                prefix,
-                                type_mapping: None,
-                                containers: Vec::new(),
-                                reverse: false,
-                                protected: block_protected,
-                                nest: None,
-                                local_context: None,
-                            };
-                            insert_term(&mut ctx, k, def, override_protected)?;
-                        }
-                        _ => {}
-                    }
-                }
-                // Pass 3: expanded term definitions.
-                for (k, v) in pairs {
-                    if is_keyword(k) {
-                        continue;
-                    }
-                    if let JVal::Obj(tpairs) = v {
-                        let mut term_protected = block_protected;
-                        let mut reverse = false;
-                        let mut iri: Option<String> = None;
-                        let mut type_mapping: Option<String> = None;
-                        let mut containers: Vec<String> = Vec::new();
-                        let mut prefix_flag: Option<bool> = None;
-                        let mut nest: Option<String> = None;
-                        let mut scoped_ctx: Option<JVal> = None;
-
-                        for (tk, tv) in tpairs {
-                            match tk.as_str() {
-                                "@protected" => {
-                                    if let JVal::Bool(b) = tv {
-                                        term_protected = *b;
-                                    }
-                                }
-                                "@reverse" => {
-                                    if let JVal::Str(s) = tv {
-                                        reverse = true;
-                                        iri = expand_iri_ctx(s, &ctx, true, false);
-                                    } else {
-                                        return Err("invalid @reverse mapping".into());
-                                    }
-                                }
-                                "@id" => match tv {
-                                    JVal::Null => iri = None,
-                                    JVal::Str(s) => {
-                                        iri = expand_iri_ctx(s, &ctx, true, false);
-                                    }
-                                    _ => {
-                                        return Err("invalid @id mapping in term definition".into())
-                                    }
-                                },
-                                "@type" => {
-                                    if let JVal::Str(s) = tv {
-                                        type_mapping = if is_keyword(s) {
-                                            Some(s.clone())
-                                        } else {
-                                            expand_iri_ctx(s, &ctx, true, false)
-                                        };
-                                    }
-                                }
-                                "@container" => match tv {
-                                    JVal::Str(s) => containers.push(s.clone()),
-                                    JVal::Arr(arr) => {
-                                        for item in arr {
-                                            if let JVal::Str(s) = item {
-                                                containers.push(s.clone());
-                                            }
-                                        }
-                                    }
-                                    _ => {}
-                                },
-                                "@prefix" => {
-                                    if let JVal::Bool(b) = tv {
-                                        prefix_flag = Some(*b);
-                                    }
-                                }
-                                "@nest" => {
-                                    if let JVal::Str(s) = tv {
-                                        nest = Some(s.clone());
-                                    }
-                                }
-                                "@context" => {
-                                    scoped_ctx = Some(tv.clone());
-                                }
-                                _ => {}
-                            }
-                        }
-                        if iri.is_none() && !tpairs.iter().any(|(tk, _)| tk == "@id") {
-                            iri = expand_iri_ctx(k, &ctx, true, false);
-                        }
-                        let prefix = prefix_flag.unwrap_or(false);
-                        let def = TermDef {
-                            iri,
-                            prefix,
-                            type_mapping,
-                            containers,
-                            reverse,
-                            protected: term_protected,
-                            nest,
-                            local_context: scoped_ctx,
-                        };
-                        insert_term(&mut ctx, k, def, override_protected)?;
+                let mut defined: HashMap<String, bool> = HashMap::new();
+                for (k, _) in pairs {
+                    if !is_keyword(k) {
+                        create_term_definition(
+                            &mut ctx,
+                            pairs,
+                            k,
+                            block_protected,
+                            override_protected,
+                            &mut defined,
+                        )?;
                     }
                 }
             }
@@ -1309,11 +1452,25 @@ fn extract_value_or_node(
         JVal::Str(s) => match type_mapping {
             Some("@id") => Ok(expand_iri_ctx(s, ctx, false, true)),
             Some("@vocab") => Ok(expand_iri_ctx(s, ctx, true, true)),
-            _ => Ok(Some(s.clone())),
+            _ => Ok(Some(encode_rdf_literal(s, None, None))),
         },
-        JVal::Num(n) => Ok(Some(n.clone())),
-        JVal::Bool(b) => Ok(Some(b.to_string())),
+        JVal::Num(n) => Ok(Some(encode_rdf_literal(n, None, None))),
+        JVal::Bool(b) => Ok(Some(encode_rdf_literal(&b.to_string(), None, None))),
         JVal::Obj(opairs) => {
+            if let Some((_, set_val)) = opairs
+                .iter()
+                .find(|(k, _)| resolve_alias_keyword(k, ctx) == "@set")
+            {
+                let items: Vec<&JVal> = match set_val {
+                    JVal::Arr(a) => a.iter().collect(),
+                    other => vec![other],
+                };
+                // Sets are expanded by the caller; a nested @set object is not a node.
+                if items.len() == 1 {
+                    return extract_value_or_node(items[0], ctx, type_mapping, graph, sink);
+                }
+                return Ok(None);
+            }
             if let Some((_, JVal::Arr(list_items))) = opairs.iter().find(|(k, _)| k == "@list") {
                 return Ok(Some(emit_rdf_list(
                     list_items,
@@ -1324,11 +1481,21 @@ fn extract_value_or_node(
                 )?));
             }
             if let Some((_, v)) = opairs.iter().find(|(k, _)| k == "@value") {
+                let language = opairs.iter().find_map(|(k, val)| match (k.as_str(), val) {
+                    ("@language", JVal::Str(s)) => Some(s.as_str()),
+                    _ => None,
+                });
+                let datatype = opairs.iter().find_map(|(k, val)| match (k.as_str(), val) {
+                    ("@type", JVal::Str(s)) => Some(s.as_str()),
+                    _ => None,
+                });
                 return match v {
                     JVal::Null => Ok(None),
-                    JVal::Str(s) => Ok(Some(s.clone())),
-                    JVal::Num(n) => Ok(Some(n.clone())),
-                    JVal::Bool(b) => Ok(Some(b.to_string())),
+                    JVal::Str(s) => Ok(Some(encode_rdf_literal(s, language, datatype))),
+                    JVal::Num(n) => Ok(Some(encode_rdf_literal(n, language, datatype))),
+                    JVal::Bool(b) => {
+                        Ok(Some(encode_rdf_literal(&b.to_string(), language, datatype)))
+                    }
                     _ => Ok(None),
                 };
             }
@@ -1384,10 +1551,39 @@ fn emit_property_values(
         return Ok(());
     }
 
-    if containers
-        .iter()
-        .any(|c| matches!(c.as_str(), "@language" | "@index"))
-    {
+    if containers.iter().any(|c| c == "@language") {
+        if let JVal::Obj(map_pairs) = raw_val {
+            for (mk, mv) in map_pairs {
+                let language = if mk == "@none" {
+                    None
+                } else {
+                    Some(mk.as_str())
+                };
+                let vals: Vec<&JVal> = match mv {
+                    JVal::Arr(a) => a.iter().collect(),
+                    other => vec![other],
+                };
+                for item in vals {
+                    let obj = match item {
+                        JVal::Str(s) => Some(encode_rdf_literal(s, language, None)),
+                        other => {
+                            extract_value_or_node(other, &prop_ctx, type_mapping, graph, sink)?
+                        }
+                    };
+                    if let Some(obj) = obj {
+                        if reverse {
+                            sink.emit(obj, pred.to_string(), subj.to_string(), graph);
+                        } else {
+                            sink.emit(subj.to_string(), pred.to_string(), obj, graph);
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
+    }
+
+    if containers.iter().any(|c| c == "@index") {
         if let JVal::Obj(map_pairs) = raw_val {
             for (_, mv) in map_pairs {
                 let vals: Vec<&JVal> = match mv {
@@ -1482,6 +1678,21 @@ fn emit_property_values(
 
     let vals: Vec<&JVal> = match raw_val {
         JVal::Arr(a) => a.iter().collect(),
+        JVal::Obj(opairs)
+            if opairs
+                .iter()
+                .any(|(k, _)| resolve_alias_keyword(k, &prop_ctx) == "@set") =>
+        {
+            match opairs
+                .iter()
+                .find(|(k, _)| resolve_alias_keyword(k, &prop_ctx) == "@set")
+                .map(|(_, v)| v)
+            {
+                Some(JVal::Arr(a)) => a.iter().collect(),
+                Some(other) => vec![other],
+                None => Vec::new(),
+            }
+        }
         other => vec![other],
     };
     for val in vals {
@@ -1519,7 +1730,7 @@ fn extract_jsonld_node(
             // Apply type-scoped contexts declared on any @type term.
             let mut type_ctx = local_ctx.clone();
             for (k, v) in pairs {
-                if k == "@type" {
+                if resolve_alias_keyword(k, &local_ctx) == "@type" {
                     let tvals: Vec<&JVal> = match v {
                         JVal::Arr(a) => a.iter().collect(),
                         other => vec![other],
@@ -1540,20 +1751,24 @@ fn extract_jsonld_node(
 
             let explicit_id = pairs
                 .iter()
-                .find(|(k, _)| k == "@id")
+                .find(|(k, _)| resolve_alias_keyword(k, &type_ctx) == "@id")
                 .and_then(|(_, v)| match v {
                     JVal::Str(s) => expand_iri_ctx(s, &type_ctx, false, true),
                     _ => None,
                 });
 
             // Handle @graph (default graph if no @id, or named graph if @id is present).
-            if let Some((_, gval)) = pairs.iter().find(|(k, _)| k == "@graph") {
+            if let Some((_, gval)) = pairs
+                .iter()
+                .find(|(k, _)| resolve_alias_keyword(k, &type_ctx) == "@graph")
+            {
                 let target_graph = explicit_id.as_deref().unwrap_or(graph);
                 extract_jsonld_node(gval, &type_ctx, target_graph, sink)?;
                 // Also emit any outer metadata triples attached to the named graph object itself.
-                let has_other_props = pairs
-                    .iter()
-                    .any(|(k, _)| k != "@context" && k != "@id" && k != "@graph");
+                let has_other_props = pairs.iter().any(|(k, _)| {
+                    let canon = resolve_alias_keyword(k, &type_ctx);
+                    canon != "@context" && canon != "@id" && canon != "@graph"
+                });
                 if !has_other_props {
                     return Ok(explicit_id);
                 }
@@ -1584,14 +1799,15 @@ fn extract_jsonld_node(
             }
 
             for (k, v) in effective_pairs {
-                if matches!(k, "@context" | "@id" | "@graph") {
+                let canon = resolve_alias_keyword(k, &type_ctx);
+                if matches!(canon.as_str(), "@context" | "@id" | "@graph") {
                     continue;
                 }
-                if k == "@included" {
+                if canon == "@included" {
                     extract_jsonld_node(v, &type_ctx, graph, sink)?;
                     continue;
                 }
-                if k == "@reverse" {
+                if canon == "@reverse" {
                     if let JVal::Obj(rpairs) = v {
                         for (rk, rv) in rpairs {
                             let Some(rpred) = expand_iri_ctx(rk, &type_ctx, true, false) else {
@@ -1611,7 +1827,7 @@ fn extract_jsonld_node(
                     }
                     continue;
                 }
-                if k == "@type" {
+                if canon == "@type" {
                     let tvals: Vec<&JVal> = match v {
                         JVal::Arr(a) => a.iter().collect(),
                         other => vec![other],
@@ -1811,16 +2027,21 @@ atlas:model a atlas:NonAdditiveDimension ;
         assert!(quads.contains(&(
             alice,
             "https://example.org/vocab#name",
-            "Alice A\u{1F600}",
+            "\"Alice A\u{1F600}\"",
             graph
         )));
         assert!(quads.contains(&(bob, "https://example.org/vocab#childOf", alice, graph)));
-        assert!(quads.contains(&(alice, "https://example.org/vocab#role", "analyst", graph)));
+        assert!(quads.contains(&(
+            alice,
+            "https://example.org/vocab#role",
+            "\"analyst\"",
+            graph
+        )));
         assert!(quads.contains(&(carol, RDF_TYPE, "http://xmlns.com/foaf/0.1/Person", graph)));
         assert!(quads.contains(&(
             alice,
             "http://www.w3.org/2000/01/rdf-schema#label",
-            "Alice",
+            "\"Alice\"@en",
             graph
         )));
         assert!(quads
@@ -1852,5 +2073,85 @@ atlas:model a atlas:NonAdditiveDimension ;
 
         let too_deep = format!("{}{}", "[".repeat(140), "]".repeat(140));
         assert!(parse_jsonld_to_ipc(&too_deep).is_err());
+    }
+
+    fn jsonld_quads(text: &str) -> Vec<(String, String, String, String)> {
+        let ipc = parse_jsonld_to_ipc(text).unwrap();
+        let (_, batches) = read_ipc_batches(&ipc).unwrap();
+        let b = &batches[0];
+        let s = b.column(0).as_any().downcast_ref::<StringArray>().unwrap();
+        let p = b.column(1).as_any().downcast_ref::<StringArray>().unwrap();
+        let o = b.column(2).as_any().downcast_ref::<StringArray>().unwrap();
+        let g = b.column(3).as_any().downcast_ref::<StringArray>().unwrap();
+        (0..b.num_rows())
+            .map(|i| {
+                (
+                    s.value(i).to_string(),
+                    p.value(i).to_string(),
+                    o.value(i).to_string(),
+                    g.value(i).to_string(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn jsonld_keyword_aliases_preserve_id_and_type() {
+        let quads = jsonld_quads(
+            r#"{
+              "@context": {"id": "@id", "type": "@type", "name": "https://example.org/name"},
+              "id": "https://example.org/alice",
+              "type": "https://example.org/Person",
+              "name": "Alice"
+            }"#,
+        );
+        assert!(quads.iter().any(|(s, p, o, _)| {
+            s == "https://example.org/alice" && p == RDF_TYPE && o == "https://example.org/Person"
+        }));
+        assert!(quads.iter().any(|(s, p, o, _)| {
+            s == "https://example.org/alice" && p == "https://example.org/name" && o == "\"Alice\""
+        }));
+    }
+
+    #[test]
+    fn jsonld_forward_prefix_references_are_order_independent() {
+        let fwd = jsonld_quads(
+            r#"{"@context": {"name": "ex:name", "ex": "https://example.org/"}, "@id": "https://example.org/s", "name": "Alice"}"#,
+        );
+        let rev = jsonld_quads(
+            r#"{"@context": {"ex": "https://example.org/", "name": "ex:name"}, "@id": "https://example.org/s", "name": "Alice"}"#,
+        );
+        assert!(fwd
+            .iter()
+            .any(|(_, p, o, _)| p == "https://example.org/name" && o == "\"Alice\""));
+        assert_eq!(
+            fwd.iter().map(|(_, p, o, _)| (p, o)).collect::<Vec<_>>(),
+            rev.iter().map(|(_, p, o, _)| (p, o)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn jsonld_explicit_sets_and_literal_identity_are_preserved() {
+        let sets = jsonld_quads(
+            r#"{"@context": {"@vocab": "https://example.org/"}, "@id": "https://example.org/s", "tags": {"@set": ["x", "y"]}}"#,
+        );
+        assert!(sets
+            .iter()
+            .any(|(_, p, o, _)| p == "https://example.org/tags" && o == "\"x\""));
+        assert!(sets
+            .iter()
+            .any(|(_, p, o, _)| p == "https://example.org/tags" && o == "\"y\""));
+
+        let iri_literal = jsonld_quads(
+            r#"{"@id": "https://example.org/s", "https://example.org/p": {"@value": "https://example.org/literal"}}"#,
+        );
+        assert!(iri_literal
+            .iter()
+            .any(|(_, _, o, _)| o == "\"https://example.org/literal\""));
+
+        let lang = jsonld_quads(
+            r#"{"@id": "https://example.org/s", "https://example.org/p": {"@value": "hello", "@language": "en"}}"#,
+        );
+        assert!(lang.iter().any(|(_, _, o, _)| o == "\"hello\"@en"));
     }
 }

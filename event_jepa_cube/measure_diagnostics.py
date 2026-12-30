@@ -698,10 +698,19 @@ def sliced_wasserstein(
 
 
 def _pairwise_sq_dists(x: FloatArray, y: FloatArray) -> FloatArray:
-    """Compute O(n_x * n_y) squared Euclidean distances without (n_x, n_y, d) allocation."""
-    x_sq = np.sum(x * x, axis=1, keepdims=True)
-    y_sq = np.sum(y * y, axis=1, keepdims=True).T
-    return np.asarray(np.maximum(x_sq + y_sq - 2.0 * (x @ y.T), 0.0), dtype=np.float64)
+    """Compute O(n_x * n_y) squared Euclidean distances with large-offset stability."""
+    x_arr = np.asarray(x, dtype=np.float64)
+    y_arr = np.asarray(y, dtype=np.float64)
+    if x_arr.size == 0 or y_arr.size == 0:
+        return np.zeros((x_arr.shape[0], y_arr.shape[0]), dtype=np.float64)
+    # Direct differences avoid Gram-matrix cancellation when coordinates share a large offset.
+    block = 256
+    out = np.empty((x_arr.shape[0], y_arr.shape[0]), dtype=np.float64)
+    for start in range(0, y_arr.shape[0], block):
+        stop = min(start + block, y_arr.shape[0])
+        delta = x_arr[:, None, :] - y_arr[None, start:stop, :]
+        out[:, start:stop] = np.sum(delta * delta, axis=2)
+    return out
 
 
 def rbf_mmd(

@@ -999,7 +999,7 @@ class Morphism:
             draws = measure.sample(max(len(measure.particles), 64), seed=42)
             mapped = np.asarray(self._map_points(draws), dtype=np.float64)
             rows = tuple(tuple(float(x) for x in row) for row in mapped)
-            if is_continuous:
+            if is_continuous and not _mapped_support_collapsed(mapped):
                 return Measure(
                     space=self.target,
                     kind=MeasureKind.EMPIRICAL,
@@ -1010,6 +1010,13 @@ class Morphism:
                     operator_id=self.morphism_id,
                     atom_weight=0.0,
                     continuous_kind=MeasureKind.EMPIRICAL,
+                )
+            if is_continuous and _mapped_support_collapsed(mapped):
+                return Measure.dirac(
+                    self.target,
+                    mapped[0],
+                    provenance=self.morphism_id,
+                    value_kind=value_kind,
                 )
             return Measure.empirical(
                 self.target,
@@ -1029,6 +1036,13 @@ class Morphism:
                 value_kind=value_kind,
             )
         weights = measure.weights if mapped.shape[0] == len(measure.weights) else None
+        if is_continuous and _mapped_support_collapsed(mapped):
+            return Measure.dirac(
+                self.target,
+                mapped[0],
+                provenance=self.morphism_id,
+                value_kind=value_kind,
+            )
         if is_continuous:
             rows = tuple(tuple(float(x) for x in row) for row in mapped)
             return Measure(
@@ -1952,6 +1966,13 @@ def _condition_vocabulary(
         provenance=provenance,
         operator_id=provenance,
     )
+
+
+def _mapped_support_collapsed(mapped: FloatArray) -> bool:
+    """True when a pushforward image occupies a single point (constant maps)."""
+    if mapped.size == 0:
+        return False
+    return bool(np.allclose(mapped, mapped[:1], rtol=0.0, atol=1e-12))
 
 
 def _measure_atom_weight(measure: Measure) -> float:

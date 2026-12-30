@@ -19,6 +19,7 @@ from typing import Any
 
 import pyarrow as pa
 
+from .jsonld import rdf_literal_lexical
 from .native_graph import (
     column_signature,
     parse_tbox_native,
@@ -161,17 +162,17 @@ def load_tbox(source: str | Path | pa.Table, *, fmt: str | None = None) -> TBoxC
             aliases_by_s[s].add(_local_name(o))
         elif pl in {"allowedvalue", "canonicalvalue", "oneof", "member"}:
             prop_iris.add(s)
-            allowed_by_s[s].add(str(o))
+            allowed_by_s[s].add(rdf_literal_lexical(str(o)))
         elif pl in {"sentinelvalue", "unmatchedsentinel", "placeholder"}:
             prop_iris.add(s)
-            sentinels_by_s[s].add(str(o))
+            sentinels_by_s[s].add(rdf_literal_lexical(str(o)))
         elif pl in {"unit", "hasunit", "currency"}:
             prop_iris.add(s)
-            units_by_s[s] = str(o)
-        elif pl in {"nonadditive", "isnonadditive"} and str(o).lower() in {"true", "1"}:
+            units_by_s[s] = rdf_literal_lexical(str(o))
+        elif pl in {"nonadditive", "isnonadditive"} and rdf_literal_lexical(str(o)).lower() in {"true", "1"}:
             prop_iris.add(s)
             types_by_s[s].add("NonAdditiveDimension")
-        elif pl in {"freshnesscolumn", "isfreshness"} and str(o).lower() in {"true", "1"}:
+        elif pl in {"freshnesscolumn", "isfreshness"} and rdf_literal_lexical(str(o)).lower() in {"true", "1"}:
             prop_iris.add(s)
             types_by_s[s].add("FreshnessProperty")
 

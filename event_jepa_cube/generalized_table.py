@@ -443,6 +443,7 @@ def _attach_computable_and_future(
                         for _ in range(table.n_rows)
                     ),
                 )
+            _apply_constraints(table, draw_cache, only_fields={spec.name for spec in deferred})
             break
         pending = deferred
 
