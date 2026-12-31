@@ -248,3 +248,101 @@ def test_jsonld_core_exports_are_zero_torch() -> None:
     assert jc.jsonld_to_rdf is to_rdf
     assert jc.jsonld_from_rdf is from_rdf
     assert jc.W3C_RECOMMENDED_CONTEXT is W3C_RECOMMENDED_CONTEXT
+
+
+def test_keyword_aliases_preserve_node_id_and_type() -> None:
+    doc = {
+        "@context": {"id": "@id", "type": "@type", "name": "https://example.org/name"},
+        "id": "https://example.org/alice",
+        "type": "https://example.org/Person",
+        "name": "Alice",
+    }
+    expanded = expand(doc)
+    assert expanded[0]["@id"] == "https://example.org/alice"
+    assert expanded[0]["@type"] == ["https://example.org/Person"]
+    py_quads = to_rdf(doc, use_native=False)
+    rs_quads = to_rdf(doc, use_native=True)
+    for table in (py_quads, rs_quads):
+        rows = set(
+            zip(
+                table.column("subject").to_pylist(),
+                table.column("predicate").to_pylist(),
+                table.column("object").to_pylist(),
+                strict=True,
+            )
+        )
+        assert ("https://example.org/alice", RDF_TYPE, "https://example.org/Person") in rows
+        assert ("https://example.org/alice", "https://example.org/name", '"Alice"') in rows
+
+
+def test_forward_prefix_references_are_order_independent() -> None:
+    forward = {"name": "ex:name", "ex": "https://example.org/"}
+    reverse = {"ex": "https://example.org/", "name": "ex:name"}
+    fwd_ctx = process_context(ActiveContext(), forward)
+    rev_ctx = process_context(ActiveContext(), reverse)
+    assert fwd_ctx.terms["name"].iri == "https://example.org/name"
+    assert rev_ctx.terms["name"].iri == "https://example.org/name"
+    doc_fwd = {"@context": forward, "@id": "https://example.org/s", "name": "Alice"}
+    doc_rev = {"@context": reverse, "@id": "https://example.org/s", "name": "Alice"}
+    assert expand(doc_fwd) == expand(doc_rev)
+    py_fwd = to_rdf(doc_fwd, use_native=False).to_pydict()
+    rs_fwd = to_rdf(doc_fwd, use_native=True).to_pydict()
+    assert py_fwd["predicate"] == ["https://example.org/name"]
+    assert rs_fwd["predicate"] == ["https://example.org/name"]
+
+
+def test_explicit_sets_keep_scalar_property_values() -> None:
+    ctx = {"@vocab": "https://example.org/"}
+    array_doc = {"@context": ctx, "tags": ["x", "y"]}
+    set_doc = {"@context": ctx, "tags": {"@set": ["x", "y"]}}
+    assert expand(array_doc) == expand(set_doc)
+    tagged = expand(set_doc)[0]["https://example.org/tags"]
+    assert tagged == [{"@value": "x"}, {"@value": "y"}]
+    native = to_rdf(
+        {"@context": ctx, "@id": "https://example.org/s", "tags": {"@set": ["x", "y"]}},
+        use_native=True,
+    )
+    objects = set(native.column("object").to_pylist())
+    assert objects == {'"x"', '"y"'}
+
+
+def test_language_maps_compact_and_reexpand() -> None:
+    ctx = {"labels": {"@id": "https://example.org/labels", "@container": "@language"}}
+    doc = {"@context": ctx, "labels": {"en": "Alice"}}
+    expanded = expand(doc)
+    compacted = compact(expanded, ctx)
+    assert compacted["labels"] == {"en": "Alice"}
+    assert expand(compacted) == expanded
+
+
+def test_rdf_conversion_preserves_literal_datatype_and_language() -> None:
+    iri_literal = {
+        "@id": "https://example.org/s",
+        "https://example.org/p": {"@value": "https://example.org/literal"},
+    }
+    lang_literal = {
+        "@id": "https://example.org/s",
+        "https://example.org/p": {"@value": "hello", "@language": "en"},
+    }
+    typed_literal = {
+        "@id": "https://example.org/s",
+        "https://example.org/p": {"@value": "42", "@type": "http://www.w3.org/2001/XMLSchema#integer"},
+    }
+    for doc, expected_object in (
+        (iri_literal, '"https://example.org/literal"'),
+        (lang_literal, '"hello"@en'),
+        (typed_literal, '"42"^^<http://www.w3.org/2001/XMLSchema#integer>'),
+    ):
+        py_quads = to_rdf(doc, use_native=False)
+        rs_quads = to_rdf(doc, use_native=True)
+        assert py_quads.column("object").to_pylist() == [expected_object]
+        assert rs_quads.column("object").to_pylist() == [expected_object]
+        restored = from_rdf(py_quads)[0]["https://example.org/p"][0]
+        if "@language" in doc["https://example.org/p"]:
+            assert restored["@language"] == "en"
+            assert restored["@value"] == "hello"
+        elif "@type" in doc["https://example.org/p"]:
+            assert restored["@type"] == "http://www.w3.org/2001/XMLSchema#integer"
+            assert restored["@value"] == "42"
+        else:
+            assert restored == {"@value": "https://example.org/literal"}

@@ -1250,6 +1250,27 @@ def test_constrained_identity_lineage_keeps_ratio_one() -> None:
     assert np.allclose(ratio, 1.0)
 
 
+def test_unresolved_derived_fields_apply_table_constraints() -> None:
+    compiled = compile_arrow_table(
+        pa.table({"x": [1.0, 2.0]}),
+        table_name="t",
+        specs=(
+            FieldSpec("x", scalar_space("t.x")),
+            FieldSpec(
+                "z",
+                scalar_space("t.z"),
+                value_kind=ValueKind.COMPUTABLE,
+                derivation="sum",
+                source_fields=("missing_src",),
+            ),
+        ),
+        constraints=(ConstraintSpec("z-bounds", "bounds", ("z",), {"low": 0.0, "high": 1.0}),),
+    )
+    missing = compiled.measure("z", 0)
+    assert missing.low == (0.0,)
+    assert missing.high == (1.0,)
+
+
 def test_unresolved_derived_fields_keep_declared_bounds() -> None:
     compiled = compile_arrow_table(
         pa.table({"x": [1.0, 2.0]}),

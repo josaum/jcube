@@ -1159,6 +1159,33 @@ def test_degenerate_uniform_in_mixture_has_zero_self_kl() -> None:
     assert kl_divergence_bits(m_a, m_b) == pytest.approx(0.0)
 
 
+def test_constant_affine_pushforward_is_atomic() -> None:
+    from event_jepa_cube.measure_diagnostics import kl_divergence_bits
+
+    space = Space("score", "1", 1, geometry="interval")
+    gaussian = Measure.gaussian(space, (0.0,), (1.0,), n_particles=16)
+    collapse = AffineMorphism("const", space, space, weight=((0.0,),), bias=(5.0,))
+    pushed = collapse.apply(gaussian)
+    assert pushed.kind.value == "dirac"
+    assert pushed.atom_weight == pytest.approx(1.0)
+    assert pushed.particles == ((5.0,),)
+    target = Measure.dirac(space, (5.0,))
+    assert kl_divergence_bits(pushed, target) == pytest.approx(0.0)
+    assert kl_divergence_bits(target, pushed) == pytest.approx(0.0)
+
+
+def test_rbf_mmd_preserves_distance_for_large_offset_coordinates() -> None:
+    from event_jepa_cube.measure_diagnostics import _pairwise_sq_dists, rbf_mmd
+
+    space = Space("score", "1", 1, geometry="interval")
+    left = Measure.dirac(space, (1.0e9,))
+    right = Measure.dirac(space, (1.0e9 + 1.0,))
+    sq = _pairwise_sq_dists(np.asarray([[1.0e9]]), np.asarray([[1.0e9 + 1.0]]))
+    assert sq[0, 0] == pytest.approx(1.0)
+    mmd = rbf_mmd(left, right, gamma=1.0, n=2)
+    assert mmd == pytest.approx(2.0 - 2.0 * math.exp(-1.0), rel=1e-6, abs=1e-6)
+
+
 def test_rbf_mmd_and_sliced_wasserstein_guards() -> None:
     from event_jepa_cube.measure_diagnostics import rbf_mmd, sliced_wasserstein
 
