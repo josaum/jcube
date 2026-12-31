@@ -95,34 +95,83 @@ fn scalar(v: &JVal, ctx: &ActiveContext, def: Option<&TermDef>) -> Result<Vec<It
     ))])
 }
 
-fn value_object(fields: &Fields, value: &JVal, ctx: &ActiveContext) -> Result<Vec<Item>> {
-    let mut language = None;
-    let mut datatype = None;
-    let mut direction = false;
-    for (key, v) in fields {
-        match (resolve_alias_keyword(key, ctx), v) {
-            ("@value" | "@context", _) | ("@index", JVal::Str(_)) => (),
-            ("@index", _) => return Err("invalid @index value".into()),
-            ("@language", JVal::Str(s)) => language = Some(s.to_lowercase()),
-            ("@language", _) => return Err("invalid language-tagged string".into()),
-            ("@direction", JVal::Str(d)) if matches!(d.as_str(), "ltr" | "rtl") => direction = true,
-            ("@direction", _) => return Err("invalid base direction".into()),
-            ("@type", JVal::Str(s)) => {
-                datatype = expand_iri_ctx(s, ctx, true, true);
-                if !datatype
-                    .as_deref()
-                    .is_some_and(|t| t == "@json" || is_absolute_iri(t))
-                {
-                    return Err("invalid typed value".into());
-                }
-            }
-            ("@type", _) => return Err("invalid typed value".into()),
-            _ => return Err("invalid value object".into()),
+fn value_object(fields: &Fields, ctx: &ActiveContext) -> Result<Vec<Item>> {
+    // Expand properties before discarding ignored terms or validating shape.
+    // Never select the first alias occurrence before checking for collisions.
+    let mut expanded = HashMap::new();
+    let mut multiple_types = false;
+    let mut type_shapes_valid = true;
+    for (key, raw) in fields {
+        if key == "@context" {
+            continue;
         }
+        let Some(prop) = expand_iri_ctx(key, ctx, true, false) else {
+            continue;
+        };
+        if !is_keyword(&prop) && !prop.contains(':') {
+            continue;
+        }
+        if prop == "@type" {
+            type_shapes_valid &= items(raw).iter().all(|v| matches!(v, JVal::Str(_)));
+        }
+        if expanded.contains_key(&prop) && is_keyword(&prop) {
+            match prop.as_str() {
+                "@type" => multiple_types = true,
+                "@included" => (),
+                _ => return Err("colliding keywords".into()),
+            }
+        }
+        expanded.insert(prop, raw);
     }
-    if datatype.is_some() && (language.is_some() || direction) {
+    let language = match expanded.get("@language") {
+        Some(JVal::Str(s)) => Some(s.to_lowercase()),
+        Some(_) => return Err("invalid language-tagged string".into()),
+        None => None,
+    };
+    let direction = match expanded.get("@direction") {
+        Some(JVal::Str(d)) if matches!(d.as_str(), "ltr" | "rtl") => true,
+        Some(_) => return Err("invalid base direction".into()),
+        None => false,
+    };
+    if expanded.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "@value" | "@index" | "@language" | "@direction" | "@type"
+        )
+    }) || (expanded.contains_key("@type") && (language.is_some() || direction))
+    {
         return Err("invalid value object".into());
     }
+    if expanded
+        .get("@index")
+        .is_some_and(|v| !matches!(v, JVal::Str(_)))
+    {
+        return Err("invalid @index value".into());
+    }
+    let value = expanded.get("@value").ok_or("invalid value object")?;
+    if multiple_types {
+        if !type_shapes_valid {
+            return Err("invalid type value".into());
+        }
+        if matches!(value, JVal::Null) {
+            return Ok(vec![]);
+        }
+        return Err("invalid typed value".into());
+    }
+    let datatype = match expanded.get("@type") {
+        Some(JVal::Str(s)) => {
+            let datatype = expand_iri_ctx(s, ctx, true, true);
+            if !datatype
+                .as_deref()
+                .is_some_and(|t| t == "@json" || is_absolute_iri(t))
+            {
+                return Err("invalid typed value".into());
+            }
+            datatype
+        }
+        Some(_) => return Err("invalid typed value".into()),
+        None => None,
+    };
     if datatype.as_deref() == Some("@json") {
         return Ok(vec![Item::Literal(json_literal(value))]);
     }
@@ -192,8 +241,8 @@ fn expand(ctx: &ActiveContext, property: &str, v: &JVal, from_map: bool) -> Resu
     {
         return Err("invalid reverse property map".into());
     }
-    if let Some(value) = field(fields, &local, "@value") {
-        let result = value_object(fields, value, &local)?;
+    if field(fields, &local, "@value").is_some() {
+        let result = value_object(fields, &local)?;
         return Ok(if free { vec![] } else { result });
     }
     let mut scope = Cow::Borrowed(local.as_ref());

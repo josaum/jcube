@@ -834,7 +834,29 @@ def _as_list(value: Any) -> list[Any]:
 
 
 def _value_object(ctx: ActiveContext, element: dict[str, Any]) -> dict[str, Any] | None:
-    fields = {expand_iri(ctx, k, vocab=True): v for k, v in element.items() if k != "@context"}
+    # Apply expansion steps 13.3–13.4 before validating the value-object shape.
+    # Building a dict directly loses colliding literal/alias keywords.
+    fields: dict[str, Any] = {}
+    multiple_types = False
+    type_shapes_valid = True
+    for key, raw in element.items():
+        if key == "@context":
+            continue
+        prop = expand_iri(ctx, key, vocab=True)
+        if prop is None or (prop not in _KEYWORDS and ":" not in prop):
+            continue
+        if prop == "@type":
+            type_shapes_valid = type_shapes_valid and (
+                isinstance(raw, str) or (isinstance(raw, list) and all(isinstance(t, str) for t in raw))
+            )
+        if prop in fields and prop in _KEYWORDS:
+            if prop == "@type":
+                # Expansion merges duplicate @type entries into an array.
+                # Only the fact of the merge matters for value validation.
+                multiple_types = True
+            elif prop != "@included":
+                raise JsonLdError("colliding keywords", prop)
+        fields[prop] = raw
     if "@language" in fields and not isinstance(fields["@language"], str):
         raise JsonLdError("invalid language-tagged string")
     if "@direction" in fields and fields["@direction"] not in ("ltr", "rtl"):
@@ -849,6 +871,12 @@ def _value_object(ctx: ActiveContext, element: dict[str, Any]) -> dict[str, Any]
         if not isinstance(fields["@index"], str):
             raise JsonLdError("invalid @index value")
         result["@index"] = fields["@index"]
+    if multiple_types:
+        if not type_shapes_valid:
+            raise JsonLdError("invalid type value")
+        if value is None:
+            return None
+        raise JsonLdError("invalid typed value")
     if "@type" in fields:
         dtype = fields["@type"]
         if not isinstance(dtype, str):

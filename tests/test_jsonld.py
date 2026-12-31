@@ -692,3 +692,91 @@ def test_dropped_values_do_not_create_empty_lists_or_nodes(native_graph_module: 
     _assert_direct_parity(native_graph_module, doc, 1)
     doc["items"] = []
     _assert_direct_parity(native_graph_module, doc, 2)
+
+
+@pytest.mark.parametrize("keyword", ["@value", "@language", "@direction", "@index"])
+@pytest.mark.parametrize("reverse_order", [False, True])
+def test_value_object_keyword_collision(native_graph_module: Any, keyword: str, reverse_order: bool) -> None:
+    values = {
+        "@value": ("first", "second"),
+        "@language": ("en", "fr"),
+        "@direction": ("ltr", "rtl"),
+        "@index": ("a", "b"),
+    }
+    entries = [(keyword, values[keyword][0]), ("alias", values[keyword][1])]
+    if reverse_order:
+        entries.reverse()
+    obj = dict(entries)
+    if keyword != "@value":
+        obj["@value"] = "literal"
+    doc = {"@context": {"alias": keyword}, "@id": "urn:s", "urn:p": obj}
+    with pytest.raises(JsonLdError, match="colliding keywords"):
+        expand(doc)
+    with pytest.raises(JsonLdError, match="colliding keywords"):
+        to_rdf(doc, use_native=False)
+    with pytest.raises(RuntimeError, match="colliding keywords"):
+        native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+
+
+@pytest.mark.parametrize("extra", [{}, {"unmapped": "ignored"}, {"discard": "ignored"}, {"@future": 12}])
+def test_value_object_filters_ignored_keys(native_graph_module: Any, extra: dict[str, Any]) -> None:
+    doc = {
+        "@context": {"v": "@value", "discard": None},
+        "@id": "urn:s",
+        "urn:p": {"v": "only", **extra},
+    }
+    assert expand(doc) == [{"@id": "urn:s", "urn:p": [{"@value": "only"}]}]
+    expected = to_rdf(doc, use_native=False)
+    assert expected["object"].to_pylist() == ['"only"']
+    native = native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+    assert native is not None and native.to_pydict() == expected.to_pydict()
+
+
+@pytest.mark.parametrize(
+    ("context", "extra"),
+    [({}, {"urn:extra": 1}), ({"extra": "urn:extra"}, {"extra": 1}), ({"@vocab": "urn:v:"}, {"extra": 1})],
+)
+def test_value_object_rejects_real_extra_properties(
+    native_graph_module: Any, context: dict[str, Any], extra: dict[str, Any]
+) -> None:
+    doc = {"@context": {"v": "@value", **context}, "@id": "urn:s", "urn:p": {"v": "only", **extra}}
+    with pytest.raises(JsonLdError, match="invalid value object"):
+        expand(doc)
+    with pytest.raises(RuntimeError, match="invalid value object"):
+        native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+
+
+def test_value_object_multiple_types_are_not_keyword_collisions(native_graph_module: Any) -> None:
+    context = {"t": "@type"}
+    doc = {"@context": context, "@id": "urn:s", "urn:p": {"@value": "x", "@type": "urn:a", "t": "urn:b"}}
+    with pytest.raises(JsonLdError, match="invalid typed value"):
+        expand(doc)
+    with pytest.raises(RuntimeError, match="invalid typed value"):
+        native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+    # In a node object the exception remains valid: both types are retained.
+    node = {"@context": context, "@id": "urn:s", "@type": "urn:a", "t": "urn:b"}
+    assert expand(node) == [{"@id": "urn:s", "@type": ["urn:a", "urn:b"]}]
+    _assert_direct_parity(native_graph_module, node, 2)
+
+
+@pytest.mark.parametrize("first", ["a", "@value"])
+@pytest.mark.parametrize("value", [None, "literal"])
+def test_value_object_colliding_aliases_fail_even_for_null(
+    native_graph_module: Any, first: str, value: str | None
+) -> None:
+    doc = {"@context": {"a": "@value", "b": "@value"}, "@id": "urn:s", "urn:p": {first: value, "b": "second"}}
+    with pytest.raises(JsonLdError, match="colliding keywords"):
+        expand(doc)
+    with pytest.raises(RuntimeError, match="colliding keywords"):
+        native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+
+
+def test_value_object_null_with_multiple_types_is_dropped(native_graph_module: Any) -> None:
+    doc = {"@context": {"t": "@type"}, "@id": "urn:s", "urn:p": {"@value": None, "@type": "urn:a", "t": "urn:b"}}
+    assert expand(doc) == []
+    _assert_direct_parity(native_graph_module, doc, 0)
+    doc["urn:p"]["t"] = 123
+    with pytest.raises(JsonLdError, match="invalid type value"):
+        expand(doc)
+    with pytest.raises(RuntimeError, match="invalid type value"):
+        native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
