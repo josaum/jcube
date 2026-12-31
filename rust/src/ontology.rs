@@ -870,19 +870,12 @@ fn encode_rdf_literal(lexical: &str, language: Option<&str>, datatype: Option<&s
     encoded
 }
 
-fn iri_dependency(value: &str) -> Option<&str> {
-    if value.is_empty() || is_keyword(value) || value.starts_with("_:") {
+fn compact_iri_parts(value: &str) -> Option<(&str, &str)> {
+    let (prefix, suffix) = value.split_once(':')?;
+    if prefix.is_empty() || prefix == "_" || suffix.starts_with("//") {
         return None;
     }
-    if let Some(colon) = value.find(':') {
-        let prefix = &value[..colon];
-        let suffix = &value[colon + 1..];
-        if prefix.is_empty() || prefix == "_" || suffix.starts_with("//") {
-            return None;
-        }
-        return Some(prefix);
-    }
-    Some(value)
+    Some((prefix, suffix))
 }
 
 fn resolve_relative_iri(base: &str, rel: &str) -> String {
@@ -1104,30 +1097,37 @@ fn insert_term(
 
 fn ensure_iri_terms(
     ctx: &mut ActiveContext,
-    pairs: &[(String, JVal)],
+    local: &HashMap<&str, &JVal>,
     value: &str,
     block_protected: bool,
     override_protected: bool,
     defined: &mut HashMap<String, bool>,
 ) -> Result<(), String> {
-    if let Some(dep) = iri_dependency(value) {
-        if pairs.iter().any(|(k, _)| k == dep) {
-            create_term_definition(
-                ctx,
-                pairs,
-                dep,
-                block_protected,
-                override_protected,
-                defined,
-            )?;
-        }
+    // An exact local term takes precedence over its compact IRI prefix.
+    if value.is_empty() || is_keyword(value) || value.starts_with("_:") {
+        return Ok(());
+    }
+    let dep = if local.contains_key(value) {
+        Some(value)
+    } else {
+        compact_iri_parts(value).map(|(prefix, _)| prefix)
+    };
+    if let Some(dep) = dep {
+        create_term_definition(
+            ctx,
+            local,
+            dep,
+            block_protected,
+            override_protected,
+            defined,
+        )?;
     }
     Ok(())
 }
 
 fn create_term_definition(
     ctx: &mut ActiveContext,
-    pairs: &[(String, JVal)],
+    local: &HashMap<&str, &JVal>,
     term: &str,
     block_protected: bool,
     override_protected: bool,
@@ -1141,10 +1141,15 @@ fn create_term_definition(
         Some(false) => return Err(format!("cyclic IRI mapping: {term}")),
         None => {}
     }
-    let Some((_, val)) = pairs.iter().find(|(k, _)| k == term) else {
+    let Some(&val) = local.get(term) else {
         return Ok(());
     };
     defined.insert(term.to_string(), false);
+    // String shorthand equal to the term has the same implicit IRI as {}.
+    let val = match val {
+        JVal::Str(s) if s == term => &JVal::Obj(Vec::new()),
+        _ => val,
+    };
     match val {
         JVal::Null => {
             let def = TermDef {
@@ -1160,7 +1165,7 @@ fn create_term_definition(
             insert_term(ctx, term, def, override_protected)?;
         }
         JVal::Str(s) => {
-            ensure_iri_terms(ctx, pairs, s, block_protected, override_protected, defined)?;
+            ensure_iri_terms(ctx, local, s, block_protected, override_protected, defined)?;
             let expanded = expand_iri_ctx(s, ctx, true, false);
             let prefix = !term.contains(':')
                 && !term.contains('/')
@@ -1200,7 +1205,7 @@ fn create_term_definition(
                             reverse = true;
                             ensure_iri_terms(
                                 ctx,
-                                pairs,
+                                local,
                                 s,
                                 block_protected,
                                 override_protected,
@@ -1211,6 +1216,7 @@ fn create_term_definition(
                             return Err("invalid @reverse mapping".into());
                         }
                     }
+                    "@id" if matches!(tv, JVal::Str(s) if s == term) => {}
                     "@id" => {
                         saw_id = true;
                         match tv {
@@ -1218,7 +1224,7 @@ fn create_term_definition(
                             JVal::Str(s) => {
                                 ensure_iri_terms(
                                     ctx,
-                                    pairs,
+                                    local,
                                     s,
                                     block_protected,
                                     override_protected,
@@ -1236,7 +1242,7 @@ fn create_term_definition(
                             } else {
                                 ensure_iri_terms(
                                     ctx,
-                                    pairs,
+                                    local,
                                     s,
                                     block_protected,
                                     override_protected,
@@ -1273,16 +1279,28 @@ fn create_term_definition(
                     _ => {}
                 }
             }
-            if iri.is_none() && !saw_id {
-                ensure_iri_terms(
-                    ctx,
-                    pairs,
-                    term,
-                    block_protected,
-                    override_protected,
-                    defined,
-                )?;
-                iri = expand_iri_ctx(term, ctx, true, false);
+            // JSON-LD 1.1 §4.2.2 steps 14–18. Only the prefix can be a dependency.
+            if !reverse && !saw_id {
+                if let Some((prefix, suffix)) = compact_iri_parts(term) {
+                    create_term_definition(
+                        ctx,
+                        local,
+                        prefix,
+                        block_protected,
+                        override_protected,
+                        defined,
+                    )?;
+                    iri = Some(match ctx.terms.get(prefix).and_then(|d| d.iri.as_deref()) {
+                        Some(base) => format!("{base}{suffix}"),
+                        None => term.to_string(),
+                    });
+                } else if term.find(':').is_some_and(|i| i > 0) {
+                    iri = Some(term.to_string());
+                } else if let Some(vocab) = &ctx.vocab {
+                    iri = Some(format!("{vocab}{term}"));
+                } else {
+                    return Err(format!("invalid IRI mapping: {term}"));
+                }
             }
             let def = TermDef {
                 iri,
@@ -1299,6 +1317,44 @@ fn create_term_definition(
         _ => {}
     }
     defined.insert(term.to_string(), true);
+
+    // §4.2.2 step 14.2.4. Check the spelling independently of the new mapping.
+    let explicit = match val {
+        JVal::Str(_) => true,
+        JVal::Obj(fields) => fields
+            .iter()
+            .any(|(k, v)| k == "@id" && matches!(v, JVal::Str(s) if s != term)),
+        _ => false,
+    };
+    if explicit
+        && term
+            .split_once(':')
+            .is_some_and(|(p, s)| !p.is_empty() && !s.is_empty())
+    {
+        let mut expected = term.to_string();
+        if let Some((prefix, suffix)) = compact_iri_parts(term) {
+            create_term_definition(
+                ctx,
+                local,
+                prefix,
+                block_protected,
+                override_protected,
+                defined,
+            )?;
+            if let Some(base) = ctx
+                .terms
+                .get(prefix)
+                .filter(|d| d.prefix)
+                .and_then(|d| d.iri.as_deref())
+            {
+                expected = format!("{base}{suffix}");
+            }
+        }
+        if ctx.terms[term].iri.as_deref() != Some(expected.as_str()) {
+            return Err(format!("invalid IRI mapping: {term}"));
+        }
+    }
+
     Ok(())
 }
 
@@ -1362,12 +1418,17 @@ fn process_context(
                         _ => {}
                     }
                 }
+                // Index once for recursive lookups, retaining the first match and source order.
+                let mut local = HashMap::with_capacity(pairs.len());
+                for (key, value) in pairs {
+                    local.entry(key.as_str()).or_insert(value);
+                }
                 let mut defined: HashMap<String, bool> = HashMap::new();
                 for (k, _) in pairs {
                     if !is_keyword(k) {
                         create_term_definition(
                             &mut ctx,
-                            pairs,
+                            &local,
                             k,
                             block_protected,
                             override_protected,
@@ -1447,15 +1508,16 @@ fn extract_value_or_node(
     graph: &str,
     sink: &mut QuadSink,
 ) -> Result<Option<String>, String> {
+    let datatype = type_mapping.filter(|t| !is_keyword(t));
     match val {
         JVal::Null => Ok(None),
         JVal::Str(s) => match type_mapping {
             Some("@id") => Ok(expand_iri_ctx(s, ctx, false, true)),
             Some("@vocab") => Ok(expand_iri_ctx(s, ctx, true, true)),
-            _ => Ok(Some(encode_rdf_literal(s, None, None))),
+            _ => Ok(Some(encode_rdf_literal(s, None, datatype))),
         },
-        JVal::Num(n) => Ok(Some(encode_rdf_literal(n, None, None))),
-        JVal::Bool(b) => Ok(Some(encode_rdf_literal(&b.to_string(), None, None))),
+        JVal::Num(n) => Ok(Some(encode_rdf_literal(n, None, datatype))),
+        JVal::Bool(b) => Ok(Some(encode_rdf_literal(&b.to_string(), None, datatype))),
         JVal::Obj(opairs) => {
             if let Some((_, set_val)) = opairs
                 .iter()
@@ -2128,6 +2190,31 @@ atlas:model a atlas:NonAdditiveDimension ;
             fwd.iter().map(|(_, p, o, _)| (p, o)).collect::<Vec<_>>(),
             rev.iter().map(|(_, p, o, _)| (p, o)).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn jsonld_implicit_iri_mapping() {
+        let quads = jsonld_quads(
+            r#"{"@context":{"@vocab":"https://example.org/","name":{"@container":"@set"}},"@id":"urn:s","name":"Alice"}"#,
+        );
+        assert_eq!(quads.len(), 1);
+        assert_eq!(quads[0].1, "https://example.org/name");
+        let err = parse_jsonld_to_ipc(r#"{"@context":{"name":{}}}"#).unwrap_err();
+        assert!(err.starts_with("invalid IRI mapping"));
+    }
+
+    #[test]
+    fn jsonld_cyclic_iri_mapping() {
+        for terms in [
+            r#""a":"b","b":{"@id":"a"}"#,
+            r#""a":{"@type":"a"}"#,
+            r#""a":{"@reverse":"a"}"#,
+            r#""ex":"ex:name","ex:name":{}"#,
+        ] {
+            let doc = format!(r#"{{"@context":{{"@vocab":"https://example.org/",{terms}}}}}"#);
+            let err = parse_jsonld_to_ipc(&doc).unwrap_err();
+            assert!(err.starts_with("cyclic IRI mapping"), "{err}");
+        }
     }
 
     #[test]
