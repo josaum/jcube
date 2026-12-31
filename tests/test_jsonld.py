@@ -361,6 +361,95 @@ def test_explicit_compact_iri_consistency(native_graph_module: Any) -> None:
                 native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
 
 
+@pytest.mark.parametrize(
+    ("context", "key", "value", "predicate", "obj"),
+    [
+        ({"@vocab": "urn:v:", "name": {"@language": "pt"}}, "name", "Alice", "urn:v:name", '"Alice"@pt'),
+        (
+            {"@vocab": "urn:v:", "kind": "ex:kind", "ex": "https://example.org/"},
+            "name",
+            {"@value": "Alice", "@type": "kind"},
+            "urn:v:name",
+            '"Alice"^^<https://example.org/kind>',
+        ),
+        ({"tag": "urn:ordinary"}, "tag:item", "Alice", "tag:item", '"Alice"'),
+        ({"@vocab": "v/", "@base": "https://example.org/"}, "name", "Alice", "https://example.org/v/name", '"Alice"'),
+    ],
+)
+def test_context_dependency_outputs(
+    native_graph_module: Any, context: object, key: str, value: object, predicate: str, obj: str
+) -> None:
+    doc = {"@context": context, "@id": "urn:s", key: value}
+    expected = {"subject": ["urn:s"], "predicate": [predicate], "object": [obj], "graph": [""]}
+    assert to_rdf(doc, use_native=False).to_pydict() == expected
+    native = native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+    assert native is not None and native.to_pydict() == expected
+
+
+def test_context_dependency_type_map(native_graph_module: Any) -> None:
+    ctx = {"@vocab": "urn:v:", "@base": "https://example.org/", "items": {"@container": "@type"}}
+    doc = {"@context": ctx, "@id": "urn:s", "items": {"T": "item"}}
+    item = "https://example.org/item"
+    expected = sorted([("urn:s", "urn:v:items", item, ""), (item, RDF_TYPE, "urn:v:T", "")])
+    native = native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+    assert native is not None
+    for table in (to_rdf(doc, use_native=False), native):
+        assert sorted(zip(*(col.to_pylist() for col in table.columns), strict=True)) == expected
+
+
+@pytest.mark.parametrize(
+    ("context", "code"),
+    [
+        ({"@vocab": "urn:v:", "foo": {"@type": "literal", "@container": "@type"}}, "invalid type mapping"),
+        ({"x": {"@id": "urn:x", "@context": {"a": "b", "b": "a"}}}, "invalid scoped context"),
+        ({"./x": "urn:wrong"}, "invalid IRI mapping"),
+        ({"a": {"@id": "@type", "@prefix": True}}, "invalid term definition"),
+        ({"@vocab": "urn:v:", "a": {"@type": "ex:foo"}, "ex": "a"}, "cyclic IRI mapping"),
+        ({"@vocab": "urn:v:", "a": {"@container": "@index", "@index": "b"}, "b": None}, "invalid term definition"),
+    ],
+)
+def test_context_dependency_errors(native_graph_module: Any, context: object, code: str) -> None:
+    doc = {"@context": context, "@id": "urn:s"}
+    with pytest.raises(JsonLdError) as exc:
+        expand(doc)
+    assert exc.value.code == code
+    with pytest.raises(RuntimeError, match=f"^{code}(:|$)"):
+        native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+
+
+def test_context_dependency_json_literal(native_graph_module: Any) -> None:
+    ctx = {"@vocab": "urn:v:", "payload": {"@type": "@json"}}
+    data = {"@context": {"a": "b", "b": "a"}, "items": [None, True, "x"]}
+    doc = {"@context": ctx, "@id": "urn:s", "payload": data}
+    assert expand(doc) == [{"@id": "urn:s", "urn:v:payload": [{"@value": data, "@type": "@json"}]}]
+    python = to_rdf(doc, use_native=False)
+    assert python.num_rows == 1
+    assert python.column("object")[0].as_py().endswith("^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON>")
+    native = native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+    assert native is not None and native.to_pydict() == python.to_pydict()
+
+
+def test_context_dependency_aliased_json_null(native_graph_module: Any) -> None:
+    ctx = {"value": "@value", "type": "@type", "json": "@json"}
+    doc = {"@context": ctx, "@id": "urn:s", "urn:p": {"type": "json", "value": None}}
+    assert expand(doc) == [{"@id": "urn:s", "urn:p": [{"@value": None, "@type": "@json"}]}]
+    native = native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+    assert native is not None and native.to_pydict() == to_rdf(doc, use_native=False).to_pydict()
+
+
+def test_context_dependency_import() -> None:
+    contexts = {
+        "https://example.org/sub/main": {"@context": {"@import": "terms", "ex": "urn:local:"}},
+        "https://example.org/sub/terms": {"@context": {"name": "ex:name", "ex": "urn:original:"}},
+        "https://example.org/sub/loop": {"@context": "loop"},
+    }
+    active = ActiveContext(base_iri="https://example.org/")
+    resolved = process_context(active, "sub/main", document_loader=contexts.__getitem__)
+    assert resolved.terms["name"].iri == "urn:local:name"
+    with pytest.raises(JsonLdError, match="recursive context inclusion"):
+        process_context(active, "sub/loop", document_loader=contexts.__getitem__)
+
+
 def test_explicit_sets_keep_scalar_property_values() -> None:
     ctx = {"@vocab": "https://example.org/"}
     array_doc = {"@context": ctx, "tags": ["x", "y"]}
