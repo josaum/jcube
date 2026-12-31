@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 - **Tactical Architecture Decision Log (`docs/adr/DECISION_LOG.md`, `Y-014`–`Y-017`):** Codified the four `v0.9.0` tactical decisions covering pure-Rust Platonic PRH kernels, the `olaya-align-v1` ontology alignment bridge, tracked `.leio-code/` doctor/skill metadata, and the typed measure algebra + zero-dep W3C JSON-LD 1.1 stack.
 
 ### Fixed
+- JSON-LD rejects conflicting explicit compact IRI mappings and preserves scalar datatypes in native RDF output.
+- Python and Rust now resolve implicit JSON-LD vocabulary and prefix mappings without reporting false cycles.
 - **JSON-LD keyword aliases, forward prefixes, `@set` values, language maps & RDF literal identity (`event_jepa_cube/jsonld.py`, `rust/src/ontology.rs`, `event_jepa_cube/ontology.py`):** Resolve `@id`/`@type` aliases before keyword dispatch, create context terms independently of member order (including native `jcube_parse_tbox`), keep scalar members of explicit `@set` objects, compact `@container: @language` maps, and serialize RDF objects as N-Triples literals so language tags, datatypes, and IRI-shaped lexical forms survive `to_rdf`/`from_rdf`.
 - **Constant morphism pushforwards, unresolved table constraints & large-offset MMD distances (`event_jepa_cube/measure_algebra.py`, `event_jepa_cube/generalized_table.py`, `event_jepa_cube/measure_diagnostics.py`):** Treat collapsed continuous images of constant maps as Dirac atoms, apply table `ConstraintSpec`s to unresolved derived-field priors, and compute pairwise squared distances by direct differences so large shared offsets no longer cancel.
 

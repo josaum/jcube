@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from typing import Any
 
 import pyarrow as pa
 import pytest
@@ -289,6 +290,75 @@ def test_forward_prefix_references_are_order_independent() -> None:
     rs_fwd = to_rdf(doc_fwd, use_native=True).to_pydict()
     assert py_fwd["predicate"] == ["https://example.org/name"]
     assert rs_fwd["predicate"] == ["https://example.org/name"]
+
+
+def test_implicit_iri_mapping() -> None:
+    vocab = "https://example.org/"
+    ctx = process_context(ActiveContext(), {"@vocab": vocab, "name": {"@container": "@set"}})
+    assert ctx.terms["name"].iri == vocab + "name"
+    assert ctx.terms["name"].containers == ("@set",)
+    assert process_context(ctx, {"name": {"@id": None}}).terms["name"].iri is None
+    with pytest.raises(JsonLdError, match="invalid IRI mapping"):
+        process_context(ActiveContext(), {"name": {}})
+
+
+@pytest.mark.parametrize(
+    ("context", "key"),
+    [
+        ({"@vocab": "https://example.org/", "name": {"@container": "@set"}}, "name"),
+        ({"@vocab": "https://example.org/", "name": "name"}, "name"),
+        ([{"name": "urn:old"}, {"@vocab": "https://example.org/", "name": {"@id": "name"}}], "name"),
+        ({"ex:name": {}, "ex": "https://example.org/"}, "ex:name"),
+        ({"ex": "https://example.org/", "ex:name": {}}, "ex:name"),
+        ({"alias": "name", "name": {"@type": "@id"}, "@vocab": "https://example.org/"}, "alias"),
+        ({"alias": "ex:name", "ex:name": {}, "ex": {"@id": "https://example.org/"}}, "alias"),
+        ({"@vocab": "urn:other:", "https://example.org/name": {}}, "https://example.org/name"),
+    ],
+)
+def test_implicit_iri_native_parity(native_graph_module: Any, context: object, key: str) -> None:
+    doc = {"@context": context, "@id": "urn:s", key: "Alice"}
+    expected = to_rdf(doc, use_native=False)
+    assert expected.column("predicate").to_pylist() == ["https://example.org/name"]
+    native = native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+    assert native is not None and native.to_pydict() == expected.to_pydict()
+
+
+@pytest.mark.parametrize(
+    "terms",
+    [
+        {"a": "b", "b": {"@id": "a"}},
+        {"a": {"@type": "a"}},
+        {"a": {"@reverse": "a"}},
+        {"ex": "ex:name", "ex:name": {}},
+        {"a": "ex:name", "ex:name": {"@type": "a"}, "ex": "https://example.org/"},
+    ],
+)
+def test_cyclic_iri_mapping(terms: dict[str, object]) -> None:
+    with pytest.raises(JsonLdError, match="cyclic IRI mapping"):
+        process_context(ActiveContext(), {"@vocab": "https://example.org/", **terms})
+
+
+def test_implicit_datatype_native_parity(native_graph_module: Any) -> None:
+    ctx = {"@vocab": "https://example.org/", "date": {"@type": "x:date"}, "x": "http://www.w3.org/2001/XMLSchema#"}
+    doc = {"@context": ctx, "@id": "urn:s", "date": "2012-10-28"}
+    expected = to_rdf(doc, use_native=False)
+    assert expected.column("object").to_pylist() == ['"2012-10-28"^^<http://www.w3.org/2001/XMLSchema#date>']
+    native = native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+    assert native is not None and native.to_pydict() == expected.to_pydict()
+
+
+def test_explicit_compact_iri_consistency(native_graph_module: Any) -> None:
+    for mapping in ("ex:other", {"@id": "ex:other"}, "https://example.org/name"):
+        ctx = {"ex:name": mapping, "ex": "https://example.org/"}
+        doc = {"@context": ctx, "@id": "urn:s", "ex:name": "Alice"}
+        if mapping == "https://example.org/name":
+            native = native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+            assert native is not None and native.to_pydict() == to_rdf(doc, use_native=False).to_pydict()
+        else:
+            with pytest.raises(JsonLdError, match="invalid IRI mapping"):
+                process_context(ActiveContext(), ctx)
+            with pytest.raises(RuntimeError, match="invalid IRI mapping"):
+                native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
 
 
 def test_explicit_sets_keep_scalar_property_values() -> None:

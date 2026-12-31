@@ -305,21 +305,12 @@ def _ensure_iri_terms(
 ) -> None:
     if not isinstance(value, str) or not value or value in _KEYWORDS or value.startswith("_:"):
         return
-    if ":" in value:
+    # Explicit references resolve an exact local term before trying its prefix.
+    if value not in entry and ":" in value:
         prefix, suffix = value.split(":", 1)
-        if prefix and prefix != "_" and not suffix.startswith("//") and prefix in entry:
-            _create_term_definition(
-                prefix,
-                entry=entry,
-                terms=terms,
-                defined=defined,
-                cur_base=cur_base,
-                cur_vocab=cur_vocab,
-                cur_lang=cur_lang,
-                block_protected=block_protected,
-                override_protected=override_protected,
-            )
-        return
+        if not prefix or prefix == "_" or suffix.startswith("//"):
+            return
+        value = prefix
     if value in entry:
         _create_term_definition(
             value,
@@ -355,6 +346,8 @@ def _create_term_definition(
         raise JsonLdError("cyclic IRI mapping", term)
     defined[term] = False
     val = entry[term]
+    if isinstance(val, str) and val == term:  # String shorthand for {"@id": term} uses the implicit mapping.
+        val = {}
     if val is None:
         _insert_term(
             terms,
@@ -405,7 +398,7 @@ def _create_term_definition(
             )
             snapshot = ActiveContext(base_iri=cur_base, vocab=cur_vocab, language=cur_lang, terms=terms)
             iri = expand_iri(snapshot, rval, vocab=True, document_relative=False)
-        elif "@id" in val:
+        elif "@id" in val and val["@id"] != term:
             idval = val["@id"]
             if idval is None:
                 iri = None
@@ -425,20 +418,6 @@ def _create_term_definition(
                 iri = expand_iri(snapshot, idval, vocab=True, document_relative=False)
             else:
                 raise JsonLdError("invalid IRI mapping", repr(idval))
-        else:
-            _ensure_iri_terms(
-                term,
-                entry=entry,
-                terms=terms,
-                defined=defined,
-                cur_base=cur_base,
-                cur_vocab=cur_vocab,
-                cur_lang=cur_lang,
-                block_protected=block_protected,
-                override_protected=override_protected,
-            )
-            snapshot = ActiveContext(base_iri=cur_base, vocab=cur_vocab, language=cur_lang, terms=terms)
-            iri = expand_iri(snapshot, term, vocab=True, document_relative=False)
 
         type_mapping: str | None = None
         if "@type" in val:
@@ -459,6 +438,32 @@ def _create_term_definition(
                 )
             snapshot = ActiveContext(base_iri=cur_base, vocab=cur_vocab, language=cur_lang, terms=terms)
             type_mapping = tval if tval in _KEYWORDS else expand_iri(snapshot, tval, vocab=True)
+
+        # JSON-LD 1.1 §4.2.2 steps 14–18. Never look up the term being defined,
+        # even if an earlier context supplied a mapping for the same key.
+        if not reverse and val.get("@id", term) == term:
+            prefix, colon, suffix = term.partition(":")
+            if colon and prefix:
+                iri = term
+                if prefix != "_" and not suffix.startswith("//"):
+                    _create_term_definition(
+                        prefix,
+                        entry=entry,
+                        terms=terms,
+                        defined=defined,
+                        cur_base=cur_base,
+                        cur_vocab=cur_vocab,
+                        cur_lang=cur_lang,
+                        block_protected=block_protected,
+                        override_protected=override_protected,
+                    )
+                    pref = terms.get(prefix)
+                    if pref is not None and pref.iri is not None:
+                        iri = pref.iri + suffix
+            elif cur_vocab is not None:
+                iri = cur_vocab + term
+            else:
+                raise JsonLdError("invalid IRI mapping", term)
 
         raw_cont = val.get("@container")
         if raw_cont is None:
@@ -496,6 +501,29 @@ def _create_term_definition(
             override_protected=override_protected,
         )
     defined[term] = True
+
+    # §4.2.2 step 14.2.4. Check the spelling independently of the new mapping.
+    target = val.get("@id") if isinstance(val, Mapping) else val
+    prefix, colon, suffix = term.partition(":")
+    if isinstance(target, str) and target != term and prefix and colon and suffix:
+        expected = term
+        if prefix != "_" and not suffix.startswith("//"):
+            _create_term_definition(
+                prefix,
+                entry=entry,
+                terms=terms,
+                defined=defined,
+                cur_base=cur_base,
+                cur_vocab=cur_vocab,
+                cur_lang=cur_lang,
+                block_protected=block_protected,
+                override_protected=override_protected,
+            )
+            pref = terms.get(prefix)
+            if pref is not None and pref.prefix and pref.iri is not None:
+                expected = pref.iri + suffix
+        if terms[term].iri != expected:
+            raise JsonLdError("invalid IRI mapping", term)
 
 
 def process_context(
