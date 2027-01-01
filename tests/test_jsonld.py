@@ -235,7 +235,7 @@ def test_jsonld_core_exports_are_zero_torch() -> None:
             (
                 "import sys, event_jepa_cube as jc; "
                 "assert 'torch' not in sys.modules; "
-                "assert jc.jsonld_expand({'@id': 'https://example.org/x'}) == [{'@id': 'https://example.org/x'}]"
+                "assert jc.jsonld_expand({'@id': 'https://example.org/x'}) == []"
             ),
         ],
         capture_output=True,
@@ -505,3 +505,278 @@ def test_rdf_conversion_preserves_literal_datatype_and_language() -> None:
             assert restored["@value"] == "42"
         else:
             assert restored == {"@value": "https://example.org/literal"}
+
+
+def test_free_floating_values_and_references_are_dropped_only_at_graph_boundaries() -> None:
+    ref = {"@id": "urn:x"}
+    value = {"@value": "x"}
+    node = {"@id": "urn:s", "urn:p": [ref, value]}
+    assert expand([ref, value, {"@list": [node]}]) == []
+    assert expand({"@graph": [{"@set": [ref, value, node]}]}) == [node]
+
+
+def test_direction_and_language_overrides() -> None:
+    ctx = {
+        "@vocab": "urn:v:",
+        "@language": "en",
+        "@direction": "rtl",
+        "labels": {"@container": "@language", "@direction": "ltr"},
+        "plain": {"@direction": None, "@language": None},
+        "items": {"@container": "@list"},
+    }
+    assert expand({"@context": ctx, "labels": {"FR": "bon"}, "plain": "x", "items": ["y", 1]}) == [
+        {
+            "urn:v:labels": [{"@value": "bon", "@language": "fr", "@direction": "ltr"}],
+            "urn:v:plain": [{"@value": "x"}],
+            "urn:v:items": [{"@list": [{"@value": "y", "@language": "en", "@direction": "rtl"}, {"@value": 1}]}],
+        }
+    ]
+
+
+def test_type_scope_retains_references_and_reverts_at_child_nodes(native_graph_module: Any) -> None:
+    ctx = {
+        "@vocab": "urn:outer:",
+        "@base": "https://host/a/",
+        "T": {"@context": {"@base": "https://host/b/", "@vocab": "urn:inner:"}},
+    }
+    doc = {"@context": ctx, "@type": "T", "@id": "x", "ref": {"@id": "y"}, "nested": {"@id": "z", "name": "Alice"}}
+    assert expand(doc) == [
+        {
+            "@type": ["urn:outer:T"],
+            "@id": "https://host/b/x",
+            "urn:inner:ref": [{"@id": "https://host/b/y"}],
+            "urn:inner:nested": [{"@id": "https://host/a/z", "urn:outer:name": [{"@value": "Alice"}]}],
+        }
+    ]
+    _assert_direct_parity(native_graph_module, doc, 4)
+
+
+def _assert_direct_parity(native: Any, doc: dict[str, Any], count: int) -> None:
+    expected = to_rdf(doc, use_native=False)
+    actual = native.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+    assert actual is not None
+    assert actual.num_rows == expected.num_rows == count
+    assert sorted(zip(*actual.to_pydict().values(), strict=True)) == sorted(
+        zip(*expected.to_pydict().values(), strict=True)
+    )
+
+
+def test_scoped_nesting_and_nonpropagating_context(native_graph_module: Any) -> None:
+    ctx = {
+        "@vocab": "urn:base:",
+        "group": {"@id": "@nest", "@context": {"@vocab": "urn:nested:"}},
+        "child": {"@context": {"@propagate": False, "p": {"@type": "@id"}}},
+    }
+    doc = {
+        "@context": ctx,
+        "group": {"@nest": {"@id": "urn:s", "@type": "T", "name": "Alice"}},
+        "child": {"@id": "urn:c", "p": {"@id": "urn:d", "p": "literal"}},
+    }
+    node = expand(doc)[0]
+    assert node["@id"] == "urn:s"
+    assert node["urn:nested:name"] == [{"@value": "Alice"}]
+    assert node["urn:base:child"][0]["urn:base:p"][0]["urn:base:p"] == [{"@value": "literal"}]
+    _assert_direct_parity(native_graph_module, doc, 5)
+
+
+def test_graph_map_wraps_items_once_and_retains_named_graphs(native_graph_module: Any) -> None:
+    ctx = {"@vocab": "urn:v:", "groups": {"@container": ["@graph", "@id"]}}
+    doc = {
+        "@context": ctx,
+        "@id": "urn:s",
+        "groups": {"urn:g": [{"@graph": {"@id": "urn:a", "p": 1}}, {"@id": "urn:b", "p": 2}]},
+    }
+    groups = expand(doc)[0]["urn:v:groups"]
+    assert groups == [
+        {"@id": "urn:g", "@graph": [{"@id": iri, "urn:v:p": [{"@value": i}]}]}
+        for i, iri in enumerate(("urn:a", "urn:b"), 1)
+    ]
+    _assert_direct_parity(native_graph_module, doc, 3)
+    assert sorted(to_rdf(doc, use_native=False)["graph"].to_pylist()) == ["", "urn:g", "urn:g"]
+
+
+def test_property_index_and_reverse_of_reverse(native_graph_module: Any) -> None:
+    ctx = {
+        "@vocab": "urn:v:",
+        "author": {"@container": "@index", "@index": "role", "@type": "@id"},
+        "role": {"@type": "@vocab"},
+        "back": {"@reverse": "urn:next"},
+        "none": "@none",
+    }
+    doc = {
+        "@context": ctx,
+        "@id": "urn:book",
+        "author": {"guest": {"@id": "urn:a", "role": "writer"}, "none": "urn:b"},
+        "@reverse": {"back": {"@id": "urn:c"}},
+    }
+    node = expand(doc)[0]
+    assert node["urn:v:author"] == [
+        {"@id": "urn:a", "urn:v:role": [{"@id": "urn:v:guest"}, {"@id": "urn:v:writer"}]},
+        {"@id": "urn:b"},
+    ]
+    assert node["urn:next"] == [{"@id": "urn:c"}]
+    _assert_direct_parity(native_graph_module, doc, 5)
+
+
+def test_sets_deduplicate_after_index_removal_and_nested_lists_retain_order(native_graph_module: Any) -> None:
+    ctx = {"@vocab": "urn:v:", "labels": {"@container": "@index"}, "items": {"@container": "@list"}}
+    doc = {"@context": ctx, "@id": "urn:s", "labels": {"a": True, "b": True}, "items": [["x", "x"], [], ["y"]]}
+    node = expand(doc)[0]
+    assert node["urn:v:labels"] == [{"@value": True, "@index": "a"}, {"@value": True, "@index": "b"}]
+    assert node["urn:v:items"] == [
+        {"@list": [{"@list": [{"@value": "x"}, {"@value": "x"}]}, {"@list": []}, {"@list": [{"@value": "y"}]}]}
+    ]
+    for table in (to_rdf(doc, use_native=False), native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")):
+        assert table is not None and table.num_rows == 14
+        assert table["predicate"].to_pylist().count("urn:v:labels") == 1
+        assert table["object"].to_pylist().count('"x"') == 2
+
+
+def test_document_base_reset_and_network_path_resolution(native_graph_module: Any) -> None:
+    doc = {
+        "@context": {"@base": "https://a/x/y", "@vocab": "urn:v:"},
+        "@id": "../s",
+        "ref": {"@id": "//b/a/../person?q=1#me"},
+        "nested": {"@context": None, "@id": "child", "urn:p": 1},
+    }
+    node = expand(doc, base="https://origin/doc")[0]
+    assert node["@id"] == "https://a/s"
+    assert node["urn:v:ref"] == [{"@id": "https://b/person?q=1#me"}]
+    assert node["urn:v:nested"][0]["@id"] == "https://origin/child"
+    _assert_direct_parity(native_graph_module, doc, 3)
+
+
+@pytest.mark.parametrize(
+    ("doc", "code"),
+    [
+        ({"@context": {"@direction": "x"}}, "invalid base direction"),
+        ({"urn:p": {"@direction": "bad"}}, "invalid base direction"),
+        ({"urn:p": {"@value": None, "@direction": "bad"}}, "invalid base direction"),
+        ({"urn:p": {"@value": None, "@language": 1}}, "invalid language-tagged string"),
+        ({"urn:p": {"@value": "x", "@type": "urn:t", "@direction": "bad"}}, "invalid base direction"),
+        ({"urn:p": {"@value": "x", "@type": "urn:t", "@direction": "ltr"}}, "invalid value object"),
+        ({"urn:p": {"@value": "x", "@id": "urn:s"}}, "invalid value object"),
+        ({"urn:p": {"@value": "x", "@language": 1}}, "invalid language-tagged string"),
+        ({"urn:p": {"@value": False, "@language": "fr"}}, "invalid language-tagged value"),
+        ({"urn:p": {"@value": "x", "@index": 1}}, "invalid @index value"),
+        ({"urn:p": {"@set": [], "@id": "urn:s"}}, "invalid set or list object"),
+        ({"@included": "x"}, "invalid @included value"),
+        ({"@included": {"@list": []}}, "invalid @included value"),
+        ({"@included": {"@value": "x"}}, "invalid @included value"),
+        ({"@reverse": {"urn:p": "x"}}, "invalid reverse property value"),
+        ({"@context": {"r": {"@reverse": "urn:p"}}, "r": {"@list": ["x"]}}, "invalid reverse property value"),
+        ({"@context": {"v": "@value"}, "@nest": {"v": "x"}}, "invalid @nest value"),
+        (
+            {"@context": {"@vocab": "urn:v:", "p": {"@container": "@index", "@index": "k"}}, "p": {"index": 1}},
+            "invalid value object",
+        ),
+    ],
+)
+def test_invalid_expansion_shapes(native_graph_module: Any, doc: dict[str, Any], code: str) -> None:
+    with pytest.raises(JsonLdError) as exc:
+        expand(doc)
+    assert exc.value.code == code
+    with pytest.raises(RuntimeError, match=f"^{code}(:|$)"):
+        native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+
+
+def test_dropped_values_do_not_create_empty_lists_or_nodes(native_graph_module: Any) -> None:
+    doc = {
+        "@context": {"@vocab": "urn:v:", "items": {"@container": "@list"}},
+        "@id": "urn:s",
+        "items": {"@value": None},
+        "label": {"@context": {}, "@language": "en"},
+        "p": "x",
+    }
+    assert expand(doc) == [{"@id": "urn:s", "urn:v:p": [{"@value": "x"}]}]
+    _assert_direct_parity(native_graph_module, doc, 1)
+    doc["items"] = []
+    _assert_direct_parity(native_graph_module, doc, 2)
+
+
+@pytest.mark.parametrize("keyword", ["@value", "@language", "@direction", "@index"])
+@pytest.mark.parametrize("reverse_order", [False, True])
+def test_value_object_keyword_collision(native_graph_module: Any, keyword: str, reverse_order: bool) -> None:
+    values = {
+        "@value": ("first", "second"),
+        "@language": ("en", "fr"),
+        "@direction": ("ltr", "rtl"),
+        "@index": ("a", "b"),
+    }
+    entries = [(keyword, values[keyword][0]), ("alias", values[keyword][1])]
+    if reverse_order:
+        entries.reverse()
+    obj = dict(entries)
+    if keyword != "@value":
+        obj["@value"] = "literal"
+    doc = {"@context": {"alias": keyword}, "@id": "urn:s", "urn:p": obj}
+    with pytest.raises(JsonLdError, match="colliding keywords"):
+        expand(doc)
+    with pytest.raises(JsonLdError, match="colliding keywords"):
+        to_rdf(doc, use_native=False)
+    with pytest.raises(RuntimeError, match="colliding keywords"):
+        native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+
+
+@pytest.mark.parametrize("extra", [{}, {"unmapped": "ignored"}, {"discard": "ignored"}, {"@future": 12}])
+def test_value_object_filters_ignored_keys(native_graph_module: Any, extra: dict[str, Any]) -> None:
+    doc = {
+        "@context": {"v": "@value", "discard": None},
+        "@id": "urn:s",
+        "urn:p": {"v": "only", **extra},
+    }
+    assert expand(doc) == [{"@id": "urn:s", "urn:p": [{"@value": "only"}]}]
+    expected = to_rdf(doc, use_native=False)
+    assert expected["object"].to_pylist() == ['"only"']
+    native = native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+    assert native is not None and native.to_pydict() == expected.to_pydict()
+
+
+@pytest.mark.parametrize(
+    ("context", "extra"),
+    [({}, {"urn:extra": 1}), ({"extra": "urn:extra"}, {"extra": 1}), ({"@vocab": "urn:v:"}, {"extra": 1})],
+)
+def test_value_object_rejects_real_extra_properties(
+    native_graph_module: Any, context: dict[str, Any], extra: dict[str, Any]
+) -> None:
+    doc = {"@context": {"v": "@value", **context}, "@id": "urn:s", "urn:p": {"v": "only", **extra}}
+    with pytest.raises(JsonLdError, match="invalid value object"):
+        expand(doc)
+    with pytest.raises(RuntimeError, match="invalid value object"):
+        native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+
+
+def test_value_object_multiple_types_are_not_keyword_collisions(native_graph_module: Any) -> None:
+    context = {"t": "@type"}
+    doc = {"@context": context, "@id": "urn:s", "urn:p": {"@value": "x", "@type": "urn:a", "t": "urn:b"}}
+    with pytest.raises(JsonLdError, match="invalid typed value"):
+        expand(doc)
+    with pytest.raises(RuntimeError, match="invalid typed value"):
+        native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+    # In a node object the exception remains valid: both types are retained.
+    node = {"@context": context, "@id": "urn:s", "@type": "urn:a", "t": "urn:b"}
+    assert expand(node) == [{"@id": "urn:s", "@type": ["urn:a", "urn:b"]}]
+    _assert_direct_parity(native_graph_module, node, 2)
+
+
+@pytest.mark.parametrize("first", ["a", "@value"])
+@pytest.mark.parametrize("value", [None, "literal"])
+def test_value_object_colliding_aliases_fail_even_for_null(
+    native_graph_module: Any, first: str, value: str | None
+) -> None:
+    doc = {"@context": {"a": "@value", "b": "@value"}, "@id": "urn:s", "urn:p": {first: value, "b": "second"}}
+    with pytest.raises(JsonLdError, match="colliding keywords"):
+        expand(doc)
+    with pytest.raises(RuntimeError, match="colliding keywords"):
+        native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")
+
+
+def test_value_object_null_with_multiple_types_is_dropped(native_graph_module: Any) -> None:
+    doc = {"@context": {"t": "@type"}, "@id": "urn:s", "urn:p": {"@value": None, "@type": "urn:a", "t": "urn:b"}}
+    assert expand(doc) == []
+    _assert_direct_parity(native_graph_module, doc, 0)
+    doc["urn:p"]["t"] = 123
+    with pytest.raises(JsonLdError, match="invalid type value"):
+        expand(doc)
+    with pytest.raises(RuntimeError, match="invalid type value"):
+        native_graph_module.parse_tbox_native(json.dumps(doc), fmt="jsonld")

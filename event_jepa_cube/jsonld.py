@@ -14,10 +14,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import pyarrow as pa
 
@@ -191,6 +191,9 @@ class TermDefinition:
     has_language: bool = False
     nest: str | None = None
     local_context: Any = None
+    index: str | None = None
+    direction: str | None = None
+    has_direction: bool = False
 
 
 @dataclass(frozen=True)
@@ -201,6 +204,9 @@ class ActiveContext:
     vocab: str | None = None
     language: str | None = None
     terms: Mapping[str, TermDefinition] = field(default_factory=dict)
+    direction: str | None = None
+    document_base: str | None = None
+    previous: ActiveContext | None = field(default=None, repr=False, compare=False)
 
 
 def recommended_context(*, include_jcube: bool = False) -> dict[str, Any]:
@@ -240,6 +246,13 @@ def _resolve_iri(base: str, relative: str) -> str:
         return base
     if _is_absolute_iri(relative) or relative.startswith("_:"):
         return relative
+    if relative.startswith("//"):
+        # urljoin leaves dot segments in network-path references untouched.
+        parts = urlsplit(relative)
+        origin = urljoin(base, f"//{parts.netloc}")
+        if not parts.path:
+            return urljoin(base, relative)
+        return urljoin(origin, parts._replace(netloc="").geturl())
     return urljoin(base, relative)
 
 
@@ -288,18 +301,7 @@ def _insert_term(
 ) -> None:
     prev = terms.get(key)
     if prev is not None and prev.protected and not override_protected:
-        comparable = TermDefinition(
-            iri=defn.iri,
-            prefix=defn.prefix,
-            type_mapping=defn.type_mapping,
-            containers=defn.containers,
-            reverse=defn.reverse,
-            protected=prev.protected,
-            language=defn.language,
-            has_language=defn.has_language,
-            nest=defn.nest,
-            local_context=defn.local_context,
-        )
+        comparable = replace(defn, protected=True)
         if comparable != prev:
             raise JsonLdError("protected term redefinition", key)
         defn = comparable
@@ -529,6 +531,9 @@ def _create_term_definition(
             if not isinstance(val["@prefix"], bool):
                 raise JsonLdError("invalid @prefix value", term)
 
+        direction = val.get("@direction")
+        if direction not in (None, "ltr", "rtl"):
+            raise JsonLdError("invalid base direction", term)
         has_lang = "@language" in val
         lang_val = val.get("@language")
         if lang_val is not None and not isinstance(lang_val, str):
@@ -551,6 +556,9 @@ def _create_term_definition(
                 protected=t_prot,
                 language=term_lang,
                 has_language=has_lang,
+                index=val.get("@index"),
+                direction=direction,
+                has_direction="@direction" in val,
                 nest=nest_val,
                 local_context=[None] if "@context" in val and val["@context"] is None else val.get("@context"),
             ),
@@ -627,11 +635,19 @@ def process_context(
     document_loader: DocumentLoader | None = None,
     _remote_stack: tuple[str, ...] = (),
     _validate_scoped: bool = True,
+    _propagate: bool = True,
 ) -> ActiveContext:
     """W3C JSON-LD 1.1 Context Processing Algorithm (§4.1)."""
     cur_base = active_context.base_iri if active_context.base_iri is not None else base_iri
     cur_vocab = active_context.vocab
     cur_lang = active_context.language
+    direction = active_context.direction
+    document_base = active_context.document_base if active_context.document_base is not None else base_iri
+    previous = active_context.previous
+    if isinstance(local_context, Mapping):
+        _propagate = local_context.get("@propagate", _propagate)
+    if not _propagate and previous is None:
+        previous = active_context
     terms: dict[str, TermDefinition] = dict(active_context.terms)
 
     entries = local_context if isinstance(local_context, list) else [local_context]
@@ -639,7 +655,9 @@ def process_context(
         if entry is None:
             if not override_protected and any(t.protected for t in terms.values()):
                 raise JsonLdError("invalid context nullification", "protected terms exist")
-            cur_base = base_iri
+            cur_base = document_base
+            direction = None
+            previous = None if _propagate else active_context
             cur_vocab = None
             cur_lang = None
             terms = {}
@@ -652,17 +670,19 @@ def process_context(
                 raise JsonLdError("context overflow", url)
             sub = _load_context(url, document_loader)
             merged = process_context(
-                ActiveContext(base_iri=cur_base, vocab=cur_vocab, language=cur_lang, terms=terms),
+                ActiveContext(cur_base, cur_vocab, cur_lang, terms, direction, document_base, previous),
                 sub,
-                base_iri=cur_base,
                 override_protected=override_protected,
                 document_loader=document_loader,
                 _remote_stack=(*_remote_stack, url),
                 _validate_scoped=_validate_scoped,
+                _propagate=_propagate,
             )
             cur_base = merged.base_iri
             cur_vocab = merged.vocab
             cur_lang = merged.language
+            direction = merged.direction
+            previous = merged.previous
             terms = dict(merged.terms)
             continue
         if not isinstance(entry, Mapping):
@@ -701,6 +721,10 @@ def process_context(
                 cur_vocab = expand_iri(snapshot, vval, vocab=True, document_relative=True)
             else:
                 raise JsonLdError("invalid vocab mapping", repr(vval))
+        if "@direction" in entry:
+            direction = entry["@direction"]
+            if direction not in (None, "ltr", "rtl"):
+                raise JsonLdError("invalid base direction", repr(direction))
         if "@language" in entry:
             lval = entry["@language"]
             if lval is None:
@@ -780,7 +804,7 @@ def process_context(
                 except JsonLdError as exc:
                     raise JsonLdError("invalid scoped context", key) from exc
 
-    return ActiveContext(base_iri=cur_base, vocab=cur_vocab, language=cur_lang, terms=terms)
+    return ActiveContext(cur_base, cur_vocab, cur_lang, terms, direction, document_base, previous)
 
 
 def _expand_value(active_context: ActiveContext, active_property: str | None, value: Any) -> Any:
@@ -799,11 +823,87 @@ def _expand_value(active_context: ActiveContext, active_property: str | None, va
         lang = term_def.language if (term_def is not None and term_def.has_language) else active_context.language
         if lang is not None:
             result["@language"] = lang
+        direction = term_def.direction if term_def and term_def.has_direction else active_context.direction
+        if direction:
+            result["@direction"] = direction
     return result
 
 
 def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else [value]
+
+
+def _value_object(ctx: ActiveContext, element: dict[str, Any]) -> dict[str, Any] | None:
+    # Apply expansion steps 13.3–13.4 before validating the value-object shape.
+    # Building a dict directly loses colliding literal/alias keywords.
+    fields: dict[str, Any] = {}
+    multiple_types = False
+    type_shapes_valid = True
+    for key, raw in element.items():
+        if key == "@context":
+            continue
+        prop = expand_iri(ctx, key, vocab=True)
+        if prop is None or (prop not in _KEYWORDS and ":" not in prop):
+            continue
+        if prop == "@type":
+            type_shapes_valid = type_shapes_valid and (
+                isinstance(raw, str) or (isinstance(raw, list) and all(isinstance(t, str) for t in raw))
+            )
+        if prop in fields and prop in _KEYWORDS:
+            if prop == "@type":
+                # Expansion merges duplicate @type entries into an array.
+                # Only the fact of the merge matters for value validation.
+                multiple_types = True
+            elif prop != "@included":
+                raise JsonLdError("colliding keywords", prop)
+        fields[prop] = raw
+    if "@language" in fields and not isinstance(fields["@language"], str):
+        raise JsonLdError("invalid language-tagged string")
+    if "@direction" in fields and fields["@direction"] not in ("ltr", "rtl"):
+        raise JsonLdError("invalid base direction")
+    if fields.keys() - {"@value", "@language", "@type", "@index", "@direction"} or (
+        "@type" in fields and ("@language" in fields or "@direction" in fields)
+    ):
+        raise JsonLdError("invalid value object")
+    value = fields["@value"]
+    result: dict[str, Any] = {"@value": value}
+    if "@index" in fields:
+        if not isinstance(fields["@index"], str):
+            raise JsonLdError("invalid @index value")
+        result["@index"] = fields["@index"]
+    if multiple_types:
+        if not type_shapes_valid:
+            raise JsonLdError("invalid type value")
+        if value is None:
+            return None
+        raise JsonLdError("invalid typed value")
+    if "@type" in fields:
+        dtype = fields["@type"]
+        if not isinstance(dtype, str):
+            raise JsonLdError("invalid typed value", repr(dtype))
+        expanded = expand_iri(ctx, dtype, vocab=True, document_relative=True)
+        if expanded is None or (expanded != "@json" and not _is_absolute_iri(expanded)):
+            raise JsonLdError("invalid typed value", dtype)
+        result["@type"] = expanded
+        if expanded == "@json":
+            return result
+    if value is None:
+        return None
+    if isinstance(value, (list, dict)):
+        raise JsonLdError("invalid value object value", repr(value))
+    if "@language" in fields:
+        if not isinstance(value, str):
+            raise JsonLdError("invalid language-tagged value")
+        result["@language"] = fields["@language"].lower()
+    if "@direction" in fields:
+        result["@direction"] = fields["@direction"]
+    return result
+
+
+def _property_context(ctx: ActiveContext, term: TermDefinition | None, loader: DocumentLoader | None) -> ActiveContext:
+    if term is None or term.local_context is None:
+        return ctx
+    return process_context(ctx, term.local_context, override_protected=True, document_loader=loader)
 
 
 def _expand_element(
@@ -812,115 +912,94 @@ def _expand_element(
     element: Any,
     *,
     document_loader: DocumentLoader | None,
+    from_map: bool = False,
 ) -> Any:
     if element is None:
         return None
+    term = active_context.terms.get(active_property) if active_property is not None else None
+    free = active_property in (None, "@graph")
     if not isinstance(element, (dict, list)):
-        if active_property is None or active_property == "@graph":
+        if free:
             return None
-        return _expand_value(active_context, active_property, element)
+        return _expand_value(_property_context(active_context, term, document_loader), active_property, element)
     if isinstance(element, list):
         out: list[Any] = []
-        term_def = active_context.terms.get(active_property) if active_property is not None else None
-        is_list_container = term_def is not None and "@list" in term_def.containers
         for item in element:
-            expanded = _expand_element(active_context, active_property, item, document_loader=document_loader)
+            expanded = _expand_element(
+                active_context, active_property, item, document_loader=document_loader, from_map=from_map
+            )
             if expanded is None:
                 continue
-            if isinstance(expanded, list) and not is_list_container:
-                out.extend(expanded)
-            else:
-                out.append(expanded)
+            if isinstance(expanded, list) and term and "@list" in term.containers:
+                expanded = {"@list": expanded}
+            out.extend(_as_list(expanded))
         return out
 
-    # Mapping / object node.
+    # Non-propagating scopes still apply to references, values and map entries.
     ctx = active_context
+    if ctx.previous is not None and not from_map:
+        keys = [expand_iri(ctx, k, vocab=True) for k in element]
+        if "@value" not in keys and keys != ["@id"]:
+            ctx = ctx.previous
+    ctx = _property_context(ctx, term, document_loader)
     if "@context" in element:
         ctx = process_context(ctx, element["@context"], document_loader=document_loader)
+    if active_property == "@reverse" and any(
+        k != "@context" and expand_iri(ctx, k, vocab=True) in _KEYWORDS for k in element
+    ):
+        raise JsonLdError("invalid reverse property map")
+    if any(expand_iri(ctx, k, vocab=True) == "@value" for k in element):
+        obj = _value_object(ctx, element)
+        return None if free else obj
 
-    # Value objects keep datatype IRIs as strings rather than node @type lists.
-    if "@value" in element or any(k in ctx.terms and ctx.terms[k].iri == "@value" for k in element):
-        element = {expand_iri(ctx, k, vocab=True): v for k, v in element.items()}
-        value = element["@value"]
-        value_result: dict[str, Any] = {"@value": value}
-        if "@index" in element:
-            value_result["@index"] = element["@index"]
-        if "@type" in element:
-            dtype = element["@type"]
-            if not isinstance(dtype, str):
-                raise JsonLdError("invalid typed value", repr(dtype))
-            expanded_dtype = expand_iri(ctx, dtype, vocab=True, document_relative=True)
-            if expanded_dtype is None or (expanded_dtype != "@json" and not _is_absolute_iri(expanded_dtype)):
-                raise JsonLdError("invalid typed value", dtype)
-            value_result["@type"] = expanded_dtype
-        if value_result.get("@type") != "@json":
-            if value is None:
-                return None
-            if isinstance(value, (list, dict)):
-                raise JsonLdError("invalid value object value", repr(value))
-        if "@language" in element:
-            lang = element["@language"]
-            if isinstance(lang, str):
-                value_result["@language"] = lang.lower()
-        if "@direction" in element and isinstance(element["@direction"], str):
-            value_result["@direction"] = element["@direction"]
-        return value_result
-
-    # Apply type-scoped contexts from @type terms.
     type_ctx = ctx
-    for k, v in element.items():
-        if expand_iri(ctx, k, vocab=True) != "@type":
-            continue
-        for t in sorted(t for t in _as_list(v) if isinstance(t, str)):
+    for key in sorted(k for k in element if expand_iri(ctx, k, vocab=True) == "@type"):
+        for t in sorted(t for t in _as_list(element[key]) if isinstance(t, str)):
             if t in ctx.terms and ctx.terms[t].local_context is not None:
                 type_ctx = process_context(
-                    type_ctx,
-                    ctx.terms[t].local_context,
-                    override_protected=False,
-                    document_loader=document_loader,
+                    type_ctx, ctx.terms[t].local_context, document_loader=document_loader, _propagate=False
                 )
 
     result: dict[str, Any] = {}
-    nested_items: list[tuple[str, Any]] = []
-    for k, v in element.items():
-        if k == "@nest":
-            for ni in _as_list(v):
-                if not isinstance(ni, Mapping):
-                    raise JsonLdError("invalid @nest value", repr(ni))
-                nested_items.extend(ni.items())
-        else:
-            nested_items.append((k, v))
 
-    for key, value in nested_items:
-        if key == "@context":
-            continue
-        term_def = type_ctx.terms.get(key)
-        if term_def is not None and term_def.iri == "@nest":
-            for ni in _as_list(value):
-                if not isinstance(ni, Mapping):
-                    raise JsonLdError("invalid @nest value", repr(ni))
-                for nk, nv in ni.items():
-                    _expand_property_into(
-                        result, type_ctx, ctx, nk, nv, active_property=active_property, document_loader=document_loader
-                    )
-            continue
-        _expand_property_into(
-            result, type_ctx, ctx, key, value, active_property=active_property, document_loader=document_loader
-        )
+    def collect(scope: ActiveContext, fields: Mapping[str, Any]) -> None:
+        nests = []
+        for key, value in fields.items():
+            if key == "@context":
+                continue
+            prop = expand_iri(scope, key, vocab=True)
+            if prop == "@nest":
+                nests.append((key, value))
+                continue
+            _expand_property_into(
+                result, scope, ctx, key, value, active_property=active_property, document_loader=document_loader
+            )
+        for name, raw in nests:
+            nested = _property_context(scope, scope.terms.get(name), document_loader)
+            for child in _as_list(raw):
+                if not isinstance(child, Mapping) or any(expand_iri(nested, k, vocab=True) == "@value" for k in child):
+                    raise JsonLdError("invalid @nest value", name)
+                collect(nested, child)
 
-    if "@value" in result:
-        if result["@value"] is None:
-            return None
-        return result
-    if "@list" in result:
-        return result
-    if "@set" in result:
-        return result["@set"]
-    if not result:
-        return {} if active_property not in (None, "@graph") else None
-    if len(result) == 1 and "@language" in result:
+    collect(type_ctx, element)
+    if "@list" in result or "@set" in result:
+        if len(result.keys() - {"@index"}) != 1:
+            raise JsonLdError("invalid set or list object")
+        if "@set" in result:
+            return result["@set"]
+    if free and (not result or "@list" in result or result.keys() == {"@id"}):
+        return None
+    if result.keys() == {"@language"}:
         return None
     return result
+
+
+def _append_reverse(result: dict[str, Any], prop: str, values: Any) -> None:
+    if values is None:
+        return
+    if any("@value" in v or "@list" in v for v in _as_list(values)):
+        raise JsonLdError("invalid reverse property value")
+    _append_prop(result.setdefault("@reverse", {}), prop, values)
 
 
 def _append_prop(target: dict[str, Any], prop: str, val: Any) -> None:
@@ -966,18 +1045,23 @@ def _expand_property_into(
         if types:
             result.setdefault("@type", []).extend(types)
         return
-    if key == "@value":
-        result["@value"] = value
+    if key == "@index":
+        if not isinstance(value, str):
+            raise JsonLdError("invalid @index value")
+        result[key] = value
         return
-    if key == "@language":
-        if isinstance(value, str):
-            result["@language"] = value.lower()
+    if key in ("@direction", "@language"):
+        if key == "@language" and not isinstance(value, str):
+            raise JsonLdError("invalid language-tagged string")
+        if key == "@direction" and value not in ("ltr", "rtl"):
+            raise JsonLdError("invalid base direction")
+        result[key] = value.lower()
         return
     if key == "@list":
-        expanded_list = _expand_element(
-            type_ctx, active_property or "@list", _as_list(value), document_loader=document_loader
-        )
-        result["@list"] = expanded_list if isinstance(expanded_list, list) else []
+        if active_property is not None and active_property != "@graph":
+            result["@list"] = _expand_element(
+                type_ctx, active_property, _as_list(value), document_loader=document_loader
+            )
         return
     if key == "@set":
         result["@set"] = _expand_element(type_ctx, active_property, value, document_loader=document_loader)
@@ -987,22 +1071,21 @@ def _expand_property_into(
         result["@graph"] = _as_list(expanded_graph) if expanded_graph is not None else []
         return
     if key == "@included":
-        inc = _expand_element(type_ctx, None, value, document_loader=document_loader)
-        if inc is not None:
-            result.setdefault("@included", []).extend(_as_list(inc))
+        inc = _expand_element(type_ctx, "@included", _as_list(value), document_loader=document_loader)
+        if any("@value" in item or "@list" in item for item in inc):
+            raise JsonLdError("invalid @included value")
+        result.setdefault("@included", []).extend(inc)
         return
     if key == "@reverse":
         if not isinstance(value, Mapping):
             raise JsonLdError("invalid @reverse value", repr(value))
-        rev_map: dict[str, Any] = result.setdefault("@reverse", {})
-        for rk, rv in value.items():
-            exp_rk = expand_iri(type_ctx, rk, vocab=True, document_relative=False)
-            if exp_rk in _KEYWORDS:
-                raise JsonLdError("invalid reverse property map", rk)
-            if exp_rk is None or ":" not in exp_rk:
-                continue
-            exp_rv = _expand_element(type_ctx, rk, rv, document_loader=document_loader)
-            _append_prop(rev_map, exp_rk, exp_rv)
+        reverse = _expand_element(type_ctx, "@reverse", value, document_loader=document_loader)
+        for prop, values in reverse.items():
+            if prop == "@reverse":
+                for forward, items in values.items():
+                    _append_prop(result, forward, items)
+            else:
+                _append_reverse(result, prop, values)
         return
 
     term_def = type_ctx.terms.get(key)
@@ -1015,84 +1098,74 @@ def _expand_property_into(
         _append_prop(result, expanded_prop, {"@value": value, "@type": "@json"})
         return
 
-    prop_ctx = type_ctx
-    if term_def is not None and term_def.local_context is not None:
-        prop_ctx = process_context(
-            type_ctx,
-            term_def.local_context,
-            override_protected=True,
-            document_loader=document_loader,
-        )
-
-    containers = term_def.containers if term_def is not None else ()
+    containers = term_def.containers if term_def else ()
     expanded_val: Any
-    if "@list" in containers:
-        items = _expand_element(prop_ctx, key, _as_list(value), document_loader=document_loader)
-        expanded_val = {"@list": items if isinstance(items, list) else []}
-    elif "@language" in containers and isinstance(value, Mapping):
-        lang_vals: list[dict[str, Any]] = []
-        for lang_key, lv in value.items():
-            for item in _as_list(lv):
+    if "@language" in containers and isinstance(value, Mapping):
+        expanded_val = []
+        direction = term_def.direction if term_def and term_def.has_direction else type_ctx.direction
+        for lang_key, values in value.items():
+            for item in _as_list(values):
                 if item is None:
                     continue
                 if not isinstance(item, str):
                     raise JsonLdError("invalid language map value", repr(item))
                 entry: dict[str, Any] = {"@value": item}
-                if expand_iri(prop_ctx, lang_key, vocab=True) != "@none":
+                if expand_iri(type_ctx, lang_key, vocab=True) != "@none":
                     entry["@language"] = lang_key.lower()
-                lang_vals.append(entry)
-        expanded_val = lang_vals
-    elif "@index" in containers and isinstance(value, Mapping):
-        idx_vals: list[Any] = []
-        for idx_key, iv in value.items():
-            for item in _as_list(_expand_element(prop_ctx, key, iv, document_loader=document_loader)):
-                if (
-                    isinstance(item, dict)
-                    and "@index" not in item
-                    and expand_iri(prop_ctx, idx_key, vocab=True) != "@none"
-                ):
-                    item = dict(item, **{"@index": idx_key})
-                idx_vals.append(item)
-        expanded_val = idx_vals
-    elif "@id" in containers and isinstance(value, Mapping):
-        id_vals: list[Any] = []
-        for id_key, iv in value.items():
-            map_id = (
-                None
-                if expand_iri(prop_ctx, id_key, vocab=True) == "@none"
-                else expand_iri(prop_ctx, id_key, vocab=False, document_relative=True)
-            )
-            for item in _as_list(_expand_element(prop_ctx, key, iv, document_loader=document_loader)):
-                if isinstance(item, dict) and map_id is not None and "@id" not in item:
-                    item = dict(item, **{"@id": map_id})
-                id_vals.append(item)
-        expanded_val = id_vals
-    elif "@type" in containers and isinstance(value, Mapping):
-        ty_vals: list[Any] = []
-        for ty_key, tv in value.items():
-            map_ty = expand_iri(prop_ctx, ty_key, vocab=True, document_relative=True)
-            if map_ty == "@none":
-                map_ty = None
-            map_ctx = prop_ctx
-            scoped = prop_ctx.terms.get(ty_key)
-            if scoped is not None and scoped.local_context is not None:
-                map_ctx = process_context(prop_ctx, scoped.local_context, document_loader=document_loader)
-            for item in _as_list(_expand_element(map_ctx, key, tv, document_loader=document_loader)):
-                if isinstance(item, dict) and map_ty is not None:
-                    item = dict(item)
-                    if "@value" in item:
-                        raise JsonLdError("invalid type mapping", key)
-                    item.setdefault("@type", []).insert(0, map_ty)
-                ty_vals.append(item)
-        expanded_val = ty_vals
+                if direction:
+                    entry["@direction"] = direction
+                expanded_val.append(entry)
+    elif term_def and isinstance(value, Mapping) and any(c in containers for c in ("@index", "@id", "@type")):
+        expanded_val = _expand_map(type_ctx, key, term_def, value, document_loader)
     else:
-        expanded_val = _expand_element(prop_ctx, key, value, document_loader=document_loader)
-
-    if term_def is not None and term_def.reverse:
-        rev_map = result.setdefault("@reverse", {})
-        _append_prop(rev_map, expanded_prop, expanded_val)
+        expanded_val = _expand_element(type_ctx, key, value, document_loader=document_loader)
+    if expanded_val is None:
+        return
+    if "@list" in containers and not (isinstance(expanded_val, dict) and "@list" in expanded_val):
+        expanded_val = {"@list": _as_list(expanded_val)}
+    if "@graph" in containers and "@id" not in containers and "@index" not in containers:
+        expanded_val = [{"@graph": [item]} for item in _as_list(expanded_val)]
+    if term_def and term_def.reverse:
+        _append_reverse(result, expanded_prop, expanded_val)
     else:
         _append_prop(result, expanded_prop, expanded_val)
+
+
+def _expand_map(
+    ctx: ActiveContext, key: str, term: TermDefinition, values: Mapping[str, Any], loader: DocumentLoader | None
+) -> list[dict[str, Any]]:
+    out = []
+    containers = term.containers
+    for index, raw in values.items():
+        scope = ctx
+        if "@id" in containers or "@type" in containers:
+            scope = ctx.previous or ctx
+        if "@type" in containers:
+            scoped = scope.terms.get(index)
+            if scoped and scoped.local_context is not None:
+                scope = process_context(scope, scoped.local_context, document_loader=loader, _propagate=False)
+        items = _expand_element(scope, key, _as_list(raw), document_loader=loader, from_map=True)
+        expanded_index = expand_iri(ctx, index, vocab=True, document_relative=True)
+        for item in items:
+            if "@graph" in containers and not ("@graph" in item and item.keys() <= {"@graph", "@id", "@index"}):
+                item = {"@graph": [item]}
+            if expanded_index != "@none":
+                if "@index" in containers:
+                    if term.index is None:
+                        item.setdefault("@index", index)
+                    else:
+                        if "@value" in item:
+                            raise JsonLdError("invalid value object")
+                        prop = expand_iri(ctx, term.index, vocab=True)
+                        item.setdefault(prop, []).insert(0, _expand_value(ctx, term.index, index))
+                elif "@id" in containers:
+                    item.setdefault("@id", expand_iri(ctx, index, document_relative=True))
+                elif "@type" in containers and expanded_index is not None:
+                    if "@value" in item:
+                        raise JsonLdError("invalid type mapping", key)
+                    item.setdefault("@type", []).insert(0, expanded_index)
+            out.append(item)
+    return out
 
 
 def expand(
@@ -1104,7 +1177,7 @@ def expand(
 ) -> list[dict[str, Any]]:
     """W3C JSON-LD 1.1 Expansion Algorithm (§5.1). Idempotent on expanded documents."""
     parsed = json.loads(document) if isinstance(document, str) else document
-    ctx = ActiveContext(base_iri=base)
+    ctx = ActiveContext(base_iri=base, document_base=base)
     if expand_context is not None:
         ctx = process_context(ctx, expand_context, base_iri=base, document_loader=document_loader)
     expanded = _expand_element(ctx, None, parsed, document_loader=document_loader)
@@ -1585,7 +1658,9 @@ def to_rdf(
                     obj = _object_to_rdf(val, g_col, issuer, quads)
                     if obj is not None:
                         quads.append((subject, prop, obj, g_col))
-    return _quads_table(quads)
+    # Dropping @index (or direction) can collapse distinct expanded values
+    # onto the same RDF quad. Deduplicate after list cells have identifiers.
+    return _quads_table(list(dict.fromkeys(quads)))
 
 
 def from_rdf(

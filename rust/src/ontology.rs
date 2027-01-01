@@ -828,6 +828,8 @@ struct TermDef {
     local_context: Option<JVal>,
     // Absent inherits the default, explicit null clears it.
     language: Option<Option<String>>,
+    index: Option<String>,
+    direction: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -836,6 +838,7 @@ struct ActiveContext {
     vocab: Option<String>,
     terms: HashMap<String, TermDef>,
     language: Option<String>,
+    previous: Option<Arc<ActiveContext>>,
 }
 
 fn is_keyword(s: &str) -> bool {
@@ -895,16 +898,15 @@ fn check_mapping(iri: Option<&str>, term: &str, reverse: bool) -> Result<(), Str
     }
 }
 
-fn resolve_alias_keyword(key: &str, ctx: &ActiveContext) -> String {
+fn resolve_alias_keyword<'a>(key: &'a str, ctx: &'a ActiveContext) -> &'a str {
     if is_keyword(key) {
-        return key.to_string();
+        return key;
     }
-    if let Some(iri) = ctx.terms.get(key).and_then(|def| def.iri.as_deref()) {
-        if is_keyword(iri) {
-            return iri.to_string();
-        }
-    }
-    key.to_string()
+    ctx.terms
+        .get(key)
+        .and_then(|def| def.iri.as_deref())
+        .filter(|iri| is_keyword(iri))
+        .unwrap_or(key)
 }
 
 fn escape_rdf_literal(lexical: &str) -> String {
@@ -949,38 +951,68 @@ fn compact_iri_parts(value: &str) -> Option<(&str, &str)> {
     Some((prefix, suffix))
 }
 
+// Merge relative paths before removing dot segments. Queries and fragments
+// are opaque, and a network-path reference replaces the entire authority.
 fn resolve_relative_iri(base: &str, rel: &str) -> String {
     if rel.is_empty() {
         return base.to_string();
     }
-    if is_absolute_iri(rel) || rel.starts_with("_:") {
+    if base.is_empty() || is_absolute_iri(rel) || rel.starts_with("_:") {
         return rel.to_string();
     }
+    let base = base.split('#').next().unwrap_or(base);
     if rel.starts_with('#') {
-        let root = base.split('#').next().unwrap_or(base);
-        return format!("{root}{rel}");
+        return format!("{base}{rel}");
     }
-    if rel.starts_with('/') {
-        if let Some(scheme_end) = base.find("://") {
-            let after_scheme = &base[scheme_end + 3..];
-            let authority_end = after_scheme.find('/').unwrap_or(after_scheme.len());
-            let origin = &base[..scheme_end + 3 + authority_end];
-            return format!("{origin}{rel}");
+    let base = base.split('?').next().unwrap_or(base);
+    if rel.starts_with('?') {
+        return format!("{base}{rel}");
+    }
+    let (path, tail) = rel.split_at(rel.find(['?', '#']).unwrap_or(rel.len()));
+    let merged = if path.starts_with("//") {
+        let scheme = base.split_once(':').map_or("", |(s, _)| &base[..=s.len()]);
+        format!("{scheme}{path}")
+    } else {
+        let origin_end = authority_end(base);
+        let root = &base[..origin_end];
+        let old = &base[origin_end..];
+        if path.starts_with('/') {
+            format!("{root}{path}")
+        } else if let Some((dir, _)) = old.rsplit_once('/') {
+            format!("{root}{dir}/{path}")
+        } else if !root.is_empty() {
+            format!("{root}/{path}")
+        } else {
+            path.to_string()
+        }
+    };
+    let (origin, path) = merged.split_at(authority_end(&merged));
+    let mut segments = Vec::new();
+    for part in path.strip_prefix('/').unwrap_or(path).split('/') {
+        match part {
+            "." => (),
+            ".." => {
+                segments.pop();
+            }
+            other => segments.push(other),
         }
     }
-    let root = base.split('#').next().unwrap_or(base);
-    let root = root.split('?').next().unwrap_or(root);
-    if root
-        .split_once("://")
-        .is_some_and(|(_, authority)| !authority.contains('/'))
-    {
-        return format!("{root}/{rel}");
+    if path.ends_with("/.") || path.ends_with("/..") {
+        segments.push("");
     }
-    if let Some(slash) = root.rfind('/') {
-        format!("{}{rel}", &root[..=slash])
+    let slash = if path.starts_with('/') { "/" } else { "" };
+    format!("{origin}{slash}{}{tail}", segments.join("/"))
+}
+
+fn authority_end(iri: &str) -> usize {
+    let start = if iri.starts_with("//") {
+        2
+    } else if let Some(i) = iri.find("://") {
+        i + 3
     } else {
-        format!("{root}/{rel}")
-    }
+        return 0;
+    };
+    iri[start..].find('/').map_or(iri.len(), |i| start + i)
 }
 
 fn expand_iri_ctx(
@@ -1060,6 +1092,8 @@ fn apply_w3c_recommended_context(ctx: &mut ActiveContext, protected: bool) -> Re
             nest: None,
             local_context: None,
             language: None,
+            index: None,
+            direction: None,
         };
         insert_term(ctx, prefix, def, false)?;
     }
@@ -1081,6 +1115,8 @@ fn apply_jcube_measure_context(ctx: &mut ActiveContext) -> Result<(), String> {
             nest: None,
             local_context: None,
             language: None,
+            index: None,
+            direction: None,
         },
         false,
     )?;
@@ -1113,6 +1149,8 @@ fn apply_jcube_measure_context(ctx: &mut ActiveContext) -> Result<(), String> {
                 nest: None,
                 local_context: None,
                 language: None,
+                index: None,
+                direction: None,
             },
             false,
         )?;
@@ -1152,6 +1190,8 @@ fn apply_jcube_measure_context(ctx: &mut ActiveContext) -> Result<(), String> {
                 nest: None,
                 local_context: None,
                 language: None,
+                index: None,
+                direction: None,
             },
             false,
         )?;
@@ -1265,6 +1305,8 @@ fn create_term_definition(
                 nest: None,
                 local_context: None,
                 language: None,
+                index: None,
+                direction: None,
             };
             insert_term(ctx, term, def, override_protected)?;
         }
@@ -1287,6 +1329,8 @@ fn create_term_definition(
                 nest: None,
                 local_context: None,
                 language: None,
+                index: None,
+                direction: None,
             };
             insert_term(ctx, term, def, override_protected)?;
         }
@@ -1301,6 +1345,8 @@ fn create_term_definition(
             let mut scoped_ctx: Option<JVal> = None;
             let mut saw_id = false;
             let mut language = None;
+            let mut index = None;
+            let mut direction = None;
 
             // Resolve datatype dependencies before @id, independently of member order.
             if let Some((_, tv)) = tpairs.iter().find(|(k, _)| k == "@type") {
@@ -1395,6 +1441,18 @@ fn create_term_definition(
                         }
                         nest = Some(s.clone());
                     }
+                    "@index" => {
+                        if let JVal::Str(s) = tv {
+                            index = Some(s.clone());
+                        }
+                    }
+                    "@direction" => {
+                        direction = Some(match tv {
+                            JVal::Null => None,
+                            JVal::Str(s) if matches!(s.as_str(), "rtl" | "ltr") => Some(s.clone()),
+                            _ => return Err("invalid base direction".into()),
+                        });
+                    }
                     "@language" => {
                         language = Some(match tv {
                             JVal::Null => None,
@@ -1470,6 +1528,8 @@ fn create_term_definition(
                 protected: term_protected,
                 nest,
                 local_context: scoped_ctx,
+                index,
+                direction,
                 language,
             };
             insert_term(ctx, term, def, override_protected)?;
@@ -1529,7 +1589,7 @@ fn process_context(
     local: &JVal,
     override_protected: bool,
 ) -> Result<ActiveContext, String> {
-    process_context_inner(base_ctx, local, override_protected, true)
+    process_context_inner(base_ctx, local, override_protected, true, true)
 }
 
 fn process_context_inner(
@@ -1537,8 +1597,22 @@ fn process_context_inner(
     local: &JVal,
     override_protected: bool,
     validate_scoped: bool,
+    propagate: bool,
 ) -> Result<ActiveContext, String> {
+    let propagate = match local {
+        JVal::Obj(pairs) => pairs
+            .iter()
+            .find_map(|(k, v)| match v {
+                JVal::Bool(b) if k == "@propagate" => Some(*b),
+                _ => None,
+            })
+            .unwrap_or(propagate),
+        _ => propagate,
+    };
     let mut ctx = base_ctx.clone();
+    if !propagate && ctx.previous.is_none() {
+        ctx.previous = Some(Arc::new(base_ctx.clone()));
+    }
     let entries: Vec<&JVal> = match local {
         JVal::Arr(arr) => arr.iter().collect(),
         other => vec![other],
@@ -1550,6 +1624,9 @@ fn process_context_inner(
                     return Err("invalid context nullification: protected terms exist".into());
                 }
                 ctx = ActiveContext::default();
+                if !propagate {
+                    ctx.previous = Some(Arc::new(base_ctx.clone()));
+                }
             }
             JVal::Str(url) => {
                 if is_w3c_rc_url(url) {
@@ -1588,6 +1665,12 @@ fn process_context_inner(
                             }
                             _ => return Err("invalid @import value".into()),
                         },
+                        "@direction"
+                            if !matches!(v, JVal::Null)
+                                && !matches!(v,JVal::Str(s) if matches!(s.as_str(),"ltr"|"rtl")) =>
+                        {
+                            return Err("invalid base direction".into())
+                        }
                         "@propagate" if !matches!(v, JVal::Bool(_)) => {
                             return Err("invalid @propagate value".into())
                         }
@@ -1647,6 +1730,8 @@ fn process_context_inner(
                             nest: None,
                             local_context: None,
                             language: None,
+                            index: None,
+                            direction: None,
                         };
                         insert_term(&mut ctx, k, def, override_protected)?;
                     } else if is_keyword(k) {
@@ -1687,7 +1772,7 @@ fn process_context_inner(
                             }
                         }
                         if validate_scoped && field == "@context" {
-                            process_context_inner(&ctx, raw, true, false)
+                            process_context_inner(&ctx, raw, true, false, true)
                                 .map_err(|_| format!("invalid scoped context: {key}"))?;
                         }
                     }
@@ -1699,583 +1784,7 @@ fn process_context_inner(
     Ok(ctx)
 }
 
-struct QuadSink {
-    bseq: usize,
-    subjects: Vec<String>,
-    predicates: Vec<String>,
-    objects: Vec<String>,
-    graphs: Vec<String>,
-}
-
-impl QuadSink {
-    fn new() -> Self {
-        Self {
-            bseq: 0,
-            subjects: Vec::new(),
-            predicates: Vec::new(),
-            objects: Vec::new(),
-            graphs: Vec::new(),
-        }
-    }
-    fn fresh_bnode(&mut self) -> String {
-        self.bseq += 1;
-        format!("_:b{}", self.bseq)
-    }
-    fn emit(&mut self, s: String, p: String, o: String, g: &str) {
-        self.subjects.push(s);
-        self.predicates.push(p);
-        self.objects.push(o);
-        self.graphs.push(g.to_string());
-    }
-}
-
-fn emit_rdf_list(
-    items: &[JVal],
-    ctx: &ActiveContext,
-    term_def: Option<&TermDef>,
-    graph: &str,
-    sink: &mut QuadSink,
-) -> Result<String, String> {
-    if items.is_empty() {
-        return Ok(RDF_NIL.to_string());
-    }
-    let head = sink.fresh_bnode();
-    let mut cur = head.clone();
-    for (idx, item) in items.iter().enumerate() {
-        if let Some(obj) = extract_value_or_node(item, ctx, term_def, graph, sink)? {
-            sink.emit(cur.clone(), RDF_FIRST.to_string(), obj, graph);
-        }
-        if idx + 1 < items.len() {
-            let next = sink.fresh_bnode();
-            sink.emit(cur, RDF_REST.to_string(), next.clone(), graph);
-            cur = next;
-        } else {
-            sink.emit(cur, RDF_REST.to_string(), RDF_NIL.to_string(), graph);
-            break;
-        }
-    }
-    Ok(head)
-}
-
-fn extract_value_or_node(
-    val: &JVal,
-    ctx: &ActiveContext,
-    term_def: Option<&TermDef>,
-    graph: &str,
-    sink: &mut QuadSink,
-) -> Result<Option<String>, String> {
-    let type_mapping = term_def.and_then(|d| d.type_mapping.as_deref());
-    let datatype = type_mapping.filter(|t| !is_keyword(t));
-    match val {
-        JVal::Null => Ok(None),
-        JVal::Str(s) => match type_mapping {
-            Some("@id") => Ok(expand_iri_ctx(s, ctx, false, true)),
-            Some("@vocab") => Ok(expand_iri_ctx(s, ctx, true, true)),
-            _ => {
-                let lang = term_def
-                    .and_then(|d| d.language.as_ref())
-                    .unwrap_or(&ctx.language);
-                Ok(Some(encode_rdf_literal(
-                    s,
-                    lang.as_deref().filter(|_| datatype.is_none()),
-                    datatype,
-                )))
-            }
-        },
-        JVal::Num(n) => Ok(Some(encode_rdf_literal(n, None, datatype))),
-        JVal::Bool(b) => Ok(Some(encode_rdf_literal(&b.to_string(), None, datatype))),
-        JVal::Obj(opairs) => {
-            if let Some((_, set_val)) = opairs
-                .iter()
-                .find(|(k, _)| resolve_alias_keyword(k, ctx) == "@set")
-            {
-                let items: Vec<&JVal> = match set_val {
-                    JVal::Arr(a) => a.iter().collect(),
-                    other => vec![other],
-                };
-                // Sets are expanded by the caller; a nested @set object is not a node.
-                if items.len() == 1 {
-                    return extract_value_or_node(items[0], ctx, term_def, graph, sink);
-                }
-                return Ok(None);
-            }
-            if let Some((_, JVal::Arr(list_items))) = opairs.iter().find(|(k, _)| k == "@list") {
-                return Ok(Some(emit_rdf_list(list_items, ctx, term_def, graph, sink)?));
-            }
-            if let Some((_, v)) = opairs
-                .iter()
-                .find(|(k, _)| resolve_alias_keyword(k, ctx) == "@value")
-            {
-                let mut lang = None;
-                let mut dtype = None;
-                for (key, val) in opairs {
-                    match (resolve_alias_keyword(key, ctx).as_str(), val) {
-                        ("@language", JVal::Str(s)) => lang = Some(s.to_lowercase()),
-                        ("@type", JVal::Str(s)) => {
-                            dtype = expand_iri_ctx(s, ctx, true, true);
-                            if !dtype
-                                .as_deref()
-                                .is_some_and(|v| v == "@json" || is_absolute_iri(v))
-                            {
-                                return Err("invalid typed value".into());
-                            }
-                        }
-                        ("@type", _) => return Err("invalid typed value".into()),
-                        _ => (),
-                    }
-                }
-                let language = lang.as_deref();
-                let datatype = dtype.as_deref();
-                if datatype == Some("@json") {
-                    return Ok(Some(json_literal(v)));
-                }
-                return match v {
-                    JVal::Null => Ok(None),
-                    JVal::Str(s) => Ok(Some(encode_rdf_literal(s, language, datatype))),
-                    JVal::Num(n) => Ok(Some(encode_rdf_literal(n, language, datatype))),
-                    JVal::Bool(b) => {
-                        Ok(Some(encode_rdf_literal(&b.to_string(), language, datatype)))
-                    }
-                    _ => Err("invalid value object value".into()),
-                };
-            }
-            if opairs.len() == 1 {
-                if let Some((_, JVal::Str(id))) = opairs.iter().find(|(k, _)| k == "@id") {
-                    return Ok(
-                        expand_iri_ctx(id, ctx, false, true).or_else(|| Some(sink.fresh_bnode()))
-                    );
-                }
-            }
-            extract_jsonld_node(val, ctx, graph, sink)
-        }
-        JVal::Arr(_) => Ok(None),
-    }
-}
-
-struct PropEmitTarget<'a> {
-    subj: &'a str,
-    pred: &'a str,
-    graph: &'a str,
-    reverse: bool,
-}
-
-fn emit_property_values(
-    target: &PropEmitTarget<'_>,
-    raw_val: &JVal,
-    term_def: Option<&TermDef>,
-    ctx: &ActiveContext,
-    sink: &mut QuadSink,
-) -> Result<(), String> {
-    let subj = target.subj;
-    let pred = target.pred;
-    let graph = target.graph;
-    let reverse = target.reverse;
-    if term_def.and_then(|d| d.type_mapping.as_deref()) == Some("@json") {
-        sink.emit(
-            subj.to_string(),
-            pred.to_string(),
-            json_literal(raw_val),
-            graph,
-        );
-        return Ok(());
-    }
-    let prop_ctx = if let Some(scoped) = term_def.and_then(|d| d.local_context.as_ref()) {
-        process_context(ctx, scoped, true)?
-    } else {
-        ctx.clone()
-    };
-
-    let containers = term_def.map(|d| d.containers.as_slice()).unwrap_or(&[]);
-
-    if containers.iter().any(|c| c == "@list") {
-        let items: Vec<JVal> = match raw_val {
-            JVal::Arr(arr) => arr.clone(),
-            JVal::Null => return Ok(()),
-            other => vec![other.clone()],
-        };
-        let list_head = emit_rdf_list(&items, &prop_ctx, term_def, graph, sink)?;
-        if reverse {
-            sink.emit(list_head, pred.to_string(), subj.to_string(), graph);
-        } else {
-            sink.emit(subj.to_string(), pred.to_string(), list_head, graph);
-        }
-        return Ok(());
-    }
-
-    if containers.iter().any(|c| c == "@language") {
-        if let JVal::Obj(map_pairs) = raw_val {
-            for (mk, mv) in map_pairs {
-                let language = if resolve_alias_keyword(mk, &prop_ctx) == "@none" {
-                    None
-                } else {
-                    Some(mk.as_str())
-                };
-                let vals: Vec<&JVal> = match mv {
-                    JVal::Arr(a) => a.iter().collect(),
-                    other => vec![other],
-                };
-                for item in vals {
-                    let obj = match item {
-                        JVal::Str(s) => Some(encode_rdf_literal(s, language, None)),
-                        JVal::Null => None,
-                        _ => return Err("invalid language map value".into()),
-                    };
-                    if let Some(obj) = obj {
-                        if reverse {
-                            sink.emit(obj, pred.to_string(), subj.to_string(), graph);
-                        } else {
-                            sink.emit(subj.to_string(), pred.to_string(), obj, graph);
-                        }
-                    }
-                }
-            }
-            return Ok(());
-        }
-    }
-
-    if containers.iter().any(|c| c == "@index") {
-        if let JVal::Obj(map_pairs) = raw_val {
-            for (_, mv) in map_pairs {
-                let vals: Vec<&JVal> = match mv {
-                    JVal::Arr(a) => a.iter().collect(),
-                    other => vec![other],
-                };
-                for item in vals {
-                    if let Some(obj) =
-                        extract_value_or_node(item, &prop_ctx, term_def, graph, sink)?
-                    {
-                        if reverse {
-                            sink.emit(obj, pred.to_string(), subj.to_string(), graph);
-                        } else {
-                            sink.emit(subj.to_string(), pred.to_string(), obj, graph);
-                        }
-                    }
-                }
-            }
-            return Ok(());
-        }
-    }
-
-    if containers.iter().any(|c| c == "@id") {
-        if let JVal::Obj(map_pairs) = raw_val {
-            for (mk, mv) in map_pairs {
-                let map_id = if resolve_alias_keyword(mk, &prop_ctx) == "@none" {
-                    None
-                } else {
-                    expand_iri_ctx(mk, &prop_ctx, false, true)
-                };
-                let vals: Vec<&JVal> = match mv {
-                    JVal::Arr(a) => a.iter().collect(),
-                    other => vec![other],
-                };
-                for item in vals {
-                    let obj = match (item, &map_id) {
-                        (JVal::Obj(opairs), Some(mid))
-                            if !opairs.iter().any(|(k, _)| k == "@id") =>
-                        {
-                            let mut patched = opairs.clone();
-                            patched.push(("@id".to_string(), JVal::Str(mid.clone())));
-                            extract_jsonld_node(&JVal::Obj(patched), &prop_ctx, graph, sink)?
-                        }
-                        _ => extract_value_or_node(item, &prop_ctx, term_def, graph, sink)?,
-                    };
-                    if let Some(o) = obj {
-                        if reverse {
-                            sink.emit(o, pred.to_string(), subj.to_string(), graph);
-                        } else {
-                            sink.emit(subj.to_string(), pred.to_string(), o, graph);
-                        }
-                    }
-                }
-            }
-            return Ok(());
-        }
-    }
-
-    if containers.iter().any(|c| c == "@type") {
-        if let JVal::Obj(map_pairs) = raw_val {
-            for (mk, mv) in map_pairs {
-                let map_ty = if resolve_alias_keyword(mk, &prop_ctx) == "@none" {
-                    None
-                } else {
-                    expand_iri_ctx(mk, &prop_ctx, true, true)
-                };
-                let scoped = prop_ctx
-                    .terms
-                    .get(mk)
-                    .and_then(|d| d.local_context.as_ref())
-                    .map(|c| process_context(&prop_ctx, c, false))
-                    .transpose()?;
-                let map_ctx = scoped.as_ref().unwrap_or(&prop_ctx);
-                let vals: Vec<&JVal> = match mv {
-                    JVal::Arr(a) => a.iter().collect(),
-                    other => vec![other],
-                };
-                for item in vals {
-                    let obj = match (item, &map_ty) {
-                        (JVal::Obj(opairs), Some(mty)) => {
-                            let mut patched = opairs.clone();
-                            patched.push(("@type".to_string(), JVal::Str(mty.clone())));
-                            extract_jsonld_node(&JVal::Obj(patched), map_ctx, graph, sink)?
-                        }
-                        (JVal::Str(_), Some(mty)) => {
-                            let id = extract_value_or_node(item, map_ctx, term_def, graph, sink)?;
-                            if let Some(node) = &id {
-                                sink.emit(node.clone(), RDF_TYPE.to_string(), mty.clone(), graph);
-                            }
-                            id
-                        }
-                        _ => extract_value_or_node(item, map_ctx, term_def, graph, sink)?,
-                    };
-                    if let Some(o) = obj {
-                        if reverse {
-                            sink.emit(o, pred.to_string(), subj.to_string(), graph);
-                        } else {
-                            sink.emit(subj.to_string(), pred.to_string(), o, graph);
-                        }
-                    }
-                }
-            }
-            return Ok(());
-        }
-    }
-
-    let vals: Vec<&JVal> = match raw_val {
-        JVal::Arr(a) => a.iter().collect(),
-        JVal::Obj(opairs)
-            if opairs
-                .iter()
-                .any(|(k, _)| resolve_alias_keyword(k, &prop_ctx) == "@set") =>
-        {
-            match opairs
-                .iter()
-                .find(|(k, _)| resolve_alias_keyword(k, &prop_ctx) == "@set")
-                .map(|(_, v)| v)
-            {
-                Some(JVal::Arr(a)) => a.iter().collect(),
-                Some(other) => vec![other],
-                None => Vec::new(),
-            }
-        }
-        other => vec![other],
-    };
-    for val in vals {
-        if let Some(obj) = extract_value_or_node(val, &prop_ctx, term_def, graph, sink)? {
-            if reverse {
-                sink.emit(obj, pred.to_string(), subj.to_string(), graph);
-            } else {
-                sink.emit(subj.to_string(), pred.to_string(), obj, graph);
-            }
-        }
-    }
-    Ok(())
-}
-
-fn extract_jsonld_node(
-    node: &JVal,
-    ctx: &ActiveContext,
-    graph: &str,
-    sink: &mut QuadSink,
-) -> Result<Option<String>, String> {
-    match node {
-        JVal::Arr(items) => {
-            for item in items {
-                extract_jsonld_node(item, ctx, graph, sink)?;
-            }
-            Ok(None)
-        }
-        JVal::Obj(pairs) => {
-            let mut local_ctx = ctx.clone();
-            for (k, v) in pairs {
-                if k == "@context" {
-                    local_ctx = process_context(&local_ctx, v, false)?;
-                }
-            }
-            // Apply type-scoped contexts declared on any @type term.
-            let mut type_ctx = local_ctx.clone();
-            for (k, v) in pairs {
-                if resolve_alias_keyword(k, &local_ctx) == "@type" {
-                    let mut tvals: Vec<&JVal> = match v {
-                        JVal::Arr(a) => a.iter().collect(),
-                        other => vec![other],
-                    };
-                    tvals.sort_by_key(|v| match v {
-                        JVal::Str(t) => t.as_str(),
-                        _ => "",
-                    });
-                    for tv in tvals {
-                        if let JVal::Str(ts) = tv {
-                            if let Some(scoped) = local_ctx
-                                .terms
-                                .get(ts)
-                                .and_then(|d| d.local_context.as_ref())
-                            {
-                                type_ctx = process_context(&type_ctx, scoped, false)?;
-                            }
-                        }
-                    }
-                }
-            }
-
-            let mut explicit_id = None;
-            let mut saw_id = false;
-            for (k, v) in pairs {
-                if resolve_alias_keyword(k, &type_ctx) == "@id" {
-                    if saw_id {
-                        return Err("colliding keywords".into());
-                    }
-                    saw_id = true;
-                    let JVal::Str(id) = v else {
-                        return Err("invalid @id value".into());
-                    };
-                    explicit_id = expand_iri_ctx(id, &type_ctx, false, true);
-                }
-            }
-
-            // Handle @graph (default graph if no @id, or named graph if @id is present).
-            if let Some((_, gval)) = pairs
-                .iter()
-                .find(|(k, _)| resolve_alias_keyword(k, &type_ctx) == "@graph")
-            {
-                let target_graph = explicit_id.as_deref().unwrap_or(graph);
-                extract_jsonld_node(gval, &type_ctx, target_graph, sink)?;
-                // Also emit any outer metadata triples attached to the named graph object itself.
-                let has_other_props = pairs.iter().any(|(k, _)| {
-                    let canon = resolve_alias_keyword(k, &type_ctx);
-                    canon != "@context" && canon != "@id" && canon != "@graph"
-                });
-                if !has_other_props {
-                    return Ok(explicit_id);
-                }
-            }
-
-            let subj = explicit_id.unwrap_or_else(|| sink.fresh_bnode());
-
-            // Collect flattened properties including @nest blocks.
-            let mut effective_pairs: Vec<(&str, &JVal)> = Vec::new();
-            for (k, v) in pairs {
-                if k == "@nest" {
-                    let nest_items: Vec<&JVal> = match v {
-                        JVal::Arr(a) => a.iter().collect(),
-                        other => vec![other],
-                    };
-                    for ni in nest_items {
-                        if let JVal::Obj(npairs) = ni {
-                            for (nk, nv) in npairs {
-                                effective_pairs.push((nk.as_str(), nv));
-                            }
-                        } else {
-                            return Err("invalid @nest value".into());
-                        }
-                    }
-                } else {
-                    effective_pairs.push((k.as_str(), v));
-                }
-            }
-
-            for (k, v) in effective_pairs {
-                let canon = resolve_alias_keyword(k, &type_ctx);
-                if matches!(canon.as_str(), "@context" | "@id" | "@graph") {
-                    continue;
-                }
-                if canon == "@included" {
-                    extract_jsonld_node(v, &type_ctx, graph, sink)?;
-                    continue;
-                }
-                if canon == "@reverse" {
-                    if let JVal::Obj(rpairs) = v {
-                        for (rk, rv) in rpairs {
-                            let Some(rpred) = expand_iri_ctx(rk, &type_ctx, true, false) else {
-                                continue;
-                            };
-                            if is_keyword(&rpred) {
-                                return Err("invalid reverse property map".into());
-                            }
-                            if !rpred.contains(':') {
-                                continue;
-                            }
-                            let rdef = type_ctx.terms.get(rk);
-                            let target = PropEmitTarget {
-                                subj: &subj,
-                                pred: &rpred,
-                                graph,
-                                reverse: true,
-                            };
-                            emit_property_values(&target, rv, rdef, &type_ctx, sink)?;
-                        }
-                    } else {
-                        return Err("invalid @reverse value".into());
-                    }
-                    continue;
-                }
-                if canon == "@type" {
-                    let tvals: Vec<&JVal> = match v {
-                        JVal::Arr(a) => a.iter().collect(),
-                        other => vec![other],
-                    };
-                    for tv in tvals {
-                        if let JVal::Str(ts) = tv {
-                            if let Some(expanded_type) = expand_iri_ctx(ts, &local_ctx, true, true)
-                            {
-                                sink.emit(subj.clone(), RDF_TYPE.to_string(), expanded_type, graph);
-                            }
-                        } else {
-                            return Err("invalid type value".into());
-                        }
-                    }
-                    continue;
-                }
-
-                let term_def = type_ctx.terms.get(k);
-                // Handle nest terms (`@id: "@nest"`).
-                if term_def.and_then(|d| d.iri.as_deref()) == Some("@nest") {
-                    let nest_items: Vec<&JVal> = match v {
-                        JVal::Arr(a) => a.iter().collect(),
-                        other => vec![other],
-                    };
-                    for ni in nest_items {
-                        if let JVal::Obj(npairs) = ni {
-                            for (nk, nv) in npairs {
-                                let ndef = type_ctx.terms.get(nk);
-                                if let Some(npred) = expand_iri_ctx(nk, &type_ctx, true, false) {
-                                    if !npred.contains(':') {
-                                        continue;
-                                    }
-                                    let is_rev = ndef.map(|d| d.reverse).unwrap_or(false);
-                                    let target = PropEmitTarget {
-                                        subj: &subj,
-                                        pred: &npred,
-                                        graph,
-                                        reverse: is_rev,
-                                    };
-                                    emit_property_values(&target, nv, ndef, &type_ctx, sink)?;
-                                }
-                            }
-                        }
-                    }
-                    continue;
-                }
-
-                let Some(pred) = expand_iri_ctx(k, &type_ctx, true, false) else {
-                    continue;
-                };
-                if !pred.contains(':') {
-                    continue;
-                }
-                let is_rev = term_def.map(|d| d.reverse).unwrap_or(false);
-                let target = PropEmitTarget {
-                    subj: &subj,
-                    pred: &pred,
-                    graph,
-                    reverse: is_rev,
-                };
-                emit_property_values(&target, v, term_def, &type_ctx, sink)?;
-            }
-            Ok(Some(subj))
-        }
-        _ => Ok(None),
-    }
-}
+mod expansion;
 
 pub fn parse_jsonld_to_ipc(text: &str) -> Result<Vec<u8>, String> {
     let mut jp = JsonParser {
@@ -2283,10 +1792,7 @@ pub fn parse_jsonld_to_ipc(text: &str) -> Result<Vec<u8>, String> {
         i: 0,
     };
     let root = jp.parse_val(0)?;
-    let mut sink = QuadSink::new();
-    let initial_ctx = ActiveContext::default();
-    extract_jsonld_node(&root, &initial_ctx, "", &mut sink)?;
-    encode_quads(sink.subjects, sink.predicates, sink.objects, sink.graphs)
+    expansion::to_ipc(&root)
 }
 
 /// Format codes: `0 = nquads/ntriples`, `1 = turtle`, `2 = jsonld`.
@@ -2514,6 +2020,42 @@ atlas:model a atlas:NonAdditiveDimension ;
             fwd.iter().map(|(_, p, o, _)| (p, o)).collect::<Vec<_>>(),
             rev.iter().map(|(_, p, o, _)| (p, o)).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn jsonld_graph_map_keeps_graph_identity_and_deduplicates_edges() {
+        let quads = jsonld_quads(
+            r#"{
+          "@context":{"@vocab":"urn:v:","groups":{"@container":["@graph","@id"]}},
+          "@id":"urn:s","groups":{"urn:g":[{"@id":"urn:a","p":1},{"@graph":{"@id":"urn:b","p":2}}]}
+        }"#,
+        );
+        assert_eq!(quads.len(), 3);
+        assert!(quads.iter().any(|(s, p, o, g)| s == "urn:s"
+            && p == "urn:v:groups"
+            && o == "urn:g"
+            && g.is_empty()));
+        assert_eq!(
+            quads
+                .iter()
+                .filter(|(_, p, _, g)| p == "urn:v:p" && g == "urn:g")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn jsonld_reference_resolution_preserves_query_and_fragment() {
+        let base = "https://host/a/b/file?q=old#frag";
+        for (relative, expected) in [
+            ("../c", "https://host/a/c"),
+            ("?q=../x", "https://host/a/b/file?q=../x"),
+            ("#new", "https://host/a/b/file?q=old#new"),
+            ("//other/a/../b", "https://other/b"),
+            ("../../../../", "https://host/"),
+        ] {
+            assert_eq!(resolve_relative_iri(base, relative), expected);
+        }
     }
 
     #[test]

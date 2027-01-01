@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) 
 - **Tactical Architecture Decision Log (`docs/adr/DECISION_LOG.md`, `Y-014`–`Y-017`):** Codified the four `v0.9.0` tactical decisions covering pure-Rust Platonic PRH kernels, the `olaya-align-v1` ontology alignment bridge, tracked `.leio-code/` doctor/skill metadata, and the typed measure algebra + zero-dep W3C JSON-LD 1.1 stack.
 
 ### Fixed
+- JSON-LD value objects now ignore unexpanded and null-mapped properties, reject colliding keyword aliases in both backends, and never silently choose between competing literal values.
+- JSON-LD 1.1 expansion now respects scoped contexts, graph and index maps, nested lists and value-object validation. It drops free-floating ID references while keeping property references. Python and Rust preserve graph identity and list order and remove duplicate RDF quads.
 - JSON-LD resolves type maps and forward references in scoped contexts, validates term dependencies in Python and Rust, and honors local overrides of imported terms in Python.
 - JSON-LD rejects conflicting explicit compact IRI mappings and preserves scalar datatypes in native RDF output.
 - Python and Rust now resolve implicit JSON-LD vocabulary and prefix mappings without reporting false cycles.
