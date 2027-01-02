@@ -22,7 +22,7 @@
 - [Database Connectors Guide](https://github.com/josaum/jcube/blob/main/docs/database-connectors.md): Arrow-native-first `jc.connect(uri)` (ADBC, DuckDB-Arrow, Flight SQL, ConnectorX, arrow-odbc) with automatic `pyodbc`/DB-API fallback, lazy `TableRef`, and zero-leakage `TabularArrowAdapter`.
 - [Ultracompatible Databricks Integration](https://github.com/josaum/jcube/blob/main/docs/databricks.md): 7-tier Arrow-first Databricks connector (Spark, Cloud Fetch SQL, SDK/REST Arrow IPC, Simba ODBC fallback), Unity Catalog Volumes, Delta write-back, Spark `mapInArrow` scoring, MLflow UC `pyfunc`, and Lakebase.
 - [TailFlow & HyperTailFlow Guide](https://github.com/josaum/jcube/blob/main/docs/tailflow-guide.md): Single-pass density estimation, calibrated classification, probabilistic forecasting, EVT/SPOT anomaly detection, and scikit-learn verbs (`.fit`, `.predict`, `.predict_proba`, `.transform`, `.inverse_transform`, `.score`, `.predict_arrow`).
-- [Lean 4 Formal Verification Guide](https://github.com/josaum/jcube/blob/main/docs/formal-verification.md): First-principles Lean `v4.36.0` + Mathlib proofs (`0 sorry`, `0 admit`, 125 live audited theorems across 13 `TailFlow` modules including 39 zero-axiom constructive theorems).
+- [Lean 4 Formal Verification Guide](https://github.com/josaum/jcube/blob/main/docs/formal-verification.md): First-principles Lean `v4.36.0` + Mathlib proofs (`0 sorry`, `0 admit`, 125 live audited theorems across 13 `TailFlow` modules including 39 zero-axiom constructive theorems) plus sibling zero-Mathlib `lean-cert/` (`JCubeCert`, Lean `v4.37.1`, 10 zero-axiom DDP sharding roots, `leanbc`-verified).
 
 ## Core Python Modules
 
@@ -41,6 +41,7 @@
 - [`event_jepa_cube/media_embeddings.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/media_embeddings.py): Zero-`torch`, zero-Pillow pure-Python JPEG/GIF/PNG/BMP pixel decoders (`decode_media_rgb`, `encode_media_embedding`, `extract_image_good_views`, `fit_multiview_media_embeddings`).
 - [`event_jepa_cube/platonic.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/platonic.py): Zero-`torch` Platonic PRH (`arXiv:2610.39302v1`) suite (`fit_spectral_jepa`, `fit_multi_view_spectral_jepa`, `fit_multiview_graph_embeddings`, `fit_orthogonal_procrustes`, `align_without_pairs`, `foscttm`, `noise_matched_cross_modal_transfer`, `audit_platonic_alignment`).
 - [`event_jepa_cube/measure_algebra.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/measure_algebra.py), [`generalized_table.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/generalized_table.py), [`ontology_measure.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/ontology_measure.py), [`measure_diagnostics.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/measure_diagnostics.py), [`jsonld.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/jsonld.py): Typed `Space`/`Atom`/`Measure`/`Morphism` algebra, generalized Arrow tables, ontology-graph compilation, Shannon/geometry diagnostics, and W3C JSON-LD 1.1 API (`expand`, `compact`, `flatten`, `to_rdf`, `from_rdf`, offline `w3c/json-ld-rc`).
+- [`event_jepa_cube/ddp_shard.py`](https://github.com/josaum/jcube/blob/main/event_jepa_cube/ddp_shard.py): Certified V6 and balanced multi-GPU DDP node-shard partitioning backed by `lean-cert/JCubeCert/DDPShardCert.lean` (`74` tests in `tests/test_ddp_shard_cert.py`).
 
 ## Formal Proofs (Lean 4 v4.36.0, 0 sorry)
 
@@ -58,6 +59,7 @@
 - [`lean/TailFlow/RollingEVT.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/RollingEVT.lean): 15 audited theorems (6 zero-axiom) covering GPD/exponential bijections, Smith (1985) pole guard, Grimshaw `σ_hat > 0`, conditional Winsorization & adaptation bypass, Burst-SPOT state machine, and zero-lookahead causality.
 - [`lean/TailFlow/GraphDiscovery.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/GraphDiscovery.lean): 14 audited theorems (12 zero-axiom) covering edge ratios, level-split symmetry, F6 duplicate-parent fan-out guard, self-loop cycle guard, subject/object/scope 2-hop truncation, chronological splits, and permutation-invariant `node_id` gather.
 - [`lean/TailFlow/EndToEnd.lean`](https://github.com/josaum/jcube/blob/main/lean/TailFlow/EndToEnd.lean): 3 audited theorems (2 zero-axiom) composing the 4-stage sequential zero-lookahead causal pipeline (`GraphDiscovery → TemporalMemory → RollingEVT → MeasureAlgebra`), unified 7-layer constructive contract, and unified 7-layer probabilistic contract.
+- [`lean-cert/JCubeCert/DDPShardCert.lean`](https://github.com/josaum/jcube/blob/main/lean-cert/JCubeCert/DDPShardCert.lean): Zero-Mathlib Lean `v4.37.1` certificate (`JCubeCert`, `375` declarations, `10/10` zero-axiom roots, `0 propext`, `0 Classical.choice`, `0 Quot.sound`, `0 sorry`) sharing `ZeroAxiom.NatC` (`NatC.lean`), verified via Rust `leanbc` and tamper control (`./scripts/verify_lean_cert.sh`).
 
 ## Papers & Citation Metadata
 
