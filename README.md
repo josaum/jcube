@@ -7,7 +7,7 @@
 [![Rust ABI](https://img.shields.io/badge/Rust%20Arrow%20IPC-zero--torch%20runtime-f97316.svg)](docs/ontology-and-rust-kernels.md)
 [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24993685.svg)](https://doi.org/10.5281/zenodo.24993685)
 [![Companion DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24989226.svg)](https://doi.org/10.5281/zenodo.24989226)
-[![Lean 4](https://img.shields.io/badge/Lean%204-v4.36.0%20%7C%200%20sorry-6f42c1.svg)](docs/formal-verification.md)
+[![Lean 4](https://img.shields.io/badge/Lean%204-v4.36.0%20%2B%20v4.37.1%20Cert%20%7C%200%20sorry-6f42c1.svg)](docs/formal-verification.md)
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0000--4863--9143-A6CE39.svg?logo=orcid&logoColor=white)](https://orcid.org/0009-0000-4863-9143)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -250,6 +250,10 @@ All core mathematical and structural guarantees of **JCube** (**TailFlow**, **Hy
 ```bash
 cd lean && lake build && cd .. && python3 scripts/audit_lean_proofs.py
 ```
+
+### Zero-Mathlib Lean 4.37.1 DDP Sharding Certificate (`lean-cert/`)
+
+Alongside the Mathlib `v4.36.0` `TailFlow` suite in `lean/`, [`lean-cert/`](lean-cert/) provides a standalone zero-Mathlib, zero-axiom **`JCubeCert`** package (`leanprover/lean4:v4.37.1`, `375` declarations, **10/10 zero-axiom roots**: `0 propext`, `0 Classical.choice`, `0 Quot.sound`, `0 sorry`) sharing `ZeroAxiom.NatC` ([`lean-cert/JCubeCert/NatC.lean`](lean-cert/JCubeCert/NatC.lean)). [`DDPShardCert.lean`](lean-cert/JCubeCert/DDPShardCert.lean) certifies multi-GPU DDP node sharding (`v6_ddp_shard_{bounds,disjoint,complete,unique}`, `v6_ddp_small_total_tail`, `v6_balanced_shard_{bounds,disjoint,complete,unique}`) and `v6_int4_emb128_no_int32_overflow` for [`event_jepa_cube/ddp_shard.py`](event_jepa_cube/ddp_shard.py) (verified by 74 tests in [`tests/test_ddp_shard_cert.py`](tests/test_ddp_shard_cert.py)). Reproduce the build, axiom gate, cone slice, and independent Rust `leanbc` bytecode verification + tamper control with `./scripts/verify_lean_cert.sh` (automated in [`.github/workflows/lean.yml`](.github/workflows/lean.yml)).
 
 ---
 

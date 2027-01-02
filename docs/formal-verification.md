@@ -42,3 +42,23 @@ A clean build exits with code `0` and verifies all `TailFlow` modules via [`lean
 | [`lean/TailFlow/GraphDiscovery.lean`](../lean/TailFlow/GraphDiscovery.lean) | **Edge Discovery, Causal Graph Truncation & Canonical `node_id` Alignment (`INV-005`, `INV-007`, `INV-013`)** | `score_edge_rs`, `jcube_level_split_ipc`, `jcube_inherited_walk_ipc` in [`rust/src/edges.rs`](../rust/src/edges.rs), [`evaluation.py`](../event_jepa_cube/evaluation.py), [`embedding_artifact.py`](../event_jepa_cube/embedding_artifact.py) | Unit-interval containment/cycle ratios, symmetric 4-way level-split classification, **zero-axiom** F6 duplicate-parent fan-out fail-closedness (`parent_index_duplicate_fails_closed`), self-loop cycle flagging (`inherited_walk_self_loop_flagged`), causal graph truncation blocking mutable post-discharge headers & enforcing `subject`/`object`/`scope` (2-hop sibling) & global cutoffs (`truncate_graph_blocks_excluded_predicates`, `truncate_graph_respects_all_cutoffs`, `truncate_graph_idempotent`, arbitrary-position `truncate_graph_future_edge_invariance`), strict chronological split ordering, and permutation-invariant fail-closed `node_id` gather (`node_id_gather_missing_fails_closed`, `node_id_gather_permutation_invariant`). Includes 14 live `#print axioms` audits (12 zero-axiom). |
 | [`lean/TailFlow/EndToEnd.lean`](../lean/TailFlow/EndToEnd.lean) | **Unified End-to-End JCube Pipeline Composition** | Composes all 12 core `TailFlow` modules above | **Zero-axiom** 4-stage sequentially composed causal pipeline (`GraphDiscovery → TemporalMemory → RollingEVT → MeasureAlgebra`, `end_to_end_causal_stream_zero_lookahead`), unified 7-layer **zero-axiom** constructive contract (`jcube_end_to_end_constructive_contract_zero_axiom`), and unified 7-layer quantitative probabilistic/geometric contract (`jcube_end_to_end_probabilistic_contract`). Includes 3 live `#print axioms` audits (2 zero-axiom). |
 | [`lean/TailFlow/Theorems.lean`](../lean/TailFlow/Theorems.lean) & [`lean/TailFlow.lean`](../lean/TailFlow.lean) | Umbrella Audit | All 13 modules above | Re-exports all verified theorem modules in a single `lake build` target. |
+
+---
+
+## Zero-Mathlib Lean 4.37.1 DDP Sharding Certificate (`lean-cert/`)
+
+Alongside the untouched Mathlib `v4.36.0` `TailFlow` proofs in [`lean/`](../lean/), [`lean-cert/`](../lean-cert/) houses a standalone zero-Mathlib, **zero-axiom** Lean `v4.37.1` certificate package (`JCubeCert`, `375` declarations, **10/10 zero-axiom roots**, `0 propext`, `0 Classical.choice`, `0 Quot.sound`, `0 sorry`) verified independently via Rust `leanbc`.
+
+| File | Role | Key Contents / Verified Guarantees |
+| :--- | :--- | :--- |
+| [`lean-cert/JCubeCert/NatC.lean`](../lean-cert/JCubeCert/NatC.lean) | Shared constructive `Nat` core | `ZeroAxiom.NatC` (`cDiv`, `cMod`, `pow2`, cancellation and bracket lemmas; byte-identical with `sedenion-opt` and `olaya`). |
+| [`lean-cert/JCubeCert/DDPShardCert.lean`](../lean-cert/JCubeCert/DDPShardCert.lean) | DDP sharding & INT4 overflow proofs | `v6_ddp_shard_{bounds,disjoint,complete,unique}`, `v6_ddp_small_total_tail`, `v6_balanced_shard_{bounds,disjoint,complete,unique}`, and `v6_int4_emb128_no_int32_overflow`. |
+| [`lean-cert/JCubeCert/AxiomGate.lean`](../lean-cert/JCubeCert/AxiomGate.lean) | Zero-axiom audit gate | Runs `#print axioms` on all 10 root theorems; every line must report `does not depend on any axioms`. |
+| [`lean-cert/JCubeCert/CertTool.lean`](../lean-cert/JCubeCert/CertTool.lean) | Proof-cone slicer & manifest emitter | Emits `JCubeCertCone.olean`, tampered negative control `JCubeCertBad.olean`, and `jcube_cert_manifest.json`. |
+| [`event_jepa_cube/ddp_shard.py`](../event_jepa_cube/ddp_shard.py) | Runtime Python bridge | Implements certified V6/balanced DDP node-shard partitioning, checked by 74 tests in [`tests/test_ddp_shard_cert.py`](../tests/test_ddp_shard_cert.py). |
+
+Reproduce locally (including independent Rust `leanbc` bytecode verification and tamper-control rejection; automated in [`.github/workflows/lean.yml`](../.github/workflows/lean.yml)):
+
+```bash
+./scripts/verify_lean_cert.sh
+```
