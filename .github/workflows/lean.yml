@@ -6,13 +6,17 @@ on:
     branches: [main, master]
     paths:
       - "lean/**"
+      - "lean-cert/**"
       - "scripts/audit_lean_proofs.py"
+      - "scripts/verify_lean_cert.sh"
       - ".github/workflows/lean.yml"
   pull_request:
     branches: [main, master]
     paths:
       - "lean/**"
+      - "lean-cert/**"
       - "scripts/audit_lean_proofs.py"
+      - "scripts/verify_lean_cert.sh"
       - ".github/workflows/lean.yml"
 
 jobs:
@@ -30,3 +34,25 @@ jobs:
           python-version: "3.11"
       - name: Audit zero sorry, zero admit, and standard axioms (INV-001)
         run: python3 scripts/audit_lean_proofs.py --lean-dir lean
+
+  lean-zero-axiom-cert:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install elan + Lean 4.37.1
+        run: |
+          curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y --default-toolchain leanprover/lean4:v4.37.1
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build JCubeCert & verify 10/10 zero-axiom roots
+        working-directory: lean-cert
+        run: |
+          lake build
+          OUT="$(lake env lean JCubeCert/AxiomGate.lean 2>&1)"
+          echo "$OUT"
+          ! echo "$OUT" | grep -q "depends on axioms:"
+          test "$(echo "$OUT" | grep -c 'does not depend on any axioms')" -eq 10
+      - name: Slice cone & verify manifest is up to date
+        working-directory: lean-cert
+        run: |
+          lake exe jcube-cert
+          git diff --exit-code certs/jcube_cert_manifest.json

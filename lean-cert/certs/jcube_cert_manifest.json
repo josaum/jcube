@@ -1,0 +1,9 @@
+{
+  "source": "jcube Lean 4.37.1 JCubeCert (0 Mathlib, 0 axioms)",
+  "cone_declarations": 375,
+  "root_theorem_count": 10,
+  "root_theorems": ["JCubeCert.DDP.v6_ddp_shard_bounds", "JCubeCert.DDP.v6_ddp_shard_disjoint", "JCubeCert.DDP.v6_ddp_shard_complete", "JCubeCert.DDP.v6_ddp_shard_unique", "JCubeCert.DDP.v6_ddp_small_total_tail", "JCubeCert.DDP.v6_balanced_shard_bounds", "JCubeCert.DDP.v6_balanced_shard_disjoint", "JCubeCert.DDP.v6_balanced_shard_complete", "JCubeCert.DDP.v6_balanced_shard_unique", "JCubeCert.DDP.v6_int4_emb128_no_int32_overflow"],
+  "axioms": 0,
+  "unsafe": 0,
+  "emb128_int4_g64_max_acc": 130048
+}

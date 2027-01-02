@@ -1,0 +1,11 @@
+name = "JCubeCert"
+version = "0.1.0"
+defaultTargets = ["JCubeCert", "jcube-cert"]
+
+[[lean_lib]]
+name = "JCubeCert"
+
+[[lean_exe]]
+name = "jcube-cert"
+root = "JCubeCert.CertTool"
+supportInterpreter = true
